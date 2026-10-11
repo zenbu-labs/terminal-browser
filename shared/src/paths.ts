@@ -47,6 +47,7 @@ export const DATA_DIR = path.join(DATA_HOME, APP_DIR_NAME);
 export const LOGS_DIR = path.join(STATE_HOME, APP_DIR_NAME, "logs");
 export const RESUME_DIR = path.join(STATE_HOME, APP_DIR_NAME, "resume");
 export const FAVICONS_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "favicons");
+export const ADBLOCK_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "adblock");
 const UNIX_SOCKET_PATH_MAX = 103;
 const LONGEST_SOCKET_NAME = "instances/4194304-9999.sock";
 
