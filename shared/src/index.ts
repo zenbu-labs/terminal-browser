@@ -4,6 +4,7 @@ export {
   LOGS_DIR,
   RESUME_DIR,
   FAVICONS_DIR,
+  ADBLOCK_DIR,
   INSTANCES_DIR,
   SOCKETS_DIR,
   agentBrowserSession,
@@ -23,10 +24,14 @@ export { setSitePermission, sitePermission } from "./site-permissions";
 export type { SitePermission } from "./site-permissions";
 export { listInstances, removeInstance, upsertInstance } from "./instances";
 export {
+  adblockAllowlist,
+  adblockEnabled,
   anonymousId,
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
+  setAdblockAllowlist,
+  setAdblockEnabled,
   setLastActiveDay,
   setLastLaunchDay,
   setLastSeenVersion,
