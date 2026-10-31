@@ -67,7 +67,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor, urlHost } from "../url";
 import type { SearchUrl } from "../url";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
@@ -198,6 +198,7 @@ function ago(ms: number): string {
 interface ClearDataState {
   checked: Set<BrowsingDataKind>;
   clearing: boolean;
+  origin: string | null;
 }
 
 interface BrowserImportState {
@@ -694,6 +695,16 @@ class Session {
     return false;
   }
 
+  private pageOrigin(): string | null {
+    const url = this.tabs.activeState?.url ?? "";
+    if (!/^https?:\/\//i.test(url)) return null;
+    try {
+      return new URL(url).origin;
+    } catch {
+      return null;
+    }
+  }
+
   private render() {
     if (!this.root || !this.layout) return;
     if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
@@ -746,6 +757,7 @@ class Session {
               ? {
                 checked: BROWSING_DATA_KINDS.filter((kind) => this.clearData!.checked.has(kind)),
                 clearing: this.clearData.clearing,
+                site: this.clearData.origin ? urlHost(this.clearData.origin) : null,
               }
               : null
           }
@@ -1482,10 +1494,10 @@ class Session {
     this.render();
   }
 
-  private openClearData() {
+  private openClearData(origin: string | null = null) {
     if (this.modalOpen()) return;
     this.closePageMenu();
-    this.clearData = { checked: new Set(BROWSING_DATA_KINDS), clearing: false };
+    this.clearData = { checked: new Set(BROWSING_DATA_KINDS), clearing: false, origin };
     this.enterOverlay(["enter"]);
     this.render();
   }
@@ -1504,7 +1516,7 @@ class Session {
     this.render();
     let failure: unknown = null;
     try {
-      await this.clearBrowsingData([...dialog.checked]);
+      await this.clearBrowsingData([...dialog.checked], dialog.origin);
     } catch (error) {
       failure = error;
     }
@@ -1514,7 +1526,8 @@ class Session {
       this.showToast("Could not clear browsing data", "failed", failure instanceof Error ? failure.message : String(failure));
       return;
     }
-    this.showToast("Browsing data cleared", "done", undefined, {
+    const site = dialog.origin ? urlHost(dialog.origin) : null;
+    this.showToast(site ? `Data cleared for ${site}` : "Browsing data cleared", "done", undefined, {
       label: "Reload page",
       run: () => {
         this.actions.toastDismiss();
@@ -1638,9 +1651,9 @@ class Session {
     });
   }
 
-  private clearBrowsingData(kinds: BrowsingDataKind[]): Promise<void> {
-    if (kinds.includes("history")) this.recentUrls.clear();
-    return clearBrowsingData(browsingSession(this.partition), kinds);
+  private clearBrowsingData(kinds: BrowsingDataKind[], origin?: string | null): Promise<void> {
+    if (!origin && kinds.includes("history")) this.recentUrls.clear();
+    return clearBrowsingData(browsingSession(this.partition), kinds, origin ?? undefined);
   }
 
   private recentUrlsOn(): boolean {
@@ -1752,6 +1765,7 @@ class Session {
     }
     if (id === "settings") return this.openSettings();
     if (id === "clear-data") return this.openClearData();
+    if (id === "clear-site-data") return this.openClearData(this.pageOrigin());
     if (id === "import") return this.openImport();
     const tab = this.tabs.active;
     const handle = tab?.ref.current;
@@ -1881,8 +1895,19 @@ class Session {
   }
 
   private toolbarMenuItems(): PageMenuItem[] {
+    const origin = this.pageOrigin();
     return [
       ...this.toolMenuItems(),
+      ...(origin
+        ? [
+          {
+            id: "clear-site-data",
+            label: `Clear data for ${urlHost(origin)}`,
+            enabled: true,
+            shortcut: "",
+          },
+        ]
+        : []),
       {
         id: "clear-data",
         label: commandLabel("data.clear"),
@@ -2139,6 +2164,7 @@ class Session {
 
   private paletteActions(): PaletteAction[] {
     const devtoolsOpen = this.tabs.active?.devtools ?? false;
+    const clearOrigin = this.pageOrigin();
     const command = (id: CommandId): PaletteAction => ({
       id,
       label: this.paletteLabel(id),
@@ -2157,6 +2183,16 @@ class Session {
       command("tab.copyLink"),
       command("tab.rename"),
       ...(this.recentUrlsOn() ? [command("history.open")] : []),
+      ...(clearOrigin
+        ? [
+          {
+            id: "clear-site-data",
+            label: `Clear data for ${urlHost(clearOrigin)}`,
+            shortcut: "",
+            run: () => this.openClearData(clearOrigin),
+          },
+        ]
+        : []),
       command("data.clear"),
       ...(IMPORT_SUPPORTED ? [command("data.import")] : []),
       ...(DEV_BUILD || this.settings.get("debug.developerMode") === "on"
