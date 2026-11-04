@@ -1,7 +1,7 @@
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::{Engine, EngineConfig, EngineEvent};
+use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
 use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
@@ -499,4 +499,36 @@ fn the_wheel_scrolls_a_raised_scroller_over_a_later_one() {
     pump(&mut engine);
     assert!(position(&engine, upper) > 0.0);
     assert_eq!(position(&engine, lower), 0.0);
+}
+
+#[test]
+fn focus_click_arms_after_recent_pointer_motion() {
+    let moved = Instant::now();
+    let now = moved + Duration::from_millis(200);
+    assert!(focus_click_arms(true, Some(moved), None, now));
+}
+
+#[test]
+fn focus_click_does_not_arm_when_disabled() {
+    let moved = Instant::now();
+    let now = moved + Duration::from_millis(200);
+    assert!(!focus_click_arms(false, Some(moved), None, now));
+}
+
+#[test]
+fn focus_click_does_not_arm_after_a_recent_real_click() {
+    let moved = Instant::now();
+    let clicked = moved + Duration::from_millis(100);
+    let now = moved + Duration::from_millis(200);
+    assert!(!focus_click_arms(true, Some(moved), Some(clicked), now));
+    let old_click = now - FOCUS_CLICK_POINTER_WINDOW - Duration::from_millis(1);
+    assert!(focus_click_arms(true, Some(moved), Some(old_click), now));
+}
+
+#[test]
+fn focus_click_does_not_arm_without_recent_pointer_motion() {
+    let moved = Instant::now();
+    let now = moved + FOCUS_CLICK_POINTER_WINDOW + Duration::from_millis(1);
+    assert!(!focus_click_arms(true, Some(moved), None, now));
+    assert!(!focus_click_arms(true, None, None, now));
 }

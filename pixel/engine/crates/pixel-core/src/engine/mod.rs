@@ -325,6 +325,7 @@ pub struct Engine {
     key_ack: key_ack::KeyAck,
     held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
+    focus_click_enabled: bool,
     last_pointer_activity: Option<Instant>,
     last_pointer_click: Option<Instant>,
     next_pasted_mark: u64,
@@ -345,6 +346,8 @@ pub struct Engine {
     pub presented: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
+const FOCUS_CLICK_POINTER_WINDOW: Duration = Duration::from_millis(1000);
+const FOCUS_CLICK_DELAY: Duration = Duration::from_millis(75);
 const PRECISE_WAIT_TAIL: Duration = Duration::from_micros(1500);
 const PRECISE_WAIT_STEP: Duration = Duration::from_micros(250);
 const ROW_CATCH_UP_POLL: Duration = Duration::from_millis(8);
@@ -418,6 +421,7 @@ impl Engine {
             key_ack: key_ack::KeyAck::default(),
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
+            focus_click_enabled: true,
             last_pointer_activity: None,
             last_pointer_click: None,
             next_pasted_mark: 1 << 48,
@@ -487,6 +491,13 @@ impl Engine {
         self.default_menu = enabled;
         if !enabled {
             self.close_menu();
+        }
+    }
+
+    pub fn set_focus_click(&mut self, enabled: bool) {
+        self.focus_click_enabled = enabled;
+        if !enabled {
+            self.focus_click = None;
         }
     }
 
@@ -894,14 +905,15 @@ impl Engine {
                 if !focused {
                     self.focus_click = None;
                 } else if gained
-                    && let Some(at) = self.last_pointer_activity
-                    && at.elapsed() <= Duration::from_millis(1000)
-                    && self
-                        .last_pointer_click
-                        .is_none_or(|click| click.elapsed() > Duration::from_millis(1000))
                     && let Some(point) = self.cursor
+                    && focus_click_arms(
+                        self.focus_click_enabled,
+                        self.last_pointer_activity,
+                        self.last_pointer_click,
+                        Instant::now(),
+                    )
                 {
-                    self.focus_click = Some((Instant::now() + Duration::from_millis(75), point));
+                    self.focus_click = Some((Instant::now() + FOCUS_CLICK_DELAY, point));
                 }
                 out.push(EngineEvent::Focus { focused });
             }
@@ -998,3 +1010,17 @@ pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
         .expect("font has horizontal metrics");
     (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
 }
+
+fn focus_click_arms(
+    enabled: bool,
+    last_pointer_activity: Option<Instant>,
+    last_pointer_click: Option<Instant>,
+    now: Instant,
+) -> bool {
+    enabled
+        && last_pointer_activity
+            .is_some_and(|at| now.duration_since(at) <= FOCUS_CLICK_POINTER_WINDOW)
+        && last_pointer_click
+            .is_none_or(|click| now.duration_since(click) > FOCUS_CLICK_POINTER_WINDOW)
+}
+
