@@ -75,6 +75,7 @@ export interface WebViewProps {
   clipboardRead?: boolean;
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
+  forceZoom?: number;
   autoFocus?: boolean;
   passWheel?: boolean;
   devtools?: boolean | DevtoolsDock;
@@ -255,8 +256,9 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     const browserWindowOptions = {
       ...passthrough,
       webPreferences: {
-        zoomFactor: registry.pageZoom,
         ...passthrough.webPreferences,
+        // the app's zoom is relative to the page zoom that corrects for the display scale
+        zoomFactor: registry.pageZoom * (passthrough.webPreferences?.zoomFactor ?? 1),
         ...(initial.partition
           ? { partition: initial.persist === false ? memoryPartition(initial.partition) : persistentPartition(initial.partition) }
           : {}),
@@ -274,6 +276,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         clipboardRead: !!initial.clipboardRead,
         proxy: initial.proxy ?? null,
         browserWindowOptions,
+        forceZoom: initial.forceZoom ?? null,
+        pageZoom: () => registry.pageZoom,
       },
       (state) => {
         debug("state", state);
