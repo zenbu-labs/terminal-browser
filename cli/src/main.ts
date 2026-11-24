@@ -58,7 +58,7 @@ function takeFlag(args: string[], name: string): string | undefined {
   const at = args.indexOf(name);
   if (at < 0) return undefined;
   const value = args[at + 1];
-  if (value === undefined) fail(`${name} requires a value`);
+  if (value === undefined || value.startsWith("--")) fail(`${name} requires a value`);
   args.splice(at, 2);
   return value;
 }
