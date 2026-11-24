@@ -329,6 +329,8 @@ export interface TabView {
   extensions: Extensions | null;
   tab: ViewTab | null;
   transparent: boolean;
+  defaultZoom: number;
+  forceZoom: number | null;
 }
 
 export interface TabActions {

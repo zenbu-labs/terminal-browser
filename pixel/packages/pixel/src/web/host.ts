@@ -26,7 +26,7 @@ import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
 import { colorSchemeFor, cssSize, frameSizeFor, initialWebViewState, renderScaleFor } from "./types";
 import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
-import { scaleZoom, stepZoom } from "./zoom";
+import { scaleZoom, stepZoom, zoomSite } from "./zoom";
 import type { ZoomDirection } from "./zoom";
 
 import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
@@ -91,6 +91,8 @@ export interface HostOptions {
   proxy: ProxySetting | null;
   browserWindowOptions: BrowserWindowOptions;
   placement?: Placement | null;
+  forceZoom: number | null;
+  pageZoom: number;
 }
 
 interface ExtensionEngine {
@@ -107,6 +109,9 @@ export class PageHost {
   private surfaces: PageSurfaces | null = null;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
+  private readonly forceZoom: number | null;
+  private readonly pageZoom: number;
+  private readonly forcedZoomSites = new Set<string>();
   onState: ((state: WebViewState) => void) | null = null;
   private renderScale: number;
   private layout: SurfaceLayout;
@@ -174,7 +179,15 @@ export class PageHost {
     this.background = options.background;
     this.layout = layout;
     this.renderScale = renderScaleFor(layout);
-    this.state = initialWebViewState(options.url);
+    this.forceZoom = options.forceZoom;
+    this.pageZoom = options.pageZoom;
+    this.state = {
+      ...initialWebViewState(options.url),
+      zoom:
+        options.forceZoom !== null
+          ? options.forceZoom * options.pageZoom
+          : (options.browserWindowOptions.webPreferences?.zoomFactor ?? 1),
+    };
     const size = this.contentSize(layout);
     this.window = new BrowserWindow(
       windowOptions(this.browserWindowOptions, size, offscreenPreferences(this.renderScale)),
@@ -252,6 +265,7 @@ export class PageHost {
       this.unloadSettled();
       this.input.holdUntil(untilRendered(this.window.webContents));
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
+      this.applyForcedZoom(url);
       this.updateNavigation(this.state.loading, url);
     });
     this.window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
@@ -523,6 +537,13 @@ export class PageHost {
     this.resolveClose?.(false);
     this.resolveClose = null;
     this.closeRequest = null;
+  }
+
+  private applyForcedZoom(url: string) {
+    const site = zoomSite(url);
+    if (this.forceZoom === null || this.forcedZoomSites.has(site)) return;
+    this.forcedZoomSites.add(site);
+    this.window.webContents.setZoomFactor(this.forceZoom * this.pageZoom);
   }
 
   zoom(direction: ZoomDirection): number {

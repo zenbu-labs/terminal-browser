@@ -43,6 +43,7 @@ interface PageSource {
   browserWindowOptions?: BrowserWindowOptions;
   extensions?: Extensions;
   tab?: ViewTab;
+  forceZoom?: number;
 }
 
 let loneTabs = 0;
@@ -116,14 +117,16 @@ export function createPageHost(
     browserWindowOptions: {
       ...passthrough,
       webPreferences: {
-        zoomFactor: source.zoomFactor,
         ...passthrough.webPreferences,
+        zoomFactor: source.zoomFactor * (passthrough.webPreferences?.zoomFactor ?? 1),
         ...(partition
           ? { partition: source.persist === false ? memoryPartition(partition) : persistentPartition(partition) }
           : {}),
         ...(source.preload ? { preload: path.resolve(source.preload) } : {}),
       },
     },
+    forceZoom: source.forceZoom ?? null,
+    pageZoom: source.zoomFactor,
   }, {
     ...hooks,
     openWindow: source.onOpenWindow,

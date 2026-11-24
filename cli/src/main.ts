@@ -11,8 +11,10 @@ import {
   DAEMON_SOCKET,
   ensureSocketsDir,
   LOGS_DIR,
+  PAGE_ZOOM_RANGE,
   ensureDataDir,
   LAUNCH_ENV,
+  parsePageZoom,
   socketTerminal,
   terminalSocket,
   splitLineAnchor,
@@ -803,6 +805,7 @@ function onlyOneUrl(args: string[]): void {
 const BROWSER_FLAGS = [
   "--allow-clipboard-read",
   "--transparent",
+  "--zoom=",
   "--ssh=",
   "--load-extension=",
   "--split-dir=",
@@ -871,6 +874,18 @@ function takeExtensionFlags(args: string[]): void {
   }
 }
 
+function takeZoomFlag(args: string[]): void {
+  const zoom = takeFlag(args, "--zoom");
+  if (zoom !== undefined) args.push(`--zoom=${zoom}`);
+  const given = args.filter((arg) => arg.startsWith("--zoom="));
+  if (given.length === 0) return;
+  if (given.length > 1 || args.includes("--zoom")) fail("--zoom given twice");
+  const raw = given[0].slice("--zoom=".length);
+  const factor = parsePageZoom(raw);
+  if (factor === null) fail(`invalid --zoom "${raw}" (${PAGE_ZOOM_RANGE})`);
+  args[args.indexOf(given[0])] = `--zoom=${factor}`;
+}
+
 function requirePaneAccess(): void {
   const refusal = sandboxRefusal();
   if (refusal) fail(refusal);
@@ -904,6 +919,7 @@ async function openCommand(args: string[]) {
   requirePaneAccess();
   const launch = process.env[LAUNCH_ENV];
   if (launch && args.length === 0) return openHere(await claimLaunch(launch));
+  takeZoomFlag(args);
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
   if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {

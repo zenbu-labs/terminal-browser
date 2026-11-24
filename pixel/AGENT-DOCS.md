@@ -483,6 +483,7 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
 | `clipboardRead` | allows the page to read the clipboard |
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |
+| `forceZoom` | zoom factor applied the first time the view reaches each site, overriding the zoom Chromium remembers for that site; it also becomes that site's remembered zoom in every view sharing the partition. For a default that yields to remembered zoom, use `browserWindowOptions.webPreferences.zoomFactor` |
 | `autoFocus` | focuses on mount |
 | `devtools: boolean \| "bottom" \| "right"` | opens Chrome DevTools |
 | `hidden` | hides without unloading. With `position: "absolute"` the page keeps following its style's size, 150 ms after the last change, so it is ready when shown. In flow layout it takes no space and keeps its last size. Once it has loaded, a page that is hidden, or whose terminal reports itself hidden, behaves like a background tab in Chrome: `document.visibilityState` is `hidden`, animation frames and painting stop, and timers run at most once a second. A resize wakes it until it has drawn at the new size |
