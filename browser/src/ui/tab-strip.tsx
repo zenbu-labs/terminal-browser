@@ -588,8 +588,7 @@ export function TabStrip({
     if (event.mods.shift || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     strip.current?.scrollBy(event.deltaY * (event.precise ? 1 : WHEEL_NOTCH_SCALE), true, "x");
   };
-  // Hover events only reach the innermost hovered box, so moving from the strip onto a tab
-  // reports a leave on the strip; the pointer has only left once nothing in the strip is hovered.
+  // pixel fixme: look into this impl, a bit hacky
   const enterPart = (part: number | "strip") => {
     hoveredPart.current = part;
     pointerIn.current = true;

@@ -1,10 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { Box, Input, Text } from "@zenbu-labs/pixel";
 import type { NodeHandle } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./types";
+
+const NEWLINE = /[\r\n]/;
+
+function dropNewlines(input: NodeHandle | null, text: string): string {
+  const first = text.search(NEWLINE);
+  if (first < 0) return text;
+  let last = text.length;
+  while (!NEWLINE.test(text[last - 1])) last--;
+  const kept = text.slice(first, last).replace(/[\r\n]+/g, "");
+  input?.splice(Buffer.byteLength(text.slice(0, first)), Buffer.byteLength(text.slice(0, last)), kept);
+  return text.slice(0, first) + kept + text.slice(last);
+}
 
 export function Backdrop({
   layout,
@@ -177,7 +189,6 @@ export function UrlCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
-  const [value, setValue] = useState(state.url === "about:blank" ? "" : state.url);
   const input = useRef<NodeHandle | null>(null);
   useEffect(() => {
     input.current?.focus();
@@ -197,11 +208,11 @@ export function UrlCard({
         <Input
           ref={input}
           autoFocus
-          value={value}
+          defaultValue={state.url === "about:blank" ? "" : state.url}
           style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 1.35 }}
           caretColor={theme.accent}
           selectionColor={theme.selection}
-          onChange={setValue}
+          onChange={(text) => dropNewlines(input.current, text)}
           onSubmit={(text) => actions.urlSubmit(text)}
         />
       </Box>
@@ -252,7 +263,7 @@ export function NewTabCard({
           style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 1.35 }}
           caretColor={theme.accent}
           selectionColor={theme.selection}
-          onChange={(text) => actions.newTabQuery(text)}
+          onChange={(text) => actions.newTabQuery(dropNewlines(input.current, text))}
         />
       </Box>
       {view.suggestions.length > 0 && (
