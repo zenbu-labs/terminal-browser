@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 import { countSkip, ImportError } from "./cookie";
-import type { SameSite, SourceCookie, SourceRead } from "./cookie";
+import type { ImportFailure, SameSite, SourceCookie, SourceRead } from "./cookie";
 import { openSqlite, sqliteFailure } from "./sqlite";
 
 const WINDOWS_EPOCH_SECONDS = 11644473600;
@@ -41,20 +41,31 @@ function tagOf(data: Uint8Array): KeyTag | null {
   return tag === "v10" || tag === "v11" ? tag : null;
 }
 
+// A denied or unreachable key store stops the import, since retrying can recover those cookies.
+// A key that is gone for good only loses its own cookies, so the rest still import.
+const RETRYABLE: ReadonlySet<ImportFailure> = new Set(["keyDenied", "keyUnavailable"]);
+
 async function pickKeys(rows: Row[], version: number, candidates: KeyCandidates): Promise<Map<KeyTag, Buffer>> {
   const keys = new Map<KeyTag, Buffer>();
+  let failure: ImportError | null = null;
   for (const tag of ["v10", "v11"] as const) {
     const tagged = rows.filter((row) => row.encrypted && row.encrypted.length > 0 && tagOf(row.encrypted) === tag);
     if (tagged.length === 0) continue;
     const sample = tagged.slice(0, 20);
     const hashed = (row: Row) => (version >= HASHED_HOST_VERSION ? row.host_key : null);
-    for await (const key of candidates(tag)) {
-      if (sample.some((row) => decryptValue(Buffer.from(row.encrypted!), key, hashed(row)) !== null)) {
-        keys.set(tag, key);
-        break;
+    try {
+      for await (const key of candidates(tag)) {
+        if (sample.some((row) => decryptValue(Buffer.from(row.encrypted!), key, hashed(row)) !== null)) {
+          keys.set(tag, key);
+          break;
+        }
       }
+    } catch (error) {
+      if (!(error instanceof ImportError) || RETRYABLE.has(error.failure)) throw error;
+      failure ??= error;
     }
   }
+  if (keys.size === 0 && failure) throw failure;
   return keys;
 }
 

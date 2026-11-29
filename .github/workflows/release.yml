@@ -69,10 +69,10 @@ jobs:
           echo "ref=$REF" >> "$GITHUB_OUTPUT"
           echo "flip=${FLIP:-true}" >> "$GITHUB_OUTPUT"
 
-  # The pixel addon for linux is built the way pixel's own release builds it: inside a glibc
-  # 2.28 image, so pixel.node loads on RHEL 8 / Debian 12 era systems. macOS builds it on the
-  # release runner itself.
-  pixel-native-linux:
+  # The linux addons (pixel's and terminal-browser's own) are built the way pixel's own release
+  # builds pixel.node: inside a glibc 2.28 image, so they load on RHEL 8 / Debian 12 era systems.
+  # macOS builds them on the release runner itself.
+  native-linux:
     needs: prepare
     strategy:
       fail-fast: false
@@ -96,7 +96,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: pixel/engine
+          workspaces: |
+            pixel/engine
+            native
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
       - run: objdump -T pixel/packages/native/${{ matrix.target }}/pixel.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | grep -qx GLIBC_2.28
@@ -105,9 +107,18 @@ jobs:
           name: pixel-native-${{ matrix.target }}
           path: pixel/packages/native/${{ matrix.target }}/pixel.node
           if-no-files-found: error
+      - run: node native/build.mjs --release
+      - run: |
+          newest="$(objdump -T native/dist/terminal-browser.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
+          test "$(printf '%s\n' "$newest" GLIBC_2.28 | sort -V | tail -1)" = GLIBC_2.28
+      - uses: actions/upload-artifact@v4
+        with:
+          name: terminal-browser-native-${{ matrix.target }}
+          path: native/dist/terminal-browser.node
+          if-no-files-found: error
 
   build:
-    needs: [prepare, pixel-native-linux]
+    needs: [prepare, native-linux]
     strategy:
       fail-fast: false
       matrix:
@@ -156,6 +167,12 @@ jobs:
           name: pixel-native-${{ matrix.target }}
           path: pixel/packages/native/${{ matrix.target }}
 
+      - uses: actions/download-artifact@v4
+        if: startsWith(matrix.target, 'linux')
+        with:
+          name: terminal-browser-native-${{ matrix.target }}
+          path: native/dist
+
       - name: Build
         env:
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
@@ -163,6 +180,7 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          TB_NATIVE_PREBUILT: ${{ startsWith(matrix.target, 'linux') && '1' || '' }}
         run: scripts/release.sh "${{ needs.prepare.outputs.version }}" "${{ needs.prepare.outputs.channel }}"
 
       - uses: actions/upload-artifact@v4

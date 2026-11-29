@@ -90,6 +90,13 @@ const checks = {
     assert.equal(all.near.value, "keep");
   },
 
+  async "nameless cookies are removed like any other"(s) {
+    await s.cookies.set({ url: "https://nameless.test/", domain: ".nameless.test", name: "", value: "mine", secure: true, expirationDate: NOW + 999 });
+    await applyImport(s, plan([cookie({ host: "nameless.test", hostOnly: true, name: "sid", value: "theirs" })]));
+    const left = (await s.cookies.get({})).filter((entry) => entry.domain?.endsWith("nameless.test"));
+    assert.deepEqual(left.map((entry) => entry.name), ["sid"]);
+  },
+
   async "host-only cookies only overlap their exact host"(s) {
     await seed(s, { host: "hostonly.test", hostOnly: true, name: "parent", value: "mine" });
     await seed(s, { host: "deep.app.hostonly.test", hostOnly: true, name: "grandchild", value: "mine" });
@@ -202,6 +209,8 @@ app.whenReady().then(async () => {
   const s = session.fromPartition("persist:import-apply-test");
   const suite = process.env.PHASE === "restart" ? restartChecks : checks;
   if (suite === checks) await s.clearStorageData();
+  const names = Object.keys(suite);
+  process.stdout.write(`${JSON.stringify({ expected: names.length })}\n`);
   for (const [name, check] of Object.entries(suite)) {
     try {
       await check(s);

@@ -35,7 +35,10 @@ if [ -n "$DARWIN_ARCH" ]; then
   rm -f "$STAGE/browser/node_modules/@zenbu-labs/pixel-native-$TARGET/native-scroll-helper"
 fi
 
-(cd "$ROOT" && pnpm --filter terminal-browser-native build -- --release)
+# CI builds the linux addon in a glibc 2.28 image and hands it over prebuilt.
+if [ -z "${TB_NATIVE_PREBUILT:-}" ]; then
+  (cd "$ROOT" && pnpm --filter terminal-browser-native build -- --release)
+fi
 mkdir -p "$STAGE/native/dist"
 cp "$ROOT/native/dist/terminal-browser.node" "$STAGE/native/dist/"
 

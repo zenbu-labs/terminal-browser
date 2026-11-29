@@ -7,6 +7,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { test } = require("node:test");
 
 const { readChromiumCookies, chromiumKey } = require("../dist/import/chromium.js");
+const { ImportError } = require("../dist/import/cookie.js");
 const { readFirefoxCookies } = require("../dist/import/firefox.js");
 const { parseBinaryCookies } = require("../dist/import/safari.js");
 const { planImport, toWrite } = require("../dist/import/plan.js");
@@ -169,6 +170,37 @@ test("linux profiles mix v10 and v11 values, each with its own key", async () =>
   assert.deepEqual(asked, ["v10", "v11"]);
   const byName = Object.fromEntries(read.cookies.map((cookie) => [cookie.name, cookie.value]));
   assert.deepEqual(byName, { old: "basic", new: "keyring" });
+});
+
+test("a key that is gone for good loses only its own cookies", async () => {
+  const file = path.join(tempDir(), "Cookies");
+  const peanuts = chromiumKey("peanuts", 1);
+  chromiumDb(file, 24, [
+    { host: ".basic.example", name: "basic", encrypted: encrypt("ok", ".basic.example", 24, { key: peanuts }), expires: NOW + 60 },
+    { host: ".lost.example", name: "lost", encrypted: encrypt("x", ".lost.example", 24, { key: chromiumKey("old", 1), tag: "v11" }), expires: NOW + 60 },
+  ]);
+  const read = await readChromiumCookies(file, async function* (tag) {
+    if (tag === "v10") yield peanuts;
+    else throw new ImportError("keyMissing");
+  });
+  assert.deepEqual(read.cookies.map((cookie) => cookie.name), ["basic"]);
+  assert.equal(read.skipped.undecryptable, 1);
+});
+
+test("a denied key store stops the whole import", async () => {
+  const file = path.join(tempDir(), "Cookies");
+  const peanuts = chromiumKey("peanuts", 1);
+  chromiumDb(file, 24, [
+    { host: ".basic.example", name: "basic", encrypted: encrypt("ok", ".basic.example", 24, { key: peanuts }), expires: NOW + 60 },
+    { host: ".locked.example", name: "locked", encrypted: encrypt("x", ".locked.example", 24, { key: chromiumKey("k", 1), tag: "v11" }), expires: NOW + 60 },
+  ]);
+  await assert.rejects(
+    readChromiumCookies(file, async function* (tag) {
+      if (tag === "v10") yield peanuts;
+      else throw new ImportError("keyDenied");
+    }),
+    { failure: "keyDenied" },
+  );
 });
 
 test("the keyring is not asked for when only v10 values exist", async () => {

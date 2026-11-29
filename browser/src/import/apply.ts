@@ -86,7 +86,7 @@ function identity(cookie: Cookie): string {
 // deletes every partition. Writing an already-expired cookie deletes only the unpartitioned one
 // with the same name, domain and path, and the cookies still listed afterwards were never removed.
 async function removeUnpartitioned(session: Session, cookies: Cookie[]): Promise<Cookie[]> {
-  await setAll(session, cookies.map((cookie) => ({ ...restoreWrite(cookie), value: "", expirationDate: 1 })));
+  await setAll(session, cookies.map((cookie) => ({ ...restoreWrite(cookie), expirationDate: 1 })));
   const remaining = new Map<string, number>();
   for (const cookie of await session.cookies.get({})) {
     remaining.set(identity(cookie), (remaining.get(identity(cookie)) ?? 0) + 1);

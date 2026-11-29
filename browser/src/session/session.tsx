@@ -1405,8 +1405,9 @@ class Session {
   private async confirmImport() {
     const dialog = this.browserImport;
     if (!dialog || dialog.importing) return;
-    // Granting Full Disk Access also reveals Safari's named profiles, which were unreadable before.
-    if (dialog.failure?.kind === "fullDiskAccess") dialog.sources = findSources();
+    // Granting Full Disk Access also reveals Safari's named profiles, which were unreadable before;
+    // when it does, show them and let the user pick instead of importing the old selection.
+    if (dialog.failure?.kind === "fullDiskAccess" && this.refreshImportProfiles(dialog)) return;
     const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
     const profile = source?.profiles.find((candidate) => candidate.id === dialog.profile);
     if (!source || !profile) return;
@@ -1424,6 +1425,17 @@ class Session {
       dialog.failure = { kind, detail: error instanceof Error ? error.message : String(error) };
       if (this.browserImport === dialog) this.render();
     }
+  }
+
+  private refreshImportProfiles(dialog: BrowserImportState): boolean {
+    const profileIds = (sources: ImportSource[]) =>
+      sources.find((candidate) => candidate.browser.id === dialog.browser)?.profiles.map((profile) => profile.id).join("\n");
+    const before = profileIds(dialog.sources);
+    dialog.sources = findSources();
+    if (profileIds(dialog.sources) === before) return false;
+    dialog.failure = null;
+    this.render();
+    return true;
   }
 
   private showImportSummary(browser: string, sites: number) {
