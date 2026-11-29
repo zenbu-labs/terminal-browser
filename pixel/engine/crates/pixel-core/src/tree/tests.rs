@@ -378,6 +378,43 @@ fn a_block_caret_on_a_mark_is_as_wide_as_the_mark() {
 }
 
 #[test]
+fn inputs_with_lines_report_wrapped_ranges_when_layout_changes() {
+    let text = "the quick brown fox jumps over the lazy dog again and again";
+    let wrapping = |lines: bool| {
+        let mut children = editor(text);
+        let input = &mut children[0].children[0];
+        input.style.wrap = true;
+        input.input.as_mut().unwrap().lines = lines;
+        children
+    };
+    let mut registry = crate::fonts::FontRegistry::bundled();
+    let mut tree = tree_of((200.0, 60.0), wrapping(true));
+    let id = tree.find("in").unwrap();
+
+    let changes = tree.take_line_changes(&registry);
+    assert_eq!(changes.len(), 1);
+    let (node, lines) = &changes[0];
+    assert_eq!(*node, id);
+    assert!(lines.len() > 1);
+    assert_eq!(lines[0].start, 0);
+    assert_eq!(lines.last().unwrap().end, text.len());
+    assert!(lines.windows(2).all(|pair| pair[0].end == pair[1].start));
+    assert!(tree.take_line_changes(&registry).is_empty());
+
+    tree.edit_input(id, |input| input.replace_all("short"));
+    tree.flush_layout(&mut registry, 16.0);
+    assert_eq!(tree.take_line_changes(&registry), vec![(id, vec![0..5])]);
+
+    tree.reconcile(Desc {
+        children: wrapping(false),
+        ..Desc::default()
+    });
+    tree.flush_layout(&mut registry, 16.0);
+    tree.edit_input(id, |input| input.replace_all("changed again"));
+    assert!(tree.take_line_changes(&registry).is_empty());
+}
+
+#[test]
 fn input_submit_prop_tracks_updates() {
     let mut tree = tree_of((200.0, 60.0), editor("hello"));
     let id = tree.find("in").unwrap();

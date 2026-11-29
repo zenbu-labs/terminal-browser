@@ -108,6 +108,12 @@ pub enum EngineEvent {
         cursor: usize,
         caret: PxRect,
     },
+    Lines {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        lines: Vec<std::ops::Range<usize>>,
+    },
     Submit {
         view: usize,
         node: NodeId,
@@ -673,6 +679,7 @@ impl Engine {
             self.reveal_caret();
         }
         self.emit_scroll_events(&mut out);
+        self.emit_input_lines(&mut out);
         self.drain_images();
         out.append(&mut self.pending);
         if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {

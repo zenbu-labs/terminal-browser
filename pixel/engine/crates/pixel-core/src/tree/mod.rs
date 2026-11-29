@@ -169,6 +169,7 @@ pub struct InputProps {
     pub selection_color: Color,
     pub auto_focus: bool,
     pub submit: bool,
+    pub lines: bool,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
 }
@@ -190,6 +191,7 @@ impl Default for InputProps {
             selection_color: [90, 90, 140, 255],
             auto_focus: false,
             submit: false,
+            lines: false,
             gutter: None,
             active_line: None,
         }
@@ -264,6 +266,8 @@ pub(crate) struct InputState {
     pub caret_shape: CaretShape,
     pub selection_color: Color,
     pub submit: bool,
+    pub lines: bool,
+    pub reported_lines: Option<u64>,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
 }
@@ -480,6 +484,7 @@ pub struct Tree {
     modal: Option<NodeId>,
     modals: HashSet<NodeId>,
     scrollables: HashSet<NodeId>,
+    line_inputs: HashSet<NodeId>,
     lists: HashSet<NodeId>,
     pending_lists: HashSet<NodeId>,
     stick_changes: Vec<(NodeId, bool)>,
@@ -533,6 +538,7 @@ impl Tree {
             modal: None,
             modals: HashSet::new(),
             scrollables: HashSet::new(),
+            line_inputs: HashSet::new(),
             lists: HashSet::new(),
             pending_lists: HashSet::new(),
             stick_changes: Vec::new(),
@@ -647,6 +653,8 @@ impl Tree {
                     caret_shape: p.caret_shape,
                     selection_color: p.selection_color,
                     submit: p.submit,
+                    lines: p.lines,
+                    reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
                 }
@@ -724,6 +732,9 @@ impl Tree {
         }
         if self.node(id).scrolls_any() {
             self.scrollables.insert(id);
+        }
+        if self.node(id).input.as_ref().is_some_and(|state| state.lines) {
+            self.line_inputs.insert(id);
         }
         if self.node(id).style.layout == Layout::List {
             self.lists.insert(id);
@@ -828,6 +839,7 @@ impl Tree {
             self.image_slot_parents.remove(&id);
             self.mark_parents.remove(&id);
             self.scrollables.remove(&id);
+            self.line_inputs.remove(&id);
             self.lists.remove(&id);
             self.modals.remove(&id);
             if self.modal == Some(id) {
@@ -953,6 +965,10 @@ impl Tree {
                 state.caret_shape = p.caret_shape;
                 state.selection_color = p.selection_color;
                 state.submit = p.submit;
+                if state.lines != p.lines {
+                    state.reported_lines = None;
+                }
+                state.lines = p.lines;
                 state.input.single_line = !node.style.wrap;
                 state.gutter = p.gutter;
                 state.active_line = p.active_line;
@@ -971,6 +987,8 @@ impl Tree {
                     caret_shape: p.caret_shape,
                     selection_color: p.selection_color,
                     submit: p.submit,
+                    lines: p.lines,
+                    reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
                 });
@@ -1055,6 +1073,11 @@ impl Tree {
             self.scrollables.insert(id);
         } else {
             self.scrollables.remove(&id);
+        }
+        if self.node(id).input.as_ref().is_some_and(|state| state.lines) {
+            self.line_inputs.insert(id);
+        } else {
+            self.line_inputs.remove(&id);
         }
         if list {
             self.lists.insert(id);
@@ -2649,6 +2672,52 @@ impl Tree {
         let node = self.get(id)?;
         let layout = self.taffy.layout(node.taffy).ok()?;
         Some((layout.size.width - layout.padding.left - layout.padding.right - layout.border.left - layout.border.right).max(0.0))
+    }
+
+    pub(crate) fn has_line_inputs(&self) -> bool {
+        !self.line_inputs.is_empty()
+    }
+
+    pub(crate) fn take_line_changes(&mut self, fonts: &[crate::fonts::Font]) -> Vec<(NodeId, Vec<std::ops::Range<usize>>)> {
+        use std::hash::{Hash, Hasher};
+        if fonts.is_empty() {
+            return Vec::new();
+        }
+        let mut changes = Vec::new();
+        let ids: Vec<NodeId> = self.line_inputs.iter().copied().collect();
+        for id in ids {
+            let Some(geometry) = self.text_geometry(id) else {
+                continue;
+            };
+            let Some(node) = self.get(id) else {
+                continue;
+            };
+            let Some(state) = node.input.as_ref() else {
+                continue;
+            };
+            let text = state.input.text();
+            let marks = state.input.marks();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut hasher);
+            geometry.max_width.map(f32::to_bits).hash(&mut hasher);
+            geometry.px.to_bits().hash(&mut hasher);
+            geometry.font.hash(&mut hasher);
+            for mark in marks {
+                mark.offset.hash(&mut hasher);
+                mark.advance.to_bits().hash(&mut hasher);
+            }
+            let signature = hasher.finish();
+            if state.reported_lines == Some(signature) {
+                continue;
+            }
+            let font = &fonts[geometry.font.min(fonts.len() - 1)];
+            let lines = crate::wrap::wrap_lines(text, font, geometry.px, geometry.max_width, marks);
+            if let Some(state) = self.node_mut(id).input.as_mut() {
+                state.reported_lines = Some(signature);
+            }
+            changes.push((id, lines));
+        }
+        changes
     }
 
     pub fn text_geometry(&self, id: NodeId) -> Option<InputGeometry> {
