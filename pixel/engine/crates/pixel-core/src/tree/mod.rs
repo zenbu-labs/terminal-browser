@@ -612,6 +612,7 @@ impl Tree {
 
     pub fn create(&mut self, props: Props) -> NodeId {
         let modal = props.modal;
+        let single_line = !props.style.wrap;
         // A node born showing a webview is a swap from nothing, and the presenter needs to
         // hear about it the same way: as changed pixels, since no browser damage will say so.
         if let Some(surface) = props.surface {
@@ -636,7 +637,8 @@ impl Tree {
             clickable: props.clickable,
             hidden: props.hidden,
             input: props.input.as_ref().map(|p| {
-                let input = TextInput::with_marks(p.initial.clone(), &p.marks);
+                let mut input = TextInput::with_marks(p.initial.clone(), &p.marks);
+                input.single_line = single_line;
                 InputState {
                     input,
                     caret_color: p.caret_color,
@@ -949,6 +951,7 @@ impl Tree {
                 state.caret_shape = p.caret_shape;
                 state.selection_color = p.selection_color;
                 state.submit = p.submit;
+                state.input.single_line = !node.style.wrap;
                 state.gutter = p.gutter;
                 state.active_line = p.active_line;
             }
@@ -958,7 +961,8 @@ impl Tree {
                 changed = true;
             }
             (state @ None, Some(p)) => {
-                let input = TextInput::with_marks(p.initial.clone(), &p.marks);
+                let mut input = TextInput::with_marks(p.initial.clone(), &p.marks);
+                input.single_line = !node.style.wrap;
                 *state = Some(InputState {
                     input,
                     caret_color: p.caret_color,

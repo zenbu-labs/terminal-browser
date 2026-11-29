@@ -11,6 +11,10 @@ import type { ChromeActions, TabRow } from "./types";
 
 const ANIM_MS = 200;
 const WHEEL_NOTCH_SCALE = 4;
+const DRAG_EDGE_ZONE_REMS = 2;
+const DRAG_EDGE_MIN_STEP_REMS = 0.25;
+const DRAG_EDGE_MAX_STEP_REMS = 0.6;
+const DRAG_EDGE_INTERVAL_MS = 16;
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 
 interface Entry {
@@ -494,28 +498,35 @@ export function TabStrip({
   const capInactive = rem * 10;
   const minActive = Math.min(rem * 10, avail);
   const inactiveWidths = new Map<number, number>();
+  const budget = avail - minActive;
+  const renaming = tabs.find((tab) => tab.renaming && !tab.active);
+  const renamingWidth = renaming ? Math.min(capInactive, Math.max(minSqueezed, budget)) : 0;
   let sum = 0;
   for (const tab of tabs) {
-    if (tab.active) continue;
+    if (tab.active || tab === renaming) continue;
     const intrinsic =
       padX * 2 +
       slotW +
       innerGap +
       Math.min(label(tab).length, 24) * charW +
       indicatorCount(tab) * (slotW + innerGap);
-    const w = tab.renaming ? capInactive : Math.min(Math.max(intrinsic, minInactive), capInactive);
+    const w = Math.min(Math.max(intrinsic, minInactive), capInactive);
     inactiveWidths.set(tab.id, w);
     sum += w;
   }
-  const budget = avail - minActive;
-  if (sum > budget && sum > 0) {
-    const scale = budget / sum;
+  const squeezeBudget = budget - renamingWidth;
+  if (sum > squeezeBudget && sum > 0) {
+    const scale = Math.max(0, squeezeBudget) / sum;
     sum = 0;
     for (const [id, w] of inactiveWidths) {
       const squeezed = Math.max(minInactive, scroll ? Math.min(w, minSqueezed) : 0, w * scale);
       inactiveWidths.set(id, squeezed);
       sum += squeezed;
     }
+  }
+  if (renaming) {
+    inactiveWidths.set(renaming.id, renamingWidth);
+    sum += renamingWidth;
   }
   // A lone tab has no resting background, so a box wider than its label would
   // appear from nowhere on hover; it fits its content instead of taking the cap.
@@ -677,6 +688,30 @@ export function TabStrip({
   const tabHeight = rem * 1.6;
   const top = stripRect ? (stripRect.height - tabHeight) / 2 : 0;
   const markerW = Math.max(2, rem * 0.12);
+  const edgeStep = (() => {
+    if (!scrolling || !dragged || !drag || !stripRect) return 0;
+    const zone = rem * DRAG_EDGE_ZONE_REMS;
+    const left = drag.pointerX - drag.grabOffset - stripRect.x;
+    const right = left + drag.width;
+    const towardStart = zone - left;
+    const towardEnd = right - (stripRect.width - zone);
+    const depth = Math.max(towardStart, towardEnd);
+    if (depth <= 0) return 0;
+    const ease = Math.min(1, depth / zone);
+    const step = rem * (DRAG_EDGE_MIN_STEP_REMS + (DRAG_EDGE_MAX_STEP_REMS - DRAG_EDGE_MIN_STEP_REMS) * ease);
+    return towardStart > towardEnd ? -step : step;
+  })();
+  const edgeStepRef = useRef(0);
+  edgeStepRef.current = edgeStep;
+  const edgeScrolling = edgeStep !== 0;
+  useEffect(() => {
+    if (!edgeScrolling) return;
+    const timer = setInterval(() => {
+      strip.current?.scrollBy(edgeStepRef.current, false, "x");
+      tick((n) => n + 1);
+    }, DRAG_EDGE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [edgeScrolling]);
   const press = (tab: TabRow) =>
     tab.active ? actions.urlEdit() : actions.tabSwitch(tab.id);
   const dragTab = (tab: TabRow, event: DragEvent) => {

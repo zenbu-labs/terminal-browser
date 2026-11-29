@@ -20,7 +20,7 @@ interface AgentTab {
 
 interface Selection {
   browser: Browser;
-  tab: TabTarget;
+  tab: TabTarget | null;
 }
 
 export interface ActionOptions {
@@ -182,9 +182,8 @@ async function select(terminal: Terminal | null, options: ActionOptions): Promis
 
   const browser = candidates[0];
   const tabs = await targets(browser);
-  if (tabs.length === 0) throw new Error(`browser ${recordKey(browser)} has no tabs`);
   if (options.tabId === undefined) {
-    return { browser, tab: tabs.find((tab) => tab.active) ?? tabs[0] };
+    return { browser, tab: tabs.find((tab) => tab.active) ?? tabs[0] ?? null };
   }
   const tab = tabs.find((entry) => entry.id === options.tabId);
   if (!tab) {
@@ -237,16 +236,21 @@ async function interceptTabLifecycle(
     return control(selection.browser.socket, { cmd: "open-tab", url: value });
   }
   if (sub === "close") {
-    const id = value ? Number(value.replace(/^t/, "")) : selection.tab.id;
+    const id = value ? Number(value.replace(/^t/, "")) : requireTab(selection).id;
     if (!Number.isFinite(id)) throw new Error(`cannot read a tab id from ${value}`);
     return control(selection.browser.socket, { cmd: "close-tab", tab: id });
   }
   return null;
 }
 
+function requireTab({ browser, tab }: Selection): TabTarget {
+  if (!tab) throw new Error(`browser ${recordKey(browser)} has no tabs — open one with: terminal-browser action -- open <url>`);
+  return tab;
+}
+
 export async function actionCommand(terminal: Terminal | null, options: ActionOptions) {
   const selection = await select(terminal, options);
-  const { browser, tab } = selection;
+  const { browser } = selection;
 
   if (options.done) {
     const reply = await control(browser.socket, { cmd: "agent-release" });
@@ -258,13 +262,15 @@ export async function actionCommand(terminal: Terminal | null, options: ActionOp
     throw new Error("nothing to run — pass a command after --, e.g. terminal-browser action -- snapshot");
   }
   checkGuardrails(options.passthrough);
-  await control(browser.socket, { cmd: "agent-touch", tab: tab.id }).catch(() => {});
+  if (selection.tab) await control(browser.socket, { cmd: "agent-touch", tab: selection.tab.id }).catch(() => {});
 
   const intercepted = await interceptTabLifecycle(selection, options.passthrough);
   if (intercepted !== null) {
     process.stdout.write(`${JSON.stringify(intercepted, null, 2)}\n`);
     return 0;
   }
+
+  const tab = requireTab(selection);
 
   if (browser.cdpPort === null) {
     throw new Error(`browser ${recordKey(browser)} has no debugging port`);

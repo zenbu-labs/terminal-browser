@@ -146,6 +146,7 @@ interface NewTabState {
   index: number;
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
+  openedWithoutTabs: boolean;
 }
 
 function safeListApps(): RegisteredApp[] {
@@ -310,6 +311,7 @@ class Session {
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
         onTabsChanged: () => {
           this.registry?.update();
+          if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
           for (const record of [...this.records.values()]) {
             if (record.active && !this.tabs.has(record.target.tabId)) record.tabClosed();
           }
@@ -845,17 +847,18 @@ class Session {
       this.settings.recordKey(event);
       return true;
     }
+    const command = this.keymap.match(event);
     const devSocket = this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET;
-    if (devSocket && event.mods.ctrl && event.mods.shift && event.key === "r") {
+    if (devSocket && !command && event.mods.ctrl && event.mods.shift && event.key === "e") {
       this.requestDevReload(devSocket);
       return true;
     }
-    const command = this.keymap.match(event);
     if (command === "quit") {
       this.shutdown();
       return true;
     }
-    if (process.platform === "linux" && event.mods.ctrl && event.key === "c") {
+    const { ctrl, alt, shift, super: sup } = event.mods;
+    if (process.platform === "linux" && ctrl && !alt && !shift && !sup && event.key === "c") {
       this.showToast("ctrl+q to quit", "alert");
       return true;
     }
@@ -1581,6 +1584,7 @@ class Session {
       index: -1,
       seq: 0,
       timer: null,
+      openedWithoutTabs: this.tabs.count === 0,
     };
     this.blurToOverlay();
     this.root?.setKeyCapture(["enter", "up", "down"]);
@@ -1756,7 +1760,7 @@ class Session {
           {
             id: "dev-reload",
             label: "Reload instance",
-            shortcut: "ctrl+shift+r",
+            shortcut: "ctrl+shift+e",
             run: () => this.requestDevReload(this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET!),
           },
         ]

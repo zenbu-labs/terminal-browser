@@ -222,6 +222,11 @@ pub struct TextInput {
     selecting: bool,
     marks: Vec<Mark>,
     scroll_x: f32,
+    pub single_line: bool,
+}
+
+fn is_line_break(c: char) -> bool {
+    matches!(c, '\r' | '\n')
 }
 
 impl TextInput {
@@ -263,8 +268,11 @@ impl TextInput {
     }
 
     pub fn insert(&mut self, s: &str) {
-        if s.contains(MARK_CHAR) {
-            let sanitized: String = s.chars().filter(|&c| c != MARK_CHAR).collect();
+        if s.contains(MARK_CHAR) || (self.single_line && s.contains(is_line_break)) {
+            let sanitized: String = s
+                .chars()
+                .filter(|&c| c != MARK_CHAR && !(self.single_line && is_line_break(c)))
+                .collect();
             return self.insert(&sanitized);
         }
         let caret = self.cursor..self.cursor;
@@ -348,6 +356,20 @@ impl TextInput {
     }
 
     pub fn insert_rich(&mut self, text: &str, marks: &[(usize, String)], first_id: u64) {
+        if self.single_line && text.contains(is_line_break) {
+            let kept: String = text.chars().filter(|&c| !is_line_break(c)).collect();
+            let marks: Vec<(usize, String)> = marks
+                .iter()
+                .map(|(rel, data)| {
+                    let before = text.as_bytes()[..(*rel).min(text.len())]
+                        .iter()
+                        .filter(|&&b| b == b'\r' || b == b'\n')
+                        .count();
+                    (rel - before, data.clone())
+                })
+                .collect();
+            return self.insert_rich(&kept, &marks, first_id);
+        }
         let caret = self.cursor..self.cursor;
         let range = self.selection().unwrap_or(caret);
         let at = range.start;
@@ -817,6 +839,7 @@ impl TextInput {
                 self.delete_forward(if m.alt { Word } else { Char });
                 InputReply::Edited
             }
+            Key::Enter if self.single_line => InputReply::None,
             Key::Enter => {
                 self.insert("\n");
                 InputReply::Edited
@@ -1347,6 +1370,26 @@ mod tests {
         i.insert(&format!("a{MARK_CHAR}b"));
         assert_eq!(i.text(), "ab");
         assert!(i.marks().is_empty());
+    }
+
+    #[test]
+    fn single_line_input_drops_pasted_line_breaks_and_undoes_cleanly() {
+        let mut i = input("go ", 3);
+        i.single_line = true;
+        i.insert("a\r\nb\nc");
+        assert_eq!(i.text(), "go abc");
+        assert!(i.undo());
+        assert_eq!(i.text(), "go ");
+    }
+
+    #[test]
+    fn single_line_input_leaves_enter_to_the_app() {
+        let f = font();
+        let mut i = input("go", 2);
+        i.single_line = true;
+        let shift = Mods { shift: true, ..Mods::default() };
+        assert_eq!(i.handle_key(key(Key::Enter, shift), &f, 16.0, None), InputReply::None);
+        assert_eq!(i.text(), "go");
     }
 
     #[test]
