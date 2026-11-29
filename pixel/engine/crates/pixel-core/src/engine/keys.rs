@@ -68,12 +68,48 @@ fn is_plain_enter(key: &KeyEvent) -> bool {
 }
 
 fn capture_matches(name: &str, key: &KeyEvent) -> bool {
-    use crate::input::Key;
-    if key.mods.shift || key.mods.alt || key.mods.ctrl || key.mods.sup {
-        return false;
+    let mut mods = crate::input::Mods::default();
+    let mut rest = name;
+    loop {
+        if let Some(tail) = rest.strip_prefix("ctrl+") {
+            mods.ctrl = true;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("alt+") {
+            mods.alt = true;
+            rest = tail;
+        } else if let Some(tail) = rest.strip_prefix("shift+") {
+            mods.shift = true;
+            rest = tail;
+        } else if let Some(tail) = rest
+            .strip_prefix("super+")
+            .or_else(|| rest.strip_prefix("cmd+"))
+        {
+            mods.sup = true;
+            rest = tail;
+        } else {
+            break;
+        }
     }
+    if mods == key.mods {
+        return key_matches(rest, key);
+    }
+    let shifted = crate::input::Mods {
+        shift: true,
+        ..Default::default()
+    };
+    mods == crate::input::Mods::default()
+        && key.mods == shifted
+        && rest.chars().count() == 1
+        && key.text.as_deref() == Some(rest)
+}
+
+fn key_matches(name: &str, key: &KeyEvent) -> bool {
+    use crate::input::Key;
     match key.key {
-        Key::Char(c) => name.chars().eq(std::iter::once(c)),
+        Key::Char(c) => {
+            name.chars().eq(std::iter::once(c))
+                || (key.mods.shift && name.chars().eq(c.to_lowercase()))
+        }
         Key::Up => name == "up",
         Key::Down => name == "down",
         Key::Left => name == "left",
@@ -189,5 +225,102 @@ impl Engine {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::capture_matches;
+    use crate::input::{Key, KeyEvent, Mods};
+
+    fn key(key: Key, mods: Mods, text: Option<&str>) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods,
+            text: text.map(str::to_string),
+            ..KeyEvent::plain(key)
+        }
+    }
+
+    const SHIFT: Mods = Mods {
+        shift: true,
+        alt: false,
+        ctrl: false,
+        sup: false,
+    };
+    const CTRL: Mods = Mods {
+        shift: false,
+        alt: false,
+        ctrl: true,
+        sup: false,
+    };
+    const SUPER: Mods = Mods {
+        shift: false,
+        alt: false,
+        ctrl: false,
+        sup: true,
+    };
+
+    #[test]
+    fn bare_names_match_unmodified_keys_only() {
+        assert!(capture_matches("a", &KeyEvent::plain(Key::Char('a'))));
+        assert!(capture_matches("enter", &KeyEvent::plain(Key::Enter)));
+        assert!(!capture_matches("a", &key(Key::Char('a'), SUPER, None)));
+        assert!(!capture_matches(
+            "a",
+            &key(Key::Char('a'), SHIFT, Some("A"))
+        ));
+        assert!(!capture_matches("enter", &key(Key::Enter, SHIFT, None)));
+    }
+
+    #[test]
+    fn chords_match_their_exact_modifiers() {
+        let shift_v = key(Key::Char('v'), SHIFT, Some("V"));
+        assert!(capture_matches("shift+v", &shift_v));
+        assert!(capture_matches("ctrl+r", &key(Key::Char('r'), CTRL, None)));
+        assert!(capture_matches(
+            "shift+enter",
+            &key(Key::Enter, SHIFT, None)
+        ));
+        assert!(capture_matches("ctrl++", &key(Key::Char('+'), CTRL, None)));
+        assert!(!capture_matches(
+            "ctrl+r",
+            &key(
+                Key::Char('r'),
+                Mods {
+                    ctrl: true,
+                    shift: true,
+                    ..Mods::default()
+                },
+                None
+            )
+        ));
+        assert!(!capture_matches(
+            "shift+v",
+            &KeyEvent::plain(Key::Char('v'))
+        ));
+    }
+
+    #[test]
+    fn bare_characters_match_the_text_shift_produces() {
+        assert!(capture_matches("V", &KeyEvent::plain(Key::Char('V'))));
+        assert!(capture_matches("V", &key(Key::Char('v'), SHIFT, Some("V"))));
+        assert!(capture_matches(":", &key(Key::Char(';'), SHIFT, Some(":"))));
+        assert!(capture_matches(
+            "shift+v",
+            &key(Key::Char('V'), SHIFT, Some("V"))
+        ));
+        assert!(!capture_matches(
+            "V",
+            &key(
+                Key::Char('v'),
+                Mods {
+                    shift: true,
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                Some("V")
+            )
+        ));
     }
 }
