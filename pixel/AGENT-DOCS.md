@@ -136,7 +136,7 @@ function createRoot(options?: RootOptions): Root
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPasteImage` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
-| `setKeyCapture(keys: string[])` | listed unmodified keys (`"enter"`, `"escape"`, `"a"`) go to `onKey` even while an `Input` is focused; keys with ctrl/alt/shift/super never match |
+| `setKeyCapture(keys: string[])` | listed keys go to `onKey` even while an `Input` is focused; a bare name (`"enter"`, `"a"`) matches only the unmodified key, a chord (`"shift+v"`, `"ctrl+r"`, `"shift+enter"`) matches exactly those modifiers, and a bare character (`"V"`, `":"`) also matches the shifted key that types it |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
 | `createSurface(): Surface` | creates a pixel surface for `<Box surface>` |
 | `setRender({ maxFps?, highlightTransmits?, frameEvents?, tiles? })` | frame rate cap and render debug options; `tiles` (`"auto"`, `"on"`, `"off"`) sends image updates as non overlapping tiles instead of overlaid patches; `"auto"` tiles in rex |
