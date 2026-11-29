@@ -11,6 +11,9 @@ crate-type = ["cdylib"]
 napi = { version = "2", default-features = false, features = ["napi8"] }
 napi-derive = "2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [build-dependencies]
 napi-build = "2"
 

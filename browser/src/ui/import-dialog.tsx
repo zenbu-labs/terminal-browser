@@ -22,13 +22,15 @@ const COPY = {
   openSettings: "Open System Settings",
 };
 
+const KEY_STORE = process.platform === "darwin" ? "Keychain" : "keyring";
+
 const FAILURES: Record<ImportFailure | "unknown", string> = {
   fullDiskAccess:
     "Reading Safari needs Full Disk Access. Turn it on for terminal-browser (or the terminal it runs in), then try again.",
-  keychainDenied: "Keychain access was denied. Try again and choose Allow when macOS asks.",
-  keychainMissing: "This browser's encryption key isn't in your Keychain, so its cookies can't be read.",
-  keychainUnavailable: "The Keychain couldn't be read right now.",
-  wrongKey: "The cookies couldn't be decrypted with this browser's Keychain key. Nothing was imported.",
+  keyDenied: `${KEY_STORE} access was denied. Try again and allow it when asked.`,
+  keyMissing: `This browser's encryption key isn't in your ${KEY_STORE}, so its cookies can't be read.`,
+  keyUnavailable: `The ${KEY_STORE} couldn't be reached right now.`,
+  wrongKey: `The cookies couldn't be decrypted with this browser's ${KEY_STORE} key. Nothing was imported.`,
   unreadable: "This profile's cookies couldn't be read.",
   busy: "The browser is writing its cookies right now. Try again in a moment.",
   unknown: "Import failed. Nothing was changed.",

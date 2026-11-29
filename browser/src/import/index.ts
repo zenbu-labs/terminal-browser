@@ -9,10 +9,11 @@ import { readChromiumCookies } from "./chromium";
 import { ImportError } from "./cookie";
 import type { SourceRead } from "./cookie";
 import { readFirefoxCookies } from "./firefox";
-import { readKeychainPassword } from "./keychain";
+import { chromiumKeys } from "./keys";
 import { planImport } from "./plan";
 import { readSafariCookies } from "./safari";
-import { appPath } from "./sources";
+import { desktopIcon } from "./desktop-entry";
+import { browserApp } from "./sources";
 import type { BrowserInfo, ImportProfile, ImportSource } from "./sources";
 
 export { findSources } from "./sources";
@@ -27,18 +28,8 @@ export interface ImportSummary {
   restoredSites: number;
 }
 
-async function browserPassword(browser: BrowserInfo): Promise<Buffer> {
-  for (const item of browser.keychain) {
-    const result = await readKeychainPassword(item.service, item.account);
-    if (result.found) return result.password;
-    if (result.reason === "denied") throw new ImportError("keychainDenied", item.service);
-    if (result.reason === "unavailable") throw new ImportError("keychainUnavailable", `${item.service}: ${result.status}`);
-  }
-  throw new ImportError("keychainMissing", browser.keychain.map((item) => item.service).join(", "));
-}
-
 function readProfile(browser: BrowserInfo, profile: ImportProfile): Promise<SourceRead> {
-  if (browser.kind === "chromium") return readChromiumCookies(profile.cookies, () => browserPassword(browser));
+  if (browser.kind === "chromium") return readChromiumCookies(profile.cookies, chromiumKeys(browser.key));
   if (browser.kind === "firefox") return readFirefoxCookies(profile.cookies);
   return readSafariCookies(profile.cookies);
 }
@@ -62,8 +53,9 @@ export function browserIcon(browser: BrowserInfo): Promise<string | null> {
 }
 
 async function renderIcon(browser: BrowserInfo): Promise<string | null> {
-  const bundle = appPath(browser);
+  const bundle = browserApp(browser);
   if (!bundle) return null;
+  if (process.platform === "linux") return desktopIcon(bundle);
   try {
     const image = await nativeImage.createThumbnailFromPath(await fs.promises.realpath(bundle), { width: 64, height: 64 });
     if (image.isEmpty()) return null;

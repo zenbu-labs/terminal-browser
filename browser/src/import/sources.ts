@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
+import { findDesktopEntry } from "./desktop-entry";
+
 export type SourceKind = "chromium" | "firefox" | "safari";
 
 export interface KeychainItem {
@@ -10,13 +12,28 @@ export interface KeychainItem {
   account: string;
 }
 
+export interface KWalletEntry {
+  folder: string;
+  key: string;
+}
+
+export type KeySource =
+  | { kind: "keychain"; items: KeychainItem[] }
+  | { kind: "keyring"; applications: string[]; kwallet: KWalletEntry[] }
+  | { kind: "none" };
+
+export interface Install {
+  root: string;
+  apps: string[];
+  variant: string | null;
+}
+
 export interface BrowserInfo {
   id: string;
   name: string;
   kind: SourceKind;
-  dataRoot: string;
-  apps: string[];
-  keychain: KeychainItem[];
+  installs: Install[];
+  key: KeySource;
 }
 
 export interface ImportProfile {
@@ -33,72 +50,173 @@ export interface ImportSource {
 const SUPPORT = path.join("Library", "Application Support");
 const SAFARI_CONTAINER = path.join("Library", "Containers", "com.apple.Safari", "Data", "Library");
 
-function chromium(id: string, name: string, dataRoot: string, apps: string[], keychain: [string, string][]): BrowserInfo {
-  return {
-    id,
-    name,
-    kind: "chromium",
-    dataRoot: path.join(SUPPORT, dataRoot),
-    apps,
-    keychain: keychain.map(([service, account]) => ({ service, account })),
-  };
+const install = (root: string, apps: string[], variant: string | null = null): Install => ({ root, apps, variant });
+const keychain = (...items: [string, string][]): KeySource => ({
+  kind: "keychain",
+  items: items.map(([service, account]) => ({ service, account })),
+});
+const NO_KEY: KeySource = { kind: "none" };
+
+function macChromium(id: string, name: string, dataRoot: string, app: string, key: KeySource): BrowserInfo {
+  return { id, name, kind: "chromium", installs: [install(path.join(SUPPORT, dataRoot), [app])], key };
 }
 
-const GOOGLE_KEY: [string, string] = ["Chrome Safe Storage", "Chrome"];
-const EDGE_KEY: [string, string] = ["Microsoft Edge Safe Storage", "Microsoft Edge"];
+const GOOGLE_KEY = keychain(["Chrome Safe Storage", "Chrome"]);
+const EDGE_KEY = keychain(["Microsoft Edge Safe Storage", "Microsoft Edge"]);
 
-export const BROWSERS: BrowserInfo[] = [
-  chromium("chrome", "Google Chrome", "Google/Chrome", ["Google Chrome.app"], [GOOGLE_KEY]),
-  chromium("chrome-beta", "Google Chrome Beta", "Google/Chrome Beta", ["Google Chrome Beta.app"], [GOOGLE_KEY]),
-  chromium("chrome-canary", "Google Chrome Canary", "Google/Chrome Canary", ["Google Chrome Canary.app"], [GOOGLE_KEY]),
-  chromium("arc", "Arc", "Arc/User Data", ["Arc.app"], [["Arc Safe Storage", "Arc"]]),
-  chromium("dia", "Dia", "Dia/User Data", ["Dia.app"], [["Dia Safe Storage", "Dia"]]),
-  chromium("comet", "Comet", "Comet", ["Comet.app"], [["Comet Safe Storage", "Comet"]]),
-  chromium("helium", "Helium", "net.imput.helium", ["Helium.app"], [
-    ["Helium Storage Key", "Helium"],
-    ["Helium Safe Storage", "Helium"],
-  ]),
-  chromium("brave", "Brave", "BraveSoftware/Brave-Browser", ["Brave Browser.app"], [["Brave Safe Storage", "Brave"]]),
-  chromium("edge", "Microsoft Edge", "Microsoft Edge", ["Microsoft Edge.app"], [EDGE_KEY]),
-  chromium("edge-beta", "Microsoft Edge Beta", "Microsoft Edge Beta", ["Microsoft Edge Beta.app"], [EDGE_KEY]),
-  chromium("edge-dev", "Microsoft Edge Dev", "Microsoft Edge Dev", ["Microsoft Edge Dev.app"], [EDGE_KEY]),
-  chromium("edge-canary", "Microsoft Edge Canary", "Microsoft Edge Canary", ["Microsoft Edge Canary.app"], [EDGE_KEY]),
-  chromium("vivaldi", "Vivaldi", "Vivaldi", ["Vivaldi.app"], [["Vivaldi Safe Storage", "Vivaldi"]]),
-  chromium("opera", "Opera", "com.operasoftware.Opera", ["Opera.app"], [["Opera Safe Storage", "Opera"]]),
-  chromium("opera-gx", "Opera GX", "com.operasoftware.OperaGX", ["Opera GX.app"], [["Opera Safe Storage", "Opera"]]),
-  chromium("chromium", "Chromium", "Chromium", ["Chromium.app"], [["Chromium Safe Storage", "Chromium"]]),
+const MAC_BROWSERS: BrowserInfo[] = [
+  macChromium("chrome", "Google Chrome", "Google/Chrome", "Google Chrome.app", GOOGLE_KEY),
+  macChromium("chrome-beta", "Google Chrome Beta", "Google/Chrome Beta", "Google Chrome Beta.app", GOOGLE_KEY),
+  macChromium("chrome-canary", "Google Chrome Canary", "Google/Chrome Canary", "Google Chrome Canary.app", GOOGLE_KEY),
+  macChromium("arc", "Arc", "Arc/User Data", "Arc.app", keychain(["Arc Safe Storage", "Arc"])),
+  macChromium("dia", "Dia", "Dia/User Data", "Dia.app", keychain(["Dia Safe Storage", "Dia"])),
+  macChromium("comet", "Comet", "Comet", "Comet.app", keychain(["Comet Safe Storage", "Comet"])),
+  macChromium("helium", "Helium", "net.imput.helium", "Helium.app", keychain(["Helium Storage Key", "Helium"], ["Helium Safe Storage", "Helium"])),
+  macChromium("brave", "Brave", "BraveSoftware/Brave-Browser", "Brave Browser.app", keychain(["Brave Safe Storage", "Brave"])),
+  macChromium("edge", "Microsoft Edge", "Microsoft Edge", "Microsoft Edge.app", EDGE_KEY),
+  macChromium("edge-beta", "Microsoft Edge Beta", "Microsoft Edge Beta", "Microsoft Edge Beta.app", EDGE_KEY),
+  macChromium("edge-dev", "Microsoft Edge Dev", "Microsoft Edge Dev", "Microsoft Edge Dev.app", EDGE_KEY),
+  macChromium("edge-canary", "Microsoft Edge Canary", "Microsoft Edge Canary", "Microsoft Edge Canary.app", EDGE_KEY),
+  macChromium("vivaldi", "Vivaldi", "Vivaldi", "Vivaldi.app", keychain(["Vivaldi Safe Storage", "Vivaldi"])),
+  macChromium("opera", "Opera", "com.operasoftware.Opera", "Opera.app", keychain(["Opera Safe Storage", "Opera"])),
+  macChromium("opera-gx", "Opera GX", "com.operasoftware.OperaGX", "Opera GX.app", keychain(["Opera Safe Storage", "Opera"])),
+  macChromium("chromium", "Chromium", "Chromium", "Chromium.app", keychain(["Chromium Safe Storage", "Chromium"])),
   {
     id: "firefox",
     name: "Firefox",
     kind: "firefox",
-    dataRoot: path.join(SUPPORT, "Firefox"),
-    apps: ["Firefox.app", "Firefox Developer Edition.app", "Firefox Nightly.app"],
-    keychain: [],
+    installs: [install(path.join(SUPPORT, "Firefox"), ["Firefox.app", "Firefox Developer Edition.app", "Firefox Nightly.app"])],
+    key: NO_KEY,
   },
-  { id: "zen", name: "Zen", kind: "firefox", dataRoot: path.join(SUPPORT, "zen"), apps: ["Zen.app", "Zen Browser.app"], keychain: [] },
-  { id: "safari", name: "Safari", kind: "safari", dataRoot: SAFARI_CONTAINER, apps: ["Safari.app"], keychain: [] },
+  { id: "zen", name: "Zen", kind: "firefox", installs: [install(path.join(SUPPORT, "zen"), ["Zen.app", "Zen Browser.app"])], key: NO_KEY },
+  { id: "safari", name: "Safari", kind: "safari", installs: [install(SAFARI_CONTAINER, ["Safari.app"])], key: NO_KEY },
 ];
 
+// Projects disagree on the keyring names some browsers use, so each lists every name seen in
+// the wild; the importer only keeps a key that actually decrypts the profile's cookies.
+const keyring = (applications: string[], kwallet: [string, string][]): KeySource => ({
+  kind: "keyring",
+  applications,
+  kwallet: kwallet.map(([folder, key]) => ({ folder, key })),
+});
+const CHROME_KEYRING = keyring(["chrome"], [["Chrome Keys", "Chrome Safe Storage"]]);
+const CHROMIUM_KEYRING = keyring(["chromium"], [["Chromium Keys", "Chromium Safe Storage"]]);
+const flatpak = (appId: string, root: string) => install(path.join(".var", "app", appId, root), [`${appId}.desktop`], "Flatpak");
+const snap = (name: string, root: string, app = `${name}_${name}.desktop`) => install(path.join("snap", name, root), [app], "Snap");
+
+function linuxChromium(id: string, name: string, installs: Install[], key: KeySource): BrowserInfo {
+  return { id, name, kind: "chromium", installs, key };
+}
+
+const LINUX_BROWSERS: BrowserInfo[] = [
+  linuxChromium("chrome", "Google Chrome", [
+    install(".config/google-chrome", ["google-chrome.desktop"]),
+    flatpak("com.google.Chrome", "config/google-chrome"),
+  ], CHROME_KEYRING),
+  linuxChromium("chrome-beta", "Google Chrome Beta", [install(".config/google-chrome-beta", ["google-chrome-beta.desktop"])], CHROME_KEYRING),
+  linuxChromium("chrome-dev", "Google Chrome Dev", [install(".config/google-chrome-unstable", ["google-chrome-unstable.desktop"])], CHROME_KEYRING),
+  linuxChromium("chromium", "Chromium", [
+    install(".config/chromium", ["chromium.desktop", "chromium-browser.desktop"]),
+    snap("chromium", "common/chromium"),
+    flatpak("org.chromium.Chromium", "config/chromium"),
+  ], CHROMIUM_KEYRING),
+  linuxChromium("brave", "Brave", [
+    install(".config/BraveSoftware/Brave-Browser", ["brave-browser.desktop"]),
+    snap("brave", "current/.config/BraveSoftware/Brave-Browser"),
+    flatpak("com.brave.Browser", "config/BraveSoftware/Brave-Browser"),
+  ], keyring(["brave", "chromium"], [["Brave Keys", "Brave Safe Storage"], ["Chromium Keys", "Chromium Safe Storage"]])),
+  linuxChromium("edge", "Microsoft Edge", [
+    install(".config/microsoft-edge", ["microsoft-edge.desktop"]),
+    flatpak("com.microsoft.Edge", "config/microsoft-edge"),
+  ], keyring(["msedge", "chromium"], [["Chromium Keys", "Chromium Safe Storage"], ["Microsoft Edge Keys", "Microsoft Edge Safe Storage"]])),
+  linuxChromium("vivaldi", "Vivaldi", [
+    install(".config/vivaldi", ["vivaldi-stable.desktop"]),
+    snap("vivaldi", "current/.config/vivaldi", "vivaldi_vivaldi-stable.desktop"),
+    flatpak("com.vivaldi.Vivaldi", "config/vivaldi"),
+  ], CHROME_KEYRING),
+  linuxChromium("vivaldi-snapshot", "Vivaldi Snapshot", [install(".config/vivaldi-snapshot", ["vivaldi-snapshot.desktop"])], CHROME_KEYRING),
+  linuxChromium("opera", "Opera", [
+    install(".config/opera", ["opera.desktop"]),
+    snap("opera", "current/.config/opera"),
+    flatpak("com.opera.Opera", "config/opera"),
+  ], keyring(["opera", "chromium"], [["Chromium Keys", "Chromium Safe Storage"], ["Opera Keys", "Opera Safe Storage"]])),
+  linuxChromium("helium", "Helium", [install(".config/net.imput.helium", ["helium.desktop", "net.imput.helium.desktop"])],
+    keyring(["chromium", "helium"], [["Chromium Keys", "Chromium Safe Storage"], ["Helium Keys", "Helium Safe Storage"]])),
+  {
+    id: "firefox",
+    name: "Firefox",
+    kind: "firefox",
+    installs: [
+      install(".mozilla/firefox", ["firefox.desktop", "firefox-esr.desktop"]),
+      install(".config/mozilla/firefox", ["firefox.desktop", "firefox-esr.desktop"]),
+      snap("firefox", "common/.mozilla/firefox"),
+      flatpak("org.mozilla.firefox", ".mozilla/firefox"),
+      flatpak("org.mozilla.firefox", "config/mozilla/firefox"),
+    ],
+    key: NO_KEY,
+  },
+  {
+    id: "zen",
+    name: "Zen",
+    kind: "firefox",
+    installs: [install(".zen", ["zen.desktop", "zen-browser.desktop"]), flatpak("app.zen_browser.zen", ".zen")],
+    key: NO_KEY,
+  },
+  {
+    id: "librewolf",
+    name: "LibreWolf",
+    kind: "firefox",
+    installs: [install(".librewolf", ["librewolf.desktop"]), flatpak("io.gitlab.librewolf-community", ".librewolf")],
+    key: NO_KEY,
+  },
+];
+
+export function platformBrowsers(platform: NodeJS.Platform = process.platform): BrowserInfo[] {
+  if (platform === "darwin") return MAC_BROWSERS;
+  if (platform === "linux") return LINUX_BROWSERS;
+  return [];
+}
+
+export function installedApp(app: Install, home = os.homedir()): string | null {
+  if (process.platform === "linux") return findDesktopEntry(app.apps, home);
+  for (const dir of ["/Applications", path.join(home, "Applications"), "/System/Cryptexes/App/System/Applications"]) {
+    for (const name of app.apps) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+function profilesIn(kind: SourceKind, root: string): ImportProfile[] {
+  if (kind === "chromium") return chromiumProfiles(root);
+  if (kind === "firefox") return firefoxProfiles(root);
+  return safariProfiles(root);
+}
+
 export function findSources(home = os.homedir()): ImportSource[] {
-  if (process.platform !== "darwin") return [];
-  return BROWSERS.flatMap((browser) => {
-    if (!appPath(browser, home)) return [];
-    const root = path.join(home, browser.dataRoot);
-    const profiles = browser.kind === "chromium"
-      ? chromiumProfiles(root)
-      : browser.kind === "firefox"
-        ? firefoxProfiles(root)
-        : safariProfiles(root);
+  return platformBrowsers().flatMap((browser) => {
+    const found = browser.installs.flatMap((entry, index) => {
+      if (!installedApp(entry, home)) return [];
+      const profiles = profilesIn(browser.kind, path.join(home, entry.root));
+      return profiles.length > 0 ? [{ entry, index, profiles }] : [];
+    });
+    const labelled = found.length > 1;
+    const profiles = found.flatMap(({ entry, index, profiles }) =>
+      profiles.map((profile) => ({
+        ...profile,
+        id: `${index}:${profile.id}`,
+        name: labelled && entry.variant ? `${profile.name} (${entry.variant})` : profile.name,
+      })),
+    );
     return profiles.length > 0 ? [{ browser, profiles }] : [];
   });
 }
 
-export function appPath(browser: BrowserInfo, home = os.homedir()): string | null {
-  for (const dir of ["/Applications", path.join(home, "Applications"), "/System/Cryptexes/App/System/Applications"]) {
-    for (const name of browser.apps) {
-      const candidate = path.join(dir, name);
-      if (fs.existsSync(candidate)) return candidate;
-    }
+export function browserApp(browser: BrowserInfo, home = os.homedir()): string | null {
+  for (const entry of browser.installs) {
+    const app = installedApp(entry, home);
+    if (app) return app;
   }
   return null;
 }

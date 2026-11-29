@@ -24,9 +24,9 @@ export interface SourceRead {
 
 export type ImportFailure =
   | "fullDiskAccess"
-  | "keychainDenied"
-  | "keychainMissing"
-  | "keychainUnavailable"
+  | "keyDenied"
+  | "keyMissing"
+  | "keyUnavailable"
   | "wrongKey"
   | "unreadable"
   | "busy";

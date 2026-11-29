@@ -1,3 +1,4 @@
+// used for importing cookies on macos
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks, non_upper_case_globals)]
 
 use std::ffi::c_void;

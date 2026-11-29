@@ -10,7 +10,8 @@ const { readChromiumCookies, chromiumKey } = require("../dist/import/chromium.js
 const { readFirefoxCookies } = require("../dist/import/firefox.js");
 const { parseBinaryCookies } = require("../dist/import/safari.js");
 const { planImport, toWrite } = require("../dist/import/plan.js");
-const { chromiumProfiles, firefoxProfiles } = require("../dist/import/sources.js");
+const { chromiumProfiles, firefoxProfiles, platformBrowsers } = require("../dist/import/sources.js");
+const { desktopEntryIcon, resolveIcon } = require("../dist/import/desktop-entry.js");
 
 const PASSWORD = Buffer.from("peanut-butter");
 const NOW = Math.floor(Date.now() / 1000);
@@ -20,14 +21,18 @@ function tempDir() {
   return fs.mkdtempSync(path.join(os.tmpdir(), "import-test-"));
 }
 
-function encrypt(value, host, version) {
-  const key = chromiumKey(PASSWORD);
+const KEY = chromiumKey(PASSWORD, 1003);
+const keys = async function* () {
+  yield KEY;
+};
+
+function encrypt(value, host, version, { key = KEY, tag = "v10" } = {}) {
   const plain = Buffer.concat([
     version >= 24 ? crypto.createHash("sha256").update(host).digest() : Buffer.alloc(0),
     Buffer.from(value),
   ]);
   const cipher = crypto.createCipheriv("aes-128-cbc", key, Buffer.alloc(16, " "));
-  return Buffer.concat([Buffer.from("v10"), cipher.update(plain), cipher.final()]);
+  return Buffer.concat([Buffer.from(tag), cipher.update(plain), cipher.final()]);
 }
 
 function chromiumDb(file, version, rows) {
@@ -71,7 +76,7 @@ test("chromium v24 cookies decrypt and verify the host hash", async () => {
     { host: "example.com", name: "sid", value: "s", expires: null },
     { host: "plain.example", name: "legacy", plain: "unencrypted", expires: NOW + 60 },
   ]);
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   const byName = Object.fromEntries(read.cookies.map((cookie) => [cookie.name, cookie]));
   assert.equal(byName.logged_in.value, "yes");
   assert.equal(byName.logged_in.hostOnly, false);
@@ -90,7 +95,7 @@ test("a hash prefix for a different host is rejected instead of imported", async
     { host: ".good.com", name: "a", value: "1", expires: NOW + 60 },
     { host: ".evil.com", name: "b", encrypted: encrypt("2", ".good.com", 24), expires: NOW + 60 },
   ]);
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   assert.deepEqual(read.cookies.map((cookie) => cookie.name), ["a"]);
   assert.equal(read.skipped.undecryptable, 1);
 });
@@ -98,20 +103,24 @@ test("a hash prefix for a different host is rejected instead of imported", async
 test("pre-v24 databases have no hash prefix", async () => {
   const file = path.join(tempDir(), "Cookies");
   chromiumDb(file, 18, [{ host: ".edge.example", name: "e", value: "edge-value", expires: NOW + 60 }]);
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   assert.equal(read.cookies[0].value, "edge-value");
 });
 
 test("a wrong keychain password aborts the whole read", async () => {
   const file = path.join(tempDir(), "Cookies");
   chromiumDb(file, 24, [{ host: ".x.com", name: "a", value: "1", expires: NOW + 60 }]);
-  await assert.rejects(readChromiumCookies(file, async () => Buffer.from("wrong")), { failure: "wrongKey" });
+  await assert.rejects(readChromiumCookies(file, async function* () {
+    yield chromiumKey("wrong", 1003);
+  }), { failure: "wrongKey" });
 });
 
 test("the keychain is not touched when nothing is encrypted", async () => {
   const file = path.join(tempDir(), "Cookies");
   chromiumDb(file, 24, [{ host: "x.com", name: "a", plain: "1", expires: NOW + 60 }]);
-  const read = await readChromiumCookies(file, async () => assert.fail("asked for the key"));
+  const read = await readChromiumCookies(file, async function* () {
+    assert.fail("asked for the key");
+  });
   assert.equal(read.cookies.length, 1);
 });
 
@@ -121,14 +130,13 @@ test("encrypted values stored as TEXT still decrypt", async () => {
   const db = new DatabaseSync(file);
   db.exec("UPDATE cookies SET encrypted_value = CAST(encrypted_value AS TEXT)");
   db.close();
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   assert.equal(read.cookies[0].value, "v");
 });
 
 test("invalid UTF-8 after decryption is skipped, not replaced", async () => {
   const file = path.join(tempDir(), "Cookies");
-  const key = chromiumKey(PASSWORD);
-  const cipher = crypto.createCipheriv("aes-128-cbc", key, Buffer.alloc(16, " "));
+  const cipher = crypto.createCipheriv("aes-128-cbc", KEY, Buffer.alloc(16, " "));
   const host = ".bytes.example";
   const plain = Buffer.concat([crypto.createHash("sha256").update(host).digest(), Buffer.from([0xff, 0xfe])]);
   const bad = Buffer.concat([Buffer.from("v10"), cipher.update(plain), cipher.final()]);
@@ -136,14 +144,48 @@ test("invalid UTF-8 after decryption is skipped, not replaced", async () => {
     { host, name: "bad", encrypted: bad, expires: NOW + 60 },
     { host, name: "good", value: "ok", expires: NOW + 60 },
   ]);
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   assert.deepEqual(read.cookies.map((cookie) => cookie.name), ["good"]);
+});
+
+test("linux profiles mix v10 and v11 values, each with its own key", async () => {
+  const file = path.join(tempDir(), "Cookies");
+  const peanuts = chromiumKey("peanuts", 1);
+  const keyring = chromiumKey("keyring-secret", 1);
+  chromiumDb(file, 24, [
+    { host: ".old.example", name: "old", encrypted: encrypt("basic", ".old.example", 24, { key: peanuts, tag: "v10" }), expires: NOW + 60 },
+    { host: ".new.example", name: "new", encrypted: encrypt("keyring", ".new.example", 24, { key: keyring, tag: "v11" }), expires: NOW + 60 },
+  ]);
+  const asked = [];
+  const read = await readChromiumCookies(file, async function* (tag) {
+    asked.push(tag);
+    if (tag === "v10") yield peanuts;
+    else {
+      yield chromiumKey("", 1);
+      yield keyring;
+      assert.fail("kept asking after the right key");
+    }
+  });
+  assert.deepEqual(asked, ["v10", "v11"]);
+  const byName = Object.fromEntries(read.cookies.map((cookie) => [cookie.name, cookie.value]));
+  assert.deepEqual(byName, { old: "basic", new: "keyring" });
+});
+
+test("the keyring is not asked for when only v10 values exist", async () => {
+  const file = path.join(tempDir(), "Cookies");
+  const peanuts = chromiumKey("peanuts", 1);
+  chromiumDb(file, 24, [{ host: ".x.example", name: "a", encrypted: encrypt("1", ".x.example", 24, { key: peanuts }), expires: NOW + 60 }]);
+  const read = await readChromiumCookies(file, async function* (tag) {
+    if (tag !== "v10") assert.fail("asked for v11");
+    yield peanuts;
+  });
+  assert.equal(read.cookies[0].value, "1");
 });
 
 test("a razed jar with no tables reads as empty", async () => {
   const file = path.join(tempDir(), "Cookies");
   new DatabaseSync(file).close();
-  const read = await readChromiumCookies(file, async () => PASSWORD);
+  const read = await readChromiumCookies(file, keys);
   assert.deepEqual(read.cookies, []);
 });
 
@@ -322,4 +364,38 @@ test("firefox profiles come from profiles.ini and stay inside the data root", ()
     "[Install123]\nDefault=Profiles/abc.default-release\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\n\n[Profile1]\nName=escape\nIsRelative=1\nPath=../../etc\n",
   );
   assert.deepEqual(firefoxProfiles(root).map((profile) => profile.name), ["default-release"]);
+});
+
+test("desktop entries give their icon from the [Desktop Entry] group only", () => {
+  const entry = "[Desktop Entry]\nName=Brave\nIcon=brave-browser\n\n[Desktop Action new-window]\nIcon=other\n";
+  assert.equal(desktopEntryIcon(entry), "brave-browser");
+  assert.equal(desktopEntryIcon("[Desktop Action x]\nIcon=nope\n"), null);
+});
+
+test("icon names resolve through the hicolor theme under the user's data dir", () => {
+  const home = tempDir();
+  const icon = path.join(home, ".local", "share", "icons", "hicolor", "128x128", "apps", "vivaldi.png");
+  fs.mkdirSync(path.dirname(icon), { recursive: true });
+  fs.writeFileSync(icon, "");
+  const saved = process.env.XDG_DATA_HOME;
+  delete process.env.XDG_DATA_HOME;
+  try {
+    assert.equal(resolveIcon("vivaldi", home), icon);
+    assert.equal(resolveIcon("/nonexistent/icon.png", home), null);
+  } finally {
+    if (saved !== undefined) process.env.XDG_DATA_HOME = saved;
+  }
+});
+
+test("every linux chromium browser can be decrypted from the keyring and every install is identifiable", () => {
+  const linux = platformBrowsers("linux");
+  assert.ok(linux.length > 0);
+  for (const browser of linux) {
+    assert.ok(browser.installs.every((install) => install.apps.every((app) => app.endsWith(".desktop"))), browser.id);
+    if (browser.kind === "chromium") {
+      assert.equal(browser.key.kind, "keyring", browser.id);
+      assert.ok(browser.key.applications.length > 0 && browser.key.kwallet.length > 0, browser.id);
+    }
+  }
+  assert.ok(!linux.some((browser) => browser.kind === "safari"));
 });

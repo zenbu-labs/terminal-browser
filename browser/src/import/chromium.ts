@@ -28,21 +28,48 @@ interface Row {
 
 const SAME_SITE: Record<number, SameSite> = { 0: "no_restriction", 1: "lax", 2: "strict" };
 
-export function chromiumKey(password: Buffer): Buffer {
-  return crypto.pbkdf2Sync(password, "saltysalt", 1003, 16, "sha1");
+export type KeyTag = "v10" | "v11";
+
+export type KeyCandidates = (tag: KeyTag) => AsyncIterable<Buffer>;
+
+export function chromiumKey(password: Buffer | string, iterations: number, salt = "saltysalt"): Buffer {
+  return crypto.pbkdf2Sync(password, salt, iterations, 16, "sha1");
 }
 
-export async function readChromiumCookies(file: string, password: () => Promise<Buffer>): Promise<SourceRead> {
+function tagOf(data: Uint8Array): KeyTag | null {
+  const tag = Buffer.from(data.subarray(0, 3)).toString("latin1");
+  return tag === "v10" || tag === "v11" ? tag : null;
+}
+
+async function pickKeys(rows: Row[], version: number, candidates: KeyCandidates): Promise<Map<KeyTag, Buffer>> {
+  const keys = new Map<KeyTag, Buffer>();
+  for (const tag of ["v10", "v11"] as const) {
+    const tagged = rows.filter((row) => row.encrypted && row.encrypted.length > 0 && tagOf(row.encrypted) === tag);
+    if (tagged.length === 0) continue;
+    const sample = tagged.slice(0, 20);
+    const hashed = (row: Row) => (version >= HASHED_HOST_VERSION ? row.host_key : null);
+    for await (const key of candidates(tag)) {
+      if (sample.some((row) => decryptValue(Buffer.from(row.encrypted!), key, hashed(row)) !== null)) {
+        keys.set(tag, key);
+        break;
+      }
+    }
+  }
+  return keys;
+}
+
+export async function readChromiumCookies(file: string, candidates: KeyCandidates): Promise<SourceRead> {
   const { rows, version } = readRows(file);
   const skipped: SourceRead["skipped"] = {};
   const encrypted = rows.filter((row) => row.encrypted && row.encrypted.length > 0).length;
-  const key = encrypted > 0 ? chromiumKey(await password()) : null;
+  const keys = await pickKeys(rows, version, candidates);
   const cookies: SourceCookie[] = [];
   let decrypted = 0;
   for (const row of rows) {
     let value: string | null = row.value;
     if (row.encrypted && row.encrypted.length > 0) {
-      value = decryptValue(Buffer.from(row.encrypted), key!, version >= HASHED_HOST_VERSION ? row.host_key : null);
+      const key = keys.get(tagOf(row.encrypted) as KeyTag);
+      value = key ? decryptValue(Buffer.from(row.encrypted), key, version >= HASHED_HOST_VERSION ? row.host_key : null) : null;
       if (value === null) {
         countSkip(skipped, "undecryptable");
         continue;
@@ -70,7 +97,7 @@ export async function readChromiumCookies(file: string, password: () => Promise<
 }
 
 export function decryptValue(data: Buffer, key: Buffer, hashedHost: string | null): string | null {
-  if (data.subarray(0, 3).toString("latin1") !== "v10") return null;
+  if (tagOf(data) === null) return null;
   let plain: Buffer;
   try {
     const decipher = crypto.createDecipheriv("aes-128-cbc", key, IV);

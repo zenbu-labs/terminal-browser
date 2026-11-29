@@ -82,7 +82,6 @@ import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
 
-// Installed builds run from a dist root; anything else is a source checkout.
 const DEV_BUILD = !process.env.TERMINAL_BROWSER_DIST_ROOT;
 import type { DevtoolsPlacement, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
@@ -184,6 +183,7 @@ function matchApps(apps: RegisteredApp[], query: string): RegisteredApp[] {
     .map((entry) => entry.app);
 }
 
+const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
 const FULL_DISK_ACCESS_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 interface ClearDataState {
@@ -1344,7 +1344,7 @@ class Session {
   }
 
   private openImport() {
-    if (process.platform !== "darwin" || this.modalOpen()) return;
+    if (!IMPORT_SUPPORTED || this.modalOpen()) return;
     this.closePageMenu();
     const sources = findSources();
     const first = sources[0];
@@ -1656,7 +1656,7 @@ class Session {
         enabled: true,
         shortcut: this.keymap.label("data.clear"),
       },
-      ...(process.platform === "darwin"
+      ...(IMPORT_SUPPORTED
         ? [{ id: "import", label: commandLabel("data.import"), enabled: true, shortcut: this.keymap.label("data.import") }]
         : []),
       {
@@ -1875,7 +1875,7 @@ class Session {
       command("tab.copyLink"),
       command("tab.rename"),
       command("data.clear"),
-      ...(process.platform === "darwin" ? [command("data.import")] : []),
+      ...(IMPORT_SUPPORTED ? [command("data.import")] : []),
       ...(DEV_BUILD || this.settings.get("debug.developerMode") === "on"
         ? [
           {
