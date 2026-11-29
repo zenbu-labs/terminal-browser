@@ -11,7 +11,8 @@ const DEV_DIR = path.join(REPO, "browser", ".electron");
 
 function fingerprint(electronApp: string): string {
   const hash = crypto.createHash("sha256");
-  for (const file of [path.join(electronApp, "Contents", "MacOS", "pixel"), path.join(electronApp, "Contents", "Info.plist")]) {
+  const framework = path.join(electronApp, "Contents", "Frameworks", "Electron Framework.framework", "Electron Framework");
+  for (const file of [path.join(electronApp, "Contents", "MacOS", "pixel"), path.join(electronApp, "Contents", "Info.plist"), framework]) {
     const stat = fs.statSync(file);
     hash.update(`${file}:${stat.size}:${stat.mtimeMs}\n`);
   }

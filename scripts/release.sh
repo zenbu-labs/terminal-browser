@@ -36,13 +36,9 @@ if [ -n "$DARWIN_ARCH" ]; then
 fi
 
 if [ -n "$DARWIN_ARCH" ]; then
-  TB_NATIVE="$ROOT/native/dist/terminal-browser.node"
-  if [ ! -f "$TB_NATIVE" ]; then
-    echo "refusing to build: $TB_NATIVE is missing; run pnpm --filter terminal-browser-native build -- --release" >&2
-    exit 1
-  fi
+  (cd "$ROOT" && pnpm --filter terminal-browser-native build -- --release)
   mkdir -p "$STAGE/native/dist"
-  cp "$TB_NATIVE" "$STAGE/native/dist/"
+  cp "$ROOT/native/dist/terminal-browser.node" "$STAGE/native/dist/"
 fi
 
 AGENT_BROWSER_BIN="$("$ROOT/scripts/agent-browser.sh" --path)"

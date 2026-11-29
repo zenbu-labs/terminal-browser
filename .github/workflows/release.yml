@@ -150,9 +150,6 @@ jobs:
       - run: pnpm --filter @zenbu-labs/pixel build:native -- --release
         if: startsWith(matrix.target, 'darwin')
 
-      - run: pnpm --filter terminal-browser-native build -- --release
-        if: startsWith(matrix.target, 'darwin')
-
       - uses: actions/download-artifact@v4
         if: startsWith(matrix.target, 'linux')
         with:

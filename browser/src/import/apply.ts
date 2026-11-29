@@ -65,30 +65,46 @@ export async function applyImport(session: Session, writes: CookieWrite[]): Prom
   }
 }
 
-async function apply(session: Session, writes: CookieWrite[]): Promise<ApplyResult> {
-  const importedHosts = new Set(writes.map(writeHost));
-  const importedChains = new Set([...importedHosts].flatMap(hostAndParents));
-  const existing = await session.cookies.get({});
-  const overlapping = existing.filter((cookie) => {
+// Cookies overlap when some host would receive both: a host-only cookie reaches only its own
+// host, a domain cookie reaches its domain and every subdomain.
+function overlapsImport(writes: CookieWrite[]): (cookie: Cookie) => boolean {
+  const exactHosts = new Set(writes.filter((write) => write.domain === undefined).map(writeHost));
+  const domains = new Set(writes.filter((write) => write.domain !== undefined).map(writeHost));
+  const reached = new Set(writes.map(writeHost).flatMap(hostAndParents));
+  return (cookie) => {
     const host = bareHost(cookie.domain ?? "");
-    return importedChains.has(host) || hostAndParents(host).some((parent) => importedHosts.has(parent));
-  });
+    const coveredByDomain = hostAndParents(host).some((parent) => domains.has(parent));
+    return cookie.hostOnly ? exactHosts.has(host) || coveredByDomain : coveredByDomain || reached.has(host);
+  };
+}
 
-  const hosts = new Set([...importedHosts, ...overlapping.map((cookie) => bareHost(cookie.domain ?? ""))]);
+function identity(cookie: Cookie): string {
+  return [cookie.name, cookie.domain, cookie.path, cookie.value].join("\n");
+}
+
+// Electron's cookie list includes partitioned cookies without saying so, and cookies.remove()
+// deletes every partition. Writing an already-expired cookie deletes only the unpartitioned one
+// with the same name, domain and path, and the cookies still listed afterwards were never removed.
+async function removeUnpartitioned(session: Session, cookies: Cookie[]): Promise<Cookie[]> {
+  await setAll(session, cookies.map((cookie) => ({ ...restoreWrite(cookie), value: "", expirationDate: 1 })));
+  const remaining = new Map<string, number>();
+  for (const cookie of await session.cookies.get({})) {
+    remaining.set(identity(cookie), (remaining.get(identity(cookie)) ?? 0) + 1);
+  }
+  return cookies.filter((cookie) => {
+    const left = remaining.get(identity(cookie)) ?? 0;
+    if (left === 0) return true;
+    remaining.set(identity(cookie), left - 1);
+    return false;
+  });
+}
+
+async function apply(session: Session, writes: CookieWrite[]): Promise<ApplyResult> {
+  const overlapping = (await session.cookies.get({})).filter(overlapsImport(writes));
+  const hosts = new Set([...writes.map(writeHost), ...overlapping.map((cookie) => bareHost(cookie.domain ?? ""))]);
   const site = (host: string) => hostAndParents(host).reverse().find((parent) => hosts.has(parent)) ?? host;
 
-  const removed: Cookie[] = [];
-  try {
-    for (const cookie of overlapping) {
-      const host = bareHost(cookie.domain ?? "");
-      await session.cookies.remove(cookieUrl(host, cookie.path ?? "/", cookie.secure ?? false), cookie.name);
-      removed.push(cookie);
-    }
-  } catch (error) {
-    await setAll(session, removed.map(restoreWrite));
-    throw error;
-  }
-
+  const removed = await removeUnpartitioned(session, overlapping);
   const accepted = await setAll(session, writes);
   const importedBySite = new Map<string, number>();
   writes.forEach((write, index) => {

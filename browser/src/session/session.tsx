@@ -1344,7 +1344,7 @@ class Session {
   }
 
   private openImport() {
-    if (this.modalOpen()) return;
+    if (process.platform !== "darwin" || this.modalOpen()) return;
     this.closePageMenu();
     const sources = findSources();
     const first = sources[0];
@@ -1405,6 +1405,8 @@ class Session {
   private async confirmImport() {
     const dialog = this.browserImport;
     if (!dialog || dialog.importing) return;
+    // Granting Full Disk Access also reveals Safari's named profiles, which were unreadable before.
+    if (dialog.failure?.kind === "fullDiskAccess") dialog.sources = findSources();
     const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
     const profile = source?.profiles.find((candidate) => candidate.id === dialog.profile);
     if (!source || !profile) return;
