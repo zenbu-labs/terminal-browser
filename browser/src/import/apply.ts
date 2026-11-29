@@ -54,13 +54,7 @@ async function setAll(session: Session, writes: CookieWrite[]): Promise<boolean[
   return results;
 }
 
-// fixme: placeholder copy
-/**
- * Writes imported cookies so that every site they touch ends up holding only the imported
- * cookies: existing cookies that would be sent alongside them (same host, a parent domain or
- * a subdomain) are removed first. If none of a site's imported cookies are accepted, that
- * site's removed cookies are put back, so a failed import never signs the user out.
- */
+
 export async function applyImport(session: Session, writes: CookieWrite[]): Promise<ApplyResult> {
   if (running.has(session)) throw new Error("an import into this session is already running");
   running.add(session);

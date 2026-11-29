@@ -1412,11 +1412,9 @@ class Session {
 
   private showImportSummary(browser: string, sites: number) {
     if (sites === 0) {
-      // fixme: placeholder copy
       this.showToast(`No sign-ins to import from ${browser}`, "alert");
       return;
     }
-    // fixme: placeholder copy
     this.showToast(`Imported sign-ins for ${sites} ${sites === 1 ? "site" : "sites"} from ${browser}`, "done", undefined, {
       label: "Reload page",
       run: () => {

@@ -10,7 +10,6 @@ import { mix } from "./theme";
 import type { Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, ImportView } from "./types";
 
-// fixme: placeholder copy
 const COPY = {
   title: "Import logins from another browser",
   browser: "Browser",
@@ -23,7 +22,6 @@ const COPY = {
   openSettings: "Open System Settings",
 };
 
-// fixme: placeholder copy
 const FAILURES: Record<ImportFailure | "unknown", string> = {
   fullDiskAccess:
     "Reading Safari needs Full Disk Access. Turn it on for terminal-browser (or the terminal it runs in), then try again.",
