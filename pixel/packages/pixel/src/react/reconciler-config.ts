@@ -176,6 +176,11 @@ export interface CaretInfo {
   h: number;
 }
 
+export interface InputLine {
+  start: number;
+  end: number;
+}
+
 export type ChangeSource = "type" | "paste" | "edit";
 
 export interface ChangeInfo extends CaretInfo {
@@ -207,6 +212,7 @@ export interface InputProps {
   activeLine?: Color;
   onChange?: (text: string, change: ChangeInfo) => void;
   onCaret?: (caret: CaretInfo) => void;
+  onLines?: (lines: InputLine[]) => void;
   onSubmit?: (text: string, marks: MarkRef[]) => void;
   onPasteImage?: (image: PastedImage) => void;
 }
@@ -418,6 +424,7 @@ function serializeProps(
       selectionColor: parseColor(props.selectionColor),
       autoFocus: !!props.autoFocus,
       submit: !!props.onSubmit,
+      lines: !!props.onLines,
       gutter: props.gutter && {
         color: parseColor(props.gutter.color),
         activeColor: parseColor(props.gutter.activeColor),

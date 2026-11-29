@@ -85,6 +85,7 @@ export type {
   CaretInfo,
   CaretShape,
   ChangeInfo,
+  InputLine,
   ChangeSource,
   ContainerSelection,
   SelectionPart,

@@ -108,6 +108,12 @@ pub enum EngineEvent {
         cursor: usize,
         caret: PxRect,
     },
+    Lines {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        lines: Vec<std::ops::Range<usize>>,
+    },
     Submit {
         view: usize,
         node: NodeId,
@@ -568,11 +574,13 @@ impl Engine {
 
     fn paint_then_wait(
         &mut self,
-        out_empty: bool,
+        out: &mut Vec<EngineEvent>,
         wait: Option<Duration>,
     ) -> io::Result<Option<Event>> {
         self.frame()?;
         self.sync_pointer_shape();
+        self.emit_input_lines(out);
+        let out_empty = out.is_empty();
         let mut first_wait = if self.frame_deferred && let Some(due) = self.frame_due {
             Some(due.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
         } else if self.animating() || self.frame_deferred {
@@ -639,7 +647,7 @@ impl Engine {
         let mut event = self.backend.poll(Some(Duration::ZERO))?;
         let input_pending = event.is_some();
         if !input_pending {
-            event = self.paint_then_wait(out.is_empty(), wait)?;
+            event = self.paint_then_wait(&mut out, wait)?;
         }
         while let Some(current) = event {
             self.handle_event(current, &mut out)?;
@@ -673,6 +681,7 @@ impl Engine {
             self.reveal_caret();
         }
         self.emit_scroll_events(&mut out);
+        self.emit_input_lines(&mut out);
         self.drain_images();
         out.append(&mut self.pending);
         if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {

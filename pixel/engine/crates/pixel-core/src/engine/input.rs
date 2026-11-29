@@ -240,6 +240,22 @@ impl Engine {
         });
     }
 
+    pub(super) fn emit_input_lines(&mut self, out: &mut Vec<EngineEvent>) {
+        for view in self.comp.active_views() {
+            if !self.comp.views[view].tree.has_line_inputs() {
+                continue;
+            }
+            let fonts = &mut self.fonts;
+            let base_px = self.base_px;
+            let tree = &mut self.comp.views[view].tree;
+            tree.flush_layout(fonts, base_px);
+            for (node, lines) in tree.take_line_changes(fonts) {
+                let key = tree.key_of(node).map(str::to_string);
+                out.push(EngineEvent::Lines { view, node, key, lines });
+            }
+        }
+    }
+
     fn push_caret(&mut self, view: usize, id: NodeId, out: &mut Vec<EngineEvent>) {
         let Some((cursor, caret)) = self.caret_state(view, id) else {
             return;

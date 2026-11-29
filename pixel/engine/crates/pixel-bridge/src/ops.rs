@@ -398,6 +398,7 @@ struct InputDto {
     selection_color: Option<Color>,
     auto_focus: bool,
     submit: bool,
+    lines: bool,
     gutter: Option<GutterDto>,
     active_line: Option<Color>,
 }
@@ -800,6 +801,7 @@ impl PropsDto {
                     selection_color: i.selection_color.unwrap_or(defaults.selection_color),
                     auto_focus: i.auto_focus,
                     submit: i.submit,
+                    lines: i.lines,
                     gutter: i.gutter.map(|g| Gutter {
                         color: g.color,
                         active_color: g.active_color,

@@ -117,6 +117,18 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "cursor": cursor,
             "caret": caret_json(caret),
         }),
+        EngineEvent::Lines {
+            view,
+            node,
+            key,
+            lines,
+        } => json!({
+            "type": "lines",
+            "view": view,
+            "node": ids.get(*view)?.ext(*node)?,
+            "key": key,
+            "lines": lines.iter().map(|line| json!({ "start": line.start, "end": line.end })).collect::<Vec<_>>(),
+        }),
         EngineEvent::Submit {
             view,
             node,

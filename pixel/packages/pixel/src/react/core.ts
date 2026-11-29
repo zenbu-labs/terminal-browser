@@ -12,7 +12,7 @@ import {
   MarkRef,
   reconciler,
 } from "./reconciler-config";
-import type { PasteSource, PastedImage, SelectionPart } from "./reconciler-config";
+import type { InputLine, PasteSource, PastedImage, SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
@@ -79,6 +79,7 @@ export type {
   CaretInfo,
   CaretShape,
   ChangeInfo,
+  InputLine,
   ChangeSource,
   ImageProps,
   ImageAdvancedProps,
@@ -298,6 +299,7 @@ interface EngineEventJson {
   id?: number;
   cursor?: number;
   caret?: { x: number; y: number; w: number; h: number };
+  lines?: InputLine[];
   source?: string;
   request?: number;
   applyMs?: number;
@@ -457,6 +459,11 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           cursor: event.cursor ?? 0,
           ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
         });
+        break;
+      }
+      case "lines": {
+        const props = bridge.propsById[view]?.get(event.node!);
+        props?.onLines?.(event.lines ?? []);
         break;
       }
       case "submit": {
