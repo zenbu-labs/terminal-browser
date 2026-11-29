@@ -214,7 +214,7 @@ impl Recorder<'_> {
         }
         let base_x = rect.x + padding.0;
         let origin = (base_x - scroll_x, rect.y + padding.1 + node.text_offset_y);
-        let wrap = node.style.wrap.then(|| (rect.w - padding.0 - padding.2).max(0.0) + crate::wrap::WRAP_SLACK);
+        let wrap = tree.drawn_wrap_width(id);
         let marks = node.marks();
         let lines = wrap_lines(text, font, px, wrap, marks);
         let line_h = line_metrics.new_line_size;

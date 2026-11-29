@@ -415,6 +415,57 @@ fn inputs_with_lines_report_wrapped_ranges_when_layout_changes() {
 }
 
 #[test]
+fn reported_lines_follow_a_rebuilt_font() {
+    let mut children = editor("the quick brown fox jumps over the lazy dog");
+    let input = &mut children[0].children[0];
+    input.style.wrap = true;
+    input.input.as_mut().unwrap().lines = true;
+    let mut tree = tree_of((200.0, 60.0), children);
+    let id = tree.find("in").unwrap();
+    assert_eq!(tree.take_line_changes(&crate::fonts::FontRegistry::bundled()).len(), 1);
+    let rebuilt = crate::fonts::FontRegistry::bundled();
+    let changes = tree.take_line_changes(&rebuilt);
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].0, id);
+}
+
+#[test]
+fn reported_lines_wrap_at_the_snapped_width_that_is_drawn() {
+    let text = "abcdefghij";
+    let mut tree = Tree::new((80.0, 32.0));
+    tree.set_lattice((8.0, 16.0));
+    tree.reconcile(Desc {
+        children: vec![Desc {
+            style: Style {
+                width: Dimension::Percent(0.45),
+                wrap: true,
+                ..Style::default()
+            },
+            key: Some("in".into()),
+            input: Some(InputProps {
+                initial: text.into(),
+                lines: true,
+                ..InputProps::default()
+            }),
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let mut registry = crate::fonts::FontRegistry::bundled();
+    tree.flush_layout(&mut registry, 16.0);
+    let id = tree.find("in").unwrap();
+    let laid = tree.taffy.layout(tree.node(id).taffy).unwrap().size.width;
+    let drawn = tree.get(id).unwrap().abs.w;
+    assert!(drawn > laid);
+    let font = &registry[tree.node(id).resolved.font.min(registry.len() - 1)];
+    let px = tree.node(id).resolved.px;
+    let expected = crate::wrap::wrap_lines(text, font, px, Some(drawn + crate::wrap::WRAP_SLACK), &[]);
+    let unsnapped = crate::wrap::wrap_lines(text, font, px, Some(laid + crate::wrap::WRAP_SLACK), &[]);
+    assert_ne!(expected, unsnapped);
+    assert_eq!(tree.take_line_changes(&registry), vec![(id, expected)]);
+}
+
+#[test]
 fn input_submit_prop_tracks_updates() {
     let mut tree = tree_of((200.0, 60.0), editor("hello"));
     let id = tree.find("in").unwrap();

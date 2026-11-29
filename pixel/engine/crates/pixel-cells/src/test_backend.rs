@@ -14,6 +14,7 @@ struct Shared {
     text: String,
     caret: Option<Caret>,
     frames: Vec<Vec<u8>>,
+    waits: Vec<Option<Duration>>,
 }
 
 #[derive(Clone, Default)]
@@ -34,6 +35,10 @@ impl TestHandle {
 
     pub fn frames(&self) -> Vec<Vec<u8>> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).frames.clone()
+    }
+
+    pub fn waits(&self) -> Vec<Option<Duration>> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).waits)
     }
 }
 
@@ -66,8 +71,11 @@ impl Backend for TestBackend {
         Ok(Waker::new(|| {}))
     }
 
-    fn poll(&mut self, _timeout: Option<Duration>) -> io::Result<Option<Event>> {
-        let event = self.handle.0.lock().unwrap_or_else(|e| e.into_inner()).events.pop_front();
+    fn poll(&mut self, timeout: Option<Duration>) -> io::Result<Option<Event>> {
+        let mut shared = self.handle.0.lock().unwrap_or_else(|e| e.into_inner());
+        shared.waits.push(timeout);
+        let event = shared.events.pop_front();
+        drop(shared);
         if let Some(Event::Colors(colors)) = &event {
             self.presenter.set_colors(*colors);
         }

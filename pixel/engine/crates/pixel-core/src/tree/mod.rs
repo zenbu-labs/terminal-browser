@@ -2686,22 +2686,22 @@ impl Tree {
         let mut changes = Vec::new();
         let ids: Vec<NodeId> = self.line_inputs.iter().copied().collect();
         for id in ids {
-            let Some(geometry) = self.text_geometry(id) else {
-                continue;
-            };
+            let max_width = self.drawn_wrap_width(id);
             let Some(node) = self.get(id) else {
                 continue;
             };
             let Some(state) = node.input.as_ref() else {
                 continue;
             };
+            let font = &fonts[node.resolved.font.min(fonts.len() - 1)];
+            let px = node.resolved.px;
             let text = state.input.text();
             let marks = state.input.marks();
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             text.hash(&mut hasher);
-            geometry.max_width.map(f32::to_bits).hash(&mut hasher);
-            geometry.px.to_bits().hash(&mut hasher);
-            geometry.font.hash(&mut hasher);
+            max_width.map(f32::to_bits).hash(&mut hasher);
+            px.to_bits().hash(&mut hasher);
+            font.id().hash(&mut hasher);
             for mark in marks {
                 mark.offset.hash(&mut hasher);
                 mark.advance.to_bits().hash(&mut hasher);
@@ -2710,14 +2710,26 @@ impl Tree {
             if state.reported_lines == Some(signature) {
                 continue;
             }
-            let font = &fonts[geometry.font.min(fonts.len() - 1)];
-            let lines = crate::wrap::wrap_lines(text, font, geometry.px, geometry.max_width, marks);
+            let lines = crate::wrap::wrap_lines(text, font, px, max_width, marks);
             if let Some(state) = self.node_mut(id).input.as_mut() {
                 state.reported_lines = Some(signature);
             }
             changes.push((id, lines));
         }
         changes
+    }
+
+    pub(crate) fn drawn_wrap_width(&self, id: NodeId) -> Option<f32> {
+        let node = self.get(id)?;
+        if !node.style.wrap {
+            return None;
+        }
+        let (left, right) = self
+            .taffy
+            .layout(node.taffy)
+            .map(|l| (l.padding.left + l.border.left, l.padding.right + l.border.right))
+            .unwrap_or((0.0, 0.0));
+        Some((node.abs.w - left - right).max(0.0) + crate::wrap::WRAP_SLACK)
     }
 
     pub fn text_geometry(&self, id: NodeId) -> Option<InputGeometry> {

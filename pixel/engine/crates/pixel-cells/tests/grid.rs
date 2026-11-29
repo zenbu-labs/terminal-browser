@@ -258,3 +258,27 @@ fn rows_that_barely_change_are_repainted_rather_than_scrolled() {
     let text = String::from_utf8_lossy(&handle.frames()[before..].concat()).into_owned();
     assert!(!text.contains("S\x1b[r"), "only one digit per row changed, so the rows are rewritten in place: {text:?}");
 }
+
+#[test]
+fn an_idle_engine_reports_wrapped_lines_without_waiting_for_input() {
+    let (mut engine, handle) = engine(20, 4, ColorTier::TrueColor);
+    let field = |value: &str| Desc {
+        key: Some("input".into()),
+        style: Style { width: Dimension::Px(100.0), wrap: true, ..Style::default() },
+        input: Some(InputProps { initial: "ab".into(), value: Some(value.into()), lines: true, ..InputProps::default() }),
+        ..Desc::default()
+    };
+    show(&mut engine, column(vec![field("ab")]));
+    engine.comp.views[0].tree.reconcile(column(vec![field("abcdefghijklmnopqrstuvwxyz")]));
+    handle.waits();
+    let events = engine.pump(Some(Duration::from_secs(2))).unwrap();
+    let waits = handle.waits();
+    assert!(waits.iter().all(|wait| wait.is_some_and(|wait| wait < Duration::from_millis(100))), "pump waited for input: {waits:?}");
+    let lines = events.iter().find_map(|event| match event {
+        pixel_core::EngineEvent::Lines { lines, .. } => Some(lines.clone()),
+        _ => None,
+    });
+    let lines = lines.expect("the new text's lines are reported");
+    assert!(lines.len() > 1);
+    assert_eq!(lines.last().unwrap().end, 26);
+}
