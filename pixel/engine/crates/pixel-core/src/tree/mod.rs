@@ -489,6 +489,7 @@ pub struct Tree {
     lattice: (f32, f32),
     needs_layout: bool,
     needs_place: bool,
+    placements: u64,
     needs_paint: bool,
     changed_surfaces: Vec<u32>,
 }
@@ -541,6 +542,7 @@ impl Tree {
             lattice: (1.0, 1.0),
             needs_layout: true,
             needs_place: true,
+            placements: 0,
             needs_paint: true,
             changed_surfaces: Vec::new(),
         };
@@ -1321,6 +1323,7 @@ impl Tree {
             self.full_place = false;
             self.touched.clear();
             self.needs_paint = true;
+            self.placements += 1;
         }
         if self.doc.has_selection() {
             self.ensure_order();
@@ -1328,6 +1331,10 @@ impl Tree {
         if !self.modals.is_empty() || self.modal.is_some() {
             self.ensure_order();
         }
+    }
+
+    pub(crate) fn placements(&self) -> u64 {
+        self.placements
     }
 
     pub(crate) fn ensure_order(&mut self) {

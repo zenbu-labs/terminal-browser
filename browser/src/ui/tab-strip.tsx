@@ -633,7 +633,6 @@ export function TabStrip({
       left: keep ? anchored.left : rect.x - stripRect.x + closeButtonOffset(tab, rect.width, single, metrics),
       scroll: keep ? anchored.scroll : scrollX,
     });
-    setHovered(next.id);
     actions.tabClose(tab.id);
   };
   const activeRect = active && tabRects.get(active.id);

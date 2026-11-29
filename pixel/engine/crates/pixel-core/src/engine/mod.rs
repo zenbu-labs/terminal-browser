@@ -266,6 +266,7 @@ pub struct Engine {
     inspect_hover: Option<NodeId>,
     highlight: Option<(usize, NodeId, HighlightArea)>,
     hover_target: Option<(usize, NodeId)>,
+    hover_checked_at: Option<(usize, u64)>,
     pointer_shape: Option<String>,
     emit_logs: bool,
     log_cursor: u64,
@@ -356,6 +357,7 @@ impl Engine {
             inspect_hover: None,
             highlight: None,
             hover_target: None,
+            hover_checked_at: None,
             pointer_shape: None,
             emit_logs: false,
             log_cursor: 0,
@@ -676,6 +678,7 @@ impl Engine {
         if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {
             self.frame()?;
         }
+        self.rehover_after_layout();
         if self.rows_pending() {
             self.catch_up_rows(input_pending || self.animating());
         }

@@ -479,6 +479,24 @@ impl Engine {
         Ok(true)
     }
 
+    pub(super) fn rehover_after_layout(&mut self) {
+        let Some(point) = self.cursor else { return };
+        if self.drag.is_some() || self.bar_drag.is_some() || self.comp.divider_drag {
+            return;
+        }
+        let view = self.comp.view_at(point.0);
+        let placed = (view, self.comp.views[view].tree.placements());
+        if self.hover_checked_at == Some(placed) {
+            return;
+        }
+        self.hover_checked_at = Some(placed);
+        let local = self.comp.to_local(view, point);
+        self.track_hover(view, local);
+        let mut out = std::mem::take(&mut self.pending);
+        self.update_hover_target(view, local, &mut out);
+        self.pending = out;
+    }
+
     pub(super) fn track_bar_hover(&mut self, view: usize, local: (f32, f32)) {
         let bar_hover = self.bar_at(view, local).map(|(id, axis)| (view, id, axis));
         if bar_hover != self.bar_hover {
