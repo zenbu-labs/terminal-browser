@@ -229,11 +229,12 @@ fn to_taffy_px(style: &Style, hidden: bool, input: bool) -> taffy::Style {
         }
     }
 
-    let overflow = match style.overflow {
+    let overflow = |o: Overflow| match o {
         Overflow::Visible => taffy::Overflow::Visible,
         Overflow::Hidden => taffy::Overflow::Hidden,
         Overflow::Scroll => taffy::Overflow::Scroll,
     };
+    let overflow_x = if style.overflow_x == Overflow::Visible { style.overflow } else { style.overflow_x };
 
     taffy::Style {
         display: if hidden {
@@ -256,8 +257,8 @@ fn to_taffy_px(style: &Style, hidden: bool, input: bool) -> taffy::Style {
             }
         },
         overflow: taffy::Point {
-            x: overflow,
-            y: overflow,
+            x: overflow(overflow_x),
+            y: overflow(style.overflow),
         },
         flex_direction: match style.flex_direction {
             FlexDirection::Row => taffy::FlexDirection::Row,

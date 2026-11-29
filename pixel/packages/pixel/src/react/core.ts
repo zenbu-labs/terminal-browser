@@ -84,10 +84,12 @@ export type {
   ImageAdvancedProps,
   MarkedTextProps,
   ClickEvent,
+  ContextMenuEvent,
   ContainerSelection,
   DragEvent,
   EventMods,
   MouseMoveEvent,
+  ScrollAxis,
   ScrollEvent,
   SelectionPart,
   WheelEvent,
@@ -277,6 +279,8 @@ interface EngineEventJson {
   mods?: KeyMods;
   offset?: number | null;
   max?: number;
+  offsetX?: number;
+  maxX?: number;
   stuck?: boolean;
   width?: number;
   height?: number;
@@ -493,7 +497,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "scroll": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onScroll?.({ offset: event.offset!, max: event.max! });
+        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX! });
         break;
       }
       case "stick": {
@@ -598,11 +602,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         }
         break;
       }
-      case "rightClick":
-        if (view === APP_VIEW) {
-          options.onRightClick?.({ x: event.x!, y: event.y! });
-        }
+      case "rightClick": {
+        const props = event.node == null ? undefined : bridge.propsById[view]?.get(event.node);
+        if (props?.onContextMenu) props.onContextMenu({ x: event.x!, y: event.y! });
+        else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
+      }
       case "paste":
         if (view === APP_VIEW) options.onPaste?.(event.text!);
         break;

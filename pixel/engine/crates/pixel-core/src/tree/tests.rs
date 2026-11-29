@@ -202,6 +202,36 @@ fn pointer_hit_stops_at_a_drag_surface_drawn_over_it() {
     assert_eq!(tree.hit_pointer(100.0, 50.0), Some(page));
 }
 
+#[test]
+fn context_menu_hit_falls_through_children_to_the_nearest_listener() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let tab = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(100.0),
+            height: Dimension::Px(40.0),
+            ..Style::default()
+        },
+        clickable: true,
+        context_menu_events: true,
+        ..Props::default()
+    });
+    let close = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(20.0),
+            height: Dimension::Px(20.0),
+            ..Style::default()
+        },
+        clickable: true,
+        ..Props::default()
+    });
+    tree.append(tree.root(), tab);
+    tree.append(tab, close);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.hit_context_menu(10.0, 10.0), Some(tab));
+    assert_eq!(tree.hit_context_menu(80.0, 30.0), Some(tab));
+    assert_eq!(tree.hit_context_menu(150.0, 80.0), None);
+}
+
 fn scroller(clickable_second: bool) -> Vec<Desc> {
     let block = |color: Color, clickable: bool, key: &str| Desc {
         style: Style {
@@ -253,7 +283,7 @@ fn scrolled_out_children_do_not_take_clicks() {
 
     let mut tree = tree_of((40.0, 40.0), scroller(true));
     let id = tree.find("scroller").unwrap();
-    tree.scroll_state_mut(id).unwrap().position = 40.0;
+    tree.scroll_state_mut(id, Axis::Y).unwrap().position = 40.0;
     tree.mark_place();
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     let hit = tree.hit_click(5.0, 35.0).unwrap();
@@ -604,12 +634,12 @@ fn dropping_input_props_clears_focus() {
 fn shrinking_content_clamps_the_scroll_position() {
     let mut tree = tree_of((40.0, 40.0), scroller(false));
     let id = tree.find("scroller").unwrap();
-    let state = tree.scroll_state_mut(id).unwrap();
+    let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
     state.position = 40.0;
     state.set_target(40.0);
     tree.mark_place();
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    assert_eq!(tree.scroll_state(id).unwrap().position, 40.0);
+    assert_eq!(tree.scroll_state(id, Axis::Y).unwrap().position, 40.0);
 
     // Drop the second block: content now fits, so scroll snaps to 0.
     let mut desc = scroller(false);
@@ -619,7 +649,7 @@ fn shrinking_content_clamps_the_scroll_position() {
         ..Desc::default()
     });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    let state = tree.scroll_state(id).unwrap();
+    let state = tree.scroll_state(id, Axis::Y).unwrap();
     assert_eq!(state.position, 0.0);
     assert_eq!(state.target, 0.0);
 }
@@ -677,7 +707,7 @@ fn scroll_range_follows_content_height_and_no_overflow_hides_the_bar() {
     };
     let mut tree = tree_of((100.0, 200.0), virtual_list(None));
     let id = tree.find("virtual").unwrap();
-    assert!(tree.scrollbar_rects(id).is_none(), "no overflow, no bar");
+    assert!(tree.scrollbar_rects(id, Axis::Y).is_none(), "no overflow, no bar");
 
     tree.reconcile(Desc {
         children: virtual_list(Some(800.0)),
@@ -685,12 +715,12 @@ fn scroll_range_follows_content_height_and_no_overflow_hides_the_bar() {
     });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     assert_eq!(
-        tree.scroll_max(id),
+        tree.scroll_max(id, Axis::Y),
         600.0,
         "virtual height wins over measured"
     );
 
-    let rects = tree.scrollbar_rects(id).unwrap();
+    let rects = tree.scrollbar_rects(id, Axis::Y).unwrap();
     let expected_thumb = rects.track.h * 200.0 / 800.0;
     assert!(
         (rects.thumb.h - expected_thumb).abs() < 0.5,
@@ -702,14 +732,14 @@ fn scroll_range_follows_content_height_and_no_overflow_hides_the_bar() {
         "unscrolled thumb sits at the top"
     );
 
-    tree.scroll_state_mut(id).unwrap().position = 600.0;
-    let rects = tree.scrollbar_rects(id).unwrap();
+    tree.scroll_state_mut(id, Axis::Y).unwrap().position = 600.0;
+    let rects = tree.scrollbar_rects(id, Axis::Y).unwrap();
     assert!(
         (rects.thumb.y + rects.thumb.h - (rects.track.y + rects.track.h)).abs() < 0.5,
         "fully scrolled thumb reaches the bottom"
     );
     assert_eq!(
-        tree.scroll_pos_for_thumb(id, rects.track.y).unwrap(),
+        tree.scroll_pos_for_thumb(id, Axis::Y, rects.track.y).unwrap(),
         0.0,
         "thumb position maps back to scroll offsets"
     );
@@ -1605,7 +1635,7 @@ fn rows(count: u8, overflow_from: Option<u8>) -> Vec<Desc> {
 
 fn scroll_on_screen(tree: &mut Tree, position: f32) {
     let id = tree.find("scroller").unwrap();
-    tree.scroll_state_mut(id).unwrap().position = position;
+    tree.scroll_state_mut(id, Axis::Y).unwrap().position = position;
     tree.mark_place();
     assert!(tree.dirty());
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
@@ -1656,7 +1686,7 @@ fn list_of(count: usize, row_h: impl Fn(usize) -> f32, list: Style) -> Vec<Desc>
 
 fn scroll_list(tree: &mut Tree, position: f32) {
     let id = tree.find("list").unwrap();
-    let state = tree.scroll_state_mut(id).unwrap();
+    let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
     state.position = position;
     state.set_target(position);
     tree.mark_place();
@@ -1678,13 +1708,13 @@ fn far_rows_wait_with_an_estimated_height_until_caught_up() {
     assert!(tree.get(far).unwrap().measured_width.is_nan());
     assert!(tree.rows_pending());
     let list = tree.find("list").unwrap();
-    assert!(tree.scroll_max(list) > 0.0, "unmeasured rows still give the list a height");
+    assert!(tree.scroll_max(list, Axis::Y) > 0.0, "unmeasured rows still give the list a height");
     let estimate = tree.rect(far).unwrap();
     assert!(estimate.y > 100.0);
     catch_up(&mut tree);
     assert!(!tree.rows_pending());
     assert_eq!(tree.rect(far).unwrap().y, 150.0 * 20.0 + 149.0 * 40.0);
-    assert_eq!(tree.scroll_max(list), 150.0 * 60.0 - 100.0);
+    assert_eq!(tree.scroll_max(list, Axis::Y), 150.0 * 60.0 - 100.0);
     assert_eq!(tree.content_y(far, list), Some(8960.0));
 }
 
@@ -1693,14 +1723,14 @@ fn a_list_anchored_to_its_end_follows_growth_only_while_at_the_end() {
     let rows = |count: usize| list_of(count, |_| 20.0, Style { scroll_anchor: ScrollAnchor::End, ..Style::default() });
     let mut tree = tree_of((40.0, 100.0), rows(20));
     let list = tree.find("list").unwrap();
-    assert_eq!(tree.scroll_state(list).unwrap().position, 300.0, "starts at the end");
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 300.0, "starts at the end");
     tree.reconcile(Desc { children: rows(25), ..Desc::default() });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    assert_eq!(tree.scroll_state(list).unwrap().position, 400.0);
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 400.0);
     scroll_list(&mut tree, 100.0);
     tree.reconcile(Desc { children: rows(30), ..Desc::default() });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    assert_eq!(tree.scroll_state(list).unwrap().position, 100.0);
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 100.0);
 }
 
 #[test]
@@ -1730,9 +1760,9 @@ fn a_list_following_its_end_stays_there_while_rows_are_added_above() {
     for from in (0..290).rev().step_by(7) {
         tree.reconcile(Desc { children: rows(from), ..Desc::default() });
         tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-        assert_eq!(tree.scroll_state(list).unwrap().position, tree.scroll_max(list), "after adding rows from {from}");
+        assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, tree.scroll_max(list, Axis::Y), "after adding rows from {from}");
         tree.catch_up_rows(&fonts, Instant::now() + std::time::Duration::from_micros(50));
-        assert_eq!(tree.scroll_state(list).unwrap().position, tree.scroll_max(list), "after catching up from {from}");
+        assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, tree.scroll_max(list, Axis::Y), "after catching up from {from}");
         tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     }
 }
@@ -1791,7 +1821,7 @@ fn rows_added_above_while_following_the_end_line_up_once_caught_up() {
         assert_eq!(tree.node(row).list_y, expected, "row {i}");
         expected += height(i);
     }
-    assert_eq!(tree.scroll_max(list), expected - 100.0);
+    assert_eq!(tree.scroll_max(list, Axis::Y), expected - 100.0);
 }
 
 #[test]
@@ -2085,7 +2115,7 @@ fn text_at_top(tree: &Tree) -> (usize, f32) {
     let list = tree.find("list").unwrap();
     let row = tree.find("long").unwrap();
     let fonts = crate::fonts::FontRegistry::bundled();
-    let into_row = tree.scroll_state(list).unwrap().position - tree.node(row).list_y;
+    let into_row = tree.scroll_state(list, Axis::Y).unwrap().position - tree.node(row).list_y;
     let (_, start, into) = tree.text_line_at(row, into_row, &fonts).expect("the top of the screen is in the long row");
     (start, into)
 }
@@ -2123,10 +2153,10 @@ fn a_list_made_narrower_keeps_a_row_whose_top_shows_where_it_was() {
     let row = tree.find("long").unwrap();
     let top = tree.node(row).list_y - 10.0;
     scroll_list(&mut tree, top);
-    let before = tree.node(row).list_y - tree.scroll_state(tree.find("list").unwrap()).unwrap().position;
+    let before = tree.node(row).list_y - tree.scroll_state(tree.find("list").unwrap(), Axis::Y).unwrap().position;
     tree.reconcile(Desc { children: paragraph_list(220.0), ..Desc::default() });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    let after = tree.node(row).list_y - tree.scroll_state(tree.find("list").unwrap()).unwrap().position;
+    let after = tree.node(row).list_y - tree.scroll_state(tree.find("list").unwrap(), Axis::Y).unwrap().position;
     assert_eq!(before, after);
 }
 
@@ -2187,7 +2217,7 @@ fn a_list_keeps_the_line_just_below_a_stuck_header_where_it_was() {
     scroll_list(&mut tree, top);
     let first_shown = |tree: &Tree| {
         let fonts = crate::fonts::FontRegistry::bundled();
-        let position = tree.scroll_state(list).unwrap().position;
+        let position = tree.scroll_state(list, Axis::Y).unwrap().position;
         let into_row = position - tree.node(row).list_y;
         let cover = tree.sticky_cover(row, into_row, 400.0);
         assert!(cover > 0.0, "the header is stuck over the top");
@@ -2226,4 +2256,166 @@ fn a_new_tree_reserves_little_and_grows_on_demand() {
     tree.remove(ids[5]);
     assert!(tree.get(ids[5]).is_none());
     assert_eq!(tree.node(root).children.len(), 19_999);
+}
+
+fn line(key: &str, text: &str) -> Desc {
+    Desc {
+        style: Style { wrap: false, background: Some(Paint::Solid([0, 80, 0, 255])), ..Style::default() },
+        key: Some(key.into()),
+        text: Some(text.into()),
+        ..Desc::default()
+    }
+}
+
+fn sideways(lines: Vec<Desc>) -> Vec<Desc> {
+    vec![Desc {
+        style: Style { width: Dimension::Px(100.0), overflow_x: Overflow::Scroll, ..Style::default() },
+        key: Some("code".into()),
+        children: vec![Desc {
+            style: Style {
+                flex_direction: FlexDirection::Column,
+                flex_shrink: 0.0,
+                min_width: Dimension::Percent(1.0),
+                ..Style::default()
+            },
+            key: Some("lines".into()),
+            children: lines,
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    }]
+}
+
+fn settle_place(tree: &mut Tree) {
+    tree.mark_place();
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+}
+
+#[test]
+fn a_sideways_scroller_keeps_its_width_and_lets_rows_run_as_wide_as_the_longest_line() {
+    let long = "x".repeat(60);
+    let tree = tree_of((300.0, 200.0), sideways(vec![line("long", &long), line("short", "y")]));
+    let code = tree.find("code").unwrap();
+    let rect = tree.rect(code).unwrap();
+    let long_w = tree.rect(tree.find("long").unwrap()).unwrap().w;
+    assert_eq!(rect.w, 100.0);
+    assert!(long_w > 300.0, "the long line is laid out whole: {long_w}");
+    assert_eq!(tree.rect(tree.find("short").unwrap()).unwrap().w, long_w, "every row is as wide as the widest");
+    assert_eq!(tree.scroll_max(code, Axis::X), long_w - 100.0);
+    assert_eq!(tree.scroll_max(code, Axis::Y), 0.0);
+    assert!(rect.h > 0.0, "keeps its content height");
+}
+
+#[test]
+fn short_lines_still_fill_the_visible_width() {
+    let tree = tree_of((300.0, 200.0), sideways(vec![line("a", "a"), line("b", "bb")]));
+    let code = tree.find("code").unwrap();
+    assert_eq!(tree.rect(tree.find("a").unwrap()).unwrap().w, 100.0);
+    assert_eq!(tree.scroll_max(code, Axis::X), 0.0);
+    assert!(tree.scrollbar_rects(code, Axis::X).is_none(), "nothing to scroll, no bar");
+}
+
+#[test]
+fn scrolling_sideways_moves_children_clips_them_and_hit_tests_where_they_are_drawn() {
+    let long = "x".repeat(60);
+    let mut tree = tree_of((300.0, 200.0), sideways(vec![line("long", &long)]));
+    let code = tree.find("code").unwrap();
+    let long_id = tree.find("long").unwrap();
+    tree.scroll_state_mut(code, Axis::X).unwrap().position = 40.0;
+    settle_place(&mut tree);
+    let row = tree.rect(long_id).unwrap();
+    assert_eq!(row.x, -40.0);
+    let visible = tree.visible_rect(long_id).unwrap();
+    assert_eq!((visible.x, visible.w), (0.0, 100.0), "clipped to the scroller");
+    assert!(tree.nodes_at(50.0, 5.0).contains(&long_id));
+    assert!(!tree.nodes_at(150.0, 5.0).contains(&long_id), "nothing past the scroller's edge takes the pointer");
+    let offset = tree.offset_at_point(long_id, (row.x + 45.0, 5.0), &[font()]).unwrap();
+    let char_w = row.w / 60.0;
+    assert_eq!(offset, (45.0 / char_w).round() as usize, "text under the pointer accounts for the scroll");
+}
+
+#[test]
+fn sideways_scroll_clamps_when_content_narrows() {
+    let long = "x".repeat(60);
+    let mut tree = tree_of((300.0, 200.0), sideways(vec![line("long", &long)]));
+    let code = tree.find("code").unwrap();
+    let max = tree.scroll_max(code, Axis::X);
+    let state = tree.scroll_state_mut(code, Axis::X).unwrap();
+    state.position = max;
+    state.set_target(max);
+    settle_place(&mut tree);
+    tree.reconcile(Desc { children: sideways(vec![line("long", &"x".repeat(20))]), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let max = tree.scroll_max(code, Axis::X);
+    let state = tree.scroll_state(code, Axis::X).unwrap();
+    assert!(max > 0.0);
+    assert_eq!((state.position, state.target), (max, max));
+}
+
+#[test]
+fn each_axis_finds_its_own_scroller() {
+    let long = "x".repeat(60);
+    let tree = tree_of(
+        (300.0, 200.0),
+        vec![Desc {
+            style: Style {
+                width: Dimension::Px(200.0),
+                height: Dimension::Px(50.0),
+                flex_direction: FlexDirection::Column,
+                overflow: Overflow::Scroll,
+                ..Style::default()
+            },
+            key: Some("chat".into()),
+            children: sideways(vec![line("long", &long)]).into_iter().chain((0..10).map(|i| line(&format!("row{i}"), "row"))).collect(),
+            ..Desc::default()
+        }],
+    );
+    let (chat, code) = (tree.find("chat").unwrap(), tree.find("code").unwrap());
+    assert_eq!(tree.scroller_at(5.0, 5.0, Axis::Y), Some(chat));
+    assert_eq!(tree.scroller_at(5.0, 5.0, Axis::X), Some(code));
+    assert_eq!(tree.scroller_at(150.0, 5.0, Axis::X), None, "beside the code, nothing scrolls sideways");
+    assert_eq!(tree.scroll_parent(tree.find("long").unwrap(), Axis::Y), Some(chat));
+    assert_eq!(tree.scroll_parent(tree.find("long").unwrap(), Axis::X), Some(code));
+}
+
+#[test]
+fn the_sideways_bar_sits_on_the_bottom_edge() {
+    let long = "x".repeat(60);
+    let tree = tree_of((300.0, 200.0), sideways(vec![line("long", &long)]));
+    let code = tree.find("code").unwrap();
+    let rect = tree.rect(code).unwrap();
+    let bar = tree.scrollbar_rects(code, Axis::X).unwrap();
+    assert!(bar.thumb.w > bar.thumb.h);
+    assert!(bar.zone.y + bar.zone.h == rect.y + rect.h && bar.zone.w == rect.w);
+    assert!(tree.scrollbar_rects(code, Axis::Y).is_none());
+}
+
+#[test]
+fn a_fixed_gutter_beside_a_sideways_scroller_keeps_rows_lined_up() {
+    let long = "x".repeat(60);
+    let gutter = Desc {
+        style: Style { flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..Style::default() },
+        children: vec![line("n1", " 1 +"), line("n2", " 2 -")],
+        ..Desc::default()
+    };
+    let mut code = sideways(vec![line("long", &long), line("short", "y")]).remove(0);
+    code.style.width = Dimension::Auto;
+    code.style.flex_grow = 1.0;
+    code.style.flex_basis = Dimension::Px(0.0);
+    code.style.min_width = Dimension::Px(0.0);
+    let tree = tree_of(
+        (300.0, 200.0),
+        vec![Desc {
+            style: Style { width: Dimension::Px(200.0), flex_direction: FlexDirection::Column, ..Style::default() },
+            children: vec![Desc { children: vec![gutter, code], ..Desc::default() }],
+            ..Desc::default()
+        }],
+    );
+    let rect = |key: &str| tree.rect(tree.find(key).unwrap()).unwrap();
+    let code = rect("code");
+    assert_eq!(code.x, rect("n1").w);
+    assert_eq!(code.x + code.w, 200.0, "the scroller takes the rest of the row and no more");
+    assert_eq!((rect("long").y, rect("short").y), (rect("n1").y, rect("n2").y));
+    assert_eq!(rect("short").w, rect("long").w);
+    assert_eq!(tree.scroll_max(tree.find("code").unwrap(), Axis::X), rect("long").w - code.w);
 }

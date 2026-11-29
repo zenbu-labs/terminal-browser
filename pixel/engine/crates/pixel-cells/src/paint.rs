@@ -1,7 +1,7 @@
 use pixel_core::CaretShape;
 use pixel_core::image_cache::ImageStatus;
 use pixel_core::scene::{Item, Op, Scrollbar, Text, TextStyle, ViewFrame};
-use pixel_core::{LinearGradient, MARK_CHAR, PxRect};
+use pixel_core::{Axis, LinearGradient, MARK_CHAR, PxRect};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color::{ColorTier, Palette, blend, distance};
@@ -36,9 +36,7 @@ impl Area {
     }
 }
 
-// fixme: placeholder copy
 const WEB_VIEW_LABEL: &str = "web view";
-// fixme: placeholder copy
 const IMAGE_LABEL: &str = "image";
 
 const MONO_HIGHLIGHT_DISTANCE: u32 = 6000;
@@ -275,8 +273,16 @@ impl ScenePainter<'_> {
     fn scrollbar(&mut self, bar: &Scrollbar) {
         for (rect, color) in bar.track.iter().chain(std::iter::once(&bar.thumb)) {
             let area = self.area(*rect);
-            let x = ((rect.x + rect.w / 2.0) / self.cell.0).floor() as i32 + self.origin.0;
-            self.glyph_column(x, area.y0, area.y1.max(area.y0 + 1), '▐', *color);
+            match bar.axis {
+                Axis::Y => {
+                    let x = ((rect.x + rect.w / 2.0) / self.cell.0).floor() as i32 + self.origin.0;
+                    self.glyph_column(x, area.y0, area.y1.max(area.y0 + 1), '▐', *color);
+                }
+                Axis::X => {
+                    let y = ((rect.y + rect.h / 2.0) / self.cell.1).floor() as i32 + self.origin.1;
+                    self.glyph_row(y, area.x0, area.x1.max(area.x0 + 1), '▄', *color);
+                }
+            }
         }
     }
 

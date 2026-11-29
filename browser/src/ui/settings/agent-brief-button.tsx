@@ -4,10 +4,12 @@ import { copy } from "./copy";
 import { CopyIcon, useCopiedFlash } from "./copied";
 
 export function AgentBriefButton({
+  compact,
   rem,
   theme,
   onCopy,
 }: {
+  compact: boolean;
   rem: number;
   theme: Theme;
   onCopy(): void;
@@ -17,8 +19,11 @@ export function AgentBriefButton({
     <Box
       style={{
         alignItems: "center",
+        justifyContent: compact ? "center" : "start",
         gap: rem * 0.7,
-        padding: { left: rem * 0.9, right: rem * 0.7, top: rem * 0.6, bottom: rem * 0.6 },
+        padding: compact
+          ? { top: rem * 0.6, bottom: rem * 0.6 }
+          : { left: rem * 0.9, right: rem * 0.7, top: rem * 0.6, bottom: rem * 0.6 },
         cornerRadius: rem * 0.4,
         hoverBackground: theme.hover,
       }}
@@ -27,7 +32,7 @@ export function AgentBriefButton({
         flash();
       }}
     >
-      <Text
+      {!compact && <Text
         style={{
           flexGrow: 1,
           flexBasis: 0,
@@ -39,7 +44,7 @@ export function AgentBriefButton({
         }}
       >
         {copy.agent}
-      </Text>
+      </Text>}
       <CopyIcon copied={copied} size={rem * 0.95} theme={theme} />
     </Box>
   );

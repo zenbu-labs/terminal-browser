@@ -108,7 +108,7 @@ fn scroller(clickable_second: bool) -> Vec<Desc> {
 fn scroll_offset_shifts_children_and_clips_painting() {
     let mut tree = tree_of((40.0, 60.0), scroller(false));
     let id = tree.find("scroller").unwrap();
-    tree.scroll_state_mut(id).unwrap().position = 10.0;
+    tree.scroll_state_mut(id, Axis::Y).unwrap().position = 10.0;
     tree.mark_place();
     let canvas = painted(&mut tree, (40, 60), None);
     // Offset 10 scrolls the red/green boundary from y=40 up to y=30.
@@ -116,6 +116,23 @@ fn scroll_offset_shifts_children_and_clips_painting() {
     assert_eq!(pixel(&canvas, 0, 30), [0, 20, 0, 255]);
     // The viewport ends at y=40; the green block must not paint below it.
     assert_eq!(pixel(&canvas, 0, 40), [0, 0, 0, 0]);
+}
+
+#[test]
+fn sideways_scroll_offset_shifts_children_and_clips_painting() {
+    let mut desc = scroller(false);
+    desc[0].style.flex_direction = FlexDirection::Row;
+    desc[0].style.overflow = Overflow::Visible;
+    desc[0].style.overflow_x = Overflow::Scroll;
+    let mut tree = tree_of((60.0, 40.0), desc);
+    let id = tree.find("scroller").unwrap();
+    assert_eq!(tree.scroll_max(id, Axis::X), 40.0);
+    tree.scroll_state_mut(id, Axis::X).unwrap().position = 10.0;
+    tree.mark_place();
+    let canvas = painted(&mut tree, (60, 40), None);
+    assert_eq!(pixel(&canvas, 29, 0), [10, 0, 0, 255]);
+    assert_eq!(pixel(&canvas, 30, 0), [0, 20, 0, 255]);
+    assert_eq!(pixel(&canvas, 40, 0), [0, 0, 0, 0], "nothing paints right of the viewport");
 }
 
 #[test]
@@ -761,7 +778,7 @@ fn list_rows_stack_at_the_list_width_inside_padding_and_gap() {
     assert_eq!(row(&tree, 1).y, 27.0);
     assert_eq!(row(&tree, 2).y, 49.0);
     let list_id = tree.find("list").unwrap();
-    assert_eq!(tree.scroll_max(list_id), 0.0, "74 px of rows and padding fit in 100");
+    assert_eq!(tree.scroll_max(list_id, Axis::Y), 0.0, "74 px of rows and padding fit in 100");
     let canvas = paint_now(&tree, (100, 100));
     assert_eq!(pixel(&canvas, 6, 26), [0, 0, 0, 0], "the gap between rows is empty");
     assert_eq!(pixel(&canvas, 6, 27), [1, 1, 0, 255]);
@@ -780,7 +797,7 @@ fn rows_changing_size_above_the_viewport_leave_the_reading_position_alone() {
     catch_up(&mut tree);
     let canvas = paint_now(&tree, (40, 100));
     assert_eq!(pixel(&canvas, 0, 0), [50, 1, 0, 255], "row 50 is still at the top after row 10 grew");
-    assert_eq!(tree.scroll_state(tree.find("list").unwrap()).unwrap().position, 1100.0);
+    assert_eq!(tree.scroll_state(tree.find("list").unwrap(), Axis::Y).unwrap().position, 1100.0);
 }
 
 #[test]
@@ -884,7 +901,7 @@ fn sections(count: usize) -> Vec<Desc> {
 
 fn scroll_list(tree: &mut Tree, position: f32) {
     let id = tree.find("list").unwrap();
-    let state = tree.scroll_state_mut(id).unwrap();
+    let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
     state.position = position;
     state.set_target(position);
     tree.mark_place();
@@ -933,7 +950,7 @@ fn rows(count: u8, overflow_from: Option<u8>) -> Vec<Desc> {
 
 fn scroll_on_screen(tree: &mut Tree, position: f32) {
     let id = tree.find("scroller").unwrap();
-    tree.scroll_state_mut(id).unwrap().position = position;
+    tree.scroll_state_mut(id, Axis::Y).unwrap().position = position;
     tree.mark_place();
     assert!(tree.dirty());
     tree.flush_layout(&mut crate::tests::fonts(), 16.0);

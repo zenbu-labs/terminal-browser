@@ -17,7 +17,7 @@ import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
-import { cssSize, initialWebViewState } from "./types";
+import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
 import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
@@ -249,6 +249,9 @@ export class PageHost {
       this.handleWindowOpen(details, this.window.webContents),
     );
     this.window.webContents.on("did-create-window", (child) => this.adoptPopup(child));
+    this.window.webContents.on("devtools-closed", () => {
+      void this.emulateColorScheme().catch(() => {});
+    });
     if (proxied) {
       void proxied.catch(() => {}).then(() => {
         if (!this.window.isDestroyed()) void this.window.loadURL(options.url);
@@ -338,16 +341,14 @@ export class PageHost {
 
   async setBackground(background: string): Promise<void> {
     this.background = background;
+    this.devtools?.setColorScheme(colorSchemeFor(background));
     await this.emulateColorScheme();
   }
 
   private async emulateColorScheme(): Promise<void> {
     if (!this.cdpAttached) return;
-    const n = parseInt(this.background.slice(1), 16);
-    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
     await this.cdp("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
+      features: [{ name: "prefers-color-scheme", value: colorSchemeFor(this.background) }],
     });
   }
 

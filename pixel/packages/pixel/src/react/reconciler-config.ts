@@ -14,10 +14,19 @@ export interface ClickEvent {
   offset?: number;
 }
 
+export interface ContextMenuEvent {
+  x: number;
+  y: number;
+}
+
 export interface ScrollEvent {
   offset: number;
   max: number;
+  offsetX: number;
+  maxX: number;
 }
+
+export type ScrollAxis = "x" | "y";
 
 export interface EventMods {
   shift: boolean;
@@ -81,6 +90,7 @@ export interface BoxProps {
   hidden?: boolean;
   onClick?: (event: ClickEvent) => void;
   onClickOutside?: (event: ClickEvent) => void;
+  onContextMenu?: (event: ContextMenuEvent) => void;
   modal?: boolean;
   onScroll?: (event: ScrollEvent) => void;
   onStick?: (stuck: boolean) => void;
@@ -351,6 +361,7 @@ function serializeProps(
     pointerEvents: !!props.onPointer,
     hoverEvents: !!(props.onMouseEnter || props.onMouseLeave),
     outsideClickEvents: !!props.onClickOutside,
+    contextMenuEvents: !!props.onContextMenu,
     modal: !!props.modal,
     dragEvents: !!props.onDrag,
     selectionEvents: !!props.onSelection,
@@ -652,14 +663,14 @@ const hostConfig = {
         b.push(instance.view, { op: "blur", id: instance.id });
         b.flush();
       },
-      scrollTo: (offset: number, smooth = false, reveal = false) => {
+      scrollTo: (offset: number, smooth = false, reveal = false, axis: ScrollAxis = "y") => {
         const b = instance.bridge;
-        b.push(instance.view, { op: "scrollTo", id: instance.id, offset, smooth, reveal });
+        b.push(instance.view, { op: "scrollTo", id: instance.id, offset, smooth, reveal, axis });
         b.flush();
       },
-      scrollBy: (delta: number, reveal = false) => {
+      scrollBy: (delta: number, reveal = false, axis: ScrollAxis = "y") => {
         const b = instance.bridge;
-        b.push(instance.view, { op: "scrollBy", id: instance.id, delta, reveal });
+        b.push(instance.view, { op: "scrollBy", id: instance.id, delta, reveal, axis });
         b.flush();
       },
       scrollIntoView: (smooth = false, reveal = false) => {

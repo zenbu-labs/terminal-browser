@@ -106,7 +106,7 @@ function createRoot(options?: RootOptions): Root
 | `onKey?(event: EngineKeyEvent): boolean \| void` | called for every key; return `true` to stop it reaching the focused WebView or Input |
 | `onQuit?(view: WebViewHandle \| null)` | called when a page navigates to `pixel://quit` or calls `pixel.quit()`; default stops the root |
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
-| `onRightClick?({ x, y })` | right click outside a WebView |
+| `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
 | `onPaste?(text)` | text paste |
 | `onPasteImage?(image: PastedImage)` | image paste |
 | `onFocus?(focused: boolean)` | terminal focus change |
@@ -171,7 +171,8 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `gap` | `number` |
 | `position` | `"flow" \| "absolute" \| "sticky"` (sticky: `inset.top` is how close to the top of the scroll area it stops; it stays inside its parent and paints over the parent's other children) |
 | `inset` | `{ top, right, bottom, left }`, numbers or percents |
-| `overflow` | `"visible" \| "hidden" \| "scroll"` |
+| `overflow` | `"visible" \| "hidden" \| "scroll"` (scrolls up and down) |
+| `overflowX` | `"visible" \| "hidden" \| "scroll"` (scrolls sideways, with its bar along the bottom; trackpads scroll it with a sideways swipe and mouse wheels with shift held; the box keeps its own width and its content can be wider. For rows that all run as wide as the longest one, put them in a column with `flexShrink: 0, minWidth: "100%"` inside it) |
 | `layout` | `"flex" \| "list"`, see Long lists |
 | `scrollAnchor` | `"auto" \| "end"` (`"end"`: a scroll box at its end stays at its end as its content grows) |
 | `justifyContent` | `"start" \| "center" \| "end" \| "space-between"` |
@@ -193,7 +194,6 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 
 The engine sets the mouse cursor from whatever is under it. The nearest `pointerShape` on the node or an ancestor wins. Without one, an `Input` or selectable text shows `"text"` (text inside a clickable does not), and everything else shows `"default"`. Anything drawn on top decides, so an overlay above an `Input` needs `pointerShape: "text"`.
 
-<!-- fixme: placeholder copy -->
 ### Long lists
 
 A scroll box with `layout: "list"` lays its children out one at a time as rows at its own width, stacked with `gap` inside `padding`, instead of as one flexbox; the box gets its size from its parent like any scroll box. Changing, adding or removing a row only lays out that row, and scrolling only places and draws the rows on screen, so a list of thousands of rows scrolls and streams as fast as a short one. Rows far from the viewport are laid out in idle time; until then they keep their last height (or the average row height). When rows above the viewport change height, the first visible row keeps its place, so what you are reading never jumps. Use `scrollAnchor: "end"` to keep following new rows at the end, and `position: "sticky"` with `onStick` for headers that stay at the top while their section scrolls by.
@@ -202,16 +202,16 @@ Mounting thousands of rows in one commit still costs seconds of React and engine
 
 ## Components
 
-Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/pixel/src/react/components.ts`. Every component takes `ref` → `NodeHandle` (`components.ts:23`): `focus()`, `blur()`, `scrollTo(offset, smooth?)`, `scrollBy(delta)`, `scrollIntoView(smooth?)`, `splice(start, end, text)`, `selectAll()`, `addMark(mark, offset?)`, `removeMark(mark)`.
+Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/pixel/src/react/components.ts`. Every component takes `ref` → `NodeHandle` (`components.ts:24`): `focus()`, `blur()`, `scrollTo(offset, smooth?, reveal?, axis?)`, `scrollBy(delta, reveal?, axis?)` (`reveal` flashes the scrollbar when the scroll moves; `axis` is `"y"` or `"x"`, default `"y"`, so a sideways scroll is `scrollBy(delta, false, "x")`), `scrollIntoView(smooth?)`, `splice(start, end, text)`, `selectAll()`, `addMark(mark, offset?)`, `removeMark(mark)`.
 
 | component | props (file:line) |
 | --- | --- |
-| `Box` | `BoxProps` `:78`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave`, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
-| `Text` | `TextProps` `:128`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:177`. multi-line editor; with `style.wrap: false` it is single-line and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onPasteImage`, `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
-| `Image` | `ImageProps` `:211`. `src` path or url, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
-| `Path` | `PathProps` `:104`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
-| `MarkedText` | `MarkedTextProps` `:197`. `text`, `marks`, `renderMark`, `serializeMark` |
+| `Box` | `BoxProps` `:87`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; the nearest box with the handler gets it, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave`, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
+| `Text` | `TextProps` `:142`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
+| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onPasteImage`, `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Image` | `ImageProps` `:228`. `src` path or url, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
+| `Path` | `PathProps` `:116`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
+| `MarkedText` | `MarkedTextProps` `:214`. `text`, `marks`, `renderMark`, `serializeMark` |
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
 | `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `highlight`, `highlightBg` |
 | `WebView` | see WebView |
@@ -223,11 +223,11 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 ```ts
 ClickEvent   { x, y, offset? }                                           // :11
-ScrollEvent  { offset, max }                                             // :17
-WheelEvent   { x, y, deltaX, deltaY, precise, mods }                     // :29
-PointerEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :38
-DragEvent    { phase: "start" | "move" | "end", x, y, mods }             // :51
-PastedImage  { path, width, height, source: "clipboard" | "osc" | "file" } // :150
+ScrollEvent  { offset, max, offsetX, maxX }                              // :22
+WheelEvent   { x, y, deltaX, deltaY, precise, mods }                     // :38
+PointerEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :47
+DragEvent    { phase: "start" | "move" | "end", x, y, mods }             // :60
+PastedImage  { path, width, height, source: "clipboard" | "osc" | "file" } // :164
 ```
 
 Coordinates are pixels relative to the element.
@@ -269,7 +269,7 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 | `style` | layout style |
 | `preload` | preload script path |
 | `partition` | session name, made persistent |
-| `persist` | `false` keeps the partition in memory: nothing it stores reaches disk, and it is gone when the app quits; its pages get no favicon <!-- fixme: placeholder copy --> |
+| `persist` | `false` keeps the partition in memory: nothing it stores reaches disk, and it is gone when the app quits; its pages get no favicon  |
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
 | `clipboardRead` | allows the page to read the clipboard |
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |

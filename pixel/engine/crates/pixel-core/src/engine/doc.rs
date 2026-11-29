@@ -37,7 +37,7 @@ impl Engine {
             let Some(scope) = tree.doc_scope() else {
                 continue;
             };
-            let scroll = tree.scroll_state(scope).map_or(0, |s| s.position.to_bits());
+            let scroll = tree.scroll_state(scope, crate::scroll::Axis::Y).map_or(0, |s| s.position.to_bits());
             current = Some((view, scope, sel, scroll));
             break;
         }

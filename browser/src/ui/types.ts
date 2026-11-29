@@ -44,11 +44,14 @@ export type NewTabSuggestion =
 export interface NewTabView {
   suggestions: NewTabSuggestion[];
   index: number;
+  noTabs: boolean;
 }
 
 export interface TabRow {
   id: number;
   title: string;
+  renamed: boolean;
+  renaming: boolean;
   favicon: string | null;
   active: boolean;
   agentControlled: boolean;
@@ -161,9 +164,12 @@ export interface ChromeActions {
   paletteClose(): void;
   tabSwitch(id: number): void;
   tabClose(id: number): void;
+  tabMove(id: number, index: number): void;
   tabNew(): void;
   tabMenu(): void;
   tabMute(id: number): void;
+  tabContextMenu(id: number, x: number, y: number): void;
+  tabRenameSubmit(id: number, title: string): void;
   grab(): void;
   newTabQuery(text: string): void;
   newTabSubmit(text: string): void;
@@ -201,6 +207,7 @@ export interface ChromeLayout {
   } | null;
   rem: number;
   frame: number;
+  stroke: number;
   radius: number;
 }
 

@@ -25,7 +25,7 @@ export function PageContextMenu({
       let row = rem * 1.8 + menuPad * 2 + item.label.length * charW;
       if (item.shortcut) row += rem * 1 + item.shortcut.length * shortcutW;
       return Math.max(widest, row);
-    }, view.zoomPercent === undefined ? rem * 10 : rem * 14),
+    }, view.zoomPercent === undefined ? rem * 10 : rem * 15.5),
   );
   const dividerH = menuPad * 2 + 1;
   const height = view.items.length * rowH + menuPad * 2 + (view.zoomPercent === undefined ? 0 : rowH + dividerH);
@@ -146,6 +146,7 @@ function ZoomRow({
       <Text style={{ flexGrow: 1, flexBasis: 0, fontSize: rem * 0.82, color: theme.fg, wrap: false, selectable: false }}>
         Zoom
       </Text>
+      <ZoomButton icon="reset" size={controlH} rem={rem} theme={theme} onClick={() => actions.pageMenuZoom(0)} />
       <Box
         style={{
           height: controlH,

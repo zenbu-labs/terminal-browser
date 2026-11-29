@@ -1,4 +1,5 @@
 use crate::image_cache::ImageStatus;
+use crate::scroll::Axis;
 use crate::shape::ShapeProps;
 use crate::style::{Color, LinearGradient};
 use crate::text_input::{CaretShape, Mark};
@@ -158,6 +159,7 @@ pub struct Caret {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scrollbar {
+    pub axis: Axis,
     pub track: Option<(PxRect, Color)>,
     pub thumb: (PxRect, Color),
 }

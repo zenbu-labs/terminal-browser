@@ -46,6 +46,8 @@ export function Chrome({
   layout,
   colors,
   findOpen,
+  agentGlow,
+  tabScroll,
   palette,
   tabs,
   newTab,
@@ -73,6 +75,8 @@ export function Chrome({
   layout: ChromeLayout;
   colors: EngineInfo["colors"];
   findOpen: boolean;
+  agentGlow: boolean;
+  tabScroll: boolean;
   palette: PaletteView | null;
   tabs: TabRow[];
   newTab: NewTabView | null;
@@ -122,6 +126,7 @@ export function Chrome({
             layout={layout}
             theme={theme}
             tabs={tabs}
+            tabScroll={tabScroll}
             record={record}
             profiling={profiling}
             grabActive={grabActive}
@@ -136,7 +141,7 @@ export function Chrome({
         agentActive={agentActive}
         coveredByReview={record?.canvas != null}
       />
-      {agentActive && <AgentGlow layout={layout} theme={theme} intensity={glowPulse} />}
+      {agentActive && agentGlow && <AgentGlow layout={layout} theme={theme} intensity={glowPulse} />}
       {layout.devtools && devtools && (
         <DevtoolsPane
           layout={layout}
@@ -285,6 +290,7 @@ function Toolbar({
   layout,
   theme,
   tabs,
+  tabScroll,
   record,
   profiling,
   grabActive,
@@ -295,6 +301,7 @@ function Toolbar({
   layout: ChromeLayout;
   theme: Theme;
   tabs: TabRow[];
+  tabScroll: boolean;
   record: RecordView | null;
   profiling: boolean;
   grabActive: boolean;
@@ -354,6 +361,7 @@ function Toolbar({
         width={stripWidth}
         url={state.url}
         theme={theme}
+        scroll={tabScroll}
       />
       <ToolbarButton
         icon="select"

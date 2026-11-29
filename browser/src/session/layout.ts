@@ -86,19 +86,32 @@ export function recordBarHeight(info: EngineInfo): number {
   return Math.round(info.basePx * 4.0);
 }
 
+export interface ChromeOptions {
+  bare: boolean;
+  padded: boolean;
+  bordered: boolean;
+  rounded: boolean;
+  toolbar: boolean;
+}
+
 export function computeLayout(
   info: EngineInfo,
   scale: number,
   devtools: DevtoolsPlacement | null,
-  recordBar = 0,
-  bare = false,
+  recordBar: number,
+  options: ChromeOptions,
 ): SessionLayout {
-  const toolbarHeight = bare
-    ? 0
-    : Math.min(info.height - info.cellHeight, Math.round(info.basePx * 2.1));
-  const pad = bare ? 0 : Math.round(info.basePx * 0.45);
-  const padLeft = bare ? 0 : Math.round(info.basePx * 0.2);
-  const padBottom = bare ? 0 : Math.round(info.basePx * 0.2);
+  const toolbarHeight =
+    options.bare || !options.toolbar
+      ? 0
+      : Math.min(info.height - info.cellHeight, Math.round(info.basePx * 2.1));
+  const stroke = Math.max(1, Math.round(scale));
+  const frame = !options.bare && options.bordered ? stroke : 0;
+  const padded = !options.bare && options.padded;
+  const pad = padded ? Math.round(info.basePx * 0.45) : frame;
+  const padLeft = padded ? Math.round(info.basePx * 0.2) : frame;
+  const padBottom = padded ? Math.round(info.basePx * 0.2) : frame;
+  const padTop = toolbarHeight > 0 ? 0 : padBottom;
   const chrome: ChromeLayout = {
     width: info.width,
     height: info.height,
@@ -107,14 +120,15 @@ export function computeLayout(
     contentHeight: Math.max(1, info.height - toolbarHeight - recordBar),
     page: {
       x: padLeft,
-      y: toolbarHeight,
+      y: toolbarHeight + padTop,
       width: Math.max(1, info.width - padLeft - pad),
-      height: Math.max(1, info.height - toolbarHeight - padBottom - recordBar),
+      height: Math.max(1, info.height - toolbarHeight - padTop - padBottom - recordBar),
     },
     devtools: null,
     rem: info.basePx,
-    frame: bare ? 0 : Math.max(1, Math.round(scale)),
-    radius: bare ? 0 : Math.max(2, info.basePx * 0.55 - 1),
+    frame,
+    stroke,
+    radius: !options.bare && options.rounded ? Math.max(2, info.basePx * 0.55 - 1) : 0,
   };
   const gap = Math.max(2, Math.round(info.basePx * 0.25));
   const split = splitForDevtools(chrome.page, devtools, gap);

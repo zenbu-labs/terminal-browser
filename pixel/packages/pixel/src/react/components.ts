@@ -12,6 +12,7 @@ import {
 
 import type {
   BoxProps,
+  ScrollAxis,
   ImageProps,
   InputProps,
   MarkedTextProps,
@@ -24,8 +25,8 @@ export interface NodeHandle {
   id: number;
   focus(): void;
   blur(): void;
-  scrollTo(offset: number, smooth?: boolean, reveal?: boolean): void;
-  scrollBy(delta: number, reveal?: boolean): void;
+  scrollTo(offset: number, smooth?: boolean, reveal?: boolean, axis?: ScrollAxis): void;
+  scrollBy(delta: number, reveal?: boolean, axis?: ScrollAxis): void;
   scrollIntoView(smooth?: boolean, reveal?: boolean): void;
   splice(start: number, end: number, text: string): void;
   selectAll(): void;

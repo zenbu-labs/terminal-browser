@@ -73,6 +73,7 @@ export type {
   PathProps,
   ShapeStroke,
   ClickEvent,
+  ContextMenuEvent,
   DragEvent,
   EventMods,
   MouseMoveEvent,

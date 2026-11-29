@@ -78,6 +78,7 @@ export interface Style {
   position?: "flow" | "absolute" | "sticky";
   inset?: InsetEdges;
   overflow?: "visible" | "hidden" | "scroll";
+  overflowX?: "visible" | "hidden" | "scroll";
   layout?: "flex" | "list";
   scrollAnchor?: "auto" | "end";
   justifyContent?: "start" | "center" | "end" | "space-between";
@@ -166,6 +167,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     position: style.position,
     inset: style.inset,
     overflow: style.overflow,
+    overflowX: style.overflowX,
     layout: style.layout,
     scrollAnchor: style.scrollAnchor,
     justifyContent: style.justifyContent,

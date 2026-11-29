@@ -340,7 +340,7 @@ impl Engine {
 
     fn reveal_caret_y(&mut self, view: usize, focus: NodeId) {
         let tree = &self.comp.views[view].tree;
-        let Some(scroller) = tree.parent(focus).and_then(|p| tree.scroll_parent(p)) else {
+        let Some(scroller) = tree.parent(focus).and_then(|p| tree.scroll_parent(p, crate::scroll::Axis::Y)) else {
             return;
         };
         let Some(area) = tree.scroll_area(scroller) else {
@@ -360,9 +360,9 @@ impl Engine {
         };
         let caret = geometry.caret_rect(&text, &marks, cursor, &self.fonts);
         let margin = px * 1.1;
-        let current = tree.scroll_state(scroller).map_or(0.0, |s| s.target);
+        let current = tree.scroll_state(scroller, crate::scroll::Axis::Y).map_or(0.0, |s| s.target);
         if let Some(target) = area.target_to_reveal(caret, current, margin)
-            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller)
+            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
         {
             state.reveal = false;
             state.set_target(target);

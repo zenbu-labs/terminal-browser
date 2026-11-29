@@ -4,6 +4,7 @@ use std::time::Instant;
 use super::{DragPhase, Engine, EngineEvent};
 use crate::menu::MenuClick;
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
+use crate::scroll::Axis;
 use crate::tree::{HitTarget, NodeId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,11 +135,16 @@ impl Engine {
                 let view = self.comp.view_at(point.0);
                 let local = self.comp.to_local(view, point);
                 self.active_view = view;
-                if self.default_menu && !self.comp.views[view].tree.surface_at(local.0, local.1) {
+                let tree = &self.comp.views[view].tree;
+                let node = tree.hit_context_menu(local.0, local.1);
+                let key = node.and_then(|id| tree.key_of(id)).map(str::to_string);
+                if node.is_none() && self.default_menu && !tree.surface_at(local.0, local.1) {
                     self.open_menu(view, local);
                 }
                 out.push(EngineEvent::RightClick {
                     view,
+                    node,
+                    key,
                     x: local.0,
                     y: local.1,
                 });
@@ -151,9 +157,9 @@ impl Engine {
                 }
                 let divider_hover = self.comp.on_divider(point.0);
                 self.comp.set_divider_hover(divider_hover);
-                if let Some((view, id, grab)) = self.bar_drag {
+                if let Some((view, ..)) = self.bar_drag {
                     let local = self.comp.to_local(view, point);
-                    self.drag_bar_to(view, id, local.1 - grab);
+                    self.drag_bar_with(view, local);
                     return Ok(());
                 }
                 let view = self.comp.view_at(point.0);
@@ -167,11 +173,7 @@ impl Engine {
                         self.comp.dirty = true;
                     }
                 }
-                let bar_hover = self.bar_at(view, local).map(|id| (view, id));
-                if bar_hover != self.bar_hover {
-                    self.bar_hover = bar_hover;
-                    self.comp.views[view].tree.mark_paint();
-                }
+                self.track_bar_hover(view, local);
                 self.track_hover(view, local);
                 self.update_hover_target(view, local, out);
                 if let Some(id) = self.comp.views[view].tree.hit_move(local.0, local.1) {
@@ -272,35 +274,26 @@ impl Engine {
                     }
                 }
             }
-            MouseKind::ScrollLeft | MouseKind::ScrollRight => {
-                let view = self.comp.view_at(point.0);
-                let local = self.comp.to_local(view, point);
-                let delta = if mouse.kind == MouseKind::ScrollLeft {
-                    -(self.cell.0 as f32)
-                } else {
-                    self.cell.0 as f32
-                };
-                self.emit_wheel(view, local, delta, 0.0, false, mouse.mods, out);
-            }
-            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+            MouseKind::ScrollUp | MouseKind::ScrollDown | MouseKind::ScrollLeft | MouseKind::ScrollRight => {
                 let view = self.comp.view_at(point.0);
                 self.mark_scroll(view);
                 let local = self.comp.to_local(view, point);
-                let delta = if mouse.kind == MouseKind::ScrollUp {
-                    -(self.cell.1 as f32)
-                } else {
-                    self.cell.1 as f32
+                let line = self.cell.1 as f32;
+                let step = match mouse.kind {
+                    MouseKind::ScrollUp => (0.0, -line),
+                    MouseKind::ScrollDown => (0.0, line),
+                    MouseKind::ScrollLeft => (-line, 0.0),
+                    _ => (line, 0.0),
                 };
-                if self.emit_wheel(view, local, 0.0, delta, false, mouse.mods, out) {
+                if self.emit_wheel(view, local, step.0, step.1, false, mouse.mods, out) {
                     return Ok(());
                 }
-                if let Some(area) = self.comp.views[view].tree.scroll_area_at(local.0, local.1) {
-                    let max = area.max_scroll();
-                    let node = area.node;
-                    let profile = self.profile.clone();
-                    if let Some(state) = self.comp.views[view].tree.scroll_state_mut(node) {
-                        state.tick(profile.as_ref(), delta, max);
-                    }
+                let step = super::scroll::sideways(step, mouse.mods);
+                if step.0 != 0.0 {
+                    self.wheel_tick(view, local, Axis::X, step.0);
+                }
+                if step.1 != 0.0 {
+                    self.wheel_tick(view, local, Axis::Y, step.1);
                 }
             }
             _ => {}
@@ -392,7 +385,7 @@ impl Engine {
             precise,
             mods,
         });
-        tree.scroll_area(node).is_none()
+        !(tree.scrolls(node, Axis::X) || tree.scrolls(node, Axis::Y))
     }
 
     fn mark_pointer(&mut self, name: &'static str, point: (f32, f32)) {
@@ -484,6 +477,17 @@ impl Engine {
             }
         }
         Ok(true)
+    }
+
+    pub(super) fn track_bar_hover(&mut self, view: usize, local: (f32, f32)) {
+        let bar_hover = self.bar_at(view, local).map(|(id, axis)| (view, id, axis));
+        if bar_hover != self.bar_hover {
+            if let Some((old, ..)) = self.bar_hover {
+                self.comp.views[old].tree.mark_paint();
+            }
+            self.bar_hover = bar_hover;
+            self.comp.views[view].tree.mark_paint();
+        }
     }
 
     pub(super) fn track_hover(&mut self, view: usize, local: (f32, f32)) {
