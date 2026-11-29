@@ -98,9 +98,7 @@ export const SETTINGS = {
   }),
   "tabs.scroll": setting({
     group: "appearance",
-    // fixme: placeholder copy
     label: "Scrollable tabs",
-    // fixme: placeholder copy
     hint: "When tabs don't fit inside tab bar, scroll the tab bar sideways instead of shrinking tabs down to their icons",
     schema: z.enum(["on", "off"]),
     default: "off",
@@ -231,9 +229,7 @@ export const SETTINGS = {
   }),
   "debug.developerMode": setting({
     group: "advanced",
-    // fixme: placeholder copy
     label: "Developer mode",
-    // fixme: placeholder copy
     hint: "Show developer commands in the command palette",
     schema: z.enum(["on", "off"]),
     default: "off",

@@ -1347,7 +1347,6 @@ class Session {
         return;
       case "tab.copyLink":
         this.root?.setClipboard(tab.state.url);
-        // fixme: placeholder copy
         this.showToast("Link copied", "done");
         return;
       case "tab.rename":
@@ -1515,13 +1514,9 @@ class Session {
 
   private tabMenuItems(): PageMenuItem[] {
     return [
-      // fixme: placeholder copy
       { id: "tab.duplicate", label: "Duplicate", enabled: true, shortcut: this.keymap.label("tab.duplicate") },
-      // fixme: placeholder copy
       { id: "tab.copyLink", label: "Copy link", enabled: true, shortcut: this.keymap.label("tab.copyLink") },
-      // fixme: placeholder copy
       { id: "tab.rename", label: "Rename tab", enabled: true, shortcut: this.keymap.label("tab.rename") },
-      // fixme: placeholder copy
       { id: "tab.close", label: "Close tab", enabled: true, shortcut: this.keymap.label("tab.close") },
     ];
   }

@@ -36,9 +36,7 @@ impl Area {
     }
 }
 
-// fixme: placeholder copy
 const WEB_VIEW_LABEL: &str = "web view";
-// fixme: placeholder copy
 const IMAGE_LABEL: &str = "image";
 
 const MONO_HIGHLIGHT_DISTANCE: u32 = 6000;

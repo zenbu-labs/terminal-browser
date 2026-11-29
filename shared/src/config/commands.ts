@@ -15,11 +15,8 @@ export const COMMANDS = {
   "settings.open": { label: "Settings", keys: shared(["ctrl+,"]) },
   "tab.new": { label: "New tab", keys: platform(["cmd+t", "ctrl+t"], ["ctrl+t"]) },
   "tab.close": { label: "Close tab", keys: platform(["cmd+w"], ["ctrl+w"]) },
-  // fixme: placeholder copy
   "tab.duplicate": { label: "Duplicate tab", keys: platform(["cmd+shift+d", "ctrl+shift+d"], ["ctrl+shift+d"]) },
-  // fixme: placeholder copy
   "tab.copyLink": { label: "Copy tab link", keys: platform(["cmd+shift+c", "ctrl+shift+c"], ["ctrl+alt+c"]) },
-  // fixme: placeholder copy
   "tab.rename": { label: "Rename tab", keys: platform(["cmd+alt+r", "ctrl+alt+r"], ["ctrl+alt+r"]) },
   "tab.next": {
     label: "Next tab",

@@ -181,8 +181,6 @@ export class DevtoolsWindow {
     if (contents.getURL().startsWith("devtools://") && !contents.isLoading()) this.applyColorScheme();
   }
 
-  // the inspector resets the page's prefers-color-scheme to its own setting when it starts,
-  // so the page's dark mode has to be set through that setting instead of only from the page
   private applyColorScheme() {
     void this.window.webContents
       .executeJavaScript(colorSchemeScript(this.colorScheme), true)

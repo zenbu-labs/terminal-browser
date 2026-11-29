@@ -249,7 +249,6 @@ export class PageHost {
       this.handleWindowOpen(details, this.window.webContents),
     );
     this.window.webContents.on("did-create-window", (child) => this.adoptPopup(child));
-    // closing the inspector clears the page's prefers-color-scheme along with its own settings
     this.window.webContents.on("devtools-closed", () => {
       void this.emulateColorScheme().catch(() => {});
     });

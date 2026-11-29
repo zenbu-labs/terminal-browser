@@ -3,7 +3,6 @@ import type { SettingsSection } from "../types";
 export const copy = {
   sections: {
     general: "General",
-    // fixme: placeholder copy
     appearance: "Browser UI",
     shortcuts: "Shortcuts",
     advanced: "Advanced",

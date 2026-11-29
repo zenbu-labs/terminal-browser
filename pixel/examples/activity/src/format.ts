@@ -22,8 +22,6 @@ export function duration(seconds: number): string {
   return `${minutes}m`;
 }
 
-// fixme: placeholder copy
-/** ps prints elapsed time as [[dd-]hh:]mm:ss */
 export function elapsedSeconds(elapsed: string): number {
   const [daysPart, clock] = elapsed.includes("-") ? elapsed.split("-") : ["0", elapsed];
   const parts = clock.split(":").map(Number).reverse();
