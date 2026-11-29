@@ -42,11 +42,14 @@ export const COMMANDS = {
     label: "Clear browsing data",
     keys: platform(["cmd+shift+x", "ctrl+shift+x"], ["ctrl+shift+x"]),
   },
-  "data.import": { label: "Import from browser", keys: shared([]) },
+  "data.import": {
+    label: "Import from browser",
+    keys: platform(["cmd+shift+o", "ctrl+shift+o"], ["ctrl+shift+o"]),
+  },
   "toolbar.toggle": { label: "Toggle toolbar", keys: shared(["ctrl+s"]) },
-  "zoom.in": { label: "Zoom in", keys: platform(["cmd+=", "ctrl+="], ["ctrl+="]) },
-  "zoom.out": { label: "Zoom out", keys: platform(["cmd+-", "ctrl+-"], ["ctrl+-"]) },
-  "zoom.reset": { label: "Reset zoom", keys: platform(["cmd+0", "ctrl+0"], ["ctrl+0"]) },
+  "zoom.in": { label: "Zoom in", keys: platform(["ctrl+=", "cmd+="], ["ctrl+="]) },
+  "zoom.out": { label: "Zoom out", keys: platform(["ctrl+-", "cmd+-"], ["ctrl+-"]) },
+  "zoom.reset": { label: "Reset zoom", keys: platform(["ctrl+0", "cmd+0"], ["ctrl+0"]) },
   "ui.zoom.in": { label: "Zoom UI in", keys: platform(["cmd+shift+=", "ctrl+shift+="], ["ctrl+shift+="]) },
   "ui.zoom.out": { label: "Zoom UI out", keys: platform(["cmd+shift+-", "ctrl+shift+-"], ["ctrl+shift+-"]) },
   "ui.zoom.reset": {

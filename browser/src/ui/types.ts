@@ -91,7 +91,7 @@ export interface ImportView {
 export interface PageMenuView {
   x: number;
   y: number;
-  zoomPercent?: number;
+  zoom?: { percent: number; shortcut: string };
   items: PageMenuItem[];
 }
 

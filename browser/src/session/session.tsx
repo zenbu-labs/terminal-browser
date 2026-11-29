@@ -90,6 +90,20 @@ import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { TabManager } from "./tabs";
 
+function splitChord(label: string): [string, string] {
+  const at = label.lastIndexOf("+", label.length - 2);
+  return at < 0 ? ["", label] : [label.slice(0, at), label.slice(at + 1)];
+}
+
+function zoomShortcut(out: string, into: string): string {
+  if (!out || !into) return out || into;
+  const [outMods, outKey] = splitChord(out);
+  const [inMods, inKey] = splitChord(into);
+  if (outMods !== inMods) return `${out} / ${into}`;
+  const plus = inKey === "=" ? "+" : inKey;
+  return outMods ? `${outMods} ${outKey}/${plus}` : `${outKey}/${plus}`;
+}
+
 function displayHz(): number {
   try {
     return Math.max(0, screen.getPrimaryDisplay().displayFrequency);
@@ -1667,7 +1681,10 @@ class Session {
       return {
         x: this.layout.width,
         y: this.layout.toolbarHeight,
-        zoomPercent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
+        zoom: {
+          percent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
+          shortcut: zoomShortcut(this.keymap.label("zoom.out"), this.keymap.label("zoom.in")),
+        },
         items: this.toolbarMenuItems(),
       };
     }
