@@ -42,6 +42,8 @@ export const COMMANDS = {
     label: "Clear browsing data",
     keys: platform(["cmd+shift+x", "ctrl+shift+x"], ["ctrl+shift+x"]),
   },
+  // fixme: placeholder copy
+  "data.import": { label: "Import from browser", keys: shared([]) },
   "toolbar.toggle": { label: "Toggle toolbar", keys: shared(["ctrl+s"]) },
   "zoom.in": { label: "Zoom in", keys: platform(["cmd+=", "ctrl+="], ["ctrl+="]) },
   "zoom.out": { label: "Zoom out", keys: platform(["cmd+-", "ctrl+-"], ["ctrl+-"]) },

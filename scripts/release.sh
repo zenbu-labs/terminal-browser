@@ -35,6 +35,16 @@ if [ -n "$DARWIN_ARCH" ]; then
   rm -f "$STAGE/browser/node_modules/@zenbu-labs/pixel-native-$TARGET/native-scroll-helper"
 fi
 
+if [ -n "$DARWIN_ARCH" ]; then
+  TB_NATIVE="$ROOT/native/dist/terminal-browser.node"
+  if [ ! -f "$TB_NATIVE" ]; then
+    echo "refusing to build: $TB_NATIVE is missing; run pnpm --filter terminal-browser-native build -- --release" >&2
+    exit 1
+  fi
+  mkdir -p "$STAGE/native/dist"
+  cp "$TB_NATIVE" "$STAGE/native/dist/"
+fi
+
 AGENT_BROWSER_BIN="$("$ROOT/scripts/agent-browser.sh" --path)"
 cp "$AGENT_BROWSER_BIN" "$STAGE/agent-browser/bin/agent-browser"
 
@@ -76,14 +86,7 @@ if [ -n "$DARWIN_ARCH" ] && [ -e "$FRAMEWORK_BINARY" ] && [ ! -L "$FRAMEWORK_BIN
 fi
 if [ -n "$DARWIN_ARCH" ]; then
   APP="$STAGE/electron/terminal-browser.app"
-  ditto "$ELECTRON_DIST/Electron.app" "$APP"
-  mv "$APP/Contents/MacOS/pixel" "$APP/Contents/MacOS/terminal-browser"
-  /usr/libexec/PlistBuddy \
-    -c "Set :CFBundleExecutable terminal-browser" \
-    -c "Set :CFBundleName terminal-browser" \
-    -c "Set :CFBundleDisplayName terminal-browser" \
-    -c "Set :CFBundleIdentifier dev.zenbu.terminal-browser" \
-    "$APP/Contents/Info.plist" >/dev/null
+  "$ROOT/scripts/brand-app.sh" "$ELECTRON_DIST/Electron.app" "$APP" dev.zenbu.terminal-browser
   ELECTRON_EXE="electron/terminal-browser.app/Contents/MacOS/terminal-browser"
   NATIVE_SCROLL='export NATIVE_SCROLL_HELPER="${NATIVE_SCROLL_HELPER:-$ROOT/bin/native-scroll-helper}"'
   FUSE_TARGET="$APP"

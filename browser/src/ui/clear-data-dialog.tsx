@@ -146,7 +146,7 @@ function CheckRow({
   );
 }
 
-function DialogButton({
+export function DialogButton({
   label,
   tone,
   enabled,
@@ -155,13 +155,13 @@ function DialogButton({
   onClick,
 }: {
   label: string;
-  tone: "neutral" | "danger";
+  tone: "neutral" | "primary" | "danger";
   enabled: boolean;
   rem: number;
   theme: Theme;
   onClick(): void;
 }) {
-  const danger = tone === "danger";
+  const tint = tone === "danger" ? theme.red : tone === "primary" ? theme.accent : null;
   return (
     <Box
       style={{
@@ -169,8 +169,8 @@ function DialogButton({
         alignItems: "center",
         padding: { left: rem * 1.1, right: rem * 1.1 },
         cornerRadius: rem * 0.35,
-        background: danger ? mix(theme.overlay, theme.red, enabled ? 0.3 : 0.12) : theme.field,
-        hoverBackground: enabled ? (danger ? mix(theme.overlay, theme.red, 0.5) : theme.hoverStrong) : undefined,
+        background: tint ? mix(theme.overlay, tint, enabled ? 0.3 : 0.12) : theme.field,
+        hoverBackground: enabled ? (tint ? mix(theme.overlay, tint, 0.5) : theme.hoverStrong) : undefined,
         flexShrink: 0,
       }}
       onClick={enabled ? onClick : undefined}

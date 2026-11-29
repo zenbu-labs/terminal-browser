@@ -126,6 +126,8 @@ importers:
         specifier: ^5.5.0
         version: 5.9.3
 
+  native: {}
+
   pixel/examples/activity:
     dependencies:
       '@zenbu-labs/pixel':

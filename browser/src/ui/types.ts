@@ -13,6 +13,7 @@ import type {
   ZoomDirection,
 } from "@zenbu-labs/pixel";
 import type { RecordActions } from "../record/types";
+import type { ImportFailure } from "../import";
 import type { BrowsingDataKind } from "../session/browsing-data";
 import type { IconName } from "./icons";
 
@@ -76,6 +77,15 @@ export interface PageMenuItem {
 export interface ClearDataView {
   checked: BrowsingDataKind[];
   clearing: boolean;
+}
+
+export interface ImportView {
+  browsers: SettingChoiceView[];
+  browser: string | null;
+  profiles: SettingChoiceView[];
+  profile: string | null;
+  importing: boolean;
+  failure: { kind: ImportFailure | "unknown"; detail: string } | null;
 }
 
 export interface PageMenuView {
@@ -186,6 +196,11 @@ export interface ChromeActions {
   clearDataToggle(kind: BrowsingDataKind): void;
   clearDataConfirm(): void;
   clearDataCancel(): void;
+  importPickBrowser(id: string): void;
+  importPickProfile(id: string): void;
+  importConfirm(): void;
+  importCancel(): void;
+  importOpenPrivacySettings(): void;
   settings: SettingsActions;
   profileStop(): void;
   record: RecordActions;
