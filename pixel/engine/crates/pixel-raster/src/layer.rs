@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use pixel_core::fonts::Font;
 use pixel_core::scene::{Item, LayerKind, Op, Scroll};
 use pixel_core::surfaces::Rect;
-use pixel_core::{Color, PxRect};
+use pixel_core::{Axis, Color, PxRect};
 
 use crate::canvas::{Canvas, Overlay, ScrollLayer};
 use crate::draw::{Skip, paint_scene, paint_subtree};
@@ -198,7 +198,7 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
     if let Some((rect, (x, y))) = thumb {
         let mut canvas = Canvas::new(rect.w, rect.h);
         let color = plan.list.after.iter().find_map(|op| match op {
-            Op::Scrollbar(bar) => Some(bar.thumb),
+            Op::Scrollbar(bar) if bar.axis == Axis::Y => Some(bar.thumb),
             _ => None,
         });
         if let Some((r, color)) = color {

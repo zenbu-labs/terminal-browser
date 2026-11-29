@@ -2,6 +2,14 @@ import type { TextureInfo } from "electron";
 
 export type DevtoolsDock = "bottom" | "right";
 
+export type ColorScheme = "dark" | "light";
+
+export function colorSchemeFor(background: string): ColorScheme {
+  const n = parseInt(background.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? "dark" : "light";
+}
+
 export interface WebViewState {
   url: string;
   title: string;

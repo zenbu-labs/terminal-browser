@@ -60,20 +60,24 @@ terminal-browser upgrade # upgrade to the latest version
 | --- | --- | --- |
 | Quit | ctrl+q or ctrl+c | ctrl+q |
 | New tab | cmd+t | ctrl+t |
+| Duplicate tab | cmd+shift+d or ctrl+shift+d | ctrl+shift+d |
+| Copy tab link | cmd+shift+c or ctrl+shift+c | ctrl+alt+c |
+| Rename tab | cmd+alt+r or ctrl+alt+r | ctrl+alt+r |
 | Next / previous tab | ctrl+tab / ctrl+shift+tab or cmd+alt+right / cmd+alt+left | ctrl+tab / ctrl+shift+tab or ctrl+pagedown / ctrl+pageup |
-| Edit URL | cmd+l | ctrl+l |
+| Edit URL | cmd+l or ctrl+l | ctrl+l |
 | Command palette | cmd+p | ctrl+k or alt+k |
 | Find in page | cmd+shift+f | ctrl+shift+f |
 | Next / previous match | enter / shift+enter | enter / shift+enter |
-| Reload | cmd+r | ctrl+r |
+| Reload | cmd+r or ctrl+r | ctrl+r |
 | Back / forward | cmd+[ / cmd+] or ctrl+[ / ctrl+] | ctrl+[ / ctrl+] |
 | Zoom in / out / reset | your terminal's zoom keybind | your terminal's zoom keybind |
 | Devtools | cmd+shift+i or f12 | ctrl+shift+i or f12 |
 | Devtools console | cmd+alt+j | ctrl+alt+j |
 | Copy / paste / cut | cmd+c / cmd+v / cmd+x | ctrl+c / ctrl+v / ctrl+x |
-| Record page (start/stop) | ctrl+r | ctrl+shift+r |
+| Record page (start/stop) | ctrl+shift+r | ctrl+shift+r |
 | Complete recording review | ctrl+enter | ctrl+enter |
 | Start element selection (send to agent) | ctrl+g | ctrl+g |
+| Clear browsing data | cmd+shift+x or ctrl+shift+x | ctrl+shift+x |
 | Close popup / overlay | escape | escape |
 
 

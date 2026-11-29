@@ -12,6 +12,7 @@ export interface Tab {
   readonly ref: RefObject<WebViewHandle>;
   readonly transparent: boolean;
   state: WebViewState;
+  customTitle: string | null;
   targetId: string | null;
   agentControlAt: number | null;
   devtools: boolean;
@@ -72,7 +73,7 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true): Tab {
+  create(url: string, activate = true, after?: Tab): Tab {
     const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
@@ -84,15 +85,31 @@ export class TabManager {
       // happens, but it's a little complex and this case is much less often than initially spawning on .md for our users
       transparent: first && isMarkdownDocument(url),
       state: initialWebViewState(url),
+      customTitle: null,
       targetId: null,
       agentControlAt: null,
       devtools: false,
     };
-    this.tabs.push(tab);
+    const at = after ? this.tabs.indexOf(after) : -1;
+    if (at >= 0) this.tabs.splice(at + 1, 0, tab);
+    else this.tabs.push(tab);
     if (activate) this.activate(tab.id);
     this.host.onTabsChanged();
     this.host.requestRender();
     return tab;
+  }
+
+  duplicate(id: number) {
+    const tab = this.get(id);
+    if (tab) this.create(tab.state.url, true, tab);
+  }
+
+  rename(id: number, title: string) {
+    const tab = this.get(id);
+    if (!tab) return;
+    tab.customTitle = title.trim() || null;
+    this.host.onTabsChanged();
+    this.host.requestRender();
   }
 
   get(id: number): Tab | null {
@@ -179,6 +196,16 @@ export class TabManager {
     this.host.requestRender();
   }
 
+  move(id: number, index: number) {
+    const from = this.tabs.findIndex((t) => t.id === id);
+    if (from < 0) return;
+    const [tab] = this.tabs.splice(from, 1);
+    this.tabs.splice(Math.max(0, Math.min(index, this.tabs.length)), 0, tab);
+    if (from === this.tabs.indexOf(tab)) return;
+    this.host.onTabsChanged();
+    this.host.requestRender();
+  }
+
   has(id: number): boolean {
     return this.tabs.some((tab) => tab.id === id);
   }
@@ -255,14 +282,16 @@ export class TabManager {
     return this.tabs.find((tab) => tab.ref.current === handle) ?? null;
   }
 
-  private label(tab: Tab): string {
-    return tab.state.title || displayUrl(tab.state.url);
+  label(tab: Tab): string {
+    return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  view(): TabRow[] {
+  view(renamingId: number | null): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title: this.label(tab),
+      renamed: tab.customTitle != null,
+      renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
       active: tab.id === this.activeId,
       agentControlled: tab.agentControlAt != null,

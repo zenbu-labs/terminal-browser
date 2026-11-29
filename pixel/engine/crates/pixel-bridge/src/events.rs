@@ -72,9 +72,14 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::RightClick { view, x, y } => json!({
+        EngineEvent::RightClick { view, node, key, x, y } => json!({
             "type": "rightClick",
             "view": view,
+            "node": match node {
+                Some(node) => Some(ids.get(*view)?.ext(*node)?),
+                None => None,
+            },
+            "key": key,
             "x": x,
             "y": y,
         }),
@@ -132,6 +137,8 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             key,
             offset,
             max,
+            offset_x,
+            max_x,
         } => json!({
             "type": "scroll",
             "view": view,
@@ -139,6 +146,8 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "key": key,
             "offset": offset,
             "max": max,
+            "offsetX": offset_x,
+            "maxX": max_x,
         }),
         EngineEvent::Stick {
             view,

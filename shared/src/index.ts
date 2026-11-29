@@ -24,11 +24,9 @@ export {
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
-  lastUrl,
   setLastActiveDay,
   setLastLaunchDay,
   setLastSeenVersion,
-  setLastUrl,
 } from "./app-state";
 export {
   INTEROP_APPS_DIR,

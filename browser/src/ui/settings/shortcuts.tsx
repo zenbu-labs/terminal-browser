@@ -119,8 +119,10 @@ function ShortcutLine({
         style={{
           flexGrow: 1,
           flexBasis: 0,
+          minWidth: 0,
           fontSize: rem * 0.92,
           wrap: false,
+          ellipsis: true,
           selectable: false,
         }}
       >
@@ -182,8 +184,8 @@ function Chip({
   theme: Theme;
   onClick(): void;
 }) {
-  const border = tone === "modified" ? withAlpha(theme.accent, 150) : theme.fieldBorder;
-  const color = tone === "muted" ? theme.disabled : theme.fg;
+  const modified = tone === "modified";
+  const color = modified ? theme.yellow : tone === "muted" ? theme.disabled : theme.fg;
   return (
     <Box
       style={{
@@ -192,9 +194,9 @@ function Chip({
         alignItems: "center",
         padding: { left: rem * 0.45, right: rem * 0.45 },
         cornerRadius: rem * 0.3,
-        background: theme.field,
-        hoverBackground: theme.hoverStrong,
-        border: { width: 1, color: border },
+        background: modified ? withAlpha(theme.yellow, 30) : theme.field,
+        hoverBackground: modified ? withAlpha(theme.yellow, 60) : theme.hoverStrong,
+        border: { width: 1, color: theme.fieldBorder },
       }}
       onClick={onClick}
     >

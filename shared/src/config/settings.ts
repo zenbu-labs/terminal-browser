@@ -7,7 +7,7 @@ import { z } from "zod";
 import { AUTO, DISPLAY_FPS, UNCAPPED } from "./render";
 import { SEARCH_ENGINES, SUGGESTIONS_OFF } from "./search";
 
-export type SettingGroup = "general" | "advanced";
+export type SettingGroup = "general" | "appearance" | "advanced";
 
 export interface SettingChoice {
   value: string;
@@ -94,6 +94,48 @@ export const SETTINGS = {
     hint: "The terminal background will show through pages without a background color",
     schema: z.enum(["on", "off"]),
     default: "off",
+    choices: onOff,
+  }),
+  "tabs.scroll": setting({
+    group: "appearance",
+    // fixme: placeholder copy
+    label: "Scrollable tabs",
+    // fixme: placeholder copy
+    hint: "When tabs don't fit inside tab bar, scroll the tab bar sideways instead of shrinking tabs down to their icons",
+    schema: z.enum(["on", "off"]),
+    default: "off",
+    choices: onOff,
+  }),
+  "agent.glow": setting({
+    group: "appearance",
+    label: "Show glow when agent using browser",
+    hint: "When an agent is controlling the browser, show a blue glow around it (automatically hides after 10s of inactivity)",
+    schema: z.enum(["on", "off"]),
+    default: "on",
+    choices: onOff,
+  }),
+  "window.padding": setting({
+    group: "appearance",
+    label: "Padding around browser tab",
+    hint: "Add padding around browser tab",
+    schema: z.enum(["on", "off"]),
+    default: "on",
+    choices: onOff,
+  }),
+  "window.border": setting({
+    group: "appearance",
+    label: "Border around browser tab",
+    hint: "Draw a border around the sides of the browser tab",
+    schema: z.enum(["on", "off"]),
+    default: "on",
+    choices: onOff,
+  }),
+  "window.rounded": setting({
+    group: "appearance",
+    label: "Rounded Browser tab",
+    hint: "Round the corners of the browser tab",
+    schema: z.enum(["on", "off"]),
+    default: "on",
     choices: onOff,
   }),
   "render.fps": setting({
@@ -183,6 +225,16 @@ export const SETTINGS = {
     group: "advanced",
     label: "Enable logging",
     hint: `Write internal logs to ${ENGINE_LOG_FILE_SHORT}`,
+    schema: z.enum(["on", "off"]),
+    default: "off",
+    choices: onOff,
+  }),
+  "debug.developerMode": setting({
+    group: "advanced",
+    // fixme: placeholder copy
+    label: "Developer mode",
+    // fixme: placeholder copy
+    hint: "Show developer commands in the command palette",
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,

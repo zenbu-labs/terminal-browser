@@ -1,5 +1,15 @@
 pub mod profiles;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Axis {
+    X,
+    Y,
+}
+
+impl Axis {
+    pub const BOTH: [Axis; 2] = [Axis::Y, Axis::X];
+}
+
 pub trait ScrollProfile: std::fmt::Debug + Send + Sync {
     fn land(&self, _state: &mut ScrollState, _max: f32) {}
     fn tick(&self, _state: &mut ScrollState, _delta: f32, _max: f32) {}

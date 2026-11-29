@@ -5,7 +5,8 @@ use crate::scene::{
     BarState, Caret, Change, Fills, Icon, Image, Item, Layer, LayerKind, Op, Scene, Scroll, Scrollbar, Surface,
     Text, TextStyle,
 };
-use crate::style::{Color, Layout, Overflow, Paint, Position};
+use crate::scroll::Axis;
+use crate::style::{Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
 use crate::text_metrics::{measure_marked, measure_text};
 use crate::tree::{NodeId, PxRect, SlotKind, TextSpan, Tree};
@@ -54,7 +55,7 @@ impl Recorder<'_> {
         let mut item = Item {
             node: id.to_bits(),
             bounds: rect,
-            clips: node.style.overflow != Overflow::Visible,
+            clips: node.clips(),
             opaque: node.style.opaque,
             radius: node.style.corner_radius,
             fills: fills(tree, id),
@@ -147,8 +148,10 @@ impl Recorder<'_> {
                 item.children.push(child);
             }
         }
-        if let Some(bar) = scrollbar(tree, id) {
-            item.after.push(Op::Scrollbar(bar));
+        for axis in Axis::BOTH {
+            if let Some(bar) = scrollbar(tree, id, axis) {
+                item.after.push(Op::Scrollbar(bar));
+            }
         }
         Some(item)
     }
@@ -156,8 +159,8 @@ impl Recorder<'_> {
     fn layer(&mut self, id: NodeId) -> Option<Layer> {
         let tree = self.tree;
         let node = tree.get(id)?;
-        let kind = if node.style.overflow == Overflow::Scroll {
-            let bar = tree.scrollbar_rects(id).zip(tree.scrollbar_style(id)).map(|(rects, style)| BarState {
+        let kind = if node.scrolls(Axis::Y) {
+            let bar = tree.scrollbar_rects(id, Axis::Y).zip(tree.scrollbar_style(id)).map(|(rects, style)| BarState {
                 zone: rects.zone,
                 thumb: rects.thumb,
                 opacity: node.bar.opacity,
@@ -190,7 +193,7 @@ impl Recorder<'_> {
         let Some(text) = &node.text else { return };
         let rect = node.abs;
         let visible = node.visible;
-        let clips_children = node.style.overflow != Overflow::Visible;
+        let clips_children = node.clips();
         let px = node.resolved.px;
         let font_index = node.resolved.font.min(fonts.len() - 1);
         let font = &fonts[font_index];
@@ -529,18 +532,19 @@ fn thin(tree: &Tree, id: NodeId) -> Option<PxRect> {
     (narrowed && (unit_x, unit_y) != (1.0, 1.0)).then_some(line)
 }
 
-fn scrollbar(tree: &Tree, id: NodeId) -> Option<Scrollbar> {
+fn scrollbar(tree: &Tree, id: NodeId, axis: Axis) -> Option<Scrollbar> {
     let node = tree.get(id)?;
-    let opacity = node.bar.opacity;
+    let state = node.bar_on(axis);
+    let opacity = state.opacity;
     if opacity <= 0.0 {
         return None;
     }
-    let rects = tree.scrollbar_rects(id)?;
+    let rects = tree.scrollbar_rects(id, axis)?;
     let bar = tree.scrollbar_style(id)?;
-    let expand = node.bar.expand;
+    let expand = state.expand;
     let track = (expand > 0.0).then(|| (rects.track, fade(bar.track_color, opacity * expand)));
     let thumb = fade(lerp_color(bar.thumb_color, bar.thumb_hover_color, expand), opacity);
-    Some(Scrollbar { track, thumb: (rects.thumb, thumb) })
+    Some(Scrollbar { axis, track, thumb: (rects.thumb, thumb) })
 }
 
 pub fn fade(color: Color, factor: f32) -> Color {

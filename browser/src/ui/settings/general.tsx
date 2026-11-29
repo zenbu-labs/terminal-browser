@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Box, Input, Text } from "@zenbu-labs/pixel";
 import type { Rect } from "@zenbu-labs/pixel";
 import { withAlpha } from "../theme";
@@ -20,6 +19,7 @@ export function GeneralPane({
   onOpenDropdown,
   customKeys,
   dropdownWidth,
+  stacked,
   rem,
   theme,
 }: {
@@ -30,6 +30,7 @@ export function GeneralPane({
   onOpenDropdown(key: string, rect: Rect): void;
   customKeys: ReadonlySet<string>;
   dropdownWidth: number;
+  stacked: boolean;
   rem: number;
   theme: Theme;
 }) {
@@ -51,6 +52,7 @@ export function GeneralPane({
           onOpenDropdown={onOpenDropdown}
           customPicked={customKeys.has(row.key)}
           dropdownWidth={dropdownWidth}
+          stacked={stacked}
           rem={rem}
           theme={theme}
         />
@@ -94,6 +96,7 @@ export function SettingLine({
   onOpenDropdown,
   customPicked,
   dropdownWidth,
+  stacked,
   rem,
   theme,
 }: {
@@ -104,18 +107,31 @@ export function SettingLine({
   onOpenDropdown(key: string, rect: Rect): void;
   customPicked: boolean;
   dropdownWidth: number;
+  stacked: boolean;
   rem: number;
   theme: Theme;
 }) {
-  const [hover, setHover] = useState(false);
   const preset = row.kind === "choice" && row.choices.some((choice) => choice.value === row.value);
   const customShown = row.kind === "choice" && row.custom && (customPicked || !preset);
-  const showReset = row.modified && (hover || row.group === "advanced");
   const reset = (
     <Box style={{ width: rem * 1.6, height: rem * 1.6, flexShrink: 0 }}>
-      {showReset && <IconButton icon="reload" rem={rem} theme={theme} onClick={() => actions.reset(row.key)} />}
+      {row.modified && <IconButton icon="reload" rem={rem} theme={theme} onClick={() => actions.reset(row.key)} />}
     </Box>
   );
+  const control =
+    row.kind === "choice" ? (
+      <Dropdown
+        choices={row.custom ? withCustom(row.choices) : row.choices}
+        value={customShown || !preset ? CUSTOM : row.value}
+        open={menu?.key === row.key}
+        width={dropdownWidth}
+        rem={rem}
+        theme={theme}
+        onOpen={(rect) => onOpenDropdown(row.key, rect)}
+      />
+    ) : row.kind === "string" ? (
+      <TemplateField row={row} value={row.value} actions={actions} width={dropdownWidth} rem={rem} theme={theme} />
+    ) : null;
   return (
     <Box
       style={{
@@ -126,11 +142,9 @@ export function SettingLine({
         padding: { left: rem * PANE_PADDING_REMS, right: rem * PANE_PADDING_REMS, top: rem * 1.1, bottom: rem * 1.1 },
         border: last ? undefined : { bottom: [1, theme.hairline] },
       }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
     >
       <Box style={{ alignItems: "center", gap: rem * 0.6 }}>
-        <Text style={{ flexGrow: 1, flexBasis: 0, fontSize: rem * 1, wrap: false, selectable: false }}>
+        <Text style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, fontSize: rem * 1, selectable: false }}>
           {row.label}
         </Text>
         {reset}
@@ -142,21 +156,9 @@ export function SettingLine({
             onChange={(on) => actions.set(row.key, on !== row.inverted ? "on" : "off")}
           />
         )}
-        {row.kind === "choice" && (
-          <Dropdown
-            choices={row.custom ? withCustom(row.choices) : row.choices}
-            value={customShown || !preset ? CUSTOM : row.value}
-            open={menu?.key === row.key}
-            width={dropdownWidth}
-            rem={rem}
-            theme={theme}
-            onOpen={(rect) => onOpenDropdown(row.key, rect)}
-          />
-        )}
-        {row.kind === "string" && (
-          <TemplateField row={row} value={row.value} actions={actions} width={dropdownWidth} rem={rem} theme={theme} />
-        )}
+        {!stacked && control}
       </Box>
+      {stacked && control}
       <Text style={{ fontSize: rem * 0.85, color: theme.muted, selectable: false }}>{row.hint}</Text>
       {customShown && (
         <Box style={{ justifyContent: "end" }}>
