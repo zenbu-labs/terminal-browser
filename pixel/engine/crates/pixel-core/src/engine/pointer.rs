@@ -30,7 +30,7 @@ impl Engine {
         }
         if matches!(
             mouse.kind,
-            MouseKind::Down | MouseKind::Up | MouseKind::Move
+            MouseKind::Down | MouseKind::Up | MouseKind::Cancel | MouseKind::Move
         ) && self.forward_pointer(mouse, point, out)
         {
             return Ok(());
@@ -190,8 +190,8 @@ impl Engine {
                     match target {
                         DragTarget::Input(id) => {
                             let translated = Mouse {
-                                x: local.0.max(0.0) as u32,
-                                y: local.1.max(0.0) as u32,
+                                x: local.0.max(0.0) as i32,
+                                y: local.1.max(0.0) as i32,
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;
@@ -216,11 +216,12 @@ impl Engine {
                     }
                 }
             }
-            MouseKind::Up => {
+            MouseKind::Up | MouseKind::Cancel => {
                 self.comp.divider_drag = false;
                 self.bar_drag = None;
                 if mouse.button == MouseButton::Left
                     && let Some((click_view, click_node)) = self.pending_click.take()
+                    && mouse.kind == MouseKind::Up
                 {
                     let view = self.comp.view_at(point.0);
                     let local = self.comp.to_local(view, point);
@@ -252,8 +253,9 @@ impl Engine {
                         DragTarget::Input(id) => {
                             let local = self.comp.to_local(view, point);
                             let translated = Mouse {
-                                x: local.0.max(0.0) as u32,
-                                y: local.1.max(0.0) as u32,
+                                kind: MouseKind::Up,
+                                x: local.0.max(0.0) as i32,
+                                y: local.1.max(0.0) as i32,
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;

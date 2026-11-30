@@ -193,7 +193,7 @@ fn translate(event: &NSEvent, view: &NSView, scale: f64) -> Option<Event> {
         ctrl: flags.contains(NSEventModifierFlags::Control),
         sup: flags.contains(NSEventModifierFlags::Command),
     };
-    let mouse = |kind, button| Some(Event::Mouse(Mouse { kind, button, mods, x: x as u32, y: y as u32 }));
+    let mouse = |kind, button| Some(Event::Mouse(Mouse { kind, button, mods, x: x as i32, y: y as i32 }));
     match event.r#type() {
         NSEventType::LeftMouseDown => mouse(MouseKind::Down, MouseButton::Left),
         NSEventType::LeftMouseUp => mouse(MouseKind::Up, MouseButton::Left),

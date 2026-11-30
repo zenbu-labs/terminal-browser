@@ -663,8 +663,8 @@ impl Engine {
                         kind,
                         button: MouseButton::Left,
                         mods: Mods::default(),
-                        x: point.0 as u32,
-                        y: point.1 as u32,
+                        x: point.0 as i32,
+                        y: point.1 as i32,
                     },
                     &mut out,
                 )?;
