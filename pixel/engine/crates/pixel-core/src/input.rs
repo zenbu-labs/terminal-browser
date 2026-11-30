@@ -71,8 +71,8 @@ pub struct Mouse {
     pub kind: MouseKind,
     pub button: MouseButton,
     pub mods: Mods,
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

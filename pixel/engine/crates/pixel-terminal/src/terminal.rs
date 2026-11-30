@@ -774,20 +774,21 @@ impl Terminal {
         self.io.out().flush()
     }
 
-    fn is_past_cell_grid(&self, x: u32, y: u32) -> bool {
-        self.size()
-            .is_ok_and(|ws| ws.cols > 0 && ws.rows > 0 && (x > ws.cols || y > ws.rows))
+    fn is_past_cell_grid(&self, x: i32, y: i32) -> bool {
+        self.size().is_ok_and(|ws| {
+            ws.cols > 0 && ws.rows > 0 && (x > ws.cols as i32 || y > ws.rows as i32)
+        })
     }
 
-    fn mouse_position_px(&self, x: u32, y: u32) -> (u32, u32) {
+    fn mouse_position_px(&self, x: i32, y: i32) -> (i32, i32) {
         if self.mouse_pixels {
-            (x.saturating_sub(1), y.saturating_sub(1))
+            (x - 1, y - 1)
         } else {
             let (cw, ch) = self
                 .cell
                 .or_else(|| self.size().ok().and_then(|ws| ws.cell_size()))
                 .unwrap_or(DEFAULT_CELL);
-            ((x - 1) * cw + cw / 2, (y - 1) * ch + ch / 2)
+            cell_center((cw, ch), x, y)
         }
     }
 
@@ -1217,25 +1218,27 @@ impl pixel_kitty::Tty for Terminal {
     }
 }
 
+fn cell_center((cell_w, cell_h): (u32, u32), x: i32, y: i32) -> (i32, i32) {
+    let (cell_w, cell_h) = (cell_w as i32, cell_h as i32);
+    ((x - 1) * cell_w + cell_w / 2, (y - 1) * cell_h + cell_h / 2)
+}
+
 fn relay_mouse_position_px(
     cell: (u32, u32),
     kind: MouseKind,
-    x: u32,
-    y: u32,
+    x: i32,
+    y: i32,
     focused: bool,
     pixel_mouse: bool,
     grid: impl FnOnce() -> Option<WindowSize>,
-) -> (u32, u32) {
-    let (cell_w, cell_h) = cell;
-    let cell_center =
-        |x: u32, y: u32| ((x - 1) * cell_w + cell_w / 2, (y - 1) * cell_h + cell_h / 2);
+) -> (i32, i32) {
     if !pixel_mouse {
-        return cell_center(x, y);
+        return cell_center(cell, x, y);
     }
     if !focused && is_wheel(kind) && grid().is_some_and(|ws| within_grid(&ws, x, y)) {
-        return cell_center(x, y);
+        return cell_center(cell, x, y);
     }
-    (x.saturating_sub(1), y.saturating_sub(1))
+    (x - 1, y - 1)
 }
 
 fn is_wheel(kind: MouseKind) -> bool {
@@ -1248,8 +1251,8 @@ fn is_wheel(kind: MouseKind) -> bool {
     )
 }
 
-fn within_grid(ws: &WindowSize, x: u32, y: u32) -> bool {
-    x >= 1 && y >= 1 && x <= ws.cols && y <= ws.rows
+fn within_grid(ws: &WindowSize, x: i32, y: i32) -> bool {
+    x >= 1 && y >= 1 && x <= ws.cols as i32 && y <= ws.rows as i32
 }
 
 impl Drop for Terminal {
@@ -1284,7 +1287,7 @@ impl Drop for Terminal {
 #[derive(Debug, PartialEq, Eq)]
 enum RawEvent {
     Key(KeyEvent),
-    Mouse(MouseKind, MouseButton, Mods, u32, u32),
+    Mouse(MouseKind, MouseButton, Mods, i32, i32),
     Paste(String),
     Focus(bool),
     WindowSize(WindowSize),
@@ -1803,16 +1806,13 @@ fn consume_string_sequence(buf: &[u8]) -> Option<usize> {
     }
 }
 
-fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton, Mods, u32, u32)> {
+fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton, Mods, i32, i32)> {
     let rest = params.strip_prefix(b"<")?;
     let mut fields = rest.split(|&b| b == b';');
-    let mut next_int = || -> Option<u32> { std::str::from_utf8(fields.next()?).ok()?.parse().ok() };
-    let b = next_int()?;
-    let x = next_int()?;
-    let y = next_int()?;
-    if x == 0 || y == 0 {
-        return None;
-    }
+    let mut next = || std::str::from_utf8(fields.next()?).ok();
+    let b: u32 = next()?.parse().ok()?;
+    let x: i32 = next()?.parse().ok()?;
+    let y: i32 = next()?.parse().ok()?;
 
     let button = match b & 3 {
         0 => MouseButton::Left,
@@ -2027,7 +2027,18 @@ mod tests {
             MouseKind::ScrollRight
         );
         assert_eq!(parse_sgr_mouse(b"0;1;1", true), None);
-        assert_eq!(parse_sgr_mouse(b"<0;0;1", true), None);
+        assert_eq!(
+            parse_sgr_mouse(b"<0;0;1", true),
+            Some((MouseKind::Down, MouseButton::Left, plain, 0, 1))
+        );
+        assert_eq!(
+            parse_sgr_mouse(b"<0;-36;312", false),
+            Some((MouseKind::Up, MouseButton::Left, plain, -36, 312))
+        );
+        assert_eq!(
+            parse_sgr_mouse(b"<0;244;-40", false),
+            Some((MouseKind::Up, MouseButton::Left, plain, 244, -40))
+        );
 
         assert_eq!(parse_sgr_mouse(b"<4;1;1", true).unwrap().2, SHIFT);
         assert_eq!(parse_sgr_mouse(b"<8;1;1", true).unwrap().2, ALT);

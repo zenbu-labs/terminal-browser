@@ -1501,8 +1501,8 @@ mod tests {
                 kind,
                 button,
                 mods: Mods::default(),
-                x: (10.0 + x + 0.5) as u32,
-                y: (5.0 + y + 1.0) as u32,
+                x: (10.0 + x + 0.5) as i32,
+                y: (5.0 + y + 1.0) as i32,
             }
         };
 

@@ -190,8 +190,8 @@ impl Engine {
                     match target {
                         DragTarget::Input(id) => {
                             let translated = Mouse {
-                                x: local.0.max(0.0) as u32,
-                                y: local.1.max(0.0) as u32,
+                                x: local.0.max(0.0) as i32,
+                                y: local.1.max(0.0) as i32,
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;
@@ -252,8 +252,8 @@ impl Engine {
                         DragTarget::Input(id) => {
                             let local = self.comp.to_local(view, point);
                             let translated = Mouse {
-                                x: local.0.max(0.0) as u32,
-                                y: local.1.max(0.0) as u32,
+                                x: local.0.max(0.0) as i32,
+                                y: local.1.max(0.0) as i32,
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;

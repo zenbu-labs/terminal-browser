@@ -153,6 +153,10 @@ fn size_from(value: &Value) -> Option<WindowSize> {
     })
 }
 
+fn i32_at(value: &Value, key: &str) -> Option<i32> {
+    value[key].as_f64().map(|n| n.round() as i32)
+}
+
 fn u32_at(value: &Value, key: &str) -> Option<u32> {
     value[key].as_f64().map(|n| n.max(0.0).round() as u32)
 }
@@ -237,8 +241,8 @@ fn mouse_from(value: &Value) -> Option<Mouse> {
         kind,
         button,
         mods: mods_from(&value["mods"]),
-        x: u32_at(value, "x")?,
-        y: u32_at(value, "y")?,
+        x: i32_at(value, "x")?,
+        y: i32_at(value, "y")?,
     })
 }
 
