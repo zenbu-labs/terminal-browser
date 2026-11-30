@@ -309,3 +309,38 @@ fn a_release_past_the_left_edge_does_not_click_what_was_pressed() {
     handle.send(mouse(pixel_core::MouseKind::Up, 6));
     assert_eq!(clicks(&mut engine), 1);
 }
+
+#[test]
+fn a_drag_released_past_the_left_edge_ends_there() {
+    let (mut engine, handle) = engine(20, 2, ColorTier::TrueColor);
+    show(&mut engine, column(vec![]));
+    let tree = &mut engine.comp.views[0].tree;
+    let thumb = tree.create(pixel_core::Props {
+        key: Some("thumb".into()),
+        drag_events: true,
+        style: Style { width: Dimension::Px(60.0), height: Dimension::Px(20.0), ..Style::default() },
+        ..pixel_core::Props::default()
+    });
+    let root = tree.root();
+    tree.append(root, thumb);
+    settle(&mut engine);
+    let mouse = |kind, button, x| Event::Mouse(pixel_core::Mouse { kind, button, mods: Default::default(), x, y: 5 });
+    let drags = |engine: &mut Engine| -> Vec<(pixel_core::DragPhase, f32)> {
+        (0..4)
+            .flat_map(|_| engine.pump(Some(Duration::ZERO)).unwrap())
+            .filter_map(|event| match event {
+                pixel_core::EngineEvent::Drag { phase, x, .. } => Some((phase, x)),
+                _ => None,
+            })
+            .collect()
+    };
+    use pixel_core::{DragPhase, MouseButton, MouseKind};
+
+    handle.send(mouse(MouseKind::Down, MouseButton::Left, 5));
+    handle.send(mouse(MouseKind::Move, MouseButton::Left, 30));
+    handle.send(mouse(MouseKind::Up, MouseButton::Left, -36));
+    assert_eq!(drags(&mut engine), vec![(DragPhase::Start, 5.0), (DragPhase::Move, 30.0), (DragPhase::End, -36.0)]);
+
+    handle.send(mouse(MouseKind::Move, MouseButton::None, 40));
+    assert_eq!(drags(&mut engine), vec![]);
+}
