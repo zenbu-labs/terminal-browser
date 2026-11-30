@@ -273,6 +273,10 @@ pub struct Engine {
     highlight: Option<(usize, NodeId, HighlightArea)>,
     hover_target: Option<(usize, NodeId)>,
     hover_checked_at: Option<(usize, u64)>,
+    // Where the pointer was when content moved under it and took its hover away; the hover comes back once it moves.
+    hover_paused: Option<(f32, f32)>,
+    // When the pointer last scrolled something, so a relayout that follows it moves the hover like a pointer move would.
+    last_wheel: Option<Instant>,
     pointer_shape: Option<String>,
     emit_logs: bool,
     log_cursor: u64,
@@ -364,6 +368,8 @@ impl Engine {
             highlight: None,
             hover_target: None,
             hover_checked_at: None,
+            hover_paused: None,
+            last_wheel: None,
             pointer_shape: None,
             emit_logs: false,
             log_cursor: 0,

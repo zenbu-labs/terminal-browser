@@ -1,5 +1,5 @@
 use std::io;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{DragPhase, Engine, EngineEvent};
 use crate::menu::MenuClick;
@@ -14,6 +14,9 @@ pub(super) enum DragTarget {
     Node(NodeId),
 }
 
+// How long after a scroll a relayout still counts as the pointer's own scrolling, momentum included, so the hover follows.
+const WHEEL_HOVER: Duration = Duration::from_millis(300);
+
 impl Engine {
     pub(super) fn handle_mouse(
         &mut self,
@@ -21,6 +24,14 @@ impl Engine {
         out: &mut Vec<EngineEvent>,
     ) -> io::Result<()> {
         let point = (mouse.x as f32, mouse.y as f32);
+        // A paused hover stays off through a move report that didn't go anywhere, and comes back on a real move or a click.
+        if self.hover_paused.is_some() && matches!(mouse.kind, MouseKind::Down | MouseKind::Up | MouseKind::Move) {
+            if mouse.kind == MouseKind::Move && self.hover_paused == Some(point) {
+                return Ok(());
+            }
+            self.cursor = Some(point);
+            self.resume_hover(point, out);
+        }
         self.cursor = Some(point);
         let now = Instant::now();
         self.last_pointer_activity = Some(now);
@@ -409,6 +420,7 @@ impl Engine {
     }
 
     pub(super) fn mark_scroll(&mut self, view: usize) {
+        self.last_wheel = Some(Instant::now());
         if !crate::profiler::is_recording() {
             return;
         }
@@ -483,7 +495,7 @@ impl Engine {
 
     pub(super) fn rehover_after_layout(&mut self) {
         let Some(point) = self.cursor else { return };
-        if self.drag.is_some() || self.bar_drag.is_some() || self.comp.divider_drag {
+        if self.hover_paused.is_some() || self.drag.is_some() || self.bar_drag.is_some() || self.comp.divider_drag {
             return;
         }
         let view = self.comp.view_at(point.0);
@@ -493,10 +505,55 @@ impl Engine {
         }
         self.hover_checked_at = Some(placed);
         let local = self.comp.to_local(view, point);
-        self.track_hover(view, local);
+        // The pointer's own scrolling moves content under it, and the hover follows that like a pointer move. Anything else
+        // that moves content under a still pointer (a message landing, output streaming in) must not light what arrived
+        // there: what was hovered lets go, and nothing lights until the pointer moves.
+        let scrolling = self.last_wheel.is_some_and(|at| at.elapsed() < WHEEL_HOVER);
         let mut out = std::mem::take(&mut self.pending);
-        self.update_hover_target(view, local, &mut out);
+        if scrolling {
+            self.track_hover(view, local);
+            self.update_hover_target(view, local, &mut out);
+        } else {
+            let tree = &self.comp.views[view].tree;
+            let hover = tree.hover_at(local.0, local.1).map(|id| (view, id));
+            let target = tree.hit_hover(local.0, local.1).map(|id| (view, id));
+            if hover != self.hover || target != self.hover_target {
+                self.pause_hover(&mut out);
+            }
+        }
         self.pending = out;
+    }
+
+    // Takes the hover away until the pointer moves: what was lit lets go, and its hover target hears it leave.
+    pub(super) fn pause_hover(&mut self, out: &mut Vec<EngineEvent>) {
+        let Some(point) = self.cursor else {
+            return;
+        };
+        if self.hover_paused.is_some() {
+            return;
+        }
+        self.hover_paused = Some(point);
+        if let Some((view, _)) = self.hover.take() {
+            self.comp.views[view].tree.mark_paint();
+        }
+        if let Some((view, ..)) = self.bar_hover.take() {
+            self.comp.views[view].tree.mark_paint();
+        }
+        if let Some((view, node)) = self.hover_target.take() {
+            out.push(EngineEvent::HoverLeave {
+                view,
+                node,
+                key: self.comp.views[view].tree.key_of(node).map(str::to_string),
+            });
+        }
+    }
+
+    fn resume_hover(&mut self, point: (f32, f32), out: &mut Vec<EngineEvent>) {
+        self.hover_paused = None;
+        let view = self.comp.view_at(point.0);
+        let local = self.comp.to_local(view, point);
+        self.track_hover(view, local);
+        self.update_hover_target(view, local, out);
     }
 
     pub(super) fn track_bar_hover(&mut self, view: usize, local: (f32, f32)) {
