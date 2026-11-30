@@ -22,7 +22,7 @@ fn barcode_clip() -> Option<&'static Path> {
             .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
             .arg(format!("color=black:s=320x240:r={FPS}:d={}", f64::from(FRAMES) / FPS))
             .args(["-vf", &format!("format=yuv420p,geq=lum='{lum}':cb=128:cr=128")])
-            .args(["-c:v", "libx264", "-g", "30", "-bf", "2", "-pix_fmt", "yuv420p"])
+            .args(["-c:v", "libx264", "-profile:v", "high", "-g", "30", "-bf", "3", "-pix_fmt", "yuv420p"])
             .arg(&path)
             .status();
         match status {
@@ -124,6 +124,58 @@ fn a_still_is_decoded_at_the_size_asked_for() {
     let still = pixel_video::still(clip, frame_ms(45), 160, 400, true).unwrap();
     assert_eq!((still.width, still.height), (160, 120));
     assert_eq!(still_number(&still), 45);
+}
+
+fn variant(name: &str, args: &[&str]) -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let path = source.with_file_name(name);
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(args)
+        .arg(&path)
+        .status();
+    match status {
+        Ok(status) if status.success() => Some(path),
+        _ => panic!("ffmpeg could not make {name}"),
+    }
+}
+
+fn other_profiles_and_containers_decode_too() {
+    let cases: [(&str, &[&str]); 4] = [
+        ("baseline.mp4", &["-c:v", "libx264", "-profile:v", "baseline", "-g", "30", "-pix_fmt", "yuv420p"]),
+        ("main.mp4", &["-c:v", "libx264", "-profile:v", "main", "-g", "30", "-pix_fmt", "yuv420p"]),
+        ("barcode.mov", &["-c", "copy"]),
+        ("barcode.m4v", &["-c", "copy"]),
+    ];
+    for (name, args) in cases {
+        let Some(clip) = variant(name, args) else { return };
+        let still = pixel_video::still(&clip, frame_ms(52), 320, 240, true).unwrap();
+        assert_eq!(still_number(&still), 52, "{name}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn unsupported_files_fail_naming_what_they_are() {
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("hevc.mp4", &["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=none"], "HEVC (H.265) video (hvc1)"),
+        ("h264.mkv", &["-c:v", "copy"], "a Matroska/WebM container"),
+        ("ten-bit.mp4", &["-c:v", "libx264", "-pix_fmt", "yuv420p10le"], "10-bit H.264"),
+        ("four-two-two.mp4", &["-c:v", "libx264", "-pix_fmt", "yuv422p"], "4:2:2 H.264"),
+        ("interlaced.mp4", &["-c:v", "libx264", "-flags", "+ildct+ilme", "-x264opts", "interlaced=1", "-pix_fmt", "yuv420p"], "interlaced H.264"),
+    ];
+    for (name, args, found) in cases {
+        let Some(clip) = variant(name, args) else { return };
+        for error in [
+            pixel_video::open(&clip).err(),
+            pixel_video::info(&clip).err(),
+            pixel_video::still(&clip, 0.0, 64, 64, true).err(),
+        ] {
+            let error = error.unwrap_or_else(|| panic!("{name} opened"));
+            assert!(error.contains(found), "{name}: {error}");
+            assert!(error.contains("H.264 video in MP4, MOV or M4V"), "{name}: {error}");
+        }
+    }
 }
 
 fn a_still_of_a_missing_file_is_an_error() {
@@ -229,9 +281,7 @@ fn run_main_loop_until(done: &std::sync::atomic::AtomicBool) {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    use_built_helper();
-    let tests: [(&str, fn()); 6] = [
+    let tests: Vec<(&str, fn())> = vec![
         ("an_exact_still_shows_the_requested_frame", an_exact_still_shows_the_requested_frame),
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
@@ -241,6 +291,9 @@ fn main() {
         ),
         ("playing_advances_the_clock_and_the_frames_together", playing_advances_the_clock_and_the_frames_together),
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
+        ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
+        #[cfg(target_os = "linux")]
+        ("unsupported_files_fail_naming_what_they_are", unsupported_files_fail_naming_what_they_are),
     ];
     let filter = std::env::args().nth(1).filter(|arg| !arg.starts_with('-'));
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -249,7 +302,7 @@ fn main() {
         let _finish = Finish(finished);
         like_the_engine_thread();
         let run = |label: &str| {
-            for (name, test) in tests {
+            for &(name, test) in &tests {
                 if filter.as_ref().is_some_and(|filter| !name.contains(filter.as_str())) {
                     continue;
                 }
@@ -264,15 +317,6 @@ fn main() {
     if runner.join().is_err() {
         std::process::exit(1);
     }
-}
-
-#[cfg(target_os = "linux")]
-fn use_built_helper() {
-    let deps = std::env::current_exe().unwrap();
-    let helper = deps.parent().and_then(|deps| deps.parent()).unwrap().join("pixel-video-helper");
-    assert!(helper.exists(), "{} is missing; build it first with cargo build -p pixel-video-gst", helper.display());
-    // SAFETY: set before any test thread starts.
-    unsafe { std::env::set_var("PIXEL_VIDEO_HELPER", helper) };
 }
 
 // The engine thread runs at interactive priority; a background process may still see a 4ms sleep take 200ms.

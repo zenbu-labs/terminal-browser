@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pixel-core", "crates/pixel-cells", "crates/pixel-raster", "crates/pixel-kitty", "crates/pixel-terminal", "crates/pixel-bridge", "crates/pixel-node", "crates/pixel-video", "crates/pixel-video-gst"]
+members = ["crates/pixel-core", "crates/pixel-cells", "crates/pixel-raster", "crates/pixel-kitty", "crates/pixel-terminal", "crates/pixel-bridge", "crates/pixel-node", "crates/pixel-video"]
 exclude = ["vendor"]
 
 [workspace.package]

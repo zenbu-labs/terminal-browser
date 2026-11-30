@@ -40,8 +40,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `engine/crates/pixel-kitty/` | the pixel kitty renderer: kitty graphics frames for kitty, Ghostty, iTerm2, rex, tmux and herdr, the frame transports (shared memory, files, inline), macOS native scroll |
 | `engine/crates/pixel-bridge/` | the JSON op/event protocol between JS and the engine, shared by every host |
 | `engine/crates/pixel-node/` | the node addon; `register_backend` adds backends, `PixelEngine.withBackend` makes one |
-| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the client for `pixel-video-helper` (Linux), info and stills, and `Videos`, which the engine thread ticks |
-| `engine/crates/pixel-video-gst/` | `pixel-video-helper`, the GStreamer process that plays video on Linux; the only part of pixel that links GStreamer |
+| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), info and stills, and `Videos`, which the engine thread ticks |
 
 ## Examples
 
@@ -268,7 +267,7 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 
 `packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
 
-`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes in hardware where it can (AVFoundation on macOS, GStreamer on Linux), keeps the clock, plays the sound and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
+`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
 
 ```tsx
 const video = useRef<VideoHandle>(null);
@@ -296,7 +295,7 @@ video.current?.step(1);
 | `fit` | `"contain"` (default: the whole frame, the box's background around it), `"cover"` (fills the box and crops), `"fill"` (stretches) |
 | `muted`, `loop`, `rate`, `volume` | default `false`, `false`, `1`, `1` (volume `0..1`); `loop` repeats the file, or the range |
 | `range: { startMs, endMs } \| null` | trim: playback, looping, seeks and steps stay inside it; setting a range moves a position outside it to its start |
-| `onReady(info)` | `VideoInfo` `{ durationMs, width, height, frameRate, hasAudio, rotation }` once the file is open; `width` and `height` are the displayed size, after the file's rotation (`rotation`, clockwise degrees) |
+| `onReady(info)` | `VideoInfo` `{ durationMs, width, height, frameRate, hasAudio, rotation }` once the file is open; `width` and `height` are the displayed size, after the file's rotation (`rotation`, clockwise degrees). `hasAudio` is always `false` on Linux, which plays video silently |
 | `onTime(ms)` | about 8 times a second while playing, and right after every seek; never per frame |
 | `onState(state)` | `"loading" \| "paused" \| "playing" \| "buffering" \| "ended" \| { error }` |
 
@@ -320,11 +319,12 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 ### How a frame travels
 
 - `Videos` (`pixel-video/src/hub.rs`) lives on the engine thread (`pixel-node/src/lib.rs` drains its commands and ticks it after each pump). Each tick it polls every player, applies loop and range, and asks the engine for the size its `<Video>` box is laid out at (`Engine::surface_draw_size`).
-- The player decodes at that size: on macOS `AVPlayerItemVideoOutput` with BGRA pixel buffer attributes at that size (AVFoundation decodes with VideoToolbox and scales; a rotated file gets an `AVVideoComposition` built from the asset), on Linux `videoconvert ! videoflip ! videoscale ! appsink` caps (playbin's own converters are off with `native-video`). The frame due at the player's clock is copied straight into the view's surface (`Engine::ingest_surface`), so painting never resamples it and only the video's rect is damaged; the kitty presenter sends just that region with its usual transports.
-- While a video plays the engine wakes about twice per source frame; when paused it sleeps. AVPlayer or playbin own the clock, the sound and A/V sync.
-- On Linux, GStreamer always runs in `pixel-video-helper`, shipped next to `pixel.node` and found through `PIXEL_VIDEO_HELPER`, which the package sets; frames come back through shared memory in `/dev/shm`. `pixel.node` itself never links GStreamer, so it loads on machines without it, and opening a video there fails with the helper's error. `videoInfo` and `videoStill` go through the helper too. (Running GStreamer inside an Electron app crashes: Electron replaces `malloc`.)
-- Build: macOS needs nothing extra. Linux needs the GStreamer development packages (`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`, or `gstreamer1-devel gstreamer1-plugins-base-devel`); without them the build fails. Other platforms don't build.
-- Tests: `cargo test -p pixel-video` (on Linux, after `cargo build -p pixel-video-gst`) generates a clip with ffmpeg whose frames spell their own number and checks exact stills, exact seeks, the clock and rotation (the same clip tagged `-display_rotation 90`) against it. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
+- The player decodes at that size: on macOS `AVPlayerItemVideoOutput` with BGRA pixel buffer attributes at that size (AVFoundation decodes with VideoToolbox and scales; a rotated file gets an `AVVideoComposition` built from the asset), on Linux by the decoder's own scaling (below). The frame due at the player's clock is copied straight into the view's surface (`Engine::ingest_surface`), so painting never resamples it and only the video's rect is damaged; the kitty presenter sends just that region with its usual transports.
+- While a video plays the engine wakes about twice per source frame; when paused it sleeps. On macOS AVPlayer owns the clock, the sound and A/V sync; on Linux the player keeps the clock itself (`src/linux/player.rs`).
+- On Linux there are no system libraries: `mp4parse` reads the container and `openh264`, compiled from source into `pixel.node`, decodes, in the process (`src/linux/`). Each playback has one decoder on its own thread, which decodes a few frames ahead of the playhead into a small ring, already scaled and converted to BGRA at the drawn size in one bilinear pass (BT.709 or BT.601, limited or full range, from the stream's VUI) and turned by the file's rotation. An exact seek decodes from the keyframe before the target and drops frames up to it; a fast seek lands on the nearest keyframe; a step forward to a frame already decoded is free. `videoInfo` and `videoStill` use their own parser and decoder, and stills decode at the requested size.
+- What Linux plays: 8-bit 4:2:0 progressive H.264 (Baseline, Main and High profiles, CABAC and B-frames included) in MP4, MOV and M4V files, with rotation. It plays them silently. Anything else (HEVC, VP8/9, AV1, ProRes, Matroska/WebM and other containers, 10-bit, 4:2:2, 4:4:4, interlaced) fails to open with an error naming what the file is and what is supported; the list is at the top of `src/linux/mod.rs`.
+- Build: nothing extra on macOS or Linux. Other platforms don't build.
+- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
 
 ## WebView
 

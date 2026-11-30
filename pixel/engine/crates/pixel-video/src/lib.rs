@@ -4,17 +4,17 @@ mod hub;
 mod still;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-compile_error!("pixel-video plays video on macOS (AVFoundation) and Linux (GStreamer, through pixel-video-helper) only");
+compile_error!("pixel-video plays video on macOS (AVFoundation) and Linux (openh264, in process) only");
 
 #[cfg(target_os = "macos")]
 mod avfoundation;
 #[cfg(target_os = "linux")]
-pub mod helper;
+mod linux;
 
 #[cfg(target_os = "macos")]
 use avfoundation as platform;
 #[cfg(target_os = "linux")]
-use helper as platform;
+use linux as platform;
 
 pub use hub::{Command, Event, Surfaces, Videos};
 pub use still::Still;

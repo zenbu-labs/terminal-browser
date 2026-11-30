@@ -20,7 +20,9 @@ objc2-core-graphics = "0.3"
 objc2-av-foundation = { version = "0.3", features = ["objc2-core-media", "objc2-core-video", "objc2-core-graphics"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true }
+mp4parse = { version = "0.17.0", features = ["unstable-api"] }
+openh264 = { version = "0.9.7", features = ["source"] }
+rayon = "1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
