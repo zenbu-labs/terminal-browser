@@ -337,6 +337,15 @@ mod tests {
     }
 
     #[test]
+    fn mouse_lines_keep_positions_outside_the_guest() {
+        let line = br#"{"type":"mouse","kind":"up","button":"left","mods":{},"x":-36,"y":-1}"#;
+        let Some(Event::Mouse(mouse)) = parse_line(line, &mut state()) else {
+            panic!("expected a mouse event");
+        };
+        assert_eq!((mouse.kind, mouse.x, mouse.y), (MouseKind::Up, -36, -1));
+    }
+
+    #[test]
     fn mouse_lines_carry_guest_local_pixels() {
         let line = br#"{"type":"mouse","kind":"down","button":"left","mods":{},"x":12.6,"y":40}"#;
         let Some(Event::Mouse(mouse)) = parse_line(line, &mut state()) else {

@@ -126,8 +126,8 @@ export function GuestView({ guest, active }: { guest: Guest; active: boolean }) 
       kind,
       button: pointer.button ?? "none",
       mods: pointer.mods ?? { shift: false, alt: false, ctrl: false, super: false },
-      x: Math.max(0, Math.round(event.x)),
-      y: Math.max(0, Math.round(event.y)),
+      x: kind === "up" ? Math.round(event.x) : Math.max(0, Math.round(event.x)),
+      y: kind === "up" ? Math.round(event.y) : Math.max(0, Math.round(event.y)),
     });
   };
 
