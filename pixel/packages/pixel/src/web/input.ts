@@ -65,8 +65,9 @@ export class PageInput {
   pointer(event: PointerEvent) {
     this.syncFocus();
     const scale = this.target.scale();
-    const x = Math.max(0, Math.round(event.x / scale));
-    const y = Math.max(0, Math.round(event.y / scale));
+    const place = (at: number) => (event.kind === "up" ? Math.round(at / scale) : Math.max(0, Math.round(at / scale)));
+    const x = place(event.x);
+    const y = place(event.y);
     this.lastX = x;
     this.lastY = y;
     const button = event.button === "none" ? undefined : event.button;
