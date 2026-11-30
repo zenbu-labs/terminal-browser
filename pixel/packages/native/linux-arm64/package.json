@@ -16,6 +16,7 @@
   ],
   "files": [
     "pixel.node",
-    "native-scroll-helper"
+    "native-scroll-helper",
+    "pixel-video-helper"
   ]
 }

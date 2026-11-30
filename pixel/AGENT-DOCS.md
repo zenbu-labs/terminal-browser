@@ -15,6 +15,8 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/react/components.ts` | component definitions, `NodeHandle` |
 | `packages/pixel/src/react/styles.ts` | `Style`, `Color`, borders, gradients |
 | `packages/pixel/src/react/surface.ts` | `Surface`, `SurfaceCapture` |
+| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoStill`: read a video file without playing it |
+| `packages/pixel/src/video.tsx` | `Video`, `VideoHandle`, `useVideoTime`, `useVideoState`, `useVideoInfo` |
 | `packages/pixel/src/react/native.ts` | `EngineInfo`, `TerminalColors`, `highlight`, `diff`, `parseMarkdown`, recording encoders |
 | `packages/pixel/src/react/markdown.tsx` | `Markdown` |
 | `packages/pixel/src/webview.tsx` | `WebView`, `WebViewProps`, `WebViewHandle`, `WebViewRecording` |
@@ -38,6 +40,8 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `engine/crates/pixel-kitty/` | the pixel kitty renderer: kitty graphics frames for kitty, Ghostty, iTerm2, rex, tmux and herdr, the frame transports (shared memory, files, inline), macOS native scroll |
 | `engine/crates/pixel-bridge/` | the JSON op/event protocol between JS and the engine, shared by every host |
 | `engine/crates/pixel-node/` | the node addon; `register_backend` adds backends, `PixelEngine.withBackend` makes one |
+| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the client for `pixel-video-helper` (Linux), info and stills, and `Videos`, which the engine thread ticks |
+| `engine/crates/pixel-video-gst/` | `pixel-video-helper`, the GStreamer process that plays video on Linux; the only part of pixel that links GStreamer |
 
 ## Examples
 
@@ -52,6 +56,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `examples/tui-host-ts` | TypeScript TUI that embeds a pixel app with `PIXEL_EMBED` |
 | `examples/tui-host` | the same host in Python |
 | `examples/geometry-debug` | WebView with custom chrome and a live panel of engine geometry, resize events and transmits |
+| `examples/video-player` | a custom player on `<Video>` and its ref: scrub bar with a `videoStill` filmstrip, rates, frame steps, loop, trim; `pixel examples/video-player -- <file> [--muted]` |
 | `../browser` | terminal-browser, the largest pixel app |
 | `../claude-code-plugin` | pixel frames rendered inside a Claude Code pane |
 
@@ -215,6 +220,7 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
 | `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `highlight`, `highlightBg` |
 | `WebView` | see WebView |
+| `Video` | `packages/pixel/src/video.tsx`. `src`, `fit: "contain" \| "cover" \| "fill"`, `muted`, `loop`, `rate`, `volume`, `range`, `onReady`, `onTime`, `onState`, `ref` → `VideoHandle`, plus `Box` props except `surface` and `children`. See Video |
 | `DevTools` | `packages/pixel/src/devtools.tsx:100`. `target: RefObject<WebViewHandle> \| WebViewHandle`, `dock: "bottom" \| "right"`, `panel`, `onAction("close" \| "dock-bottom" \| "dock-right")`, `style`, `keepFrame` |
 
 ### Events
@@ -256,6 +262,69 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 | `clear()` | clears the surface |
 | `startCapture(dir): SurfaceCapture` | records frames to `dir` |
 | `close()` | releases the surface |
+
+<!-- fixme: placeholder copy -->
+## Video
+
+`packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
+
+`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes in hardware where it can (AVFoundation on macOS, GStreamer on Linux), keeps the clock, plays the sound and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
+
+```tsx
+const video = useRef<VideoHandle>(null);
+const [trim, setTrim] = useState<VideoRange | null>(null);
+
+<Video
+  ref={video}
+  src="/path/clip.mp4"
+  fit="contain"
+  muted loop rate={1} volume={1} range={trim}
+  onReady={() => video.current?.play()}
+  style={{ flexGrow: 1 }}
+/>
+<TimeLabel video={video} />          // useVideoTime(video) inside
+
+video.current?.seek(ms, { exact: true });
+video.current?.step(1);
+```
+
+### Props
+
+| prop | what it does |
+| --- | --- |
+| `src: string` | the file; a new value opens a new playback |
+| `fit` | `"contain"` (default: the whole frame, the box's background around it), `"cover"` (fills the box and crops), `"fill"` (stretches) |
+| `muted`, `loop`, `rate`, `volume` | default `false`, `false`, `1`, `1` (volume `0..1`); `loop` repeats the file, or the range |
+| `range: { startMs, endMs } \| null` | trim: playback, looping, seeks and steps stay inside it; setting a range moves a position outside it to its start |
+| `onReady(info)` | `VideoInfo` `{ durationMs, width, height, frameRate, hasAudio, rotation }` once the file is open; `width` and `height` are the displayed size, after the file's rotation (`rotation`, clockwise degrees) |
+| `onTime(ms)` | about 8 times a second while playing, and right after every seek; never per frame |
+| `onState(state)` | `"loading" \| "paused" \| "playing" \| "buffering" \| "ended" \| { error }` |
+
+### VideoHandle (the ref)
+
+| member | what it does |
+| --- | --- |
+| `timeMs`, `state`, `info`, `playing` | the latest values |
+| `play()`, `pause()`, `toggle()` | playing past the end, or from outside the range, starts again at the range's start |
+| `seek(ms, { exact? })` | without `exact` it lands on a nearby keyframe, fast enough to follow a dragged scrubber; seek exactly on release. Seeks past the end land on the last frame |
+| `step(frames)` | pauses and moves by whole frames, frame accurate |
+| `currentTimeMs()` | the time now, estimated between updates, for a smoothly moving playhead |
+| `stats(): Promise<VideoStats>` | `{ framesShown, firstFrameMs, lastSeek: { exact, ms } }`, for measuring playback |
+
+Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)`. They work before the ref is attached (`0`, `"loading"`, `null`) and follow a new playback when `src` changes. Pass an object ref (`useRef`, `createRef`), not a callback ref.
+
+### Files without a player
+
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A filmstrip is N `videoStill` calls at tile size: `examples/video-player/src/scrubber.tsx`.
+
+### How a frame travels
+
+- `Videos` (`pixel-video/src/hub.rs`) lives on the engine thread (`pixel-node/src/lib.rs` drains its commands and ticks it after each pump). Each tick it polls every player, applies loop and range, and asks the engine for the size its `<Video>` box is laid out at (`Engine::surface_draw_size`).
+- The player decodes at that size: on macOS `AVPlayerItemVideoOutput` with BGRA pixel buffer attributes at that size (AVFoundation decodes with VideoToolbox and scales; a rotated file gets an `AVVideoComposition` built from the asset), on Linux `videoconvert ! videoflip ! videoscale ! appsink` caps (playbin's own converters are off with `native-video`). The frame due at the player's clock is copied straight into the view's surface (`Engine::ingest_surface`), so painting never resamples it and only the video's rect is damaged; the kitty presenter sends just that region with its usual transports.
+- While a video plays the engine wakes about twice per source frame; when paused it sleeps. AVPlayer or playbin own the clock, the sound and A/V sync.
+- On Linux, GStreamer always runs in `pixel-video-helper`, shipped next to `pixel.node` and found through `PIXEL_VIDEO_HELPER`, which the package sets; frames come back through shared memory in `/dev/shm`. `pixel.node` itself never links GStreamer, so it loads on machines without it, and opening a video there fails with the helper's error. `videoInfo` and `videoStill` go through the helper too. (Running GStreamer inside an Electron app crashes: Electron replaces `malloc`.)
+- Build: macOS needs nothing extra. Linux needs the GStreamer development packages (`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev`, or `gstreamer1-devel gstreamer1-plugins-base-devel`); without them the build fails. Other platforms don't build.
+- Tests: `cargo test -p pixel-video` (on Linux, after `cargo build -p pixel-video-gst`) generates a clip with ffmpeg whose frames spell their own number and checks exact stills, exact seeks, the clock and rotation (the same clip tagged `-display_rotation 90`) against it. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
 
 ## WebView
 
@@ -331,6 +400,7 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `parseMarkdown(source, streaming?): MarkdownBlock[]` | `react/native.ts:238` | markdown blocks |
 | `captureFilmstrip(dir, frames, tileWidth, width, height)` | `react/native.ts:228` | image strip from recorded frames |
 | `encodeRecording(jobJson, onProgress?)` | `react/native.ts:215` | encodes recorded frames to video |
+| `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)` | `video.tsx` | the time (a few updates a second), state and info of the `<Video>` holding `ref` |
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
 | `listInstances(env?): Instance[]` | `instances.ts:66` | running pixel apps |

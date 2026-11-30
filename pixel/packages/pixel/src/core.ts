@@ -10,6 +10,8 @@ export type { NativeBinding } from "./react/binding";
 export type { NativeEngine } from "./react/native";
 export * from "./react/core";
 export { useRect } from "./layout";
+export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
+export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export { surfaceId } from "./react/surface";
 export { makeTheme } from "./theme";
 export type { Theme } from "./theme";

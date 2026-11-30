@@ -59,6 +59,17 @@ impl Engine {
         Ok(row_bytes * height as usize)
     }
 
+    pub fn surface_draw_size(&self, surface: u32) -> Option<(u32, u32)> {
+        self.comp
+            .active_views()
+            .into_iter()
+            .flat_map(|view| self.comp.views[view].tree.surface_rects(surface))
+            .filter(|(_, visible)| visible.w > 0.0 && visible.h > 0.0)
+            .map(|(abs, _)| (abs.w.round() as u32, abs.h.round() as u32))
+            .filter(|&(w, h)| w > 0 && h > 0)
+            .max_by_key(|&(w, h)| u64::from(w) * u64::from(h))
+    }
+
     pub fn delete_surface(&mut self, surface: u32) -> io::Result<()> {
         crate::surfaces::remove(surface);
         for view in self.comp.active_views() {

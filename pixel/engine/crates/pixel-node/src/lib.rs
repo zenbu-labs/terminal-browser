@@ -5,6 +5,7 @@ mod record;
 mod shm;
 mod surface;
 mod terminal_ops;
+mod video;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,7 @@ use pixel_terminal::TerminalBackend;
 use serde_json::json;
 
 use crate::surface::{SurfaceCommand, SurfaceMailbox, SurfacePixels};
+use crate::video::VideoInbox;
 
 pub struct EncodeRecordingTask {
     job_json: String,
@@ -410,6 +412,7 @@ pub struct PixelEngine {
     rx: Option<Receiver<String>>,
     waker: Waker,
     surfaces: Arc<SurfaceMailbox>,
+    videos: Arc<VideoInbox>,
     presented: Arc<std::sync::atomic::AtomicU64>,
     captures: capture::Registry,
     stop: Arc<AtomicBool>,
@@ -487,6 +490,7 @@ impl PixelEngine {
             waker,
             // who even uses you tho
             surfaces: Arc::new(SurfaceMailbox::default()),
+            videos: Arc::new(VideoInbox::default()),
             presented,
             captures: capture::Registry::default(),
             stop: Arc::new(AtomicBool::new(false)),
@@ -542,6 +546,13 @@ impl PixelEngine {
             damage,
             None,
         );
+        self.waker.wake();
+        Ok(())
+    }
+
+    #[napi]
+    pub fn video_command(&self, command: String) -> Result<()> {
+        self.videos.push(pixel_video::Command::parse(&command).map_err(Error::from_reason)?);
         self.waker.wake();
         Ok(())
     }
@@ -657,6 +668,7 @@ impl PixelEngine {
             .ok_or_else(|| Error::from_reason("engine already started"))?;
         let stop = self.stop.clone();
         let surfaces = self.surfaces.clone();
+        let video_inbox = self.videos.clone();
         let cell = SendEngine(engine);
         self.thread = Some(std::thread::spawn(move || {
             let cell = cell;
@@ -670,6 +682,8 @@ impl PixelEngine {
             let mut layout_queries = Vec::new();
             let mut idle_requests = Vec::new();
             let mut applying = std::time::Duration::ZERO;
+            let mut videos = pixel_video::Videos::default();
+            let mut video_wait = None;
             // event loop
             let exit_error = loop {
                 let input_settling = IDLE_AFTER_INPUT.saturating_sub(engine.since_input());
@@ -681,6 +695,10 @@ impl PixelEngine {
                     Some(input_settling)
                 } else {
                     None
+                };
+                let wait = match (wait, video_wait) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
                 };
                 let events = match engine.pump(wait) {
                     Ok(events) => events,
@@ -762,6 +780,14 @@ impl PixelEngine {
                 }
                 if surface_error.is_some() {
                     break surface_error;
+                }
+                let mut video_events = Vec::new();
+                for command in video_inbox.take() {
+                    videos.apply(&mut engine, &mut video_events, command);
+                }
+                video_wait = videos.tick(&mut engine, &mut video_events);
+                for event in video_events {
+                    dispatch_to_node.call(Ok(event.to_json()), ThreadsafeFunctionCallMode::NonBlocking);
                 }
             };
             drop(engine);

@@ -76,6 +76,7 @@ jobs:
       - run: pnpm --filter @zenbu-labs/pixel build
       - run: pnpm --filter './pixel/**' typecheck
       - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - run: cargo check --workspace --all-targets
         working-directory: pixel/engine
 
@@ -112,18 +113,26 @@ jobs:
           workspaces: pixel/engine
       - if: matrix.macos-target
         run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos-target }}" >> "$GITHUB_ENV"
+      - if: matrix.container
+        run: dnf install -y gstreamer1-devel gstreamer1-plugins-base-devel
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
       - if: matrix.macos-target
         run: vtool -show-build pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -qE "minos ${{ matrix.macos-target }}$"
       - if: matrix.container
         run: objdump -T pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | grep -qx GLIBC_2.28
+      - if: matrix.container
+        run: |
+          test -x pixel/packages/native/${{ matrix.platform }}/pixel-video-helper
+          objdump -p pixel/packages/native/${{ matrix.platform }}/pixel-video-helper | grep NEEDED | grep -q libgstreamer
+          ! objdump -p pixel/packages/native/${{ matrix.platform }}/pixel.node | grep NEEDED | grep -q gst
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.platform }}
           path: |
             pixel/packages/native/${{ matrix.platform }}/pixel.node
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
+            pixel/packages/native/${{ matrix.platform }}/pixel-video-helper
           if-no-files-found: error
 
   publish:
@@ -155,6 +164,7 @@ jobs:
             cp "$dir"/* "pixel/packages/native/$platform/"
           done
           chmod +x pixel/packages/native/darwin-*/native-scroll-helper
+          chmod +x pixel/packages/native/linux-*/pixel-video-helper
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - name: Stamp versions from the tag

@@ -23,4 +23,10 @@ if (process.platform === "darwin" && !process.env.NATIVE_SCROLL_HELPER) {
   } catch {}
 }
 
-setBinding(loadBinding() as NativeBinding);
+if (process.platform === "linux" && !process.env.PIXEL_VIDEO_HELPER) {
+  process.env.PIXEL_VIDEO_HELPER = require.resolve(`${NATIVE_PACKAGE}/pixel-video-helper`);
+}
+
+const binding = loadBinding() as NativeBinding;
+setBinding(binding);
+process.on("exit", () => binding.removeVideoStills?.());

@@ -8,7 +8,9 @@ const engineDir = path.resolve(packageDir, "..", "..", "engine");
 const platform = `${process.platform}-${process.arch}`;
 const outDir = path.join(packageDir, "..", "native", platform);
 
-execFileSync("cargo", ["build", "-p", "pixel-node", ...(release ? ["--release"] : [])], {
+const packages = process.platform === "linux" ? ["-p", "pixel-node", "-p", "pixel-video-gst"] : ["-p", "pixel-node"];
+
+execFileSync("cargo", ["build", ...packages, ...(release ? ["--release"] : [])], {
   cwd: engineDir,
   stdio: "inherit",
 });
@@ -20,6 +22,10 @@ const built = path.join(targetDir, release ? "release" : "debug", library);
 fs.mkdirSync(outDir, { recursive: true });
 fs.rmSync(path.join(outDir, "pixel.node"), { force: true });
 fs.copyFileSync(built, path.join(outDir, "pixel.node"));
+
+if (process.platform === "linux") {
+  fs.copyFileSync(path.join(targetDir, release ? "release" : "debug", "pixel-video-helper"), path.join(outDir, "pixel-video-helper"));
+}
 
 if (process.platform === "darwin") {
   // Apple's strip pads the LINKEDIT string table correctly; rust-objcopy

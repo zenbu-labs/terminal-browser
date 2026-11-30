@@ -1,0 +1,17 @@
+[package]
+name = "pixel-video-gst"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pixel-video-helper"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+pixel-video = { workspace = true }
+gstreamer = "0.24"
+gstreamer-app = "0.24"
+gstreamer-video = "0.24"
+rustix = { workspace = true }
+serde_json = { workspace = true }
