@@ -115,6 +115,7 @@ function createRoot(options?: RootOptions): Root
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
 | `onColors?(colors: TerminalColors)` | terminal color change |
+| `onDisplayScale?(scale: number)` | `displayScale` changed after a display was added, removed or reconfigured; follows the displays while they share one scale, a mixed set keeps the scale it last had (or the current one); never with `PIXEL_DISPLAY_SCALE` set or a terminal that reports CSS pixels |
 | `devtools?: boolean` | enables built in devtools; default `NODE_ENV !== "production"` |
 | `cwd?: string` | base directory for exported devtools profiles |
 | `tty?: string` | tty to render to instead of the process's own |
@@ -132,7 +133,7 @@ function createRoot(options?: RootOptions): Root
 | `loadFile(path, options?: LoadOptions): WebViewHandle` | same for a local file |
 | `stop(code?)` | unmounts, restores the terminal, calls `onExit` |
 | `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
-| `displayScale: number` | device pixel ratio |
+| `displayScale: number` | device pixel ratio; follows display changes, see `onDisplayScale` |
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setClipboard(text)` | copies via OSC 52 |

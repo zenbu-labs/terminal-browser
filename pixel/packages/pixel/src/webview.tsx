@@ -33,7 +33,7 @@ import type {
   SurfaceCapture,
   WheelEvent,
 } from "./react";
-import { RootContext, handleEntries, useRegistryColors } from "./registry";
+import { RootContext, handleEntries, useRegistryColors, useRegistryScale } from "./registry";
 import type { ViewEntry } from "./registry";
 import { makeTheme } from "./theme";
 import type {
@@ -137,7 +137,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const theme = useMemo(() => makeTheme(colors), [colors]);
   const hidden = !!props.hidden;
   const rem = registry.root.info.basePx;
-  const scale = registry.displayScale;
+  const scale = useRegistryScale(registry);
   const boxRef = useRef<NodeHandle>(null);
   const rect = useNodeRect(boxRef, registry);
 
@@ -402,9 +402,11 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       items.push({ id: "engine-devtools", label: "pixel devtools", enabled: true, shortcut: "" });
     }
     const pageRect = page ?? { x: 0, y: 0 };
+    // Called through the host's mount-time callback, so read the live scale rather than this render's.
+    const liveScale = registry.displayScale;
     setMenu({
-      x: pageRect.x + params.x * scale,
-      y: pageRect.y + params.y * scale,
+      x: pageRect.x + params.x * liveScale,
+      y: pageRect.y + params.y * liveScale,
       pageX: params.x,
       pageY: params.y,
       items,
