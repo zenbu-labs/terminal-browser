@@ -306,6 +306,10 @@ fn a_release_past_the_left_edge_does_not_click_what_was_pressed() {
     assert_eq!(clicks(&mut engine), 0);
 
     handle.send(mouse(pixel_core::MouseKind::Down, 5));
+    handle.send(mouse(pixel_core::MouseKind::Cancel, 6));
+    assert_eq!(clicks(&mut engine), 0);
+
+    handle.send(mouse(pixel_core::MouseKind::Down, 5));
     handle.send(mouse(pixel_core::MouseKind::Up, 6));
     assert_eq!(clicks(&mut engine), 1);
 }
@@ -343,4 +347,9 @@ fn a_drag_released_past_the_left_edge_ends_there() {
 
     handle.send(mouse(MouseKind::Move, MouseButton::None, 40));
     assert_eq!(drags(&mut engine), vec![]);
+
+    handle.send(mouse(MouseKind::Down, MouseButton::Left, 5));
+    handle.send(mouse(MouseKind::Move, MouseButton::Left, 30));
+    handle.send(mouse(MouseKind::Cancel, MouseButton::Left, 30));
+    assert_eq!(drags(&mut engine), vec![(DragPhase::Start, 5.0), (DragPhase::Move, 30.0), (DragPhase::End, 30.0)]);
 }

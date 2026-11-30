@@ -112,6 +112,10 @@ impl Engine {
         if self.drag.is_some() {
             return false;
         }
+        let (mouse, point) = match mouse.kind {
+            MouseKind::Cancel => (Mouse { kind: MouseKind::Up, x: -1, y: -1, ..mouse }, (-1.0, -1.0)),
+            _ => (mouse, point),
+        };
         let target = match mouse.kind {
             MouseKind::Down => {
                 let view = self.comp.view_at(point.0);

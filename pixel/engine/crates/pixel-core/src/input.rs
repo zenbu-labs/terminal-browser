@@ -79,6 +79,7 @@ pub struct Mouse {
 pub enum MouseKind {
     Down,
     Up,
+    Cancel,
     Move,
     ScrollUp,
     ScrollDown,

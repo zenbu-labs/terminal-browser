@@ -188,6 +188,7 @@ pub struct Terminal {
     pointer_shape_written: bool,
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
+    mouse_held: Option<(MouseButton, (i32, i32))>,
     focused: bool,
     cell: Option<(u32, u32)>,
     pending: Vec<u8>,
@@ -450,6 +451,7 @@ impl Terminal {
             pointer_shape_written: false,
             mouse_pixels: false,
             mouse_pixels_pending: false,
+            mouse_held: None,
             focused: true,
             cell: None,
             pending: Vec::new(),
@@ -561,13 +563,16 @@ impl Terminal {
                             ),
                             None => self.mouse_position_px(x, y),
                         };
-                        Event::Mouse(Mouse {
-                            kind,
-                            button,
-                            mods,
-                            x,
-                            y,
-                        })
+                        Event::Mouse(cancel_unreleased(
+                            &mut self.mouse_held,
+                            Mouse {
+                                kind,
+                                button,
+                                mods,
+                                x,
+                                y,
+                            },
+                        ))
                     }
                     RawEvent::Clip(packet) => match self.apply_clip_packet(packet) {
                         Some(event) => event,
@@ -1806,6 +1811,23 @@ fn consume_string_sequence(buf: &[u8]) -> Option<usize> {
     }
 }
 
+fn cancel_unreleased(held: &mut Option<(MouseButton, (i32, i32))>, mouse: Mouse) -> Mouse {
+    match mouse.kind {
+        MouseKind::Down => *held = Some((mouse.button, (mouse.x, mouse.y))),
+        MouseKind::Up => *held = None,
+        MouseKind::Move => match *held {
+            Some((button, (x, y))) if mouse.button == MouseButton::None => {
+                *held = None;
+                return Mouse { kind: MouseKind::Cancel, button, x, y, ..mouse };
+            }
+            Some((button, _)) => *held = Some((button, (mouse.x, mouse.y))),
+            None => {}
+        },
+        _ => {}
+    }
+    mouse
+}
+
 fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton, Mods, i32, i32)> {
     let rest = params.strip_prefix(b"<")?;
     let mut fields = rest.split(|&b| b == b';');
@@ -1993,6 +2015,29 @@ mod tests {
         assert_eq!(parse_cell_size_report(b"ab\x1b[6;28;13tcd"), Some((13, 28)));
         assert_eq!(parse_cell_size_report(b"\x1b[6;14"), None);
         assert_eq!(parse_cell_size_report(b"\x1b[6;0;0t"), None);
+    }
+
+    #[test]
+    fn motion_without_a_button_cancels_a_press_the_terminal_never_released() {
+        let at = |kind, button, x, y| Mouse { kind, button, mods: Mods::default(), x, y };
+        let mut held = None;
+        cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
+        cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::Left, 40, 12));
+        assert_eq!(
+            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 90, 30)),
+            at(MouseKind::Cancel, MouseButton::Left, 40, 12)
+        );
+        assert_eq!(
+            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 95, 30)),
+            at(MouseKind::Move, MouseButton::None, 95, 30)
+        );
+
+        cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
+        cancel_unreleased(&mut held, at(MouseKind::Up, MouseButton::Left, -36, 10));
+        assert_eq!(
+            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 20, 10)),
+            at(MouseKind::Move, MouseButton::None, 20, 10)
+        );
     }
 
     #[test]
