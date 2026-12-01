@@ -19,3 +19,4 @@ cp "$ICON" "$DEST/Contents/Resources/terminal-browser.icns"
   -c "Set :CFBundleIdentifier $BUNDLE_ID" \
   -c "Set :CFBundleIconFile terminal-browser.icns" \
   "$DEST/Contents/Info.plist" >/dev/null
+touch "$DEST"
