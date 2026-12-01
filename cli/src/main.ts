@@ -466,21 +466,25 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
   return here[0];
 }
 
-async function newTabCommand(url: string | undefined, key: string | undefined): Promise<number> {
+async function newTabCommand(
+  url: string | undefined,
+  key: string | undefined,
+  tabKey: string | undefined,
+): Promise<number> {
   const check = await currentTerminal();
   const target = chooseBrowser(await browsers(check.terminal), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
-    const opened = (await control(target.socket, where)) as { openedTab?: number };
+    const opened = (await control(target.socket, { ...where, key: tabKey })) as { openedTab?: number };
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  if (!key && !mergeDisabled() && (await tryAdopt(url ? [url] : [], null))) return 0;
+  const argv = [...(url ? [url] : []), ...(tabKey === undefined ? [] : [`--tab-key=${tabKey}`])];
+  if (!key && !mergeDisabled() && (await tryAdopt(argv, null))) return 0;
   await requireGraphics(check);
-  const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
-  const split = url && fs.existsSync(url) ? [path.resolve(url)] : argv;
+  const split = argv.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
   split.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
   if (tty) split.push(`--parent-tty=${tty}`);
@@ -565,6 +569,7 @@ const BROWSER_FLAGS = [
   "--ssh=",
   "--split-dir=",
   "--parent-tty=",
+  "--tab-key=",
 ];
 
 const APP_MODE_FLAGS = [
@@ -639,7 +644,7 @@ async function tryAdopt(args: string[], direction: Direction | null): Promise<bo
   const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
   for (const host of hosts) {
     try {
-      const opened = await openInHost(host.socket, { url: resolved });
+      const opened = await openInHost(host.socket, { url: resolved, key: flagEq(args, "--tab-key") });
       reportOpened(instanceKey(host), opened.tab);
       return true;
     } catch {}
@@ -649,6 +654,8 @@ async function tryAdopt(args: string[], direction: Direction | null): Promise<bo
 
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  const tabKey = takeFlag(args, "--tab-key");
+  if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   const owned = process.env.PIXEL_TTY ?? ownTtyPath();
   if (process.env.PIXEL_EMBED || (owned && findOwner(owned))) {
     rejectUnknownFlags(args);
@@ -813,7 +820,8 @@ async function main(): Promise<number> {
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
-    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+    const tabKey = takeFlag(args, "--tab-key");
+    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key, tabKey);
   }
   if (command === "clear-browsing-data") {
     requirePaneAccess();
@@ -826,6 +834,7 @@ async function main(): Promise<number> {
       browserKey: takeFlag(own, "--browser"),
       tabId: takeTabFlag(own),
       targetId: takeFlag(own, "--target"),
+      tabKey: takeFlag(own, "--tab-key"),
       follow: takeBoolFlag(own, "--follow"),
       done: false,
       passthrough,

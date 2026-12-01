@@ -19,6 +19,7 @@ export const INTEROP_PROTOCOL_VERSIONS = [1];
 
 export const openSpecSchema = z.object({
   url: z.string().optional(),
+  key: z.string().optional(),
 });
 export type OpenSpec = z.infer<typeof openSpecSchema>;
 

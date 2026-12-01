@@ -27,6 +27,7 @@ export interface ActionOptions {
   browserKey?: string;
   tabId?: number;
   targetId?: string;
+  tabKey?: string;
   follow: boolean;
   done: boolean;
   passthrough: string[];
@@ -225,16 +226,18 @@ function checkGuardrails(args: string[]) {
 async function interceptTabLifecycle(
   selection: Selection,
   args: string[],
+  tabKey: string | undefined,
 ): Promise<unknown | null> {
   const positional = args.filter((arg) => !arg.startsWith("-"));
   const [command, sub, value] = positional;
   if (command === "open") {
-    return control(selection.browser.socket, { cmd: "open-tab", url: sub });
+    return control(selection.browser.socket, { cmd: "open-tab", url: sub, key: tabKey });
   }
+  if (command === "tab" && sub === "new") {
+    return control(selection.browser.socket, { cmd: "open-tab", url: value, key: tabKey });
+  }
+  if (tabKey !== undefined) throw new Error("--tab-key only applies to open and tab new");
   if (command !== "tab") return null;
-  if (sub === "new") {
-    return control(selection.browser.socket, { cmd: "open-tab", url: value });
-  }
   if (sub === "close") {
     const id = value ? Number(value.replace(/^t/, "")) : requireTab(selection).id;
     if (!Number.isFinite(id)) throw new Error(`cannot read a tab id from ${value}`);
@@ -249,6 +252,9 @@ function requireTab({ browser, tab }: Selection): TabTarget {
 }
 
 export async function actionCommand(terminal: Terminal | null, options: ActionOptions) {
+  if (options.tabKey !== undefined && (options.tabId !== undefined || options.targetId)) {
+    throw new Error("--tab-key picks its own tab, so it cannot be combined with --tab or --target");
+  }
   const selection = await select(terminal, options);
   const { browser } = selection;
 
@@ -264,7 +270,7 @@ export async function actionCommand(terminal: Terminal | null, options: ActionOp
   checkGuardrails(options.passthrough);
   if (selection.tab) await control(browser.socket, { cmd: "agent-touch", tab: selection.tab.id }).catch(() => {});
 
-  const intercepted = await interceptTabLifecycle(selection, options.passthrough);
+  const intercepted = await interceptTabLifecycle(selection, options.passthrough, options.tabKey);
   if (intercepted !== null) {
     process.stdout.write(`${JSON.stringify(intercepted, null, 2)}\n`);
     return 0;

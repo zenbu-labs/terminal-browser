@@ -31,7 +31,7 @@ export interface ControlHost {
   splitDir: InstanceRow["splitDir"];
   parentTty: string | null;
   state(): WebViewState;
-  openTab(url?: string, cwd?: string): number;
+  openTab(url?: string, cwd?: string, key?: string): number;
   activateTab(id: number): boolean;
   closeTab(id: number): boolean;
   agentTouch(id: number): boolean;
@@ -47,6 +47,7 @@ interface ControlRequest {
   cmd: string;
   url?: string;
   cwd?: string;
+  key?: string;
   tab?: number;
   kinds?: unknown;
 }
@@ -147,7 +148,7 @@ export class Registry {
       if (request.cmd === "interop/1/open") {
         const parsed = openSpecSchema.safeParse(request);
         if (!parsed.success) throw new Error("malformed open request");
-        const tab = this.host.openTab(parsed.data.url);
+        const tab = this.host.openTab(parsed.data.url, undefined, parsed.data.key);
         connection.end(`${JSON.stringify({ id, ok: true, data: { tab } })}\n`);
         return;
       }
@@ -168,7 +169,7 @@ export class Registry {
       case "where":
         return this.host.where();
       case "open-tab": {
-        const id = this.host.openTab(request.url, request.cwd);
+        const id = this.host.openTab(request.url, request.cwd, request.key);
         return { ...this.record(), openedTab: id, tabs: await this.host.targets() };
       }
       case "targets":
