@@ -11,7 +11,7 @@ use objc2_av_foundation::{
     AVPlayerTimeControlStatus, AVURLAsset, AVVideoComposition,
 };
 use objc2_core_foundation::CFString;
-use objc2_core_media::{CMTime, kCMTimePositiveInfinity, kCMTimeZero};
+use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
@@ -20,7 +20,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
-use crate::{Frame, Info, Playback, Player, Status};
+use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 
 mod still;
 
@@ -90,11 +90,12 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
         playing: false,
         rate: 1.0,
         seek: None,
+        step_within: None,
     }))
 }
 
 struct Seek {
-    target_ms: f64,
+    target_ms: Option<f64>,
     started: Instant,
 }
 
@@ -107,6 +108,7 @@ struct AvPlayer {
     playing: bool,
     rate: f64,
     seek: Option<Seek>,
+    step_within: Option<(f64, f64)>,
 }
 
 impl AvPlayer {
@@ -179,6 +181,14 @@ impl Player for AvPlayer {
         if self.seek.as_ref().is_some_and(|seek| seek.started.elapsed() > SEEK_GIVE_UP || self.output.is_none()) {
             self.seek = None;
         }
+        if self.seek.is_none()
+            && let Some((low, high)) = self.step_within.take()
+        {
+            let now = self.current_ms();
+            if now < low || now > high {
+                self.seek(now.clamp(low, high), Tolerance::Exact);
+            }
+        }
         let control = unsafe { self.player.timeControlStatus() };
         let playback = if control == AVPlayerTimeControlStatus::WaitingToPlayAtSpecifiedRate {
             Playback::Buffering
@@ -194,7 +204,8 @@ impl Player for AvPlayer {
             Playback::Paused
         };
         let time_ms = match &self.seek {
-            Some(seek) => seek.target_ms,
+            Some(Seek { target_ms: Some(target), .. }) => *target,
+            Some(_) => self.current_ms(),
             None => self.current_ms(),
         };
         Status { info: self.info, playback, time_ms, seeking: self.seek.is_some() }
@@ -209,14 +220,20 @@ impl Player for AvPlayer {
         }
     }
 
-    fn seek(&mut self, ms: f64, exact: bool) {
-        let (before, after) = if exact {
-            unsafe { (kCMTimeZero, kCMTimeZero) }
-        } else {
-            unsafe { (kCMTimePositiveInfinity, kCMTimePositiveInfinity) }
+    fn seek(&mut self, ms: f64, tolerance: Tolerance) {
+        let (before, after) = match tolerance {
+            Tolerance::Exact => unsafe { (kCMTimeZero, kCMTimeZero) },
+            Tolerance::Within(low, high) => (cm_time((ms - low).max(0.0)), cm_time((high - ms).max(0.0))),
         };
         unsafe { self.player.seekToTime_toleranceBefore_toleranceAfter(cm_time(ms), before, after) };
-        self.seek = Some(Seek { target_ms: ms, started: Instant::now() });
+        self.seek = Some(Seek { target_ms: Some(ms), started: Instant::now() });
+    }
+
+    fn step(&mut self, frames: i64, within: (f64, f64)) {
+        self.set_playing(false);
+        unsafe { self.item.stepByCount(frames as isize) };
+        self.seek = Some(Seek { target_ms: None, started: Instant::now() });
+        self.step_within = Some(within);
     }
 
     fn set_rate(&mut self, rate: f64) {
@@ -241,7 +258,7 @@ impl Player for AvPlayer {
                 self.attach_output(width, height);
                 if !self.playing && self.seek.is_none() {
                     let now = self.current_ms();
-                    self.seek(now, true);
+                    self.seek(now, Tolerance::Exact);
                 }
             }
             None => {

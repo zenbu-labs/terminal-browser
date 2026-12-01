@@ -47,6 +47,12 @@ pub struct Status {
     pub seeking: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tolerance {
+    Exact,
+    Within(f64, f64),
+}
+
 pub struct Frame<'a> {
     pub width: u32,
     pub height: u32,
@@ -57,7 +63,8 @@ pub struct Frame<'a> {
 pub trait Player {
     fn status(&mut self) -> Status;
     fn set_playing(&mut self, playing: bool);
-    fn seek(&mut self, ms: f64, exact: bool);
+    fn seek(&mut self, ms: f64, tolerance: Tolerance);
+    fn step(&mut self, frames: i64, within: (f64, f64));
     fn set_rate(&mut self, rate: f64);
     fn set_volume(&mut self, volume: f64);
     fn set_muted(&mut self, muted: bool);

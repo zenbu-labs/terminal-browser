@@ -7,7 +7,7 @@ use pixel_core::surfaces::Rect;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{Frame, Info, Playback, Player};
+use crate::{Frame, Info, Playback, Player, Tolerance};
 
 const TIME_EVENT_INTERVAL: Duration = Duration::from_millis(125);
 const SETTLING_POLL: Duration = Duration::from_millis(8);
@@ -206,7 +206,7 @@ impl Video {
         self.send_time = true;
         match (&mut self.player, self.info) {
             (Ok(player), Some(_)) => {
-                player.seek(ms, exact);
+                player.seek(ms, if exact { Tolerance::Exact } else { Tolerance::Within(start, end) });
                 self.seeking = true;
             }
             _ => self.early_seek = Some((ms, exact)),
@@ -236,12 +236,15 @@ impl Video {
             Command::Pause { .. } => self.set_playing(false),
             Command::Seek { ms, exact, .. } => self.seek(ms, exact),
             Command::Step { frames, .. } => {
-                let fps = self.frame_rate();
-                let current = (self.position_ms * fps / 1000.0 + 1e-6).floor() as i64;
-                let last = self.info.map_or(i64::MAX, |info| ((info.duration_ms * fps / 1000.0).ceil() as i64 - 1).max(0));
-                let target = (current + frames).clamp(0, last);
                 self.set_playing(false);
-                self.seek(target as f64 * 1000.0 / fps + 0.5, true);
+                let within = self.bounds();
+                if let (Ok(player), Some(_)) = (&mut self.player, self.info) {
+                    player.step(frames, within);
+                    self.ended = false;
+                    self.seeking = true;
+                    self.send_time = true;
+                    self.seek_started = Some((Instant::now(), true));
+                }
             }
             Command::Rate { rate, .. } => {
                 self.rate = rate;
@@ -280,9 +283,14 @@ impl Video {
     }
 
     fn tick(&mut self, id: u32, engine: &mut dyn Surfaces, now: Instant, out: &mut Vec<Event>) -> Option<Duration> {
-        let status = match &mut self.player {
-            Ok(player) => player.status(),
-            Err(message) => {
+        let status = self.player.as_mut().ok().map(|player| player.status());
+        if let Some(Playback::Failed(message)) = status.as_ref().map(|status| &status.playback) {
+            self.player = Err(message.clone());
+        }
+        let status = match (&self.player, status) {
+            (Ok(_), Some(status)) => status,
+            (Ok(_), None) => return None,
+            (Err(message), _) => {
                 let failed = Playback::Failed(message.clone());
                 if self.playback.as_ref() != Some(&failed) {
                     out.push(Event::State { id, playback: failed.clone() });
@@ -355,7 +363,7 @@ impl Video {
         }
         if self.needs_frame && self.info.is_some() && !self.seeking && !self.wants_playing {
             self.needs_frame = false;
-            player.seek(self.position_ms, true);
+            player.seek(self.position_ms, Tolerance::Exact);
             self.seeking = true;
         }
         let shown = player.take_frame(&mut |frame: Frame<'_>| {
@@ -436,8 +444,12 @@ mod tests {
         playing: bool,
         ended: bool,
         seeks: Vec<(f64, bool)>,
+        windows: Vec<Option<(f64, f64)>>,
+        steps: Vec<(i64, (f64, f64))>,
         frame_size: Option<(u32, u32)>,
         frame_ready: bool,
+        failure: Option<String>,
+        seeking: bool,
     }
 
     struct FakePlayer(Rc<RefCell<Fake>>);
@@ -445,23 +457,34 @@ mod tests {
     impl Player for FakePlayer {
         fn status(&mut self) -> Status {
             let fake = self.0.borrow();
-            let playback = if fake.ended {
+            let playback = if let Some(message) = &fake.failure {
+                Playback::Failed(message.clone())
+            } else if fake.ended {
                 Playback::Ended
             } else if fake.playing {
                 Playback::Playing
             } else {
                 Playback::Paused
             };
-            Status { info: Some(INFO), playback, time_ms: fake.time_ms, seeking: false }
+            Status { info: Some(INFO), playback, time_ms: fake.time_ms, seeking: fake.seeking }
         }
         fn set_playing(&mut self, playing: bool) {
             self.0.borrow_mut().playing = playing;
         }
-        fn seek(&mut self, ms: f64, exact: bool) {
+        fn seek(&mut self, ms: f64, tolerance: Tolerance) {
             let mut fake = self.0.borrow_mut();
-            fake.seeks.push((ms, exact));
+            fake.seeks.push((ms, tolerance == Tolerance::Exact));
+            fake.windows.push(match tolerance {
+                Tolerance::Exact => None,
+                Tolerance::Within(low, high) => Some((low, high)),
+            });
             fake.time_ms = ms;
             fake.ended = false;
+        }
+        fn step(&mut self, frames: i64, within: (f64, f64)) {
+            let mut fake = self.0.borrow_mut();
+            fake.playing = false;
+            fake.steps.push((frames, within));
         }
         fn set_rate(&mut self, _rate: f64) {}
         fn set_volume(&mut self, _volume: f64) {}
@@ -527,6 +550,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_after_opening_is_reported_once_and_stops_the_polling() {
+        let (mut videos, fake, mut surfaces, start) = setup();
+        let player = Rc::downgrade(&fake);
+        surfaces.sizes.insert(10, (320, 240));
+        fake.borrow_mut().failure = Some("corrupt frame data".to_string());
+        fake.borrow_mut().seeking = true;
+        drop(fake);
+        let mut out = Vec::new();
+        assert_eq!(videos.tick_at(&mut surfaces, start, &mut out), None);
+        assert_eq!(videos.tick_at(&mut surfaces, start, &mut out), None);
+        assert_eq!(out, vec![Event::State { id: 1, playback: Playback::Failed("corrupt frame data".to_string()) }]);
+        assert!(player.upgrade().is_none(), "the failed player is still held");
+    }
+
+    #[test]
     fn a_video_that_fails_to_open_reports_the_error_once() {
         let mut videos = Videos::default();
         videos.insert(2, Err("no such file".to_string()), 10);
@@ -537,18 +575,15 @@ mod tests {
     }
 
     #[test]
-    fn stepping_pauses_and_seeks_exactly_to_the_neighbouring_frame() {
+    fn stepping_asks_the_player_for_its_own_neighbouring_frames_within_the_range() {
         let (mut videos, fake, mut surfaces, _) = setup();
-        videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 4_010.0, exact: true });
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Play { id: 1 });
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Step { id: 1, frames: 1 });
-        videos.apply(&mut surfaces, &mut Vec::new(), Command::Step { id: 1, frames: 1 });
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Range { id: 1, start: Some(2_000.0), end: Some(3_000.0) });
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Step { id: 1, frames: -3 });
-        let seeks: Vec<f64> = fake.borrow().seeks.iter().map(|&(ms, _)| ms).collect();
-        assert_eq!(seeks, vec![4_010.0, 4_040.5, 4_080.5, 3_960.5]);
-        assert!(fake.borrow().seeks.iter().all(|&(_, exact)| exact));
+        assert_eq!(fake.borrow().steps, vec![(1, (0.0, 10_000.0)), (-3, (2_000.0, 3_000.0))]);
         assert!(!fake.borrow().playing);
-        videos.apply(&mut surfaces, &mut Vec::new(), Command::Step { id: 1, frames: -1000 });
-        assert_eq!(fake.borrow().seeks.last(), Some(&(0.5, true)));
+        assert!(fake.borrow().seeks.iter().all(|&(ms, _)| ms == 0.0 || ms == 2_000.0), "{:?}", fake.borrow().seeks);
     }
 
     #[test]
@@ -650,6 +685,17 @@ mod tests {
     }
 
     #[test]
+    fn fast_seeks_may_only_land_inside_the_range() {
+        let (mut videos, fake, mut surfaces, _) = setup();
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 4_000.0, exact: false });
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Range { id: 1, start: Some(2_000.0), end: Some(3_000.0) });
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 2_500.0, exact: false });
+        let windows = fake.borrow().windows.clone();
+        assert_eq!(windows.first(), Some(&Some((0.0, 10_000.0))));
+        assert_eq!(windows.last(), Some(&Some((2_000.0, 3_000.0))));
+    }
+
+    #[test]
     fn seeks_and_steps_outside_the_range_clamp_to_it() {
         let (mut videos, fake, mut surfaces, _) = setup();
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Range { id: 1, start: Some(2_000.0), end: Some(3_000.0) });
@@ -658,7 +704,7 @@ mod tests {
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 8_000.0, exact: false });
         assert_eq!(fake.borrow().seeks.last(), Some(&(3_000.0, false)));
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Step { id: 1, frames: 5 });
-        assert_eq!(fake.borrow().seeks.last(), Some(&(3_000.0, true)));
+        assert_eq!(fake.borrow().steps.last(), Some(&(5, (2_000.0, 3_000.0))));
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Range { id: 1, start: None, end: None });
         videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 500.0, exact: true });
         assert_eq!(fake.borrow().seeks.last(), Some(&(500.0, true)));

@@ -1,5 +1,4 @@
-use std::io::BufWriter;
-use std::path::Path;
+use std::io::Write;
 
 pub struct Still {
     pub width: u32,
@@ -22,9 +21,8 @@ impl Still {
         [self.bgra[at], self.bgra[at + 1], self.bgra[at + 2], self.bgra[at + 3]]
     }
 
-    pub fn save_png(&self, path: &Path) -> Result<(), String> {
-        let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut encoder = png::Encoder::new(BufWriter::new(file), self.width, self.height);
+    pub fn write_png(&self, out: impl Write) -> Result<(), String> {
+        let mut encoder = png::Encoder::new(out, self.width, self.height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;

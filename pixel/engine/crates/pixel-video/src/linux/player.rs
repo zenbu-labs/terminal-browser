@@ -9,7 +9,7 @@ use openh264::formats::YUVSource;
 use super::container::Movie;
 use super::convert::{self, Colors, Planes};
 use super::stream::{Step, Stream};
-use crate::{Frame, Info, Playback, Player, Status};
+use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 
 const RING: usize = 6;
 
@@ -53,8 +53,8 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     let channel = Arc::new(Channel {
         shared: Mutex::new(Shared {
             generation: 0,
-            target: 0,
-            jump: Some(movie.entries[0]),
+            target: movie.first_shown,
+            jump: Some(movie.entry_before(movie.first_shown)),
             size: None,
             ring: VecDeque::new(),
             spare: Vec::new(),
@@ -74,6 +74,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
             .spawn(move || decode(&channel, stream))
             .map_err(|error| error.to_string())?
     };
+    let first_shown = movie.first_shown;
     Ok(Box::new(H264Player {
         channel,
         worker: Some(worker),
@@ -86,6 +87,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
         seeking: None,
         show_next: true,
         shown: None,
+        requested: first_shown,
         size: None,
     }))
 }
@@ -186,6 +188,7 @@ struct H264Player {
     seeking: Option<f64>,
     show_next: bool,
     shown: Option<usize>,
+    requested: usize,
     size: Option<(u32, u32)>,
 }
 
@@ -203,8 +206,24 @@ impl H264Player {
         self.anchor_at = Instant::now();
     }
 
-    // Starts a new run of decoded frames at display index `target`, jumping only when the decoder can't get there by
-    // carrying on from where it is.
+    fn go(&mut self, target: usize, entry: (usize, usize), at_us: f64) {
+        self.anchor(at_us);
+        self.requested = target;
+        self.seeking = Some(at_us / 1000.0);
+        let channel = self.channel.clone();
+        let mut shared = channel.lock();
+        let generation = shared.generation;
+        if let Some(found) = shared.ring.iter().position(|frame| frame.generation == generation && frame.index == target) {
+            let earlier: Vec<Decoded> = shared.ring.drain(..found).collect();
+            shared.spare.extend(earlier.into_iter().map(|frame| frame.bgra));
+            self.show_next = true;
+            channel.wake.notify_all();
+            return;
+        }
+        drop(shared);
+        self.restart(target, entry);
+    }
+
     fn restart(&mut self, target: usize, entry: (usize, usize)) {
         let channel = self.channel.clone();
         let mut shared = channel.lock();
@@ -245,29 +264,29 @@ impl Player for H264Player {
         self.playing = playing;
     }
 
-    fn seek(&mut self, ms: f64, exact: bool) {
+    fn seek(&mut self, ms: f64, tolerance: Tolerance) {
         let us = (ms * 1000.0).max(0.0);
-        let (target, entry, at_us) = if exact {
-            let target = self.movie.frame_at(us as u64);
-            (target, self.movie.entry_before(target), us)
-        } else {
-            let entry = self.movie.nearest_entry(us as u64);
-            (entry.1, entry, self.movie.times_us[entry.1] as f64)
+        let near = match tolerance {
+            Tolerance::Exact => None,
+            Tolerance::Within(low, high) => self.movie.nearest_entry(us as u64, (low * 1000.0, high * 1000.0)),
         };
-        self.anchor(at_us);
-        self.seeking = Some(at_us / 1000.0);
-        let channel = self.channel.clone();
-        let mut shared = channel.lock();
-        let generation = shared.generation;
-        if let Some(found) = shared.ring.iter().position(|frame| frame.generation == generation && frame.index == target) {
-            let earlier: Vec<Decoded> = shared.ring.drain(..found).collect();
-            shared.spare.extend(earlier.into_iter().map(|frame| frame.bgra));
-            self.show_next = true;
-            channel.wake.notify_all();
-            return;
-        }
-        drop(shared);
-        self.restart(target, entry);
+        let (target, entry, at_us) = match near {
+            Some(entry) => (entry.1, entry, self.movie.times_us[entry.1] as f64),
+            None => {
+                let target = self.movie.frame_at(us as u64);
+                (target, self.movie.entry_before(target), us)
+            }
+        };
+        self.go(target, entry, at_us);
+    }
+
+    fn step(&mut self, frames: i64, (low, high): (f64, f64)) {
+        self.set_playing(false);
+        let current = if self.show_next { self.requested } else { self.shown.unwrap_or(self.requested) };
+        let first = self.movie.frame_at((low * 1000.0).max(0.0) as u64);
+        let last = self.movie.frame_at((high * 1000.0 - 1.0).max(0.0) as u64).max(first);
+        let target = (current as i64 + frames).clamp(first as i64, last as i64) as usize;
+        self.go(target, self.movie.entry_before(target), self.movie.times_us[target] as f64);
     }
 
     fn set_rate(&mut self, rate: f64) {
@@ -275,6 +294,7 @@ impl Player for H264Player {
         self.anchor(now);
         self.rate = rate.max(0.01);
     }
+
 
     fn set_volume(&mut self, _volume: f64) {}
 

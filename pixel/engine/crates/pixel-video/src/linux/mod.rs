@@ -1,9 +1,13 @@
 // Supported on Linux:
-// - Containers: MP4, MOV, M4V
+// - Containers: MP4, MOV, M4V, including fragmented MP4
 // - Codec: H.264 (Baseline, Main, High), 8-bit 4:2:0 progressive
 // - Rotation: multiples of 90 degrees
+// - Edit lists: one segment, optionally after a leading delay
 // - Color: BT.709 and BT.601, limited or full range
 // - No audio
+//
+// Not supported on Linux:
+// - Edit lists with several segments, or that change the playback speed
 
 use std::path::Path;
 use std::sync::Arc;
@@ -20,11 +24,9 @@ use container::Movie;
 use convert::Colors;
 use stream::{Step, Stream};
 
-// fixme: placeholder copy
 pub(crate) const SUPPORTED: &str = "on Linux, pixel plays 8-bit 4:2:0 progressive H.264 video in MP4, MOV or M4V files";
 
 pub(crate) fn unsupported(found: &str) -> String {
-    // fixme: placeholder copy
     format!("this file is {found}, which pixel can't play: {SUPPORTED}")
 }
 
@@ -35,7 +37,7 @@ fn info_of(movie: &Movie) -> Info {
         duration_ms,
         width,
         height,
-        frame_rate: if duration_ms > 0.0 { movie.times_us.len() as f64 * 1000.0 / duration_ms } else { 0.0 },
+        frame_rate: if duration_ms > 0.0 { (movie.last_shown + 1 - movie.first_shown) as f64 * 1000.0 / duration_ms } else { 0.0 },
         has_audio: false,
         rotation: movie.rotation,
     }
@@ -58,12 +60,13 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
     let (convert_width, convert_height) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
     let colors = Colors::new(movie.sps.matrix(), movie.sps.full_range);
     let us = (ms * 1000.0) as u64;
-    let (target, entry) = if exact {
-        let target = movie.frame_at(us);
-        (target, movie.entry_before(target))
-    } else {
-        let entry = movie.nearest_entry(us);
-        (entry.1, entry)
+    let near = if exact { None } else { movie.nearest_entry(us, (0.0, f64::MAX)) };
+    let (target, entry) = match near {
+        Some(entry) => (entry.1, entry),
+        None => {
+            let target = movie.frame_at(us);
+            (target, movie.entry_before(target))
+        }
     };
     let mut stream = Stream::new(movie, file)?;
     stream.jump(entry)?;

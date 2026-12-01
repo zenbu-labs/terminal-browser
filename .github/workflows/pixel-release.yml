@@ -75,8 +75,13 @@ jobs:
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - run: pnpm --filter './pixel/**' typecheck
+      - run: node --test test/video.test.js
+        working-directory: pixel/packages/pixel
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo check --workspace --all-targets
+        working-directory: pixel/engine
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: cargo test -p pixel-video
         working-directory: pixel/engine
 
   native:
