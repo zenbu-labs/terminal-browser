@@ -22,8 +22,7 @@ Options:
                         proxy the result back to the local terminal-browser instance
   --allow-clipboard-read
                         Lets websites read from clipboard.
-  --transparent         [placeholder copy: Let the terminal show through pages that do not paint
-                        a background. Persist it with terminal-browser config set window.transparent on]
+  --transparent         Draw websites with no background colors as transparent pixels
   --no-merge            Do not open the terminal-browser instance as a tab in a neighbor terminal-browser
 
 
