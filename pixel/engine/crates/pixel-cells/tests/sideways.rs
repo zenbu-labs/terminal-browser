@@ -160,3 +160,42 @@ fn the_sideways_bar_draws_along_the_bottom_row_of_the_code() {
     assert!(rows[1].contains('▄'), "the bar sits on the code's last row: {rows:?}");
     assert!(!rows[0].contains('▄'));
 }
+
+#[test]
+fn a_rejected_swipe_puts_every_scroller_it_moved_back() {
+    let (mut engine, handle) = setup();
+    handle.send(Event::WheelUnconfirmed);
+    swipe(&handle, (15.0, 10.0), &[(20.0, 20.0), (20.0, 20.0)], Mods::default());
+    settle(&mut engine);
+    assert_eq!(shown(&engine), (40.0, 40.0), "an unconfirmed swipe scrolls right away");
+    handle.send(Event::WheelRejected);
+    settle(&mut engine);
+    assert_eq!(shown(&engine), (0.0, 0.0));
+}
+
+#[test]
+fn a_confirmed_swipe_stays_where_it_scrolled() {
+    let (mut engine, handle) = setup();
+    handle.send(Event::WheelUnconfirmed);
+    swipe(&handle, (15.0, 10.0), &[(0.0, 30.0)], Mods::default());
+    handle.send(Event::WheelConfirmed);
+    handle.send(Event::WheelRejected);
+    settle(&mut engine);
+    assert_eq!(shown(&engine), (30.0, 0.0), "nothing is left to reject once confirmed");
+}
+
+#[test]
+fn a_rejected_swipe_at_the_end_returns_to_the_end_rather_than_undoing_its_deltas() {
+    let (mut engine, handle) = setup();
+    swipe(&handle, (15.0, 10.0), &[(0.0, 1000.0)], Mods::default());
+    settle(&mut engine);
+    let end = shown(&engine).0;
+    assert!(end > 0.0);
+    handle.send(Event::WheelUnconfirmed);
+    swipe(&handle, (15.0, 10.0), &[(0.0, 200.0), (0.0, -30.0)], Mods::default());
+    settle(&mut engine);
+    assert_eq!(shown(&engine).0, end - 30.0, "the push past the end went nowhere");
+    handle.send(Event::WheelRejected);
+    settle(&mut engine);
+    assert_eq!(shown(&engine).0, end);
+}

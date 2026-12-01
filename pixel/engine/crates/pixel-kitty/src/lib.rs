@@ -238,6 +238,10 @@ impl Kitty {
         &mut self.native
     }
 
+    pub fn native_wake_due(&self) -> Option<std::time::Instant> {
+        self.native.wake_due()
+    }
+
     pub fn pointer_shape<'a>(&self, shape: &'a str) -> &'a str {
         if cfg!(target_os = "macos") && self.identity.is_ghostty() {
             nearest_shape_ghostty_macos_draws(shape)
