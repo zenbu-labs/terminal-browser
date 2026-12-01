@@ -35,6 +35,13 @@ if [ -n "$DARWIN_ARCH" ]; then
   rm -f "$STAGE/browser/node_modules/@zenbu-labs/pixel-native-$TARGET/native-scroll-helper"
 fi
 
+# CI builds the linux addon in a glibc 2.28 image and hands it over prebuilt.
+if [ -z "${TB_NATIVE_PREBUILT:-}" ]; then
+  (cd "$ROOT" && pnpm --filter terminal-browser-native build -- --release)
+fi
+mkdir -p "$STAGE/native/dist"
+cp "$ROOT/native/dist/terminal-browser.node" "$STAGE/native/dist/"
+
 AGENT_BROWSER_BIN="$("$ROOT/scripts/agent-browser.sh" --path)"
 cp "$AGENT_BROWSER_BIN" "$STAGE/agent-browser/bin/agent-browser"
 
@@ -76,14 +83,7 @@ if [ -n "$DARWIN_ARCH" ] && [ -e "$FRAMEWORK_BINARY" ] && [ ! -L "$FRAMEWORK_BIN
 fi
 if [ -n "$DARWIN_ARCH" ]; then
   APP="$STAGE/electron/terminal-browser.app"
-  ditto "$ELECTRON_DIST/Electron.app" "$APP"
-  mv "$APP/Contents/MacOS/pixel" "$APP/Contents/MacOS/terminal-browser"
-  /usr/libexec/PlistBuddy \
-    -c "Set :CFBundleExecutable terminal-browser" \
-    -c "Set :CFBundleName terminal-browser" \
-    -c "Set :CFBundleDisplayName terminal-browser" \
-    -c "Set :CFBundleIdentifier dev.zenbu.terminal-browser" \
-    "$APP/Contents/Info.plist" >/dev/null
+  "$ROOT/scripts/brand-app.sh" "$ELECTRON_DIST/Electron.app" "$APP" dev.zenbu.terminal-browser
   ELECTRON_EXE="electron/terminal-browser.app/Contents/MacOS/terminal-browser"
   NATIVE_SCROLL='export NATIVE_SCROLL_HELPER="${NATIVE_SCROLL_HELPER:-$ROOT/bin/native-scroll-helper}"'
   FUSE_TARGET="$APP"

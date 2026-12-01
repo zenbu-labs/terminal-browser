@@ -2,6 +2,7 @@ packages:
   - browser
   - cli
   - shared
+  - native
   - monitor
   - pixel/packages/*
   - pixel/packages/create-pixel/template

@@ -66,12 +66,15 @@ import type {
   TabView,
   ToastView,
   ReleaseView,
+  ImportView,
 } from "../ui/types";
 import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
+import { browserIcon, findSources, ImportError, importProfile } from "../import";
+import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
 import { fuzzyScore } from "./fuzzy";
@@ -79,13 +82,26 @@ import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
 
-// Installed builds run from a dist root; anything else is a source checkout.
 const DEV_BUILD = !process.env.TERMINAL_BROWSER_DIST_ROOT;
 import type { DevtoolsPlacement, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { TabManager } from "./tabs";
+
+function splitChord(label: string): [string, string] {
+  const at = label.lastIndexOf("+", label.length - 2);
+  return at < 0 ? ["", label] : [label.slice(0, at), label.slice(at + 1)];
+}
+
+function zoomShortcut(out: string, into: string): string {
+  if (!out || !into) return out || into;
+  const [outMods, outKey] = splitChord(out);
+  const [inMods, inKey] = splitChord(into);
+  if (outMods !== inMods) return `${out} / ${into}`;
+  const plus = inKey === "=" ? "+" : inKey;
+  return outMods ? `${outMods} ${outKey}/${plus}` : `${outKey}/${plus}`;
+}
 
 function displayHz(): number {
   try {
@@ -167,9 +183,21 @@ function matchApps(apps: RegisteredApp[], query: string): RegisteredApp[] {
     .map((entry) => entry.app);
 }
 
+const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
+const FULL_DISK_ACCESS_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+
 interface ClearDataState {
   checked: Set<BrowsingDataKind>;
   clearing: boolean;
+}
+
+interface BrowserImportState {
+  sources: ImportSource[];
+  browser: string | null;
+  profile: string | null;
+  icons: Map<string, string>;
+  importing: boolean;
+  failure: ImportView["failure"];
 }
 
 class Session {
@@ -246,6 +274,7 @@ class Session {
   private renamingTab: number | null = null;
 
   private clearData: ClearDataState | null = null;
+  private browserImport: BrowserImportState | null = null;
   private findOpen = false;
   private urlEditOpen = false;
   private palette: { query: string; index: number } | null = null;
@@ -595,6 +624,7 @@ class Session {
             }
             : null
         }
+        browserImport={this.importView()}
         dividerEngaged={this.dividerHover || this.dividerDragging}
         record={this.activeRecord()?.view() ?? null}
         recordSurface={this.activeRecord()?.surface ?? null}
@@ -640,6 +670,16 @@ class Session {
     },
     clearDataConfirm: () => void this.confirmClearData(),
     clearDataCancel: () => this.closeClearData(),
+    importPickBrowser: (id) => this.pickImportBrowser(id),
+    importPickProfile: (id) => {
+      if (!this.browserImport || this.browserImport.importing) return;
+      this.browserImport.profile = id;
+      this.browserImport.failure = null;
+      this.render();
+    },
+    importConfirm: () => void this.confirmImport(),
+    importCancel: () => this.closeImport(),
+    importOpenPrivacySettings: () => void shell.openExternal(FULL_DISK_ACCESS_SETTINGS),
     urlEditCancel: () => this.closeUrlEdit(),
     urlSubmit: (text) => {
       this.closeUrlEdit();
@@ -718,7 +758,7 @@ class Session {
   };
 
   private openSettings() {
-    if (this.palette || this.newTab || this.urlEditOpen || this.clearData) return;
+    if (this.palette || this.newTab || this.urlEditOpen || this.clearData || this.browserImport) return;
     this.closePageMenu();
     this.settings.open();
   }
@@ -875,6 +915,11 @@ class Session {
       else if (event.key === "enter") void this.confirmClearData();
       return true;
     }
+    if (this.browserImport) {
+      if (event.key === "escape") this.closeImport();
+      else if (event.key === "enter") void this.confirmImport();
+      return true;
+    }
     if (this.palette) {
       const step = listStep(event);
       if (event.key === "escape" || command === "palette") {
@@ -1008,6 +1053,9 @@ class Session {
         return;
       case "data.clear":
         this.openClearData();
+        return;
+      case "data.import":
+        this.openImport();
         return;
       case "toolbar.toggle":
         this.toolbarShown = !this.toolbarShown;
@@ -1234,7 +1282,7 @@ class Session {
 
   private openPageMenu(params: Electron.ContextMenuParams) {
     if (!this.surfaceLayout) return;
-    if (this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData) return;
+    if (this.modalOpen()) return;
     const scale = this.surfaceLayout.scale;
     this.pageMenu = {
       kind: "page",
@@ -1249,7 +1297,7 @@ class Session {
   }
 
   private openClearData() {
-    if (this.clearData || this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen) return;
+    if (this.modalOpen()) return;
     this.closePageMenu();
     this.clearData = { checked: new Set(BROWSING_DATA_KINDS), clearing: false };
     this.enterOverlay(["enter"]);
@@ -1289,6 +1337,121 @@ class Session {
     });
   }
 
+  private modalOpen(): boolean {
+    return Boolean(
+      this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData || this.browserImport,
+    );
+  }
+
+  private openImport() {
+    if (!IMPORT_SUPPORTED || this.modalOpen()) return;
+    this.closePageMenu();
+    const sources = findSources();
+    const first = sources[0];
+    const dialog: BrowserImportState = {
+      sources,
+      browser: first?.browser.id ?? null,
+      profile: first?.profiles[0]?.id ?? null,
+      icons: new Map(),
+      importing: false,
+      failure: null,
+    };
+    this.browserImport = dialog;
+    this.enterOverlay(["enter"]);
+    this.render();
+    for (const source of sources) {
+      void browserIcon(source.browser).then((icon) => {
+        if (!icon || this.browserImport !== dialog) return;
+        dialog.icons.set(source.browser.id, icon);
+        this.render();
+      });
+    }
+  }
+
+  private pickImportBrowser(id: string) {
+    const dialog = this.browserImport;
+    if (!dialog || dialog.importing) return;
+    dialog.browser = id;
+    dialog.profile = dialog.sources.find((source) => source.browser.id === id)?.profiles[0]?.id ?? null;
+    dialog.failure = null;
+    this.render();
+  }
+
+  private closeImport() {
+    if (!this.browserImport || this.browserImport.importing) return;
+    this.browserImport = null;
+    this.leaveOverlay();
+    this.render();
+  }
+
+  private importView(): ImportView | null {
+    const dialog = this.browserImport;
+    if (!dialog) return null;
+    const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
+    return {
+      browsers: dialog.sources.map(({ browser }) => ({
+        value: browser.id,
+        name: browser.name,
+        logo: dialog.icons.get(browser.id) ?? null,
+      })),
+      browser: dialog.browser,
+      profiles: (source?.profiles ?? []).map((profile) => ({ value: profile.id, name: profile.name, logo: null })),
+      profile: dialog.profile,
+      importing: dialog.importing,
+      failure: dialog.failure,
+    };
+  }
+
+  private async confirmImport() {
+    const dialog = this.browserImport;
+    if (!dialog || dialog.importing) return;
+    // Granting Full Disk Access also reveals Safari's named profiles, which were unreadable before;
+    // when it does, show them and let the user pick instead of importing the old selection.
+    if (dialog.failure?.kind === "fullDiskAccess" && this.refreshImportProfiles(dialog)) return;
+    const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
+    const profile = source?.profiles.find((candidate) => candidate.id === dialog.profile);
+    if (!source || !profile) return;
+    dialog.importing = true;
+    dialog.failure = null;
+    this.render();
+    try {
+      const summary = await importProfile(browsingSession(this.partition), source, profile);
+      dialog.importing = false;
+      this.closeImport();
+      this.showImportSummary(source.browser.name, summary.sites);
+    } catch (error) {
+      dialog.importing = false;
+      const kind: ImportFailure | "unknown" = error instanceof ImportError ? error.failure : "unknown";
+      dialog.failure = { kind, detail: error instanceof Error ? error.message : String(error) };
+      if (this.browserImport === dialog) this.render();
+    }
+  }
+
+  private refreshImportProfiles(dialog: BrowserImportState): boolean {
+    const profileIds = (sources: ImportSource[]) =>
+      sources.find((candidate) => candidate.browser.id === dialog.browser)?.profiles.map((profile) => profile.id).join("\n");
+    const before = profileIds(dialog.sources);
+    dialog.sources = findSources();
+    if (profileIds(dialog.sources) === before) return false;
+    dialog.failure = null;
+    this.render();
+    return true;
+  }
+
+  private showImportSummary(browser: string, sites: number) {
+    if (sites === 0) {
+      this.showToast(`No sign-ins to import from ${browser}`, "alert");
+      return;
+    }
+    this.showToast(`Imported sign-ins for ${sites} ${sites === 1 ? "site" : "sites"} from ${browser}`, "done", undefined, {
+      label: "Reload page",
+      run: () => {
+        this.actions.toastDismiss();
+        this.actions.reload();
+      },
+    });
+  }
+
   private clearBrowsingData(kinds: BrowsingDataKind[]): Promise<void> {
     return clearBrowsingData(browsingSession(this.partition), kinds);
   }
@@ -1305,7 +1468,7 @@ class Session {
       return;
     }
     if (this.newTab && this.tabs.count === 0) this.closeNewTabModal();
-    if (this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData) return;
+    if (this.modalOpen()) return;
     this.pageMenu = { kind: "toolbar" };
     this.render();
   }
@@ -1315,13 +1478,11 @@ class Session {
   }
 
   private overlayOpen(): boolean {
-    return Boolean(
-      this.newTab || this.palette || this.pageMenu || this.urlEditOpen || this.settings.isOpen || this.clearData,
-    );
+    return this.modalOpen() || Boolean(this.pageMenu);
   }
 
   private openTabMenu(tabId: number, x: number, y: number) {
-    if (this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData) return;
+    if (this.modalOpen()) return;
     this.closeTabRename();
     this.pageMenu = { kind: "tab", tabId, x, y };
     this.render();
@@ -1370,6 +1531,7 @@ class Session {
     }
     if (id === "settings") return this.openSettings();
     if (id === "clear-data") return this.openClearData();
+    if (id === "import") return this.openImport();
     const tab = this.tabs.active;
     const handle = tab?.ref.current;
     if (!menu || !tab || !handle) return;
@@ -1506,6 +1668,9 @@ class Session {
         enabled: true,
         shortcut: this.keymap.label("data.clear"),
       },
+      ...(IMPORT_SUPPORTED
+        ? [{ id: "import", label: commandLabel("data.import"), enabled: true, shortcut: this.keymap.label("data.import") }]
+        : []),
       {
         id: "settings",
         label: commandLabel("settings.open"),
@@ -1530,7 +1695,10 @@ class Session {
       return {
         x: this.layout.width,
         y: this.layout.toolbarHeight,
-        zoomPercent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
+        zoom: {
+          percent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
+          shortcut: zoomShortcut(this.keymap.label("zoom.out"), this.keymap.label("zoom.in")),
+        },
         items: this.toolbarMenuItems(),
       };
     }
@@ -1719,6 +1887,7 @@ class Session {
       command("tab.copyLink"),
       command("tab.rename"),
       command("data.clear"),
+      ...(IMPORT_SUPPORTED ? [command("data.import")] : []),
       ...(DEV_BUILD || this.settings.get("debug.developerMode") === "on"
         ? [
           {

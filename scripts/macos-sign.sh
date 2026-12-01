@@ -16,6 +16,7 @@ LOOSE_BINARIES=(
   "$STAGE/bin/native-scroll-helper"
   "$STAGE/agent-browser/bin/agent-browser"
   "$STAGE"/browser/node_modules/@zenbu-labs/pixel-native-*/pixel.node
+  "$STAGE/native/dist/terminal-browser.node"
 )
 
 if [ -z "${MACOS_SIGN_P12:-}" ]; then

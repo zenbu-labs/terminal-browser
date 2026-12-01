@@ -5,6 +5,7 @@ import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { ClearDataDialog } from "./clear-data-dialog";
+import { ImportDialog } from "./import-dialog";
 import { PageContextMenu } from "./context-menu";
 import { MarkupCanvas } from "./markup-canvas";
 import { NewTabCard, PaletteCard, UrlCard } from "./modals";
@@ -28,6 +29,7 @@ import type {
   ChromeLayout,
   ClearDataView,
   DownloadView,
+  ImportView,
   NewTabView,
   DevtoolsView,
   PageMenuView,
@@ -59,6 +61,7 @@ export function Chrome({
   permissionPrompt,
   settings,
   clearData,
+  browserImport,
   dividerEngaged,
   record,
   recordSurface,
@@ -88,6 +91,7 @@ export function Chrome({
   permissionPrompt: PermissionPromptView | null;
   settings: SettingsView | null;
   clearData: ClearDataView | null;
+  browserImport: ImportView | null;
   dividerEngaged: boolean;
   record: RecordView | null;
   recordSurface: Surface | null;
@@ -212,6 +216,7 @@ export function Chrome({
         <SettingsCard view={settings} actions={actions.settings} layout={layout} theme={theme} />
       )}
       {clearData && <ClearDataDialog view={clearData} actions={actions} layout={layout} theme={theme} />}
+      {browserImport && <ImportDialog view={browserImport} actions={actions} layout={layout} theme={theme} />}
     </Box>
   );
 }

@@ -28,6 +28,7 @@ import { findOwner } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
 import { control } from "./control";
+import { devAppExecutable } from "./dev-app";
 import { ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
@@ -84,10 +85,6 @@ const ELECTRON_DIST_BIN =
   process.platform === "darwin"
     ? ["terminal-browser.app", "Contents", "MacOS", "terminal-browser"]
     : ["pixel"];
-const ELECTRON_DEV_BIN =
-  process.platform === "darwin"
-    ? ["Electron.app", "Contents", "MacOS", "pixel"]
-    : ["pixel"];
 
 function browserDirectory(): string {
   return path.resolve(__dirname, "..", "..", "browser");
@@ -98,7 +95,9 @@ function electronBinary(): string {
   if (override) return appExecutable(override);
   if (DIST_ROOT) return path.join(DIST_ROOT, "electron", ...ELECTRON_DIST_BIN);
   const library = require.resolve("@zenbu-labs/pixel/package.json", { paths: [browserDirectory()] });
-  return path.join(path.dirname(library), "electron", "dist", ...ELECTRON_DEV_BIN);
+  const electronDist = path.join(path.dirname(library), "electron", "dist");
+  if (process.platform === "darwin") return devAppExecutable(path.join(electronDist, "Electron.app"));
+  return path.join(electronDist, "pixel");
 }
 
 function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string } {

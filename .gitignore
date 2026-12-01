@@ -43,6 +43,7 @@ engine/packages/pixel-react/native/
 agent/app/dist/
 agent/app/.data/
 browser/dist/
+browser/.electron/
 cli/dist/
 terminals/dist/
 shared/dist/
