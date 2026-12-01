@@ -23,6 +23,8 @@ export type {
 } from "./webview";
 export { DevTools } from "./devtools";
 export { useRect } from "./layout";
+export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
+export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export type { Rect } from "./devtools-layout";
 export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
@@ -52,6 +54,8 @@ export {
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoInfo,
+  videoStill,
   captureFilmstrip,
   encodeRecording,
   engineLogs,
@@ -107,6 +111,11 @@ export type {
   TerminalColors,
   SurfaceFrame,
   SurfaceTexture,
+  StillOptions,
+  VideoInfo,
+  VideoState,
+  VideoStats,
+  VideoStill,
   CaptureStats,
   CaptureFrameMeta,
   CaptureIndex,

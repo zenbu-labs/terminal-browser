@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# fixme: placeholder copy
-# Posts <body file> on the open PR of <branch>, replacing the earlier comment posted with the same <key>.
-# Without an open PR the body goes to the job summary only.
-# Usage: pr-comment.sh <branch> <key> <body file>
+
 set -euo pipefail
 
-# fixme: placeholder copy
 usage="usage: pr-comment.sh <branch> <key> <body file>"
 branch="${1:?$usage}"
 key="${2:?$usage}"

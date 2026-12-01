@@ -16,7 +16,8 @@ import type { InputLine, PasteSource, PastedImage, SelectionPart } from "./recon
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
-import { Surface } from "./surface";
+import { Surface, surfaceId } from "./surface";
+import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
   attachDevtools,
@@ -118,6 +119,9 @@ export type {
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
+export { videoInfo, videoStill } from "./video-files";
+export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
+export type { VideoStats } from "./video-host";
 export type {
   SurfaceFrame,
   SurfaceTexture,
@@ -297,6 +301,7 @@ interface EngineEventJson {
   socket?: string | null;
   path?: string;
   id?: number;
+  video?: number;
   cursor?: number;
   caret?: { x: number; y: number; w: number; h: number };
   lines?: InputLine[];
@@ -429,6 +434,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   if (devtoolsEnabled) platform.installConsoleCapture();
 
   const retargets: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+
+  const videos = new Map<number, Playback>();
+  let nextVideoId = 1;
+  let nextSurfaceId = 1;
 
   const dispatch = (event: EngineEventJson) => {
     const view = event.view ?? APP_VIEW;
@@ -706,6 +715,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else settle?.resolve();
         break;
       }
+      case "video":
+        videos.get(event.video!)?.receive(event as unknown as VideoEventJson);
+        break;
       case "exit":
         if (options.onEngineExit) {
           options.onEngineExit(event.error ?? null);
@@ -767,9 +779,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     });
   };
 
-  let nextSurfaceId = 1;
-
-  return {
+  const engineRoot: EngineRoot = {
     info,
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
     render(element: ReactNode) {
@@ -904,6 +914,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       });
     },
   };
+  registerVideoHost(engineRoot, {
+    open(path, receive) {
+      const id = nextVideoId++;
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
+        videos.delete(id),
+      );
+      videos.set(id, playback);
+      playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
+      return playback;
+    },
+  });
+  return engineRoot;
 }
 
 export { inspectorStore };

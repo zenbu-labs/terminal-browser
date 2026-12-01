@@ -23,4 +23,6 @@ if (process.platform === "darwin" && !process.env.NATIVE_SCROLL_HELPER) {
   } catch {}
 }
 
-setBinding(loadBinding() as NativeBinding);
+const binding = loadBinding() as NativeBinding;
+setBinding(binding);
+process.on("exit", () => binding.removeVideoStills?.());

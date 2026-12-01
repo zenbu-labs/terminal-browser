@@ -1,0 +1,106 @@
+use std::path::Path;
+
+mod hub;
+mod still;
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+compile_error!("pixel-video plays video on macOS (AVFoundation) and Linux (openh264, in process) only");
+
+#[cfg(target_os = "macos")]
+mod avfoundation;
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "macos")]
+use avfoundation as platform;
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+pub use hub::{Command, Event, Surfaces, Videos};
+pub use still::Still;
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Info {
+    pub duration_ms: f64,
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: f64,
+    pub has_audio: bool,
+    pub rotation: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Playback {
+    Loading,
+    Paused,
+    Playing,
+    Buffering,
+    Ended,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Status {
+    pub info: Option<Info>,
+    pub playback: Playback,
+    pub time_ms: f64,
+    pub seeking: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tolerance {
+    Exact,
+    Within(f64, f64),
+}
+
+pub struct Frame<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub stride: usize,
+    pub bgra: &'a [u8],
+}
+
+pub trait Player {
+    fn status(&mut self) -> Status;
+    fn set_playing(&mut self, playing: bool);
+    fn seek(&mut self, ms: f64, tolerance: Tolerance);
+    fn step(&mut self, frames: i64, within: (f64, f64));
+    fn set_rate(&mut self, rate: f64);
+    fn set_volume(&mut self, volume: f64);
+    fn set_muted(&mut self, muted: bool);
+    fn set_frame_size(&mut self, size: Option<(u32, u32)>);
+    fn take_frame(&mut self, read: &mut dyn FnMut(Frame<'_>)) -> bool;
+}
+
+pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
+    if !path.exists() {
+        return Err(format!("video file not found: {}", path.display()));
+    }
+    platform::open(path)
+}
+
+pub fn info(path: &Path) -> Result<Info, String> {
+    if !path.exists() {
+        return Err(format!("video file not found: {}", path.display()));
+    }
+    platform::info(path)
+}
+
+pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool) -> Result<Still, String> {
+    if !path.exists() {
+        return Err(format!("video file not found: {}", path.display()));
+    }
+    platform::still(path, ms.max(0.0), max_width.max(1), max_height.max(1), exact)
+}
+
+pub fn fit_inside(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
+    if width == 0 || height == 0 {
+        return (max_width, max_height);
+    }
+    let scale = (f64::from(max_width) / f64::from(width)).min(f64::from(max_height) / f64::from(height)).min(1.0);
+    (
+        ((f64::from(width) * scale).round() as u32).max(1),
+        ((f64::from(height) * scale).round() as u32).max(1),
+    )
+}
+
