@@ -262,7 +262,6 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 | `startCapture(dir): SurfaceCapture` | records frames to `dir` |
 | `close()` | releases the surface |
 
-<!-- fixme: placeholder copy -->
 ## Video
 
 `packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
