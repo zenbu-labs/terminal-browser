@@ -405,8 +405,9 @@ class Session {
     this.applyRenderSettings();
     this.settings.watch();
     this.recalculateLayout();
-    const url = this.initialUrl();
-    if (url) this.tabs.create(url, true, undefined, flagValue(this.argv, "--tab-key"));
+    const tabKey = flagValue(this.argv, "--tab-key");
+    const url = this.initialUrl() ?? (tabKey ? this.defaultUrl : null);
+    if (url) this.tabs.create(url, true, undefined, tabKey);
     this.registry = new Registry({
       key: this.ctx.key,
       tty: this.ctx.tty ?? null,

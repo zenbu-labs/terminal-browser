@@ -72,6 +72,13 @@ function takeFlag(args: string[], name: string): string | undefined {
   return value;
 }
 
+function takeTabKeyFlag(args: string[]): string | undefined {
+  const at = args.findIndex((arg) => arg.startsWith("--tab-key="));
+  const key = at >= 0 ? args.splice(at, 1)[0].slice("--tab-key=".length) : takeFlag(args, "--tab-key");
+  if (key === "") fail("--tab-key needs a non-empty key");
+  return key;
+}
+
 function takeBoolFlag(args: string[], name: string): boolean {
   const at = args.indexOf(name);
   if (at < 0) return false;
@@ -654,7 +661,7 @@ async function tryAdopt(args: string[], direction: Direction | null): Promise<bo
 
 async function openCommand(args: string[]) {
   requirePaneAccess();
-  const tabKey = takeFlag(args, "--tab-key");
+  const tabKey = takeTabKeyFlag(args);
   if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   const owned = process.env.PIXEL_TTY ?? ownTtyPath();
   if (process.env.PIXEL_EMBED || (owned && findOwner(owned))) {
@@ -672,7 +679,7 @@ async function openCommand(args: string[]) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
   const targeted = Boolean(process.env.TERMINAL_BROWSER_INTEROP_TARGET);
-  if (!noMerge && (split !== null || targeted) && !args.some((arg) => arg.startsWith("--ssh="))) {
+  if (!noMerge && (split !== null || targeted || tabKey !== undefined) && !args.some((arg) => arg.startsWith("--ssh="))) {
     if (await tryAdopt(args, targeted ? null : split)) return;
   }
   await requireGraphics(await currentTerminal());
@@ -820,7 +827,7 @@ async function main(): Promise<number> {
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
-    const tabKey = takeFlag(args, "--tab-key");
+    const tabKey = takeTabKeyFlag(args);
     return newTabCommand(args.find((arg) => !arg.startsWith("-")), key, tabKey);
   }
   if (command === "clear-browsing-data") {
@@ -834,7 +841,7 @@ async function main(): Promise<number> {
       browserKey: takeFlag(own, "--browser"),
       tabId: takeTabFlag(own),
       targetId: takeFlag(own, "--target"),
-      tabKey: takeFlag(own, "--tab-key"),
+      tabKey: takeTabKeyFlag(own),
       follow: takeBoolFlag(own, "--follow"),
       done: false,
       passthrough,
