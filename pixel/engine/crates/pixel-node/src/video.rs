@@ -85,7 +85,6 @@ fn create_private_dir(dir: &Path) -> std::result::Result<(), String> {
     let folder = std::fs::symlink_metadata(dir).map_err(describe)?;
     let owned = folder.uid() == rustix::process::geteuid().as_raw();
     if !folder.is_dir() || !owned || folder.permissions().mode() & 0o077 != 0 {
-        // fixme: placeholder copy
         return Err(format!("{} is not a private folder owned by this user", dir.display()));
     }
     Ok(())
