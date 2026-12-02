@@ -9,7 +9,6 @@ const SLOW_MOVE: f32 = 6.0;
 const HOVER_DRIFT: f32 = 32.0;
 const COVER_SLACK: f32 = 4.0;
 const ABSENCE_TRUST: Duration = Duration::from_millis(1000);
-const VERIFY_WINDOW: Duration = Duration::from_millis(2000);
 
 pub(crate) type Rect = (f32, f32, f32, f32);
 pub(crate) type Point = (f32, f32);
@@ -41,7 +40,6 @@ pub(crate) struct HoverOracle {
     previous: Option<Sample>,
     window: Option<Rect>,
     latch: Option<Latch>,
-    verify_until: Option<Instant>,
 }
 
 impl HoverOracle {
@@ -53,7 +51,6 @@ impl HoverOracle {
             previous: None,
             window: None,
             latch: None,
-            verify_until: None,
         }
     }
 
@@ -61,8 +58,10 @@ impl HoverOracle {
         self.origin.is_some()
     }
 
-    pub fn wants_cursor(&self, now: Instant) -> bool {
-        !self.calibrated() || self.verify_until.is_some_and(|until| now < until)
+    pub fn well_inside(&self, point: Point, pane: (f32, f32), pad: (f32, f32)) -> bool {
+        self.origin.is_some_and(|origin| {
+            contains((origin.0 + pad.0, origin.1 + pad.1, pane.0 - 2.0 * pad.0, pane.1 - 2.0 * pad.1), point)
+        })
     }
 
     pub fn note_cursor(&mut self, point: Point, now: Instant) {
@@ -76,7 +75,6 @@ impl HoverOracle {
 
     pub fn note_local(&mut self, local: Point, now: Instant) {
         let Some(cursor) = self.fresh_cursor(now) else {
-            self.verify_until = Some(now + VERIFY_WINDOW);
             return;
         };
         self.latch = Some(Latch {
@@ -92,7 +90,6 @@ impl HoverOracle {
 
     pub fn note_tick(&mut self, local: Point, now: Instant) {
         let Some(cursor) = self.fresh_cursor(now) else {
-            self.verify_until = Some(now + VERIFY_WINDOW);
             return;
         };
         self.latch = Some(Latch {
@@ -429,23 +426,6 @@ mod tests {
             oracle.verdict(now, PANE, PAD),
             Verdict::Unknown,
             "moved, so ask again"
-        );
-    }
-
-    #[test]
-    fn the_cursor_stream_is_wanted_while_uncalibrated_or_being_pointed_at() {
-        let oracle = HoverOracle::new();
-        let now = Instant::now();
-        assert!(oracle.wants_cursor(now), "nothing known yet");
-
-        let (mut oracle, now) = calibrated();
-        assert!(!oracle.wants_cursor(now), "located, so stop paying for it");
-
-        oracle.note_local((400.0, 300.0), now + CORRELATION_WINDOW * 2);
-        assert!(oracle.wants_cursor(now + CORRELATION_WINDOW * 2));
-        assert!(
-            !oracle.wants_cursor(now + VERIFY_WINDOW * 2),
-            "interest expires"
         );
     }
 

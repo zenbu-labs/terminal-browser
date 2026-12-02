@@ -290,6 +290,7 @@ pub struct Engine {
     bar_hover: Option<(usize, NodeId, crate::scroll::Axis)>,
     bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
     rails: scroll::Rails,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
     pub key_capture: Vec<String>,
     pub cpu_throttle: CpuThrottle,
@@ -375,6 +376,7 @@ impl Engine {
             bar_hover: None,
             bar_drag: None,
             rails: scroll::Rails::default(),
+            unconfirmed_scroll: None,
             reveal: false,
             key_capture: Vec::new(),
             cpu_throttle: CpuThrottle::new(),
@@ -830,6 +832,11 @@ impl Engine {
             Event::Closed => out.push(EngineEvent::HostClosed),
             Event::Message(message) => out.push(EngineEvent::Message(message)),
             Event::Wheel { at, steps, mods } => self.wheel_steps(at, &steps, mods, out),
+            Event::WheelUnconfirmed => {
+                self.unconfirmed_scroll.get_or_insert_with(Vec::new);
+            }
+            Event::WheelConfirmed => self.unconfirmed_scroll = None,
+            Event::WheelRejected => self.undo_unconfirmed_scroll(),
             Event::Pinch { at, magnification } => self.pinch(at, magnification, out),
             Event::Resize(metrics) => self.apply_metrics(metrics),
             Event::Redraw => self.comp.dirty = true,

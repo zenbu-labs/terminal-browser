@@ -187,7 +187,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.kitty.idle_flatten_at(), self.kitty.overlay_due()].into_iter().flatten().min()
+        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due()].into_iter().flatten().min()
     }
 
     fn schedule_present(&mut self, at: Option<Instant>) {
