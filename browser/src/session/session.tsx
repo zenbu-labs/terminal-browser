@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 
@@ -22,7 +21,6 @@ import {
   imageRate,
   installedChannel,
   installedVersion,
-  listApps,
   listStep,
   maxFps,
   renderEnv,
@@ -35,11 +33,7 @@ import {
   TERMINAL_SOCKET_ENV,
   upgradeCommand,
 } from "shared";
-import type {
-  CommandId,
-  InstanceRow,
-  RegisteredApp,
-} from "shared";
+import type { CommandId, InstanceRow } from "shared";
 import { bundledAsset } from "../assets";
 import { CopyOnSelect, Grab, reactGrabPreloadPath } from "../grab/grab";
 import type { GrabRegion } from "../grab/grab";
@@ -59,7 +53,6 @@ import type {
   ChromeLayout,
   DevtoolsView,
   DownloadView,
-  NewTabSuggestion,
   PageMenuItem,
   PageMenuView,
   TabActions,
@@ -77,7 +70,6 @@ import { browserIcon, findSources, ImportError, importProfile } from "../import"
 import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
-import { fuzzyScore } from "./fuzzy";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
@@ -157,30 +149,10 @@ function bundledFontPath(): string {
 interface NewTabState {
   query: string;
   suggestions: string[];
-  apps: RegisteredApp[];
-  appMatches: RegisteredApp[];
   index: number;
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
   openedWithoutTabs: boolean;
-}
-
-function safeListApps(): RegisteredApp[] {
-  try {
-    return listApps();
-  } catch {
-    return [];
-  }
-}
-
-function matchApps(apps: RegisteredApp[], query: string): RegisteredApp[] {
-  if (!query.trim()) return [];
-  return apps
-    .map((app) => ({ app, score: Math.max(fuzzyScore(query, app.name), fuzzyScore(query, app.id)) }))
-    .filter((entry) => entry.score >= 2)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 3)
-    .map((entry) => entry.app);
 }
 
 const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
@@ -496,25 +468,6 @@ class Session {
     this.root?.nudgeResize();
   }
 
-  private launchApp(app: RegisteredApp) {
-    const env = { ...this.ctx.env };
-    if (this.registry) env.TERMINAL_BROWSER_INTEROP_TARGET = this.registry.socketPath;
-    const tty = this.ctx.tty ?? process.env.PIXEL_TTY;
-    if (tty) env.PIXEL_TTY = tty;
-    try {
-      const child = spawn(app.bin, app.args, {
-        cwd: this.ctx.cwd,
-        detached: true,
-        stdio: tty ? "ignore" : "inherit",
-        env,
-      });
-      child.on("error", () => this.showToast(`Could not launch ${app.name}`, "failed"));
-      child.unref();
-    } catch {
-      this.showToast(`Could not launch ${app.name}`, "failed");
-    }
-  }
-
   private tabViews(): TabView[] {
     const active = this.tabs.active;
     return this.tabs.all().map((tab) => ({
@@ -594,7 +547,7 @@ class Session {
         }
         newTab={
           this.newTab
-            ? { suggestions: this.newTabRows(), index: this.newTab.index, noTabs: this.tabs.count === 0 }
+            ? { suggestions: this.newTab.suggestions, index: this.newTab.index, noTabs: this.tabs.count === 0 }
             : null
         }
         urlEdit={this.urlEditOpen}
@@ -938,7 +891,7 @@ class Session {
       const step = listStep(event);
       if (event.key === "escape") this.dismissNewTabModal();
       else if (step) {
-        const count = this.newTabRows().length;
+        const count = session.suggestions.length;
         if (count > 0) {
           session.index =
             step > 0
@@ -1747,8 +1700,6 @@ class Session {
     this.newTab = {
       query: "",
       suggestions: [],
-      apps: safeListApps(),
-      appMatches: [],
       index: -1,
       seq: 0,
       timer: null,
@@ -1759,29 +1710,9 @@ class Session {
     this.render();
   }
 
-  private newTabRows(): NewTabSuggestion[] {
-    const session = this.newTab;
-    if (!session) return [];
-    return [
-      ...session.appMatches.map((app) => ({
-        kind: "app" as const,
-        id: app.id,
-        name: app.name,
-      })),
-      ...session.suggestions.map((text) => ({ kind: "search" as const, text })),
-    ];
-  }
-
   private pickNewTab(index: number) {
-    const row = this.newTabRows()[index];
-    if (!row) return;
-    if (row.kind === "app") {
-      const app = this.newTab?.apps.find((entry) => entry.id === row.id);
-      this.closeNewTabModal();
-      if (app) this.launchApp(app);
-      return;
-    }
-    this.actions.newTabSubmit(row.text);
+    const text = this.newTab?.suggestions[index];
+    if (text !== undefined) this.actions.newTabSubmit(text);
   }
 
   private closeNewTabModal() {
@@ -1802,7 +1733,6 @@ class Session {
     if (!session) return;
     session.query = text;
     session.index = -1;
-    session.appMatches = matchApps(session.apps, text);
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
     if (!text.trim() || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
@@ -1823,7 +1753,7 @@ class Session {
       .then((suggestions) => {
         if (this.newTab !== session || session.seq !== seq) return;
         session.suggestions = suggestions;
-        if (session.index >= this.newTabRows().length) session.index = -1;
+        if (session.index >= suggestions.length) session.index = -1;
         this.render();
       })
       .catch(() => { });

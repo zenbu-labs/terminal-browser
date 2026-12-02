@@ -24,8 +24,6 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/devtools.tsx` | `DevTools` component |
 | `packages/pixel/src/theme.ts` | `makeTheme`, `Theme` |
 | `packages/pixel/src/layout.ts` | `useRect` |
-| `packages/pixel/src/instances.ts` | instance records, `listInstances`, `findOwner` |
-| `packages/pixel/src/host/` | same-pane tabs and TUI embedding |
 | `packages/pixel/src/ssh/index.ts` | `@zenbu-labs/pixel/ssh` |
 | `packages/pixel/src/pair/` | `@zenbu-labs/pixel/pair`: `transferToLocalRendering`, `handleLocalRendering` |
 | `packages/pixel/src/terminal/stream.ts` | drawing into a stream terminal: the env names, building and reading them |
@@ -48,7 +46,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | --- | --- |
 | `packages/create-pixel/template` | the `npm create @zenbu-labs/pixel@latest` starter; run it from the repo root with `pnpm starter` |
 | `examples/hello` | `createRoot` + `root.loadURL`, one full screen page |
-| `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script, guest tabs |
+| `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script |
 | `examples/transparent` | transparent root and transparent `WebView` |
 | `examples/ssh` | `connectSsh` with a remote bundle, proxied `WebView` |
 | `examples/daemon` | one Electron process serving many terminals via `createRoot({ tty, sessionEnv })` |
@@ -105,7 +103,7 @@ function createRoot(options?: RootOptions): Root
 
 | field | what it does |
 | --- | --- |
-| `name?: string` | name stored in the instance record and shown in tab strips |
+| `name?: string` | name sent to the embedding host |
 | `fonts?: FontFace[]` | font files added before the first frame, see Fonts |
 | `onKey?(event: EngineKeyEvent): boolean \| void` | called for every key; return `true` to stop it reaching the focused WebView or Input |
 | `onQuit?(view: WebViewHandle \| null)` | called when a page navigates to `pixel://quit` or calls `pixel.quit()`; default stops the root |
@@ -135,7 +133,7 @@ function createRoot(options?: RootOptions): Root
 | `stop(code?)` | unmounts, restores the terminal, calls `onExit` |
 | `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
 | `displayScale: number` | device pixel ratio |
-| `hosted: boolean` | true when running as a guest tab or embedded |
+| `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPasteImage` |
@@ -402,8 +400,6 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)` | `video.tsx` | the time (a few updates a second), state and info of the `<Video>` holding `ref` |
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
-| `listInstances(env?): Instance[]` | `instances.ts:66` | running pixel apps |
-| `findOwner(tty, env?): Instance \| null` | `instances.ts:88` | the app that owns a tty |
 | `QUIT_URL` | `web/host.ts:20` | `"pixel://quit"` |
 
 ## @zenbu-labs/pixel/ssh
@@ -510,7 +506,6 @@ Tests: `packages/pixel/test/pair.test.js`.
 | `shellIn(env): Run` | runs a command in a login shell |
 | `bracketedPaste(text)`, `shellLiteral(text)`, `PASTE_KEY` | text helpers for `sendText` |
 | `callerTty()` | `{ path, denied }` for the calling process |
-| `listInstances`, `findOwner`, `EMBED_PROTOCOL` | instance records |
 
 `Terminal` interface (`packages/pixel/src/terminal/terminal.ts:34`). Every method is optional:
 
@@ -524,24 +519,13 @@ SplitRequest { from: Pane; direction: "right" | "left" | "down" | "up"; command:
 
 Implementations: `packages/pixel/src/terminal/terminals/*.ts`, registered in `terminals/index.ts`. Terminals can also implement the same methods over a unix socket: `../README.md#implementing-the-api-in-your-terminal`, client in `../shared/src/terminal-socket.ts`.
 
-## Same-pane tabs
-
-`packages/pixel/src/host/`
-
-- The first pixel app on a tty owns it. It writes an instance record and listens on a unix socket.
-- A later `pixel` launch on the same tty joins the owner as a guest tab.
-- alt+1..9 selects a tab. alt+[ and alt+] cycle tabs.
-- When the owner exits, a guest takes over the tty.
-- `root.hosted` is true for guests.
-
 ## Embedding in a TUI
 
-`packages/pixel/src/host/server.ts` (`GuestMessage` at `:24`), env handling in `packages/pixel/src/root.tsx:117`. Reference hosts: `examples/tui-host-ts/src/host.ts`, `examples/tui-host/host.py`.
+Messages the app accepts are parsed in `engine/crates/pixel-terminal/src/hosted.rs` (`parse_line` at `:106`), env handling in `packages/pixel/src/root.tsx:94`. Reference hosts: `examples/tui-host-ts/src/host.ts`, `examples/tui-host/host.py`.
 
 The host starts the app with:
 - `PIXEL_EMBED=<socket path>`
 - `PIXEL_TTY=<host tty>`
-- `PIXEL_PANE` unset
 
 Messages are newline delimited JSON over that socket.
 
@@ -576,7 +560,7 @@ The engine draws through `pixel_core::backend::Backend` (`engine/crates/pixel-co
 - Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
 - Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`). `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
 - Surfaces drawn by the host: match them to JS surfaces with `surfaceId` from `@zenbu-labs/pixel/core`.
-- Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for retarget and the presenter overlay).
+- Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for the presenter overlay).
 - Node: a backend package ships its own `.node` built from `pixel-node` plus its crate, calls `register_backend`, and makes its engine with `PixelEngine.withBackend(name, options)`.
 - Hosts without node: install a binding with `setBinding` and use `createRoot({ engine })` from `@zenbu-labs/pixel/core`.
 - Terminal renderers: `TerminalBackend` holds one `Box<dyn Presenter>` and asks it everything that depends on how frames are drawn (presenting, idle work, deadlines, pointer shapes, the device, native scroll input). `KittyPresenter` wraps `pixel_kitty::Kitty`, which reaches the terminal through its `Tty` trait; `CellsPresenter` wraps `pixel_cells::CellPresenter`. `PIXEL_RENDERER=kitty|cells` picks one (kitty is the default, which `pixel` keeps when the graphics probe passes); `root.info.renderer` says which.

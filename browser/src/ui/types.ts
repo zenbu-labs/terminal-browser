@@ -38,12 +38,8 @@ export interface PaletteView {
   items: { id: string; label: string; shortcut: string }[];
 }
 
-export type NewTabSuggestion =
-  | { kind: "search"; text: string }
-  | { kind: "app"; id: string; name: string };
-
 export interface NewTabView {
-  suggestions: NewTabSuggestion[];
+  suggestions: string[];
   index: number;
   noTabs: boolean;
 }

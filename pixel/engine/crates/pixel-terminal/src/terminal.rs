@@ -11,7 +11,6 @@ use pixel_kitty::{HerdrTarget, Wrapper};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     HostClosed,
-    Handoff(Handoff),
     Wheel {
         x: u32,
         y: u32,
@@ -33,25 +32,6 @@ pub enum Event {
     ColorSchemeChanged,
     Colors(HostColors),
     Devtools,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Handoff {
-    Adopt { tty: String },
-    Rejoin { socket: String },
-}
-
-#[derive(Debug, Clone)]
-pub enum Retarget {
-    Tty {
-        path: String,
-        wrapper: Wrapper,
-    },
-    Host {
-        socket: String,
-        pane: String,
-        name: String,
-    },
 }
 
 fn set_color(colors: &mut HostColors, slot: ColorSlot, rgba: [u8; 4]) {
@@ -380,19 +360,6 @@ impl Terminal {
 
     pub fn is_embedded(&self) -> bool {
         matches!(self.io, TtyHandle::Embedded { .. })
-    }
-
-    pub fn retarget(&mut self, target: Retarget) -> io::Result<()> {
-        let mut fresh = match target {
-            Retarget::Tty { path, wrapper } => Terminal::open(&path, wrapper, self.pixel_mouse)
-                .map_err(|e| io::Error::new(e.kind(), format!("open {path}: {e}")))?,
-            Retarget::Host { socket, pane, name } => Terminal::join_host(&socket, &pane, &name)?,
-        };
-        fresh.wake_rx = self.wake_rx.take();
-        fresh.waker = self.waker.take();
-        fresh.resize_slot = self.resize_slot.take();
-        *self = fresh;
-        Ok(())
     }
 
     fn with_handle(mut io: TtyHandle, wrapper: Wrapper, pixel_mouse: bool) -> io::Result<Self> {

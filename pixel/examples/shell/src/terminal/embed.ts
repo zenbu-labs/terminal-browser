@@ -93,7 +93,6 @@ export class PixelView {
     this.servers[0].listen(embedPath);
     this.servers[1].listen(viewPath);
     const env: NodeJS.ProcessEnv = { ...process.env, PIXEL_EMBED: embedPath, PXSH_SOCKET: viewPath, PIXEL_TTY: "/dev/null", NODE_ENV: "production" };
-    delete env.PIXEL_PANE;
     for (const name of Object.keys(env)) if (name.startsWith("PXSH_") && name !== "PXSH_SOCKET" && name !== "PXSH_TRACE") delete env[name];
     fs.mkdirSync(path.dirname(LOG), { recursive: true });
     const log = fs.openSync(LOG, "a");

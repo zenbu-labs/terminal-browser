@@ -320,7 +320,6 @@ class Bridge {
     this.alive = true;
     this.setFrame(null);
     const env = { ...process.env };
-    delete env.PIXEL_PANE;
     env.PIXEL_EMBED = this.socketPath;
     env.PIXEL_TTY = this.tty;
     env.TERMINAL_BROWSER_COPY_ON_SELECT = "1";

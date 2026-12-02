@@ -813,17 +813,6 @@ impl Engine {
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
-    pub fn host_changed(&mut self) -> io::Result<()> {
-        self.pointer_shape = None;
-        let mut out = Vec::new();
-        while let Some(event) = self.backend.poll(Some(Duration::ZERO))? {
-            self.handle_event(event, &mut out)?;
-        }
-        self.pending.append(&mut out);
-        self.comp.dirty = true;
-        Ok(())
-    }
-
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();

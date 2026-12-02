@@ -203,7 +203,6 @@ export interface RootOptions {
   onLayout?: (snapshot: LayoutSnapshot) => void;
   layoutIds?: () => number[];
   onHostClosed?: () => void;
-  onHandoff?: (handoff: { tty?: string; socket?: string }) => void;
   keyEventTypes?: boolean;
   devtools?: boolean;
   cwd?: string;
@@ -253,14 +252,12 @@ export interface PixelRoot {
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
-  retarget(target: RetargetTarget): Promise<void>;
 }
 
 export interface EngineRoot extends PixelRoot {
   sendToBackend(message: BackendMessage): void;
 }
 
-export type RetargetTarget = { tty: string; wrapper?: "tmux" } | { host: HostOptions };
 
 export interface SurfaceStats {
   submitted: number;
@@ -295,10 +292,6 @@ interface EngineEventJson {
   colors?: TerminalColors;
   message?: string;
   error?: string | null;
-  ok?: boolean;
-  info?: EngineInfo;
-  tty?: string | null;
-  socket?: string | null;
   path?: string;
   id?: number;
   video?: number;
@@ -432,8 +425,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     null
   );
   if (devtoolsEnabled) platform.installConsoleCapture();
-
-  const retargets: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
 
   const videos = new Map<number, Playback>();
   let nextVideoId = 1;
@@ -688,20 +679,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       case "hostClosed":
         options.onHostClosed?.();
         break;
-      case "handoff":
-        options.onHandoff?.({ tty: event.tty ?? undefined, socket: event.socket ?? undefined });
-        break;
-      case "retargeted": {
-        const waiting = retargets.shift();
-        if (event.ok && event.info) {
-          Object.assign(info, event.info);
-          applyColors(info.colors);
-          waiting?.resolve();
-        } else {
-          waiting?.reject(new Error(event.error ?? "retarget failed"));
-        }
-        break;
-      }
       case "idle": {
         const callback = idleCallbacks.get(event.request!);
         idleCallbacks.delete(event.request!);
@@ -905,13 +882,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     sendToBackend(message) {
       bridge.push(APP_VIEW, { op: "backendMessage", message });
       bridge.flush();
-    },
-    retarget(target: RetargetTarget) {
-      return new Promise<void>((resolve, reject) => {
-        retargets.push({ resolve, reject });
-        bridge.push(APP_VIEW, { op: "retarget", ...target });
-        bridge.flush();
-      });
     },
   };
   registerVideoHost(engineRoot, {

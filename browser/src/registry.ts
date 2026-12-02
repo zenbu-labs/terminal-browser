@@ -3,14 +3,7 @@ import net from "node:net";
 import path from "node:path";
 
 import { callerTty } from "@zenbu-labs/pixel/terminal";
-import {
-  INTEROP_PROTOCOL_VERSIONS,
-  advertiseInstance,
-  openSpecSchema,
-  removeInstance,
-  upsertInstance,
-  withdrawInstance,
-} from "shared";
+import { removeInstance, upsertInstance } from "shared";
 import type { InstanceRow } from "shared";
 
 import type { WebViewState } from "@zenbu-labs/pixel";
@@ -70,7 +63,6 @@ export class Registry {
     this.server.on("error", () => {});
     this.server.listen(this.socketPath);
     this.write();
-    this.advertise();
   }
 
   setCdpPort(port: number | null) {
@@ -104,22 +96,12 @@ export class Registry {
     this.server?.close();
     this.server = null;
     void removeInstance(this.host.key).catch(() => {});
-    withdrawInstance(this.host.key);
     fs.rmSync(this.socketPath, { force: true });
   }
 
   private write() {
     if (this.disposed) return;
     void upsertInstance(this.record()).catch(() => {});
-  }
-
-  private advertise() {
-    advertiseInstance(this.host.key, {
-      protocolVersions: INTEROP_PROTOCOL_VERSIONS,
-      pid: process.pid,
-      socket: this.socketPath,
-      startedAt: this.startedAt,
-    });
   }
 
   private serve(connection: net.Socket) {
@@ -144,13 +126,6 @@ export class Registry {
       const request = JSON.parse(line) as ControlRequest;
       id = typeof request.id === "string" && request.id.length > 0 ? request.id : null;
       if (id === null) throw new Error("request id required");
-      if (request.cmd === "interop/1/open") {
-        const parsed = openSpecSchema.safeParse(request);
-        if (!parsed.success) throw new Error("malformed open request");
-        const tab = this.host.openTab(parsed.data.url);
-        connection.end(`${JSON.stringify({ id, ok: true, data: { tab } })}\n`);
-        return;
-      }
       const data = await this.handle(request);
       connection.end(`${JSON.stringify({ id, ok: true, data })}\n`);
     } catch (error) {

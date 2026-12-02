@@ -450,7 +450,6 @@ class Host {
       PIXEL_TTY: ttyName(),
       EMBED_GATE_QUIET_MS: "0",
     };
-    delete env.PIXEL_PANE;
     const log = fs.openSync(path.join(PACKAGE, "app.stderr.log"), "a");
     this.child = spawn(COMMAND[0], COMMAND.slice(1), { env, stdio: ["ignore", "ignore", log] });
     this.child.on("exit", () => this.stop());
