@@ -9,13 +9,8 @@ import {
   DAEMON_SOCKET,
   LOGS_DIR,
   TERMINAL_SOCKET_ENV,
-  appId,
   ensureDataDir,
-  instanceKey,
-  listApps,
-  registerApp,
   socketTerminal,
-  unregisterApp,
 } from "shared";
 import {
   callerTty,
@@ -24,7 +19,6 @@ import {
   checkTerminal,
   detect,
 } from "@zenbu-labs/pixel/terminal";
-import { findOwner } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
 import { control } from "./control";
@@ -33,7 +27,6 @@ import { ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
 import type { Browser } from "./instances";
-import { findHosts, openInHost } from "./interop";
 import { lsCommand } from "./ls";
 import { instances } from "./registry";
 import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
@@ -475,7 +468,6 @@ async function newTabCommand(url: string | undefined, key: string | undefined): 
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  if (!key && !mergeDisabled() && (await tryAdopt(url ? [url] : [], null))) return 0;
   await requireGraphics(check);
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
@@ -618,55 +610,20 @@ function requirePaneAccess(): void {
   if (refusal) fail(refusal);
 }
 
-function mergeDisabled(): boolean {
-  return process.env.TERMINAL_BROWSER_NO_MERGE === "1";
-}
-
-async function tryAdopt(args: string[], direction: Direction | null): Promise<boolean> {
-  const terminal = (await currentTerminal()).terminal;
-  let hosts = await findHosts(terminal).catch(() => []);
-  if (hosts.length === 0) return false;
-  if (direction) {
-    if (!terminal?.neighbor || !terminal.getCurrentPane) return false;
-    const current = await terminal.getCurrentPane({ tty: callerTty().path, cwd: process.cwd() }).catch(() => null);
-    if (!current) return false;
-    const beside = await terminal.neighbor(current, direction).catch(() => null);
-    if (!beside) return false;
-    hosts = hosts.filter((host) => host.pane === beside.id);
-    if (hosts.length === 0) return false;
-  }
-  const url = args.find((arg) => !arg.startsWith("-"));
-  const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
-  for (const host of hosts) {
-    try {
-      const opened = await openInHost(host.socket, { url: resolved });
-      reportOpened(instanceKey(host), opened.tab);
-      return true;
-    } catch {}
-  }
-  return false;
-}
-
 async function openCommand(args: string[]) {
   requirePaneAccess();
-  const owned = process.env.PIXEL_TTY ?? ownTtyPath();
-  if (process.env.PIXEL_EMBED || (owned && findOwner(owned))) {
+  if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
     return openHere(args);
   }
   const split = takeSplitFlag(args);
   const size = takeSizeFlag(args);
-  const noMerge = takeBoolFlag(args, "--no-merge") || mergeDisabled();
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   takeSshFlags(args);
   rejectUnknownFlags(args);
   const positionals = args.filter((arg) => !arg.startsWith("-"));
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
-  }
-  const targeted = Boolean(process.env.TERMINAL_BROWSER_INTEROP_TARGET);
-  if (!noMerge && (split !== null || targeted) && !args.some((arg) => arg.startsWith("--ssh="))) {
-    if (await tryAdopt(args, targeted ? null : split)) return;
   }
   await requireGraphics(await currentTerminal());
   if (!split && interactiveTty()) {
@@ -707,57 +664,6 @@ function asksForHelp(args: string[]): boolean {
   const end = args.indexOf("--");
   const own = end < 0 ? args : args.slice(0, end);
   return own.includes("--help") || own.includes("-h");
-}
-
-function registerAppCommand(args: string[]): number {
-  const idFlag = takeFlag(args, "--id");
-  const name = takeFlag(args, "--name");
-  const bin = takeFlag(args, "--bin");
-  const argsFlag = takeFlag(args, "--args");
-  if (!name) fail("register-app needs --name");
-  if (!bin) fail("register-app needs --bin");
-  const binPath = path.resolve(bin);
-  if (!fs.existsSync(binPath)) fail(`no such file ${binPath}`);
-  const id = appId(idFlag ?? name);
-  registerApp({
-    id,
-    name,
-    bin: binPath,
-    args: argsFlag ? argsFlag.split(/\s+/).filter(Boolean) : [],
-  });
-  process.stdout.write(`registered ${name} (${id})\n`);
-  return 0;
-}
-
-function unregisterAppCommand(args: string[]): number {
-  const id = args.find((arg) => !arg.startsWith("-"));
-  if (!id) fail("unregister-app needs an app id (terminal-browser apps)");
-  if (!unregisterApp(appId(id))) fail(`no registered app ${id}`);
-  process.stdout.write(`unregistered ${id}\n`);
-  return 0;
-}
-
-function appsCommand(args: string[]): number {
-  const json = takeBoolFlag(args, "--json");
-  const apps = listApps();
-  if (json) {
-    print(apps);
-    return 0;
-  }
-  if (apps.length === 0) {
-    process.stdout.write("no apps registered\n");
-    return 0;
-  }
-  const rows = apps.map((app) => [app.id, app.name, app.bin]);
-  const header = ["id", "name", "bin"];
-  const widths = header.map((label, col) =>
-    Math.max(label.length, ...rows.map((row) => row[col].length)),
-  );
-  for (const row of [header, ...rows]) {
-    const line = row.map((cell, col) => cell.padEnd(widths[col])).join("  ");
-    process.stdout.write(`${line.trimEnd()}\n`);
-  }
-  return 0;
 }
 
 function helpCommand(topic: string | undefined): number {
@@ -807,9 +713,6 @@ async function main(): Promise<number> {
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();
-  if (command === "register-app") return registerAppCommand(args);
-  if (command === "unregister-app") return unregisterAppCommand(args);
-  if (command === "apps") return appsCommand(args);
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");

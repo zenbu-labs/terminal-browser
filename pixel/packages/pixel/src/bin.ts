@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { appExecutable } from "./app-executable";
-import { announceGuest, findOwner, waitForOwners } from "./instances";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { RENDERER_ENV, checkTerminal, detect } from "./terminal";
@@ -48,14 +47,6 @@ function resetTerminal(tty: string | undefined) {
     execFileSync("stty", ["sane"], { stdio: [fd, "ignore", "ignore"] });
   } catch {}
   if (fd !== 1) fs.closeSync(fd);
-}
-
-function appName(dir: string): string {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { name?: string };
-    if (parsed.name) return parsed.name.replace(/^@/, "").replace("/", "-");
-  } catch {}
-  return path.basename(dir);
 }
 
 function appDir(entry: string): string {
@@ -121,7 +112,7 @@ async function main(): Promise<number> {
   const streamed = isStreamed();
   const tty = streamed ? "" : (process.env.PIXEL_TTY ?? ownTty());
   let renderer = process.env[RENDERER_ENV];
-  if (!streamed && !findOwner(tty) && !process.env.PIXEL_EMBED) {
+  if (!streamed && !process.env.PIXEL_EMBED) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       fail("tty required");
     }
@@ -162,15 +153,11 @@ async function main(): Promise<number> {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward(signal));
 
   const launch = async (launchArgs: string[], extraEnv: Record<string, string>): Promise<{ code: number; relaunch: RelaunchRequest | null }> => {
-    const owner = streamed ? null : findOwner(tty);
-    const announced = owner ? announceGuest(owner, appName(appDir(entry))) : null;
     const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
     if (renderer) env[RENDERER_ENV] = renderer;
-    if (announced) env.PIXEL_PANE = announced.pane;
-    else delete env.PIXEL_PANE;
     const stderr = fs.openSync(log, "a");
     const spawned = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs], {
       stdio: [streamed ? "ignore" : "inherit", streamed ? "ignore" : "inherit", stderr, "pipe"],
@@ -185,7 +172,7 @@ async function main(): Promise<number> {
         resolve(1);
       });
       spawned.on("close", (code, signal) => {
-        if (signal && !owner && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
+        if (signal && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
         if (code) {
           process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
         }
@@ -193,15 +180,12 @@ async function main(): Promise<number> {
       });
     });
     fs.closeSync(stderr);
-    announced?.end();
     return { code, relaunch: requested ? parseRelaunchRequest(requested) : null };
   };
 
   let run = await launch(appArgs, {});
   while (run.relaunch) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
-  const exited = run.code;
-  if (!streamed) await waitForOwners(tty);
-  return exited;
+  return run.code;
 }
 
 void main().then(

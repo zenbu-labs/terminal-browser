@@ -28,23 +28,6 @@ export {
   setLastLaunchDay,
   setLastSeenVersion,
 } from "./app-state";
-export {
-  INTEROP_APPS_DIR,
-  INTEROP_INSTANCES_DIR,
-  INTEROP_PROTOCOL_VERSIONS,
-  advertiseInstance,
-  appId,
-  instanceKey,
-  interopInstanceSchema,
-  listApps,
-  listInteropInstances,
-  openSpecSchema,
-  registerApp,
-  registeredAppSchema,
-  unregisterApp,
-  withdrawInstance,
-} from "./interop";
-export type { InteropInstance, OpenResult, OpenSpec, RegisteredApp } from "./interop";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal } from "./terminal-socket";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
 export type { LatestRelease } from "./release";

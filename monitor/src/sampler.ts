@@ -1,11 +1,10 @@
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { callerTty, detect } from "@zenbu-labs/pixel/terminal";
 import type { Terminal } from "@zenbu-labs/pixel/terminal";
+import { listInstances } from "shared";
 
 export interface BrowserSample {
   pid: number;
@@ -48,15 +47,6 @@ function psAsync(args: string[]): Promise<string> {
   });
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export function findTerminal(): TerminalInfo | null {
   let pid = process.ppid;
   for (let i = 0; i < 16 && pid > 1; i++) {
@@ -72,25 +62,12 @@ export function findTerminal(): TerminalInfo | null {
   return null;
 }
 
-function readRegistry(): { pid: number; tty: string | null }[] {
-  const state = process.env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state");
-  const dir = path.join(state, "pixel", "instances");
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(dir).filter((name) => name.endsWith(".json"));
-  } catch {
-    return [];
-  }
-  const found: { pid: number; tty: string | null }[] = [];
-  for (const name of names) {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8"));
-      if (typeof parsed.pid === "number" && parsed.name === "terminal-browser" && alive(parsed.pid)) {
-        found.push({ pid: parsed.pid, tty: typeof parsed.tty === "string" ? path.basename(parsed.tty) : null });
-      }
-    } catch {}
-  }
-  return found;
+async function readRegistry(): Promise<{ pid: number; tty: string | null }[]> {
+  const rows = await listInstances().catch(() => []);
+  const seen = new Set<number>();
+  return rows
+    .filter((row) => !seen.has(row.pid) && seen.add(row.pid))
+    .map((row) => ({ pid: row.pid, tty: row.tty ? path.basename(row.tty) : null }));
 }
 
 function buildLabel(args: string): string {
@@ -155,7 +132,7 @@ async function describeInstances(
   const instances: Instance[] = [];
   const inTab = await ttysInOwnTab(driver, ownTty);
   const owners = inTab || !terminal ? null : await terminalOwningTtys();
-  for (const { pid, tty } of readRegistry()) {
+  for (const { pid, tty } of await readRegistry()) {
     if (inTab && (!tty || !inTab.has(tty))) continue;
     if (owners && (!tty || owners.get(tty) !== terminal!.pid)) continue;
     const args = await psAsync(["-o", "args=", "-p", String(pid)]);

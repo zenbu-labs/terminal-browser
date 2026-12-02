@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::terminal::{
-    Event, Handoff, Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind,
+    Event, Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind,
     HostColors, WindowSize,
 };
 
@@ -134,12 +134,6 @@ pub(crate) fn parse_line(line: &[u8], state: &mut HostState) -> Option<Event> {
             Some(Event::Colors(state.colors))
         }
         "devtools" => Some(Event::Devtools),
-        "adopt" => Some(Event::Handoff(Handoff::Adopt {
-            tty: value["tty"].as_str()?.to_string(),
-        })),
-        "rejoin" => Some(Event::Handoff(Handoff::Rejoin {
-            socket: value["socket"].as_str()?.to_string(),
-        })),
         _ => None,
     }
 }
@@ -291,18 +285,6 @@ mod tests {
             image_id: None,
             transport: None,
         }
-    }
-
-    #[test]
-    fn handoff_lines_name_the_next_owner_or_where_to_rejoin() {
-        let adopt = parse_line(br#"{"type":"adopt","tty":"/dev/ttys004"}"#, &mut state());
-        assert!(
-            matches!(adopt, Some(Event::Handoff(Handoff::Adopt { ref tty })) if tty == "/dev/ttys004")
-        );
-        let rejoin = parse_line(br#"{"type":"rejoin","socket":"/tmp/o.sock"}"#, &mut state());
-        assert!(
-            matches!(rejoin, Some(Event::Handoff(Handoff::Rejoin { ref socket })) if socket == "/tmp/o.sock")
-        );
     }
 
     #[test]
