@@ -64,10 +64,7 @@ export function findTerminal(): TerminalInfo | null {
 
 async function readRegistry(): Promise<{ pid: number; tty: string | null }[]> {
   const rows = await listInstances().catch(() => []);
-  const seen = new Set<number>();
-  return rows
-    .filter((row) => !seen.has(row.pid) && seen.add(row.pid))
-    .map((row) => ({ pid: row.pid, tty: row.tty ? path.basename(row.tty) : null }));
+  return rows.map((row) => ({ pid: row.pid, tty: row.tty ? path.basename(row.tty) : null }));
 }
 
 function buildLabel(args: string): string {
@@ -130,11 +127,14 @@ async function describeInstances(
   ownTty: string | null,
 ): Promise<Instance[]> {
   const instances: Instance[] = [];
+  const seen = new Set<number>();
   const inTab = await ttysInOwnTab(driver, ownTty);
   const owners = inTab || !terminal ? null : await terminalOwningTtys();
   for (const { pid, tty } of await readRegistry()) {
     if (inTab && (!tty || !inTab.has(tty))) continue;
     if (owners && (!tty || owners.get(tty) !== terminal!.pid)) continue;
+    if (seen.has(pid)) continue;
+    seen.add(pid);
     const args = await psAsync(["-o", "args=", "-p", String(pid)]);
     const childList = await new Promise<number[]>((resolve) => {
       execFile("pgrep", ["-P", String(pid)], { encoding: "utf8" }, (_error, stdout) =>

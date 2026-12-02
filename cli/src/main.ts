@@ -47,10 +47,6 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function print(value: unknown) {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
-}
-
 function reportOpened(browser: string, tab?: number | string | null) {
   const where = tab === undefined || tab === null ? browser : `tab ${tab} in ${browser}`;
   process.stdout.write(`opened ${where} (terminal-browser ls for details)\n`);
