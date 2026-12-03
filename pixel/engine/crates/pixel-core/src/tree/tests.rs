@@ -834,6 +834,33 @@ fn scroll_range_follows_content_height_and_no_overflow_hides_the_bar() {
 }
 
 #[test]
+fn text_that_ellipsizes_shrinks_in_a_row_and_other_text_holds_its_width() {
+    let long = "Bash(cd ~/terminal-projects/pixelcode && pnpm typecheck && pnpm build)";
+    let line = |key: &str, ellipsis: Option<crate::style::Ellipsis>, min_width: Dimension| Desc {
+        style: Style {
+            flex_direction: FlexDirection::Row,
+            width: Dimension::Px(100.0),
+            overflow: Overflow::Hidden,
+            ..Style::default()
+        },
+        children: vec![Desc { text: Some(long.into()), key: Some(key.into()), style: Style { wrap: false, ellipsis, min_width, ..Style::default() }, ..Desc::default() }],
+        ..Desc::default()
+    };
+    let tree = tree_of(
+        (400.0, 200.0),
+        vec![
+            line("cut", Some(crate::style::Ellipsis::default()), Dimension::Auto),
+            line("plain", None, Dimension::Auto),
+            line("floor", Some(crate::style::Ellipsis::default()), Dimension::Px(150.0)),
+        ],
+    );
+    let width = |key: &str| tree.rect(tree.find(key).unwrap()).unwrap().w;
+    assert_eq!(width("cut"), 100.0);
+    assert!(width("plain") > 100.0, "text without an ellipsis keeps its whole width");
+    assert_eq!(width("floor"), 150.0, "an explicit minWidth still holds");
+}
+
+#[test]
 fn wrapped_text_grows_taller_as_width_shrinks() {
     let label = |width: f32| {
         vec![Desc {
