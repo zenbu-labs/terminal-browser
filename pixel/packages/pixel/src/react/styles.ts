@@ -72,6 +72,7 @@ export interface Style {
   minWidth?: number | `${number}%` | "auto";
   maxWidth?: number | `${number}%` | "auto";
   maxHeight?: number | `${number}%` | "auto";
+  aspectRatio?: number;
   padding?: number | Edges;
   margin?: number | Edges;
   gap?: number;
@@ -161,6 +162,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     minWidth: style.minWidth,
     maxWidth: style.maxWidth,
     maxHeight: style.maxHeight,
+    aspectRatio: style.aspectRatio,
     padding: style.padding,
     margin: style.margin,
     gap: style.gap,

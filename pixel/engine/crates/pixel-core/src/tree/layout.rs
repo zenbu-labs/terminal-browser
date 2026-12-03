@@ -289,6 +289,7 @@ fn to_taffy_px(style: &Style, hidden: bool, input: bool) -> taffy::Style {
             width: dimension(style.max_width),
             height: dimension(style.max_height),
         },
+        aspect_ratio: style.aspect_ratio,
         padding: taffy::Rect {
             left: length(style.padding.left),
             right: length(style.padding.right),
