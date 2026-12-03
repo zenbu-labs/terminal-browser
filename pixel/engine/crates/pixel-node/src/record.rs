@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::BufWriter;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 
 use mp4::{AvcConfig, MediaConfig, Mp4Config, Mp4Sample, Mp4Writer, TrackConfig, TrackType};
 use openh264::OpenH264API;
@@ -99,7 +100,10 @@ struct Job {
     crops_dir: String,
     #[serde(default)]
     keyframes_dir: String,
-    capture_dir: String,
+    #[serde(default)]
+    capture_dir: Option<String>,
+    #[serde(default)]
+    source_file: Option<String>,
     duration_ms: u64,
     font_file: String,
     markup: Vec<FrameMarkup>,
@@ -145,7 +149,8 @@ struct TimedLink {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ShotRef {
-    frame: usize,
+    #[serde(default)]
+    frame: Option<usize>,
     t_ms: u64,
     file: String,
     url: String,
@@ -207,7 +212,8 @@ struct RectJson {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CropRef {
-    frame: usize,
+    #[serde(default)]
+    frame: Option<usize>,
     t_ms: u64,
     file: String,
     rect: RectJson,
@@ -237,38 +243,57 @@ pub fn run(job_json: &str, progress: &(dyn Fn(f64) + Sync)) -> Result<(), String
 }
 
 struct FrameSource {
-    segment: crate::capture::Segment,
+    frames: Frames,
     times: Vec<u64>,
     cache: Option<(usize, Vec<u8>, u32, u32)>,
 }
 
+enum Frames {
+    Capture(crate::capture::Segment),
+    Image(image::RgbaImage),
+    Video(Box<VideoFile>),
+}
+
 impl FrameSource {
     fn open(job: &Job) -> Result<Self, String> {
-        let segment = crate::capture::Segment::open(Path::new(&job.capture_dir))
-            .map_err(|e| format!("{}: {e}", job.capture_dir))?;
-        let times = segment
-            .metas()
-            .iter()
-            .map(|meta| (meta.t_us + 500) / 1000)
-            .collect();
+        let frames = match (&job.capture_dir, &job.source_file) {
+            (Some(dir), None) => Frames::Capture(
+                crate::capture::Segment::open(Path::new(dir)).map_err(|e| format!("{dir}: {e}"))?,
+            ),
+            (None, Some(file)) => {
+                if job.stage.as_deref() != Some("stills") && is_same_file(Path::new(file), Path::new(&job.video_out)) {
+                    // fixme: placeholder copy
+                    return Err(format!("bad job: videoOut would overwrite sourceFile ({file})"));
+                }
+                Frames::open_file(Path::new(file))?
+            }
+            // fixme: placeholder copy
+            _ => return Err("bad job: give exactly one of captureDir or sourceFile".into()),
+        };
+        let times = match &frames {
+            Frames::Capture(segment) => segment
+                .metas()
+                .iter()
+                .map(|meta| (meta.t_us + 500) / 1000)
+                .collect(),
+            Frames::Image(_) => vec![0],
+            Frames::Video(video) => video.times_ms.iter().map(|&ms| ms.max(0.0).floor() as u64).collect(),
+        };
         Ok(Self {
-            segment,
+            frames,
             times,
             cache: None,
         })
     }
 
     fn display_frame(&mut self, job: &Job, index: usize) -> Result<(&[u8], u32, u32), String> {
+        if index >= self.times.len() {
+            // fixme: placeholder copy
+            return Err(format!("frame {index} is past the last frame ({})", self.times.len() - 1));
+        }
         if self.cache.as_ref().map(|(at, ..)| *at) != Some(index) {
-            let (bgra, width, height) = self
-                .segment
-                .frame(index)
-                .map_err(|e| format!("frame {index}: {e}"))?;
             let mut rgba = self.cache.take().map(|(_, buffer, ..)| buffer).unwrap_or_default();
-            rgba.resize(bgra.len(), 0);
-            for (out, px) in rgba.chunks_exact_mut(4).zip(bgra.chunks_exact(4)) {
-                out.copy_from_slice(&[px[2], px[1], px[0], 255]);
-            }
+            let (width, height) = self.frames.read_rgba(index, &mut rgba)?;
             let decoded = match &job.region {
                 Some(region) => crop_region(rgba, width, height, region),
                 None => (rgba, width, height),
@@ -277,6 +302,127 @@ impl FrameSource {
         }
         let (_, rgba, width, height) = self.cache.as_ref().unwrap();
         Ok((rgba.as_slice(), *width, *height))
+    }
+}
+
+impl Frames {
+    fn open_file(path: &Path) -> Result<Self, String> {
+        let reader = image::ImageReader::open(path)
+            .and_then(|reader| reader.with_guessed_format())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if reader.format().is_some() {
+            let image = reader.decode().map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut image = image.into_rgba8();
+            premultiply(&mut image);
+            return Ok(Self::Image(image));
+        }
+        Ok(Self::Video(Box::new(VideoFile {
+            times_ms: pixel_video::frame_times(path)?,
+            path: path.to_path_buf(),
+            reader: None,
+            shown: None,
+            ahead: None,
+        })))
+    }
+
+    fn read_rgba(&mut self, index: usize, rgba: &mut Vec<u8>) -> Result<(u32, u32), String> {
+        match self {
+            Self::Capture(segment) => {
+                let (bgra, width, height) = segment.frame(index).map_err(|e| format!("frame {index}: {e}"))?;
+                bgra_to_rgba(bgra, rgba);
+                Ok((width, height))
+            }
+            Self::Image(image) => {
+                rgba.clear();
+                rgba.extend_from_slice(image.as_raw());
+                Ok(image.dimensions())
+            }
+            Self::Video(video) => {
+                let still = video.shown_at(index)?;
+                bgra_to_rgba(&still.bgra, rgba);
+                Ok((still.width, still.height))
+            }
+        }
+    }
+}
+
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
+}
+
+fn premultiply(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4).filter(|px| px[3] < 255) {
+        let alpha = u32::from(px[3]);
+        for channel in &mut px[..3] {
+            *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+}
+
+fn straight_alpha(rgba: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if rgba.chunks_exact(4).all(|px| px[3] == 255) {
+        return rgba.into();
+    }
+    let mut straight = rgba.to_vec();
+    for px in straight.chunks_exact_mut(4).filter(|px| px[3] > 0 && px[3] < 255) {
+        let alpha = u32::from(px[3]);
+        for channel in &mut px[..3] {
+            *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+        }
+    }
+    straight.into()
+}
+
+fn bgra_to_rgba(bgra: &[u8], rgba: &mut Vec<u8>) {
+    rgba.resize(bgra.len(), 0);
+    for (out, px) in rgba.chunks_exact_mut(4).zip(bgra.chunks_exact(4)) {
+        out.copy_from_slice(&[px[2], px[1], px[0], 255]);
+    }
+}
+
+const READ_ON_RATHER_THAN_SEEK_MS: f64 = 2000.0;
+
+struct VideoFile {
+    path: PathBuf,
+    times_ms: Vec<f64>,
+    reader: Option<pixel_video::Frames>,
+    shown: Option<(f64, pixel_video::Still)>,
+    ahead: Option<(f64, pixel_video::Still)>,
+}
+
+impl VideoFile {
+    fn shown_at(&mut self, index: usize) -> Result<&pixel_video::Still, String> {
+        let target = self.times_ms[index];
+        let read_on = self.reader.is_some()
+            && self
+                .shown
+                .as_ref()
+                .is_some_and(|(ms, _)| *ms <= target && target - ms < READ_ON_RATHER_THAN_SEEK_MS);
+        let reader = match &mut self.reader {
+            Some(reader) if read_on => reader,
+            _ => {
+                self.shown = None;
+                self.ahead = None;
+                self.reader.insert(pixel_video::frames(&self.path, target)?)
+            }
+        };
+        loop {
+            if self.ahead.is_none() {
+                self.ahead = reader.next().transpose()?;
+            }
+            match &self.ahead {
+                Some((ms, _)) if self.shown.is_none() || *ms <= target + 0.5 => self.shown = self.ahead.take(),
+                _ => break,
+            }
+        }
+        self.shown
+            .as_ref()
+            .map(|(_, still)| still)
+            // fixme: placeholder copy
+            .ok_or_else(|| format!("{}: no frame could be read at {target} ms", self.path.display()))
     }
 }
 
@@ -531,7 +677,8 @@ fn write_crops(job: &Job, source: &mut FrameSource, font: &pixel_core::fonts::Fo
     }
     fs::create_dir_all(&job.crops_dir).map_err(|e| format!("{}: {e}", job.crops_dir))?;
     for crop in &job.crops {
-        let (rgba, width, height) = source.display_frame(job, crop.frame)?;
+        let index = crop.frame.unwrap_or_else(|| frame_at(&source.times, crop.t_ms));
+        let (rgba, width, height) = source.display_frame(job, index)?;
         let mut canvas = Canvas::from_rgba(rgba.to_vec(), width, height);
         for m in &job.markup {
             if m.at_ms <= crop.t_ms && crop.t_ms < m.until_ms {
@@ -690,7 +837,8 @@ fn write_keyframes(job: &Job, source: &mut FrameSource, font: &pixel_core::fonts
     }
     fs::create_dir_all(&job.keyframes_dir).map_err(|e| format!("{}: {e}", job.keyframes_dir))?;
     for shot in &job.shots {
-        let (rgba, w, h) = source.display_frame(job, shot.frame)?;
+        let index = shot.frame.unwrap_or_else(|| frame_at(&source.times, shot.t_ms));
+        let (rgba, w, h) = source.display_frame(job, index)?;
         let mut canvas = Canvas::from_rgba(rgba.to_vec(), w, h);
         for m in &job.markup {
             if m.at_ms <= shot.t_ms && shot.t_ms < m.until_ms {
@@ -954,7 +1102,7 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
         .write_header()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     writer
-        .write_image_data(rgba)
+        .write_image_data(&straight_alpha(rgba))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(())
 }
@@ -1130,6 +1278,179 @@ mod tests {
         let track = reader.tracks().values().next().unwrap();
         let samples = build_samples(&parsed, &frame_times);
         assert_eq!(track.sample_count() as usize, samples.len());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn font_file() -> &'static str {
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/JetBrainsMono-Regular.ttf")
+    }
+
+    #[test]
+    fn burns_markup_into_a_crop_of_an_image_file() {
+        let dir = std::env::temp_dir().join(format!("record-image-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("pasted.png");
+        image::RgbaImage::from_pixel(400, 300, image::Rgba([90, 90, 90, 255])).save(&source).unwrap();
+        let crop = dir.join("crops/crop.png");
+        let job = serde_json::json!({
+            "videoOut": dir.join("unused.mp4").to_str().unwrap(),
+            "cropsDir": dir.join("crops").to_str().unwrap(),
+            "sourceFile": source.to_str().unwrap(),
+            "durationMs": 0,
+            "fontFile": font_file(),
+            "stage": "stills",
+            "markup": [{
+                "atMs": 0,
+                "untilMs": 1,
+                "objects": [{ "kind": "pen", "color": "#ff0000", "width": 8.0,
+                              "points": [{"x": 50.0, "y": 100.0}, {"x": 250.0, "y": 100.0}] }],
+            }],
+            "crops": [{ "tMs": 0, "file": crop.to_str().unwrap(),
+                        "rect": {"x": 40.0, "y": 60.0, "width": 220.0, "height": 120.0} }],
+        });
+        run(&job.to_string(), &|_| {}).unwrap();
+        let out = image::open(&crop).unwrap().into_rgba8();
+        assert_eq!(out.dimensions(), (220, 120));
+        assert_eq!(out.get_pixel(110, 40).0, [255, 0, 0, 255], "the pen stroke crosses the crop");
+        assert_eq!(out.get_pixel(110, 100).0, [90, 90, 90, 255], "the image shows away from the stroke");
+        assert!(!dir.join("unused.mp4").exists(), "the stills stage writes no video");
+
+        let mut both = job.clone();
+        both["captureDir"] = serde_json::json!(dir.to_str().unwrap());
+        assert!(run(&both.to_string(), &|_| {}).unwrap_err().contains("captureDir or sourceFile"));
+        let mut neither = job;
+        neither.as_object_mut().unwrap().remove("sourceFile");
+        assert!(run(&neither.to_string(), &|_| {}).unwrap_err().contains("captureDir or sourceFile"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_an_image_files_transparency_out_of_the_colors() {
+        let dir = std::env::temp_dir().join(format!("record-alpha-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("pasted.png");
+        image::RgbaImage::from_fn(64, 64, |x, _| match x {
+            0..32 => image::Rgba([255, 0, 0, 0]),
+            _ => image::Rgba([200, 100, 50, 128]),
+        })
+        .save(&source)
+        .unwrap();
+        let crop = dir.join("crops/crop.png");
+        let video = dir.join("export.mp4");
+        let job = serde_json::json!({
+            "videoOut": video.to_str().unwrap(),
+            "cropsDir": dir.join("crops").to_str().unwrap(),
+            "sourceFile": source.to_str().unwrap(),
+            "durationMs": 100,
+            "fontFile": font_file(),
+            "markup": [{
+                "atMs": 0,
+                "untilMs": 1,
+                "objects": [{ "kind": "pen", "color": "#00ff00", "width": 8.0,
+                              "points": [{"x": 0.0, "y": 48.0}, {"x": 64.0, "y": 48.0}] }],
+            }],
+            "crops": [{ "tMs": 0, "file": crop.to_str().unwrap(),
+                        "rect": {"x": 0.0, "y": 0.0, "width": 64.0, "height": 64.0} }],
+        });
+        run(&job.to_string(), &|_| {}).unwrap();
+        let out = image::open(&crop).unwrap().into_rgba8();
+        assert_eq!(out.get_pixel(8, 8).0[3], 0, "transparent pixels stay transparent");
+        let [r, g, b, a] = out.get_pixel(48, 8).0;
+        assert_eq!(a, 128, "partly transparent pixels keep their alpha");
+        assert!(r.abs_diff(200) <= 2 && g.abs_diff(100) <= 2 && b.abs_diff(50) <= 2, "and their color: {r} {g} {b}");
+        assert_eq!(out.get_pixel(8, 48).0, [0, 255, 0, 255], "markup over transparent pixels is solid");
+        assert_eq!(out.get_pixel(48, 48).0, [0, 255, 0, 255], "markup over partly transparent pixels is solid");
+
+        let still = pixel_video::still(&video, 0.0, 64, 64, true).unwrap();
+        let [b, g, r, _] = still.pixel(8, 8);
+        assert!(r < 40 && g < 40 && b < 40, "the video shows black where the image was transparent: {r} {g} {b}");
+
+        let mut in_place = job;
+        in_place["sourceFile"] = serde_json::json!(video.to_str().unwrap());
+        in_place["videoOut"] = serde_json::json!(dir.join("crops/../export.mp4").to_str().unwrap());
+        let before = fs::read(&video).unwrap();
+        assert!(run(&in_place.to_string(), &|_| {}).unwrap_err().contains("overwrite sourceFile"));
+        assert_eq!(fs::read(&video).unwrap(), before, "the source is left as it was");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const BLOCK: u32 = 20;
+
+    fn frame_number(image: &image::RgbaImage, top: u32) -> u32 {
+        (0..16)
+            .filter(|bit| image.get_pixel(bit * BLOCK + BLOCK / 2, top + 30).0[1] > 128)
+            .map(|bit| 1 << bit)
+            .sum()
+    }
+
+    #[test]
+    fn exports_a_video_file_inside_a_region_with_keyframes_found_by_time() {
+        let dir = std::env::temp_dir().join(format!("record-video-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("pasted.mp4");
+        let lum = format!("if(lt(Y,60),if(mod(floor(N/pow(2,floor(X/{BLOCK}))),2),235,16),128)");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=320x240:r=30:d=2"])
+            .args(["-vf", &format!("format=yuv420p,geq=lum='{lum}':cb=128:cr=128")])
+            .args(["-c:v", "libx264", "-g", "30", "-bf", "2", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .status();
+        if !made.is_ok_and(|status| status.success()) {
+            eprintln!("ffmpeg is not available, skipping the video file export test");
+            return;
+        }
+        let video = dir.join("export.mp4");
+        let keyframe = dir.join("keyframes/shot.png");
+        let crop = dir.join("crops/crop.png");
+        let job = serde_json::json!({
+            "videoOut": video.to_str().unwrap(),
+            "cropsDir": dir.join("crops").to_str().unwrap(),
+            "keyframesDir": dir.join("keyframes").to_str().unwrap(),
+            "sourceFile": clip.to_str().unwrap(),
+            "durationMs": 2000,
+            "fontFile": font_file(),
+            "region": {"x": 0.0, "y": 0.0, "width": 320.0, "height": 200.0},
+            "markup": [{
+                "atMs": 500,
+                "untilMs": 900,
+                "objects": [{ "kind": "arrow", "color": "#3b82f6", "width": 4.0,
+                              "from": {"x": 20.0, "y": 150.0}, "to": {"x": 200.0, "y": 180.0} }],
+            }],
+            "crops": [{ "tMs": 1010, "file": crop.to_str().unwrap(),
+                        "rect": {"x": 0.0, "y": 0.0, "width": 320.0, "height": 100.0} }],
+            "shots": [{ "tMs": 1510, "file": keyframe.to_str().unwrap(), "url": "pasted.mp4", "takenAt": "now" }],
+        });
+        let percents = std::sync::Mutex::new(Vec::new());
+        run(&job.to_string(), &|percent| percents.lock().unwrap().push(percent)).unwrap();
+        assert_eq!(percents.into_inner().unwrap().last(), Some(&100.0));
+
+        let crop = image::open(&crop).unwrap().into_rgba8();
+        assert_eq!(crop.dimensions(), (320, 100));
+        assert_eq!(frame_number(&crop, 0), 30, "the crop shows the frame on screen at 1010 ms");
+        let shot = image::open(&keyframe).unwrap().into_rgba8();
+        assert_eq!(shot.width(), 320);
+        assert_eq!(frame_number(&shot, shot.height() - 200), 45, "the keyframe shows the frame on screen at 1510 ms");
+
+        let bytes = fs::read(&video).unwrap();
+        let size = bytes.len() as u64;
+        let reader = mp4::Mp4Reader::read_header(std::io::Cursor::new(bytes), size).unwrap();
+        let track = reader.tracks().values().next().unwrap();
+        assert_eq!((track.width(), track.height()), (320, 200));
+        for (ms, frame) in [(40.0, 1), (1510.0, 45), (1990.0, 59)] {
+            let still = pixel_video::still(&video, ms, 320, 200, true).unwrap();
+            let shown = image::RgbaImage::from_fn(still.width, still.height, |x, y| {
+                let [b, g, r, a] = still.pixel(x, y);
+                image::Rgba([r, g, b, a])
+            });
+            assert_eq!(frame_number(&shown, 0), frame, "the export at {ms} ms");
+        }
+        let parsed: Job = serde_json::from_str(&job.to_string()).unwrap();
+        let source = FrameSource::open(&parsed).unwrap();
+        assert_eq!(source.times.len(), 60);
+        assert_eq!(track.sample_count() as usize, build_samples(&parsed, &source.times).len());
         fs::remove_dir_all(&dir).unwrap();
     }
 }
