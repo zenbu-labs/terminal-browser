@@ -100,7 +100,7 @@ export type {
   ShapeStroke,
   PathProps,
 } from "./reconciler-config";
-export type { Color, Edges, FontFace, FontFamily, InsetEdges, InsetValue, PointerShape, ScrollbarStyle, Style } from "./styles";
+export type { Color, Edges, Ellipsis, Filter, FontFace, FontFamily, InsetEdges, InsetValue, LinearGradient, Mask, MaskStop, PointerShape, ScrollbarStyle, Style } from "./styles";
 export type {
   DeviceInfo,
   DiffEmphasis,

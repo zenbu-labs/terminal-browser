@@ -999,6 +999,7 @@ dependencies = [
 name = "pixel-bridge"
 version = "0.1.0"
 dependencies = [
+ "fontdue",
  "napi",
  "napi-derive",
  "pixel-core",

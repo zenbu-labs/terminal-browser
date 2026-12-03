@@ -1,5 +1,6 @@
 mod canvas;
 mod draw;
+mod effects;
 mod glyphs;
 mod layer;
 mod opaque;
@@ -72,7 +73,7 @@ impl Raster {
             let (parts, whole, surface_parts) = match view.damage {
                 Damage::None => continue,
                 Damage::Whole { surfaces } => (vec![Rect::sized(view.size.0, view.size.1)], true, surfaces.to_vec()),
-                Damage::Parts(parts) => (parts.to_vec(), false, Vec::new()),
+                Damage::Parts(parts) => (effects::widen_to_backdrops(&view.scene.root, parts.to_vec(), view.size), false, Vec::new()),
             };
             if view.size.0 == 0 || view.size.1 == 0 {
                 continue;

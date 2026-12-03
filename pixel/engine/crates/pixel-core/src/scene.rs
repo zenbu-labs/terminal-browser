@@ -1,7 +1,7 @@
 use crate::image_cache::ImageStatus;
 use crate::scroll::Axis;
 use crate::shape::ShapeProps;
-use crate::style::{Color, LinearGradient};
+use crate::style::{Color, Filter, LinearGradient, Mask};
 use crate::text_input::{CaretShape, Mark};
 use crate::tree::PxRect;
 
@@ -20,6 +20,8 @@ pub struct Item {
     pub fills: Fills,
     pub surface: Option<u32>,
     pub layer: Option<Layer>,
+    pub mask: Option<Mask>,
+    pub backdrop: Vec<Filter>,
     pub ops: Vec<Op>,
     pub inner: Vec<Op>,
     pub children: Vec<Item>,

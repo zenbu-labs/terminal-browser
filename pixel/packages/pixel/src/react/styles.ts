@@ -57,6 +57,25 @@ export interface LinearGradient {
   stops: GradientStop[];
 }
 
+export interface MaskStop {
+  at: number | `${number}px`;
+  alpha: number;
+}
+
+export interface Mask {
+  from: [number, number];
+  to: [number, number];
+  stops: MaskStop[];
+}
+
+export type Filter = { blur: number };
+
+export interface Ellipsis {
+  marker?: string;
+  range?: [start: number, end: number];
+  at?: "end" | "start" | "middle";
+}
+
 export type Border =
   | { width: number; color: Color }
   | { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
@@ -85,6 +104,8 @@ export interface Style {
   justifyContent?: "start" | "center" | "end" | "space-between";
   alignItems?: "start" | "center" | "end" | "stretch";
   background?: Color | LinearGradient;
+  mask?: Mask;
+  backdropFilter?: Filter[];
   cornerRadius?:
     | number
     | { topLeft?: number; topRight?: number; bottomRight?: number; bottomLeft?: number };
@@ -99,7 +120,7 @@ export interface Style {
   opaque?: boolean;
   scrollbar?: ScrollbarStyle;
   wrap?: boolean;
-  ellipsis?: boolean;
+  ellipsis?: boolean | Ellipsis;
   selectable?: boolean;
   selectionColor?: Color;
   /**
@@ -175,6 +196,8 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     background: style.background === undefined ? undefined : serializePaint(style.background),
+    mask: style.mask,
+    backdropFilter: style.backdropFilter,
     cornerRadius: style.cornerRadius,
     border: style.border && serializeBorder(style.border),
     color: parseColor(style.color),
