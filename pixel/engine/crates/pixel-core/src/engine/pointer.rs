@@ -175,7 +175,7 @@ impl Engine {
                     }
                 }
                 self.track_bar_hover(view, local);
-                self.track_hover(view, local);
+                self.sync_cursor();
                 self.update_hover_target(view, local, out);
                 if let Some(id) = self.comp.views[view].tree.hit_move(local.0, local.1) {
                     out.push(EngineEvent::MouseMove {
@@ -494,7 +494,7 @@ impl Engine {
         }
         self.hover_checked_at = Some(placed);
         let local = self.comp.to_local(view, point);
-        self.track_hover(view, local);
+        self.sync_cursor();
         let mut out = std::mem::take(&mut self.pending);
         self.update_hover_target(view, local, &mut out);
         self.pending = out;
@@ -503,28 +503,10 @@ impl Engine {
     pub(super) fn track_bar_hover(&mut self, view: usize, local: (f32, f32)) {
         let bar_hover = self.bar_at(view, local).map(|(id, axis)| (view, id, axis));
         if bar_hover != self.bar_hover {
-            if let Some((old, ..)) = self.bar_hover {
-                self.comp.views[old].tree.mark_paint();
+            for (bar_view, bar, _) in self.bar_hover.into_iter().chain(bar_hover) {
+                self.comp.views[bar_view].tree.invalidate(bar, crate::tree::Invalidation::Paint);
             }
             self.bar_hover = bar_hover;
-            self.comp.views[view].tree.mark_paint();
         }
-    }
-
-    pub(super) fn track_hover(&mut self, view: usize, local: (f32, f32)) {
-        let hover = self.comp.views[view]
-            .tree
-            .hover_at(local.0, local.1)
-            .map(|id| (view, id));
-        if hover == self.hover {
-            return;
-        }
-        if let Some((old, _)) = self.hover {
-            self.comp.views[old].tree.mark_paint();
-        }
-        if let Some((new, _)) = hover {
-            self.comp.views[new].tree.mark_paint();
-        }
-        self.hover = hover;
     }
 }
