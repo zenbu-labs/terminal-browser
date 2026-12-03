@@ -13,12 +13,13 @@ pub struct PixelFrame<'a> {
     pub repainted: &'a [Rect],
     pub opaque: &'a [OpaqueArea],
     pub ui_over_surfaces: &'a [Rect],
-    pub layer: Option<&'a ScrollLayer>,
+    pub layers: &'a [ScrollLayer],
     pub surfaces: Option<&'a pixel_core::surfaces::SurfaceLayout>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrollLayer {
+    pub unchanged: bool,
     pub area: Rect,
     pub origin_y: i64,
     pub under: Vec<Pixels>,

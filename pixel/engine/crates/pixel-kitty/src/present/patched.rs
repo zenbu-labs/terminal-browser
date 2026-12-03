@@ -17,7 +17,7 @@ pub(crate) struct Patched {
     pub(super) opaque_shape_changed: bool,
     pub(super) ui_over_surfaces: Vec<Rect>,
     pub(super) tiles: Vec<Tile>,
-    pub(super) layer: Option<super::layer::Layer>,
+    pub(super) layers: Vec<super::layer::Layer>,
     pub(super) web: Option<super::webview::WebLayers>,
     pub(super) ids: super::layer::ImageIds,
     pub(super) last_draw: Option<std::time::Instant>,
@@ -32,7 +32,7 @@ const IDLE_COMPACT_MAX_UNION_PX: u64 = 400 * 400;
 
 impl Patched {
     pub(crate) fn holds_a_frame(&self) -> bool {
-        self.layer.as_ref().is_some_and(super::layer::Layer::holding) || self.web.as_ref().is_some_and(super::webview::WebLayers::holding)
+        self.layers.iter().any(super::layer::Layer::holding) || self.web.as_ref().is_some_and(super::webview::WebLayers::holding)
     }
 
     pub(super) fn opaque_rects(&self) -> Vec<Rect> {
@@ -40,7 +40,7 @@ impl Patched {
     }
 
     fn tile_holes(&self) -> Vec<Rect> {
-        self.opaque_rects().into_iter().chain(self.layer.as_ref().map(|layer| layer.area)).chain(self.web.as_ref().map(|web| web.area)).collect()
+        self.opaque_rects().into_iter().chain(self.layers.iter().map(|layer| layer.area)).chain(self.web.as_ref().map(|web| web.area)).collect()
     }
 }
 
@@ -88,15 +88,27 @@ impl Kitty {
             &mut self.patches.ui_over_surfaces,
             frame.ui_over_surfaces.iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect(),
         );
-        let layer = frame.layer.filter(|_| self.patches.opaque.is_empty() && web.is_none());
-        if layer.map(|l| l.area) != self.patches.layer.as_ref().map(|l| l.area) {
+        let layers = if self.patches.opaque.is_empty() && web.is_none() { frame.layers } else { &[] };
+        if layers.iter().map(|l| l.area).ne(self.patches.layers.iter().map(|l| l.area)) {
             pixel_core::profiler::span("present.new_layer", || {
-                if let Some(old) = self.patches.layer.take() {
-                    old.delete_all(out, &mut self.patches.ids);
-                }
                 let stripe_px = super::stripe_px_for(self.identity, super::layer::STRIPE_PX, size.1);
                 let keep = super::keep_screens_for(self.identity);
-                self.patches.layer = layer.map(|l| super::layer::Layer::new(l.area, stripe_px).keeping(keep));
+                let mut old = std::mem::take(&mut self.patches.layers);
+                for (depth, planned) in layers.iter().enumerate() {
+                    let mut layer = match old.iter().position(|l| l.area == planned.area) {
+                        Some(at) => old.remove(at),
+                        None => super::layer::Layer::new(planned.area, stripe_px).keeping(keep),
+                    };
+                    layer.at_depth(depth as u32, out);
+                    self.patches.layers.push(layer);
+                }
+                for gone in old {
+                    gone.delete_all(out, &mut self.patches.ids);
+                }
+                let count = self.patches.layers.len().max(1) as u64;
+                for layer in &mut self.patches.layers {
+                    layer.share_hidden_budget(super::layer::HIDDEN_STRIPS_BUDGET_BYTES / count);
+                }
             });
             self.patches.opaque_shape_changed = true;
         }
@@ -144,9 +156,9 @@ impl Kitty {
         };
         let (tile_bytes, tiles) = pixel_core::profiler::span("present.tiles", || self.send_dirty_tiles(frame, &damage, out))?;
         written += tile_bytes;
-        if let Some(layer) = layer {
+        if !layers.is_empty() {
             let start = out.len();
-            pixel_core::profiler::span("present.layer", || self.draw_layer(frame, layer, out))?;
+            pixel_core::profiler::span("present.layer", || self.draw_layers(frame, layers, out))?;
             written += out.len() - start;
         }
         if web.is_some() {
