@@ -1673,7 +1673,8 @@ impl Tree {
             self.node(row).list_y + shown - cover
         } else {
             rows.get(anchor).map_or(position, |&row| position + self.node(row).list_y - anchor_y)
-        };
+        }
+        .max(0.0);
         let shift = rows.get(top_row).map_or(0.0, |&row| self.node(row).list_y - top_y);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;

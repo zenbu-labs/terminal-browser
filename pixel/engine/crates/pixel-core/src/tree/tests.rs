@@ -1913,6 +1913,23 @@ fn rows_added_above_while_following_the_end_line_up_once_caught_up() {
 }
 
 #[test]
+fn a_list_at_the_top_stays_at_the_top_when_its_first_rows_are_removed() {
+    let rows = |from: usize| {
+        let mut list = list_of(20, |_| 20.0, Style::default());
+        list[0].children.drain(..from);
+        list
+    };
+    let mut tree = tree_of((40.0, 100.0), rows(0));
+    let list = tree.find("list").unwrap();
+    for from in [1, 3] {
+        tree.reconcile(Desc { children: rows(from), ..Desc::default() });
+        tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+        assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 0.0, "after removing the first {from} rows");
+        assert_eq!(tree.rect(tree.find(&format!("row{from}")).unwrap()).unwrap().y, 0.0, "row{from} moves up to the top");
+    }
+}
+
+#[test]
 fn hits_and_selection_find_rows_of_a_list() {
     let mut tree = tree_of((40.0, 100.0), list_of(300, |_| 20.0, Style::default()));
     scroll_list(&mut tree, 4000.0);
