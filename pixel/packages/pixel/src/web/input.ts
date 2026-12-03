@@ -1,6 +1,6 @@
 import { clipboard, ClipboardItem, nativeImage } from "electron";
 import type { WebContents } from "electron";
-import type { EngineKeyEvent, PastedImage, PointerEvent, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PastedImage, PointerEvent, WheelEvent } from "../react";
 
 export interface InputTarget {
   contents(): WebContents;
@@ -225,22 +225,33 @@ export class PageInput {
     return "";
   }
 
-  async pasteImage(image: PastedImage): Promise<void> {
+  pasteEvent(event: PasteEvent) {
+    if (event.image) void this.pasteImage(event.image).catch(() => { });
+    else if (event.path) void this.pasteFile(event.path, event.text).catch(() => { });
+    else this.paste(event.text);
+  }
+
+  private async pasteImage(image: PastedImage): Promise<void> {
     this.syncFocus();
-    switch (image.source) {
-      case "clipboard":
-        this.target.contents().paste();
-        return;
-      case "osc":
-      case "file": {
-        const staged = nativeImage.createFromPath(image.path);
-        if (staged.isEmpty()) return;
-        const png = new Blob([new Uint8Array(staged.toPNG())], { type: "image/png" });
-        await clipboard.write([new ClipboardItem({ "image/png": png })]);
-        this.target.contents().paste();
-        return;
-      }
+    if (image.source === "clipboard") {
+      this.target.contents().paste();
+      return;
     }
+    const staged = nativeImage.createFromPath(image.path);
+    if (!staged.isEmpty()) await this.pastePng(staged);
+  }
+
+  private async pasteFile(path: string, text: string): Promise<void> {
+    const staged = nativeImage.createFromPath(path);
+    if (staged.isEmpty()) return this.pasteText(text);
+    this.syncFocus();
+    await this.pastePng(staged);
+  }
+
+  private async pastePng(image: Electron.NativeImage): Promise<void> {
+    const png = new Blob([new Uint8Array(image.toPNG())], { type: "image/png" });
+    await clipboard.write([new ClipboardItem({ "image/png": png })]);
+    this.target.contents().paste();
   }
 
   releaseKeys() {

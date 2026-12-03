@@ -1,5 +1,5 @@
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PastedImage, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
 import {
   allowClipboardRead,
   onDownloadFor,
@@ -497,8 +497,8 @@ export class PageHost {
     this.input.paste(text);
   }
 
-  pasteImage(image: PastedImage) {
-    this.input.pasteImage(image);
+  pasteEvent(event: PasteEvent) {
+    this.input.pasteEvent(event);
   }
 
   setActive(active: boolean) {

@@ -1,6 +1,6 @@
 import { createContext, useSyncExternalStore } from "react";
 
-import type { EngineKeyEvent, LayoutSnapshot, PastedImage, PixelRoot, PointerShape, TerminalColors } from "./react";
+import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
 import type { PageHost } from "./web/host";
@@ -142,20 +142,12 @@ export class ViewRegistry {
     host.key(event);
   }
 
-  handlePaste(text: string) {
+  handlePaste(event: PasteEvent) {
     const host = this.focused?.host;
     if (!host) return;
-    if (host.popup) host.popup.input.paste(text);
-    else if (host.devtoolsFocused && host.devtools) host.devtools.input.paste(text);
-    else host.paste(text);
-  }
-
-  handlePasteImage(image: PastedImage) {
-    const host = this.focused?.host;
-    if (!host) return;
-    if (host.popup) host.popup.input.pasteImage(image);
-    else if (host.devtoolsFocused && host.devtools) host.devtools.input.pasteImage(image);
-    else host.pasteImage(image);
+    if (host.popup) host.popup.input.pasteEvent(event);
+    else if (host.devtoolsFocused && host.devtools) host.devtools.input.pasteEvent(event);
+    else host.pasteEvent(event);
   }
 
   handleTerminalFocus(focused: boolean) {

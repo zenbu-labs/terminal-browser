@@ -210,6 +210,10 @@ enum Op {
         token: u64,
         marks: Vec<RichClipMarkDto>,
     },
+    ResolvePaste {
+        token: u64,
+        prevented: bool,
+    },
     RequestClipboardImage {},
     SetClipboard {
         text: String,
@@ -399,6 +403,7 @@ struct InputDto {
     auto_focus: bool,
     submit: bool,
     lines: bool,
+    pastes: bool,
     gutter: Option<GutterDto>,
     active_line: Option<Color>,
 }
@@ -804,6 +809,7 @@ impl PropsDto {
                     auto_focus: i.auto_focus,
                     submit: i.submit,
                     lines: i.lines,
+                    pastes: i.pastes,
                     gutter: i.gutter.map(|g| Gutter {
                         color: g.color,
                         active_color: g.active_color,
@@ -1061,6 +1067,7 @@ fn apply_op(
                 marks.into_iter().map(|m| (m.index, m.data)).collect(),
             );
         }
+        Op::ResolvePaste { token, prevented } => engine.resolve_paste(token, prevented),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
     }
@@ -1296,5 +1303,152 @@ mod blur_tests {
 
         run(&mut engine, r#"{"op":"blur","id":2}"#);
         assert_eq!(engine.comp.views[0].tree.focus(), None);
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
+
+    use super::{IdMap, NoHostOps, apply_ops};
+
+    struct Scripted(Arc<Mutex<VecDeque<Event>>>);
+
+    impl Backend for Scripted {
+        fn start(&mut self) -> io::Result<HostInfo> {
+            Ok(HostInfo { metrics: Metrics { window: (400, 200), cell: (10, 20) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        }
+        fn waker(&mut self) -> io::Result<Waker> {
+            Ok(Waker::new(|| {}))
+        }
+        fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+        fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    struct Prompt {
+        engine: Engine,
+        ids: Vec<IdMap>,
+        host: Arc<Mutex<VecDeque<Event>>>,
+    }
+
+    impl Prompt {
+        fn new(handles_pastes: bool) -> Self {
+            let host = Arc::new(Mutex::new(VecDeque::new()));
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone())) }).unwrap();
+            let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
+            let mut prompt = Self { engine, ids, host };
+            prompt.ops(&format!(r#"{{"op":"create","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"pastes":{handles_pastes}}}}}}},{{"op":"insertBefore","parent":0,"child":1}},{{"op":"focus","id":1}}"#));
+            prompt
+        }
+
+        fn ops(&mut self, ops: &str) {
+            let outcome = apply_ops(&mut self.engine, &mut self.ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        }
+
+        fn send(&mut self, events: Vec<Event>) -> Vec<EngineEvent> {
+            self.host.lock().unwrap().extend(events);
+            self.pump()
+        }
+
+        fn pump(&mut self) -> Vec<EngineEvent> {
+            let mut out = Vec::new();
+            for _ in 0..4 {
+                out.extend(self.engine.pump(Some(Duration::ZERO)).unwrap());
+            }
+            out
+        }
+
+        fn text(&self) -> String {
+            let node = self.ids[0].node(1).unwrap();
+            self.engine.comp.views[0].tree.text_of(node).unwrap_or_default().to_string()
+        }
+    }
+
+    fn typed(c: char) -> Event {
+        Event::Key(KeyEvent::plain(Key::Char(c)))
+    }
+
+    fn paste_token(events: &[EngineEvent]) -> Option<u64> {
+        events.iter().find_map(|event| match event {
+            EngineEvent::Paste { token, .. } => *token,
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn without_a_handler_a_paste_lands_immediately() {
+        let mut prompt = Prompt::new(false);
+        let events = prompt.send(vec![Event::Paste("hello".into())]);
+        assert_eq!(prompt.text(), "hello");
+        assert!(events.iter().any(|event| matches!(event, EngineEvent::Change { source: ChangeSource::Paste, .. })));
+        assert_eq!(paste_token(&events), None);
+    }
+
+    #[test]
+    fn a_held_paste_lands_before_the_keys_typed_after_it() {
+        let mut prompt = Prompt::new(true);
+        let events = prompt.send(vec![Event::Paste("hello".into()), typed('!')]);
+        let token = paste_token(&events).expect("the app is asked about the paste");
+        assert_eq!(prompt.text(), "", "nothing lands until the app answers");
+        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        prompt.pump();
+        assert_eq!(prompt.text(), "hello!");
+    }
+
+    #[test]
+    fn a_prevented_paste_never_lands_but_later_keys_do() {
+        let mut prompt = Prompt::new(true);
+        let events = prompt.send(vec![Event::Paste("/not/inserted.mp4".into()), typed('x')]);
+        let token = paste_token(&events).unwrap();
+        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":true}}"#));
+        prompt.pump();
+        assert_eq!(prompt.text(), "x");
+    }
+
+    #[test]
+    fn a_stale_answer_is_ignored() {
+        let mut prompt = Prompt::new(true);
+        let token = paste_token(&prompt.send(vec![Event::Paste("one".into())])).unwrap();
+        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        let second = paste_token(&prompt.send(vec![Event::Paste(" two".into())])).unwrap();
+        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        prompt.pump();
+        assert_eq!(prompt.text(), "one");
+        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{second},"prevented":true}}"#));
+        prompt.pump();
+        assert_eq!(prompt.text(), "one");
+    }
+
+    #[test]
+    fn an_unanswered_paste_lands_after_the_deadline() {
+        let mut prompt = Prompt::new(true);
+        prompt.send(vec![Event::Paste("late".into())]);
+        std::thread::sleep(Duration::from_millis(1100));
+        prompt.pump();
+        assert_eq!(prompt.text(), "late");
+    }
+
+    #[test]
+    fn a_pasted_file_path_is_reported_alongside_the_text() {
+        let file = std::env::temp_dir().join(format!("pixel-paste-event-{}.mp4", std::process::id()));
+        std::fs::write(&file, "frames").unwrap();
+        let mut prompt = Prompt::new(true);
+        let events = prompt.send(vec![Event::Paste(file.to_string_lossy().replace(' ', "\\ "))]);
+        let path = events.iter().find_map(|event| match event {
+            EngineEvent::Paste { path, .. } => path.clone(),
+            _ => None,
+        });
+        assert_eq!(path.as_deref(), Some(file.to_string_lossy().as_ref()));
     }
 }

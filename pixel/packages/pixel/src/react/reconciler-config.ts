@@ -168,6 +168,20 @@ export interface PastedImage {
   source: PasteSource;
 }
 
+export class PasteEvent {
+  defaultPrevented = false;
+
+  constructor(
+    readonly text: string,
+    readonly path: string | null,
+    readonly image: PastedImage | null,
+  ) {}
+
+  preventDefault() {
+    this.defaultPrevented = true;
+  }
+}
+
 export interface CaretInfo {
   cursor: number;
   x: number;
@@ -214,7 +228,7 @@ export interface InputProps {
   onCaret?: (caret: CaretInfo) => void;
   onLines?: (lines: InputLine[]) => void;
   onSubmit?: (text: string, marks: MarkRef[]) => void;
-  onPasteImage?: (image: PastedImage) => void;
+  onPaste?: (event: PasteEvent) => void;
 }
 
 export interface MarkedTextProps {
@@ -425,6 +439,7 @@ function serializeProps(
       autoFocus: !!props.autoFocus,
       submit: !!props.onSubmit,
       lines: !!props.onLines,
+      pastes: !!props.onPaste,
       gutter: props.gutter && {
         color: parseColor(props.gutter.color),
         activeColor: parseColor(props.gutter.activeColor),

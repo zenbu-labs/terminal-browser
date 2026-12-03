@@ -12,7 +12,7 @@ import {
   MarkRef,
   reconciler,
 } from "./reconciler-config";
-import type { InputLine, PasteSource, PastedImage, SelectionPart } from "./reconciler-config";
+import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
@@ -62,6 +62,7 @@ export {
   MarkedText,
   Path,
 } from "./components";
+export { PasteEvent };
 export type { NodeHandle } from "./components";
 export { appLog };
 export { layoutStore, profilerStore, engineLogs } from "./devtools/stores";
@@ -193,10 +194,9 @@ export interface RootOptions {
   fonts?: FontFace[];
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
-  onPaste?: (text: string) => void;
+  onPaste?: (event: PasteEvent) => void;
   onFocus?: (focused: boolean) => void;
   onVisible?: (visible: boolean) => void;
-  onPasteImage?: (image: PastedImage) => void;
   onEngineExit?: (error: string | null) => void;
   onResize?: (size: { width: number; height: number; basePx: number }) => void;
   onColors?: (colors: TerminalColors) => void;
@@ -494,12 +494,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           height: event.height!,
           source: event.source as PasteSource,
         };
-        const props = bridge.propsById[view]?.get(event.node!);
-        if (props?.onPasteImage) {
-          props.onPasteImage(image);
-        } else if (view === APP_VIEW) {
-          options.onPasteImage?.(image);
-        }
+        const paste = new PasteEvent("", null, image);
+        bridge.propsById[view]?.get(event.node!)?.onPaste?.(paste);
+        if (!paste.defaultPrevented && view === APP_VIEW) options.onPaste?.(paste);
         break;
       }
       case "scroll": {
@@ -615,9 +612,20 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
-      case "paste":
-        if (view === APP_VIEW) options.onPaste?.(event.text!);
+      case "paste": {
+        const paste = new PasteEvent(event.text ?? "", (event.path as string | null | undefined) ?? null, null);
+        if (typeof event.token !== "number") {
+          if (view === APP_VIEW) options.onPaste?.(paste);
+          break;
+        }
+        try {
+          bridge.propsById[view]?.get(event.node!)?.onPaste?.(paste);
+        } finally {
+          bridge.push(view, { op: "resolvePaste", token: event.token, prevented: paste.defaultPrevented });
+          bridge.flush();
+        }
         break;
+      }
       case "focus":
         options.onFocus?.(!!event.focused);
         break;
