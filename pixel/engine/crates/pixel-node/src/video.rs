@@ -135,9 +135,57 @@ pub fn remove_video_stills() {
     }
 }
 
+const VIDEO_EXTENSIONS: [&str; 3] = ["mp4", "mov", "m4v"];
+
+fn video_source(src: &str) -> Option<(PathBuf, f64)> {
+    let (path, fragment) = src.split_once('#').map_or((src, None), |(path, fragment)| (path, Some(fragment)));
+    let extension = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
+    if !VIDEO_EXTENSIONS.contains(&extension.as_str()) {
+        return None;
+    }
+    let seconds = fragment
+        .and_then(|fragment| fragment.split('&').find_map(|part| part.strip_prefix("t=")?.parse::<f64>().ok()))
+        .unwrap_or(0.0);
+    Some((PathBuf::from(path), seconds.max(0.0) * 1000.0))
+}
+
+struct VideoFrames;
+
+impl pixel_core::image_cache::Decoder for VideoFrames {
+    fn dims(&self, src: &str) -> Option<(u32, u32)> {
+        let (path, _) = video_source(src)?;
+        let info = pixel_video::info(&path).ok()?;
+        Some((info.width, info.height))
+    }
+
+    fn decode(&self, src: &str, fit: Option<(u32, u32)>) -> Option<pixel_core::image_cache::DecodedFrame> {
+        let (path, ms) = video_source(src)?;
+        let info = pixel_video::info(&path).ok()?;
+        let full = (info.width, info.height);
+        let (width, height) = fit.and_then(|fit| pixel_core::image_cache::cover_size(full, fit)).unwrap_or(full);
+        let still = pixel_video::still(&path, ms, width, height, true).ok()?;
+        let rgba = still.bgra.chunks_exact(4).flat_map(|px| [px[2], px[1], px[0], 255]).collect();
+        Some(pixel_core::image_cache::DecodedFrame { rgba, width: still.width, height: still.height, full })
+    }
+}
+
+pub fn register_video_frames() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| pixel_core::image_cache::register_decoder(Arc::new(VideoFrames)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_sources_are_video_files_with_an_optional_time_in_seconds() {
+        assert_eq!(video_source("/a/clip.mp4"), Some((PathBuf::from("/a/clip.mp4"), 0.0)));
+        assert_eq!(video_source("/a/clip.MOV#t=1.5"), Some((PathBuf::from("/a/clip.MOV"), 1500.0)));
+        assert_eq!(video_source("/a/clip.m4v#x=1&t=2"), Some((PathBuf::from("/a/clip.m4v"), 2000.0)));
+        assert_eq!(video_source("/a/still.png"), None);
+        assert_eq!(video_source("/a/still.png#t=1"), None);
+    }
 
     #[test]
     fn stills_go_in_a_private_folder_with_an_unguessable_name() {

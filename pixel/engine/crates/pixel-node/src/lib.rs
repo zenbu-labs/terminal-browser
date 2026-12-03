@@ -471,6 +471,7 @@ impl PixelEngine {
 
     fn start_with(backend: Box<dyn Backend>) -> Result<Self> {
         pixel_bridge::highlight::prepare();
+        video::register_video_frames();
         let mut engine = Engine::new(EngineConfig {
             fonts: pixel_bridge::default_fonts(),
             cell_metrics_font: 0,
