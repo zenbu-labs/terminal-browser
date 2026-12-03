@@ -17,7 +17,9 @@ import { RootContext, ViewRegistry } from "./registry";
 import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
-import { CellZoomFollower, hostDisplayScale } from "./scale";
+import { CellZoomFollower, displayScalePinned, hostDisplayScale } from "./scale";
+import { followDisplayScale } from "./display-follow";
+import type { DisplayFollower } from "./display-follow";
 import { detect } from "./terminal";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
@@ -44,6 +46,7 @@ export interface RootOptions
   onKey?: (event: EngineKeyEvent) => boolean | void;
   onQuit?: (view: WebViewHandle | null) => void;
   onExit?: (code: number) => void;
+  onDisplayScale?: (scale: number) => void;
 }
 
 export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoFocus">;
@@ -97,6 +100,7 @@ export function createRoot(options: RootOptions = {}): Root {
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
   let stopping = false;
+  let displays: DisplayFollower | null = null;
   const relaunchFd = process.env[RELAUNCH_FD_ENV] ? Number(process.env[RELAUNCH_FD_ENV]) : null;
 
   const shutdown = (code: number) => {
@@ -104,6 +108,7 @@ export function createRoot(options: RootOptions = {}): Root {
     stopping = true;
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
+    displays?.stop();
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
       for (const host of [...registry.hosts()]) {
@@ -152,8 +157,11 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     onVisible: (visible) => options.onVisible?.(visible),
     onResize: (size) => {
-      const ratio = cellZoom.ratio(engineRoot.info);
+      // A display change also resizes the terminal; pick up the new scale before reading the cell size.
+      displays?.check("resize");
       if (registry) {
+        const ratio = cellZoom.ratio(engineRoot.info, registry.displayScale);
+        debug("resize", { scale: registry.displayScale, basePx: engineRoot.info.basePx, ratio });
         if (ratio != null) {
           for (const host of registry.hosts()) {
             host.scaleZoom(ratio);
@@ -183,7 +191,6 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
-  cellZoom.ratio(engineRoot.info);
 
   const quit = (entry: ViewEntry | null) => {
     if (options.onQuit) options.onQuit((entry?.handle as WebViewHandle | null) ?? null);
@@ -197,6 +204,12 @@ export function createRoot(options: RootOptions = {}): Root {
     { quit: (entry: ViewEntry | null) => quit(entry) },
   );
   const views = registry;
+
+  debug("display scale", { scale: views.displayScale });
+  cellZoom.ratio(engineRoot.info, views.displayScale);
+  if (!displayScalePinned(terminal, env)) {
+    displays = followDisplayScale(views.scale, (scale) => options.onDisplayScale?.(scale));
+  }
 
   embedder = {
     hosts: () => views.hosts(),
@@ -227,7 +240,9 @@ export function createRoot(options: RootOptions = {}): Root {
 
   const root: Root = {
     ...engineRoot,
-    displayScale: views.displayScale,
+    get displayScale() {
+      return views.displayScale;
+    },
     get hosted() {
       return embed != null;
     },

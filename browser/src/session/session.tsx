@@ -362,6 +362,10 @@ class Session {
         this.render();
       },
       onColors: () => this.render(),
+      onDisplayScale: () => {
+        this.recalculateLayout();
+        this.render();
+      },
       onFocus: (focused) => {
         if (focused) this.telemetry.used();
       },

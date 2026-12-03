@@ -5,7 +5,7 @@ import type { Rect } from "./devtools-layout";
 import { useNodeRect } from "./layout";
 import { Box } from "./react";
 import type { DragEvent, NodeHandle, PointerEvent, PointerShape, Style, Surface, WheelEvent } from "./react";
-import { RootContext, handleEntries } from "./registry";
+import { RootContext, handleEntries, useRegistryScale } from "./registry";
 import type { ViewEntry } from "./registry";
 import type { Theme } from "./theme";
 import type { DevtoolsWindow } from "./web/devtools";
@@ -119,7 +119,7 @@ export function DevTools({ target, style, dock = "right", panel, onAction, keepF
   const surface = useRef<Surface | null>(null);
   const opened = useRef<ViewEntry | null>(null);
   const [pointerShape, setPointerShape] = useState<PointerShape>("default");
-  const scale = registry.displayScale;
+  const scale = useRegistryScale(registry);
 
   useLayoutEffect(() => {
     surface.current = registry.root.createSurface();

@@ -36,14 +36,20 @@ export class ViewRegistry {
     at: 0,
   });
   readonly colors: Store<TerminalColors>;
+  readonly scale: Store<number>;
 
   constructor(
     readonly root: PixelRoot,
-    readonly displayScale: number,
+    displayScale: number,
     private readonly noSuper: boolean,
     private readonly hooks: RegistryHooks,
   ) {
     this.colors = createStore<TerminalColors>(root.info.colors);
+    this.scale = createStore(displayScale);
+  }
+
+  get displayScale(): number {
+    return this.scale.get();
   }
 
   register(entry: ViewEntry) {
@@ -199,6 +205,10 @@ export const RootContext = createContext<ViewRegistry | null>(null);
 
 export function useRegistryColors(registry: ViewRegistry): TerminalColors {
   return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);
+}
+
+export function useRegistryScale(registry: ViewRegistry): number {
+  return useSyncExternalStore(registry.scale.subscribe, registry.scale.get, registry.scale.get);
 }
 
 export const handleEntries = new WeakMap<object, ViewEntry>();
