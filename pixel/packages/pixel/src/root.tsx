@@ -138,13 +138,9 @@ export function createRoot(options: RootOptions = {}): Root {
       if (options.onKey?.(event) === true) return;
       registry?.handleKey(event);
     },
-    onPaste: (text) => {
-      options.onPaste?.(text);
-      registry?.handlePaste(text);
-    },
-    onPasteImage: (image) => {
-      options.onPasteImage?.(image);
-      registry?.handlePasteImage(image);
+    onPaste: (event) => {
+      options.onPaste?.(event);
+      if (!event.defaultPrevented) registry?.handlePaste(event);
     },
     onFocus: (focused) => {
       options.onFocus?.(focused);

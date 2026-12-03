@@ -109,8 +109,7 @@ function createRoot(options?: RootOptions): Root
 | `onQuit?(view: WebViewHandle \| null)` | called when a page navigates to `pixel://quit` or calls `pixel.quit()`; default stops the root |
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
-| `onPaste?(text)` | text paste |
-| `onPasteImage?(image: PastedImage)` | image paste |
+| `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
@@ -136,7 +135,7 @@ function createRoot(options?: RootOptions): Root
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setClipboard(text)` | copies via OSC 52 |
-| `requestClipboardImage()` | requests a clipboard image, delivered to `onPasteImage` |
+| `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
 | `setKeyCapture(keys: string[])` | listed keys go to `onKey` even while an `Input` is focused; a bare name (`"enter"`, `"a"`) matches only the unmodified key, a chord (`"shift+v"`, `"ctrl+r"`, `"shift+enter"`) matches exactly those modifiers, and a bare character (`"V"`, `":"`) also matches the shifted key that types it |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
@@ -211,7 +210,7 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 | --- | --- |
 | `Box` | `BoxProps` `:87`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; the nearest box with the handler gets it, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (also fire when layout moves a box under or away from a pointer that is not moving), `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
 | `Text` | `TextProps` `:142`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPasteImage`, `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (called before pasted text is inserted; `event.preventDefault()` keeps it out, and must be called synchronously. The engine waits for the handler, and keys typed meanwhile land after the paste; an input without `onPaste` inserts immediately), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
 | `Image` | `ImageProps` `:228`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
 | `Path` | `PathProps` `:116`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
 | `MarkedText` | `MarkedTextProps` `:214`. `text`, `marks`, `renderMark`, `serializeMark` |
@@ -232,6 +231,7 @@ WheelEvent   { x, y, deltaX, deltaY, precise, mods }                     // :38
 PointerEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :47
 DragEvent    { phase: "start" | "move" | "end", x, y, mods }             // :60
 PastedImage  { path, width, height, source: "clipboard" | "osc" | "file" } // :164
+PasteEvent   { text, path, image, defaultPrevented, preventDefault() }  // :171. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text
 ```
 
 Coordinates are pixels relative to the element.

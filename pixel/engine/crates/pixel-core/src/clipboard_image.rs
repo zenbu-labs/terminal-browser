@@ -68,7 +68,7 @@ pub(crate) fn read_for_worker(clipboard: &dyn crate::backend::SystemClipboard) -
     Some(WorkerPaste::Bitmap { pasted, rgba })
 }
 
-pub fn image_path_from_paste(text: &str) -> Option<PastedImage> {
+pub fn pasted_path(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.contains('\n') {
         return None;
@@ -85,10 +85,7 @@ pub fn image_path_from_paste(text: &str) -> Option<PastedImage> {
         Some(rest) => Path::new(&std::env::var("HOME").ok()?).join(rest),
         None => PathBuf::from(path),
     };
-    if !path.is_file() {
-        return None;
-    }
-    from_file(&path, PasteSource::File)
+    path.is_file().then(|| path.to_string_lossy().into_owned())
 }
 
 fn unescape(s: &str) -> String {
@@ -147,29 +144,29 @@ mod tests {
     }
 
     #[test]
-    fn plain_path_paste_detects_an_image() {
-        let path = temp_png("plain.png");
-        let pasted = image_path_from_paste(&path.to_string_lossy()).unwrap();
-        assert_eq!((pasted.width, pasted.height), (6, 4));
+    fn a_pasted_path_to_any_existing_file_is_recognized() {
+        let image = temp_png("plain.png");
+        assert_eq!(pasted_path(&image.to_string_lossy()), Some(image.to_string_lossy().into_owned()));
+        let notes = temp_dir().join("notes.txt");
+        std::fs::write(&notes, "just text").unwrap();
+        assert!(pasted_path(&notes.to_string_lossy()).is_some());
     }
 
     #[test]
     fn quoted_escaped_and_file_url_paths_normalize() {
         let path = temp_png("with space.png");
         let raw = path.to_string_lossy();
-        assert!(image_path_from_paste(&format!("'{raw}'")).is_some());
-        assert!(image_path_from_paste(&raw.replace(' ', "\\ ")).is_some());
-        let url = format!("file://{}", raw.replace(' ', "%20"));
-        assert!(image_path_from_paste(&url).is_some());
+        let expected = Some(raw.to_string());
+        assert_eq!(pasted_path(&format!("'{raw}'")), expected);
+        assert_eq!(pasted_path(&raw.replace(' ', "\\ ")), expected);
+        assert_eq!(pasted_path(&format!("file://{}", raw.replace(' ', "%20"))), expected);
     }
 
     #[test]
-    fn ordinary_text_and_non_image_files_are_rejected() {
-        assert!(image_path_from_paste("hello world").is_none());
-        assert!(image_path_from_paste("/does/not/exist.png").is_none());
-        assert!(image_path_from_paste("one\n/two.png").is_none());
-        let path = temp_dir().join("notes.txt");
-        std::fs::write(&path, "just text").unwrap();
-        assert!(image_path_from_paste(&path.to_string_lossy()).is_none());
+    fn ordinary_text_and_missing_files_are_not_paths() {
+        assert!(pasted_path("hello world").is_none());
+        assert!(pasted_path("/does/not/exist.png").is_none());
+        assert!(pasted_path("one\n/two.png").is_none());
+        assert!(pasted_path(&temp_dir().to_string_lossy()).is_none());
     }
 }

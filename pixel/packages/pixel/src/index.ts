@@ -38,6 +38,7 @@ export {
   Image,
   MarkedText,
   Path,
+  PasteEvent,
   Markdown,
   Link,
   appLog,
