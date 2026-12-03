@@ -45,7 +45,7 @@ pub use scrollbar::ScrollbarRects;
 pub use selection::{DocPos, DocSelection};
 pub use style::{
     Align, Border, BorderSide, Color, Dimension, Edges, FlexDirection, Inset, InsetValue, Justify,
-    Layout, LinearGradient, Overflow, Paint, Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MaskSampler, StopAt, Overflow, Paint, Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
 };
 pub use backend::{Backend, Event, HostColors, Metrics, Waker};
 pub use input::{Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind};

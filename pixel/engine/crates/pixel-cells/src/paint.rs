@@ -36,6 +36,19 @@ impl Area {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Cell {
+    char: u32,
+    attrs: u8,
+    fg: Rgb,
+    bg: Rgb,
+}
+
+fn mix(from: Rgb, to: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    [0, 1, 2].map(|c| (f32::from(from[c]) + (f32::from(to[c]) - f32::from(from[c])) * t).round() as u8)
+}
+
 const WEB_VIEW_LABEL: &str = "web view";
 const IMAGE_LABEL: &str = "image";
 
@@ -122,6 +135,56 @@ impl ScenePainter<'_> {
     }
 
     fn item(&mut self, item: &Item) {
+        let Some(mask) = &item.mask else { return self.contents(item) };
+        let area = self.area(item.bounds).intersect(self.clip());
+        let before = self.snapshot(area);
+        self.contents(item);
+        let b = item.bounds;
+        let sampler = mask.sampler(b.x, b.y, b.w, b.h);
+        let mut cells = before.into_iter();
+        for y in area.y0..area.y1 {
+            for x in area.x0..area.x1 {
+                let Some(i) = self.at(x, y) else { continue };
+                let Some(under) = cells.next() else { return };
+                let cx = ((x - self.origin.0) as f32 + 0.5) * self.cell.0;
+                let cy = ((y - self.origin.1) as f32 + 0.5) * self.cell.1;
+                self.fade_cell(i, under, sampler.at(cx, cy));
+            }
+        }
+    }
+
+    fn snapshot(&self, area: Area) -> Vec<Cell> {
+        let mut cells = Vec::new();
+        if area.is_empty() {
+            return cells;
+        }
+        for y in area.y0..area.y1 {
+            for x in area.x0..area.x1 {
+                if let Some(i) = self.at(x, y) {
+                    cells.push(Cell { char: self.grid.chars[i], attrs: self.grid.attrs[i], fg: self.grid.fg_rgb[i], bg: self.grid.bg_rgb[i] });
+                }
+            }
+        }
+        cells
+    }
+
+    fn fade_cell(&mut self, i: usize, under: Cell, m: f32) {
+        if m >= 1.0 {
+            return;
+        }
+        let bg = mix(under.bg, self.grid.bg_rgb[i], m);
+        let same = self.grid.chars[i] == under.char;
+        if m < 0.25 && !same {
+            self.grid.chars[i] = under.char;
+            self.grid.attrs[i] = under.attrs;
+            self.grid.fg_rgb[i] = under.fg;
+        } else {
+            self.grid.fg_rgb[i] = mix(if same { under.fg } else { bg }, self.grid.fg_rgb[i], m);
+        }
+        self.grid.bg_rgb[i] = bg;
+    }
+
+    fn contents(&mut self, item: &Item) {
         let mut bordered = None;
         for (i, op) in item.ops.iter().enumerate() {
             match (op, item.ops.get(i + 1)) {

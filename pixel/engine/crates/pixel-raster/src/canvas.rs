@@ -405,7 +405,7 @@ impl Canvas {
         inside
     }
 
-    fn clip_bounds(&self) -> (u32, u32, u32, u32) {
+    pub(crate) fn clip_bounds(&self) -> (u32, u32, u32, u32) {
         self.clip_stack
             .last()
             .copied()

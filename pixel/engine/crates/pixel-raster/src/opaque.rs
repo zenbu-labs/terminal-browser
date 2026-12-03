@@ -184,6 +184,9 @@ fn opaque_bands(rect: PxRect, radius: f32) -> [PxRect; 3] {
 }
 
 pub(crate) fn collect_surface_occluders(item: &Item, clip: Option<PxRect>, canvas: &mut Canvas, out: &mut Vec<(u64, u32)>) {
+    if item.mask.is_some() {
+        return;
+    }
     let rect = item.bounds;
     if let Some(surface) = item.surface
         && item.opaque

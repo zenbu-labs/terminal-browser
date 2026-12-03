@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use pixel_core::{
     Align, Axis, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
-    Layout, LinearGradient, NodeId, Paint,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
@@ -561,6 +561,78 @@ impl PaintDto {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
+enum StopAtDto {
+    Fraction(f32),
+    Named(String),
+}
+
+#[derive(Deserialize)]
+struct MaskStopDto {
+    at: StopAtDto,
+    alpha: f32,
+}
+
+#[derive(Deserialize)]
+struct MaskDto {
+    from: (f32, f32),
+    to: (f32, f32),
+    stops: Vec<MaskStopDto>,
+}
+
+impl MaskDto {
+    fn into_mask(self) -> Mask {
+        let at = |at: StopAtDto| match at {
+            StopAtDto::Fraction(f) => StopAt::Fraction(f),
+            StopAtDto::Named(s) => s.strip_suffix("px").and_then(|px| px.parse().ok()).map_or(StopAt::Fraction(0.0), StopAt::Px),
+        };
+        Mask { from: self.from, to: self.to, stops: self.stops.into_iter().map(|s| (at(s.at), s.alpha)).collect() }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EllipsisDto {
+    On(bool),
+    Cut {
+        #[serde(default)]
+        marker: Option<String>,
+        #[serde(default)]
+        range: Option<(usize, usize)>,
+        #[serde(default)]
+        at: Option<String>,
+    },
+}
+
+impl EllipsisDto {
+    fn into_ellipsis(self) -> Option<Ellipsis> {
+        match self {
+            Self::On(on) => on.then(Ellipsis::default),
+            Self::Cut { marker, range, at } => Some(Ellipsis {
+                marker,
+                range: range.map(|(start, end)| start..end),
+                at: match at.as_deref() {
+                    Some("start") => CutAt::Start,
+                    Some("middle") => CutAt::Middle,
+                    _ => CutAt::End,
+                },
+            }),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct FilterDto {
+    blur: Option<f32>,
+}
+
+impl FilterDto {
+    fn into_filter(self) -> Option<Filter> {
+        self.blur.filter(|r| r.is_finite() && *r > 0.0).map(Filter::Blur)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
 enum CornerRadiusDto {
     Uniform(f32),
     #[serde(rename_all = "camelCase")]
@@ -616,6 +688,8 @@ struct StyleDto {
     justify_content: Option<String>,
     align_items: Option<String>,
     background: Option<PaintDto>,
+    mask: Option<MaskDto>,
+    backdrop_filter: Option<Vec<FilterDto>>,
     corner_radius: Option<CornerRadiusDto>,
     border: Option<BorderDto>,
     color: Option<Color>,
@@ -627,7 +701,7 @@ struct StyleDto {
     hover_color: Option<Color>,
     scrollbar: Option<ScrollbarDto>,
     wrap: Option<bool>,
-    ellipsis: Option<bool>,
+    ellipsis: Option<EllipsisDto>,
     opaque: Option<bool>,
     selectable: Option<bool>,
     selection_color: Option<Color>,
@@ -757,6 +831,8 @@ impl StyleDto {
                 _ => None,
             }),
             background: self.background.map(PaintDto::into_paint),
+            mask: self.mask.map(MaskDto::into_mask),
+            backdrop_filter: self.backdrop_filter.unwrap_or_default().into_iter().filter_map(FilterDto::into_filter).collect(),
             corner_radius: self.corner_radius.map_or([0.0; 4], CornerRadiusDto::into_radii),
             border: self.border.map(BorderDto::into_border),
             color: self.color,
@@ -772,7 +848,7 @@ impl StyleDto {
             scrollbar: self.scrollbar.map(|s| s.into_style(rem)),
             wrap: self.wrap.unwrap_or(true),
             opaque: self.opaque.unwrap_or(false),
-            ellipsis: self.ellipsis.unwrap_or(false),
+            ellipsis: self.ellipsis.and_then(EllipsisDto::into_ellipsis),
             selectable: self.selectable,
             selection_color: self.selection_color,
             selection_mode: match self.selection_mode.as_deref() {
@@ -1450,5 +1526,32 @@ mod paste_tests {
             _ => None,
         });
         assert_eq!(path.as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+}
+
+#[cfg(test)]
+mod effect_style_tests {
+    use super::StyleDto;
+    use pixel_core::{CutAt, Ellipsis, Filter, StopAt};
+
+    #[test]
+    fn mask_stops_read_fractions_and_pixel_distances_and_backdrop_filters_drop_empty_blurs() {
+        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let mut fonts = pixel_core::fonts::FontRegistry::new(
+            face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
+            face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
+        );
+        let json = r#"{"mask":{"from":[0,0],"to":[0,1],"stops":[{"at":0,"alpha":0},{"at":"48px","alpha":1}]},"backdropFilter":[{"blur":6},{"blur":0}]}"#;
+        let style = serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts);
+        let mask = style.mask.unwrap();
+        assert_eq!(mask.stops, vec![(StopAt::Fraction(0.0), 0.0), (StopAt::Px(48.0), 1.0)]);
+        assert_eq!(style.backdrop_filter, vec![Filter::Blur(6.0)]);
+        let mut ellipsis = |json: &str| serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts).ellipsis;
+        assert_eq!(ellipsis(r#"{"ellipsis":false}"#), None);
+        assert_eq!(ellipsis(r#"{"ellipsis":true}"#), Some(Ellipsis::default()));
+        assert_eq!(
+            ellipsis(r#"{"ellipsis":{"marker":"...","range":[5,40],"at":"middle"}}"#),
+            Some(Ellipsis { marker: Some("...".into()), range: Some(5..40), at: CutAt::Middle })
+        );
     }
 }

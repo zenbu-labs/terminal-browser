@@ -1092,6 +1092,34 @@ fn a_list_in_a_modal_over_a_bigger_list_gets_a_layer_above_it_that_the_big_one_n
     }
 }
 
+fn fade(alpha: f32) -> pixel_core::Mask {
+    pixel_core::Mask { from: (0.0, 0.0), to: (0.0, 1.0), stops: vec![(pixel_core::StopAt::Fraction(0.0), alpha), (pixel_core::StopAt::Fraction(1.0), 1.0)] }
+}
+
+#[test]
+fn a_masked_list_gets_no_layer_since_its_fade_stays_put_while_its_rows_move() {
+    let masked = Desc { style: Style { mask: Some(fade(0.0)), ..Style::default() }, children: vec![keyed_list("list", 100, (200.0, 200.0), Style::default())], ..Desc::default() };
+    for page in [keyed_list("list", 100, (200.0, 200.0), Style { mask: Some(fade(0.0)), ..Style::default() }), masked] {
+        let tree = tree_of((200.0, 200.0), vec![page]);
+        assert!(rendered_layers(&tree, (200, 200)).is_empty());
+    }
+}
+
+#[test]
+fn changing_only_a_mask_inside_a_list_draws_its_layer_again() {
+    let page = |alpha: f32| {
+        let mut list = keyed_list("list", 100, (200.0, 200.0), Style::default());
+        list.children[0].style.mask = Some(fade(alpha));
+        list
+    };
+    let mut tree = tree_of((200.0, 200.0), vec![page(1.0)]);
+    let before = record_scene(&tree, &[font()], None);
+    tree.reconcile(Desc { children: vec![page(0.0)], ..Desc::default() });
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let after = record_scene(&tree, &[font()], None);
+    assert!(!crate::scroll_layers(&after.root)[0].drawn_the_same(&before.root, &after.root));
+}
+
 #[test]
 fn a_list_hidden_under_a_solid_box_gets_no_layer() {
     let page = Desc {

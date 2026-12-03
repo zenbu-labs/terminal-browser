@@ -180,6 +180,8 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `justifyContent` | `"start" \| "center" \| "end" \| "space-between"` |
 | `alignItems` | `"start" \| "center" \| "end" \| "stretch"` |
 | `background` | `Color \| { from: [x, y], to: [x, y], stops: [{ at, color }] }` |
+| `mask` | `{ from: [x, y], to: [x, y], stops: [{ at, alpha }] }`. Fades the box and everything in it: each stop sets how much shows (0 to 1) at that point along `from`→`to`, which are fractions of the box. `at` is a fraction of that line or a pixel distance along it (`"48px"`). Fading a clipped box's top edge: `{ from: [0, 0], to: [0, 1], stops: [{ at: 0, alpha: 0 }, { at: "48px", alpha: 1 }] }`. It fades the box's own pixels, so whatever is behind shows through, a translucent terminal included. In the cell renderer a cell's colors mix toward what was under it |
+| `backdropFilter` | `{ blur }[]`. Blurs what is already drawn under the box (`blur` is the standard deviation in pixels) before the box draws; with a `mask` on the same box the blur fades out along it. Not drawn by the cell renderer |
 | `cornerRadius` | `number \| { topLeft, topRight, bottomRight, bottomLeft }` |
 | `border` | `{ width, color } \| { top?, right?, bottom?, left?: [width, color] }` |
 | `color`, `hoverBackground`, `hoverColor`, `selectionColor` | `Color` |
@@ -187,7 +189,8 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `fontFamily` | `string \| string[]`, see Fonts |
 | `fontWeight` | `number \| "normal" \| "bold"` |
 | `fontStyle` | `"normal" \| "italic"` |
-| `opaque`, `wrap`, `ellipsis`, `selectable` | `boolean` |
+| `opaque`, `wrap`, `selectable` | `boolean` |
+| `ellipsis` | `boolean \| { range?: [start, end], at?: "end" \| "start" \| "middle", marker? }`. A line that doesn't wrap and is too wide for its box is cut and shows `marker` (`"…"` by default) where it was cut. `range` is the part that gives way, as UTF-8 byte offsets into the text (the whole line when unset), and `at` is where in it the cut goes. Text with spans is cut too; the marker takes the look of the text just before the cut. `Bash(` + args + `)` with `range` over the args keeps the closing paren |
 | `scrollbar` | `ScrollbarStyle` |
 | `selectionMode` | `"text" \| "unified"` |
 | `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...) |

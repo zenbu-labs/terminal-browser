@@ -86,7 +86,7 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
         }
     }
     chosen.sort_by_key(|&(at, _)| at);
-    (0..chosen.len())
+    let plans = (0..chosen.len())
         .map(|i| {
             let (at, area) = chosen[i];
             let List { item: list, scroll, .. } = lists[at];
@@ -98,7 +98,11 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
             collect(root, None, &mut after, &mut plan);
             plan
         })
-        .collect()
+        .collect::<Vec<_>>();
+    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
+        return Vec::new();
+    }
+    plans
 }
 
 fn whole(r: PxRect) -> bool {
@@ -108,7 +112,7 @@ fn whole(r: PxRect) -> bool {
 fn same_except(before: &Item, now: &Item, lists: &HashSet<u64>) -> bool {
     let media = |ops: &[Op]| ops.iter().any(|op| matches!(op, Op::Image(_) | Op::Surface(_)));
     let shown = |item: &Item| item.layer.map(|l| (l.z, l.kind));
-    if before.node != now.node || before.bounds != now.bounds || before.clips != now.clips || before.opaque != now.opaque || before.radius != now.radius || before.fills != now.fills {
+    if before.node != now.node || before.bounds != now.bounds || before.clips != now.clips || before.opaque != now.opaque || before.radius != now.radius || before.fills != now.fills || before.mask != now.mask || before.backdrop != now.backdrop {
         return false;
     }
     if now.surface.is_some() || before.surface.is_some() || media(&now.ops) || before.ops != now.ops {
@@ -131,6 +135,9 @@ fn area(r: PxRect) -> f32 {
 }
 
 fn find_lists<'a>(item: &'a Item, clip: Option<PxRect>, inside: &mut Vec<u64>, out: &mut Vec<List<'a>>) {
+    if item.mask.is_some() {
+        return;
+    }
     let list = item.scroll().filter(|s| s.list);
     if let Some(scroll) = list {
         out.push(List { item, visible: clip.map_or(item.bounds, |c| item.bounds.intersect(c)), scroll: *scroll, inside: inside.clone() });
