@@ -5,7 +5,7 @@ use pixel_core::scene::{Item, LayerKind, Op, Scroll};
 use pixel_core::surfaces::Rect;
 use pixel_core::{Axis, Color, PxRect};
 
-use crate::canvas::{Canvas, Overlay, ScrollLayer};
+use crate::canvas::{Canvas, Overlay, Pixels, ScrollLayer};
 use crate::draw::{Skip, paint_scene, paint_subtree};
 
 const MIN_HEIGHT: f32 = 64.0;
@@ -19,6 +19,14 @@ pub struct LayerPlan<'a> {
     skip: HashSet<u64>,
     above: Vec<Rect>,
     later: Option<HashSet<u64>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReuseKey {
+    list: u64,
+    later: Option<Vec<u64>>,
+    above: Vec<Rect>,
+    clear: Color,
 }
 
 struct Drawn<'a> {
@@ -48,10 +56,13 @@ impl LayerPlan<'_> {
         self.later.as_ref().is_some_and(|later| same_except(before, now, later))
     }
 
-    pub(crate) fn key(&self) -> Option<(u64, Vec<u64>)> {
-        let mut later: Vec<u64> = self.later.as_ref()?.iter().copied().collect();
-        later.sort_unstable();
-        Some((self.list.node, later))
+    pub(crate) fn reuse_key(&self, clear: Color) -> ReuseKey {
+        let later = self.later.as_ref().map(|later| {
+            let mut later: Vec<u64> = later.iter().copied().collect();
+            later.sort_unstable();
+            later
+        });
+        ReuseKey { list: self.list.node, later, above: self.above.clone(), clear }
     }
 
     pub(crate) fn overlay_rects(&self) -> Vec<Rect> {
@@ -68,7 +79,7 @@ struct List<'a> {
 
 pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
     let mut lists = Vec::new();
-    find_lists(root, None, &mut Vec::new(), &mut lists);
+    find_lists(root, Some(root.bounds), &mut Vec::new(), &mut lists);
     let mut biggest_first: Vec<usize> = (0..lists.len()).collect();
     biggest_first.sort_by(|&a, &b| area(lists[b].visible).total_cmp(&area(lists[a].visible)).then(b.cmp(&a)));
     let mut chosen: Vec<(usize, Rect)> = Vec::new();
@@ -111,7 +122,7 @@ fn whole(r: PxRect) -> bool {
 
 fn same_except(before: &Item, now: &Item, lists: &HashSet<u64>) -> bool {
     let media = |ops: &[Op]| ops.iter().any(|op| matches!(op, Op::Image(_) | Op::Surface(_)));
-    let shown = |item: &Item| item.layer.map(|l| (l.z, l.kind));
+    let shown = |item: &Item| item.layer;
     if before.node != now.node || before.bounds != now.bounds || before.clips != now.clips || before.opaque != now.opaque || before.radius != now.radius || before.fills != now.fills || before.mask != now.mask || before.backdrop != now.backdrop {
         return false;
     }
@@ -211,7 +222,7 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
 
 fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, plan: &mut LayerPlan<'a>) {
     for child in &item.children {
-        if matches!(child.layer.map(|l| l.kind), Some(LayerKind::Sticky { stuck: true })) {
+        if matches!(child.layer, Some(LayerKind::Sticky { stuck: true })) {
             let mut rects = Vec::new();
             subtree_rects(child, clip, &mut rects);
             let rects: Vec<Rect> = rects.into_iter().filter_map(|r| outer_pixels(r, plan.area)).collect();
@@ -247,7 +258,26 @@ fn painted(item: &Item, clip: Option<PxRect>) -> Vec<PxRect> {
     }
 }
 
-pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanvases, fonts: &[Font], host_surfaces: bool, clear: Color) -> ScrollLayer {
+pub struct Unchanged<'a> {
+    pub previous: Option<&'a ScrollLayer>,
+    pub damage: &'a [Rect],
+}
+
+impl Unchanged<'_> {
+    fn under(&self, rect: Rect) -> Option<Pixels> {
+        self.kept(rect).then(|| self.previous?.under.iter().find(|u| u.rect == rect).cloned()).flatten()
+    }
+
+    fn overlay(&self, rect: Rect) -> Option<Overlay> {
+        self.kept(rect).then(|| self.previous?.overlays.iter().find(|o| o.pixels.rect == rect && !o.above).cloned()).flatten()
+    }
+
+    fn kept(&self, rect: Rect) -> bool {
+        !self.damage.iter().any(|d| d.intersects(rect))
+    }
+}
+
+pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanvases, fonts: &[Font], host_surfaces: bool, clear: Color, unchanged: Unchanged<'_>) -> ScrollLayer {
     let area = plan.area;
     let bar = plan.scroll.bar.filter(|b| b.opacity > 0.0);
     let expanded = bar.is_some_and(|b| b.expand > 0.0);
@@ -272,14 +302,20 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
     let skip = Skip { nodes: &plan.skip, bar_of: plan.list.node };
     let mut under = Vec::new();
     for rect in rects.iter().copied().chain(thumb.map(|(r, _)| r)) {
+        if let Some(kept) = unchanged.under(rect) {
+            under.push(kept);
+            continue;
+        }
         let content = &mut canvases.content;
-        content.push_clip(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
-        paint_scene(content, root, fonts, host_surfaces, Some((rect, clear)), Some(&skip));
-        content.pop_clip();
+        paint_scene(content, root, fonts, host_surfaces, &[rect], Some(clear), Some(&skip));
         under.push(content.raw_copy(rect));
     }
     let mut overlays = Vec::new();
     for rect in &rects {
+        if let Some(kept) = unchanged.overlay(*rect) {
+            overlays.push(kept);
+            continue;
+        }
         let canvas = &mut canvases.overlays;
         canvas.fill_rect(rect.x, rect.y, rect.w, rect.h, [0; 4]);
         canvas.push_clip(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);

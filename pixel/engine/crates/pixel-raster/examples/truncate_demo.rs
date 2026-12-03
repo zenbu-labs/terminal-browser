@@ -108,8 +108,8 @@ fn main() {
     for frame in 0..FPS * SECONDS {
         tree.reconcile(scene(frame as f32 / FPS as f32));
         tree.flush_layout(&mut fonts, 16.0);
-        let scene = record_scene(&tree, &fonts, None);
-        let views = [ViewFrame { view: 0, origin_x: 0, size: (W, H), clear: PAGE, scene: &scene, damage: Damage::Whole { surfaces: &[] } }];
+        let scene = record_scene(&tree, &fonts);
+        let views = [ViewFrame { view: 0, origin_x: 0, size: (W, H), clear: PAGE, scene: &scene, damage: Damage::Whole }];
         let pixels = raster.render(&Frame { window: (W, H), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false }, RasterOptions::default());
         stdin.write_all(&pixels.canvas.pixels).unwrap();
     }

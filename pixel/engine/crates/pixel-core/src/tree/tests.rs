@@ -284,7 +284,7 @@ fn scrolled_out_children_do_not_take_clicks() {
     let mut tree = tree_of((40.0, 40.0), scroller(true));
     let id = tree.find("scroller").unwrap();
     tree.scroll_state_mut(id, Axis::Y).unwrap().position = 40.0;
-    tree.mark_place();
+    tree.invalidate(id, Invalidation::Place);
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     let hit = tree.hit_click(5.0, 35.0).unwrap();
     assert_eq!(
@@ -407,7 +407,7 @@ fn styled_runs_leave_room_for_a_mark_and_carry_it() {
             texts(child, out);
         }
     }
-    let scene = crate::record::record_scene(&tree, &fonts, None);
+    let scene = crate::record::record_scene(&tree, &fonts);
     let mut runs = Vec::new();
     texts(&scene.root, &mut runs);
     let run = |wanted: &str| runs.iter().find(|run| run.text == wanted).unwrap_or_else(|| panic!("no run {wanted:?} in {runs:?}"));
@@ -784,7 +784,7 @@ fn shrinking_content_clamps_the_scroll_position() {
     let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
     state.position = 40.0;
     state.set_target(40.0);
-    tree.mark_place();
+    tree.invalidate(id, Invalidation::Place);
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     assert_eq!(tree.scroll_state(id, Axis::Y).unwrap().position, 40.0);
 
@@ -1307,7 +1307,7 @@ fn an_outside_click_dismisses_the_selection_and_repaints() {
     tree.doc_select_up();
     assert_eq!(tree.doc_selected_text().as_deref(), Some("first"));
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
-    tree.clear_paint_flag();
+    tree.take_repaint();
 
     let rect = tree.rect(a).unwrap();
     assert!(tree.doc_select_down_near((rect.x, rect.y + 150.0), &fonts));
@@ -1810,7 +1810,7 @@ fn rows(count: u8, overflow_from: Option<u8>) -> Vec<Desc> {
 fn scroll_on_screen(tree: &mut Tree, position: f32) {
     let id = tree.find("scroller").unwrap();
     tree.scroll_state_mut(id, Axis::Y).unwrap().position = position;
-    tree.mark_place();
+    tree.invalidate(id, Invalidation::Place);
     assert!(tree.dirty());
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
 }
@@ -1863,7 +1863,7 @@ fn scroll_list(tree: &mut Tree, position: f32) {
     let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
     state.position = position;
     state.set_target(position);
-    tree.mark_place();
+    tree.invalidate(id, Invalidation::Place);
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
 }
 
@@ -2508,8 +2508,8 @@ fn sideways(lines: Vec<Desc>) -> Vec<Desc> {
     }]
 }
 
-fn settle_place(tree: &mut Tree) {
-    tree.mark_place();
+fn settle_place(tree: &mut Tree, id: NodeId) {
+    tree.invalidate(id, Invalidation::Place);
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
 }
 
@@ -2544,7 +2544,7 @@ fn scrolling_sideways_moves_children_clips_them_and_hit_tests_where_they_are_dra
     let code = tree.find("code").unwrap();
     let long_id = tree.find("long").unwrap();
     tree.scroll_state_mut(code, Axis::X).unwrap().position = 40.0;
-    settle_place(&mut tree);
+    settle_place(&mut tree, code);
     let row = tree.rect(long_id).unwrap();
     assert_eq!(row.x, -40.0);
     let visible = tree.visible_rect(long_id).unwrap();
@@ -2565,7 +2565,7 @@ fn sideways_scroll_clamps_when_content_narrows() {
     let state = tree.scroll_state_mut(code, Axis::X).unwrap();
     state.position = max;
     state.set_target(max);
-    settle_place(&mut tree);
+    settle_place(&mut tree, code);
     tree.reconcile(Desc { children: sideways(vec![line("long", &"x".repeat(20))]), ..Desc::default() });
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     let max = tree.scroll_max(code, Axis::X);
