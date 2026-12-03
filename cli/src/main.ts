@@ -190,7 +190,7 @@ function fileSize(file: string): number {
 function spawnDaemon(): StartingDaemon {
   const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key)),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
   env.NODE_ENV ??= "production";
   const logStart = fileSize(log);
