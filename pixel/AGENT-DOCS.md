@@ -169,6 +169,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `flexWrap` | `"nowrap" \| "wrap"`; wrapped lines pack to the start |
 | `flexGrow`, `flexShrink` | `number` |
 | `flexBasis`, `width`, `height`, `minWidth`, `maxWidth`, `maxHeight` | `number \| "${n}%" \| "auto"` |
+| `aspectRatio` | `number`, width ÷ height. With one side set, the other follows. Fitting media inside a box without measuring it: `{ height: "100%", maxWidth: "100%", aspectRatio }` in a centered row |
 | `padding`, `margin` | `number \| { top, right, bottom, left }` |
 | `gap` | `number` |
 | `position` | `"flow" \| "absolute" \| "sticky"` (sticky: `inset.top` is how close to the top of the scroll area it stops; it stays inside its parent and paints over the parent's other children) |

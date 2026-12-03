@@ -2507,3 +2507,42 @@ fn a_fixed_gutter_beside_a_sideways_scroller_keeps_rows_lined_up() {
     assert_eq!(rect("short").w, rect("long").w);
     assert_eq!(tree.scroll_max(tree.find("code").unwrap(), Axis::X), rect("long").w - code.w);
 }
+
+fn framed(ratio: f32, child: Style) -> Vec<Desc> {
+    vec![Desc {
+        style: Style {
+            width: Dimension::Px(300.0),
+            height: Dimension::Px(300.0),
+            justify_content: Some(crate::style::Justify::Center),
+            align_items: Some(Align::Center),
+            ..Style::default()
+        },
+        children: vec![Desc {
+            style: Style { aspect_ratio: Some(ratio), ..child },
+            key: Some("media".into()),
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    }]
+}
+
+fn contained() -> Style {
+    Style { height: Dimension::Percent(1.0), max_width: Dimension::Percent(1.0), ..Style::default() }
+}
+
+#[test]
+fn aspect_ratio_sets_the_height_from_the_width() {
+    let tree = tree_of((400.0, 400.0), framed(2.0, Style { width: Dimension::Px(200.0), ..Style::default() }));
+    let rect = tree.rect(tree.find("media").unwrap()).unwrap();
+    assert_eq!((rect.w, rect.h), (200.0, 100.0));
+}
+
+#[test]
+fn aspect_ratio_with_max_sizes_fits_wide_and_tall_media_inside_its_frame() {
+    let wide = tree_of((400.0, 400.0), framed(2.0, contained()));
+    let rect = wide.rect(wide.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, 75.0, 300.0, 150.0));
+    let tall = tree_of((400.0, 400.0), framed(0.5, contained()));
+    let rect = tall.rect(tall.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (75.0, 0.0, 150.0, 300.0));
+}
