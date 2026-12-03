@@ -24,6 +24,12 @@ impl Kitty {
                 }
             }
             self.placeholders = None;
+            for layer in &mut self.patches.layers {
+                layer.forget_images(&mut self.patches.ids);
+            }
+            if let Some(web) = &mut self.patches.web {
+                web.forget_images(&mut self.patches.ids);
+            }
         }
         let placement = if self.wrapper.relayed() {
             let (cols, rows) = self.grid_for(canvas);

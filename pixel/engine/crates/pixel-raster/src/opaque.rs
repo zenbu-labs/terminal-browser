@@ -92,7 +92,7 @@ fn whole_pixels(area: PxRect) -> Option<pixel_core::surfaces::Rect> {
     })
 }
 
-fn without(rects: Vec<PxRect>, hole: PxRect) -> Vec<PxRect> {
+pub(crate) fn without(rects: Vec<PxRect>, hole: PxRect) -> Vec<PxRect> {
     let mut out = Vec::new();
     for r in rects {
         let cut = r.intersect(hole);

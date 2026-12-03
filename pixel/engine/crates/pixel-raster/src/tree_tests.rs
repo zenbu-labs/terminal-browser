@@ -824,7 +824,8 @@ fn a_scrolled_list_is_described_as_content_that_moves_with_what_is_drawn_over_it
     let mut tree = tree_of((40.0, 100.0), list_of(300, |_| 20.0, Style::default()));
     scroll_list(&mut tree, 4000.4);
     let scene = record_scene(&tree, &[font()], None);
-    let layer = crate::scroll_layer(&scene.root).expect("a tall list is shown as a layer");
+    let layers = crate::scroll_layers(&scene.root);
+    let layer = layers.first().expect("a tall list is shown as a layer");
     assert_eq!(layer.origin_y, -4000, "content moves in whole pixels");
     assert_eq!((layer.area.y, layer.area.h, layer.area.w), (0, 100, 40));
     assert!(layer.overlay_rects().is_empty());
@@ -834,7 +835,8 @@ fn a_scrolled_list_is_described_as_content_that_moves_with_what_is_drawn_over_it
     let mut tree = tree_of((40.0, 100.0), list);
     scroll_list(&mut tree, 230.0);
     let scene = record_scene(&tree, &[font()], None);
-    let layer = crate::scroll_layer(&scene.root).unwrap();
+    let layers = crate::scroll_layers(&scene.root);
+    let layer = &layers[0];
     assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 0, w: 40, h: 10 }], "the stuck header is drawn over the content");
 }
 
@@ -996,4 +998,153 @@ fn label_items(a: &str, b: &str) -> Vec<Desc> {
             ..Desc::default()
         },
     ]
+}
+
+fn keyed_list(key: &str, count: usize, size: (f32, f32), extra: Style) -> Desc {
+    let row = |i: usize| Desc {
+        style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, background: Some(Paint::Solid([i as u8, 1, 0, 255])), ..Style::default() },
+        ..Desc::default()
+    };
+    Desc {
+        style: Style { width: Dimension::Px(size.0), height: Dimension::Px(size.1), overflow: Overflow::Scroll, layout: Layout::List, flex_shrink: 0.0, ..extra },
+        key: Some(key.into()),
+        children: (0..count).map(row).collect(),
+        ..Desc::default()
+    }
+}
+
+fn modal(inset: f32, size: f32, children: Vec<Desc>) -> Desc {
+    Desc {
+        style: Style {
+            position: Position::Absolute,
+            inset: pixel_core::Inset::top_left(inset, inset),
+            width: Dimension::Px(size),
+            height: Dimension::Px(size),
+            padding: Edges::all(10.0),
+            background: Some(Paint::Solid([30, 30, 30, 255])),
+            ..Style::default()
+        },
+        children,
+        ..Desc::default()
+    }
+}
+
+fn scroll_key(tree: &mut Tree, key: &str, position: f32) {
+    let id = tree.find(key).unwrap();
+    let state = tree.scroll_state_mut(id, Axis::Y).unwrap();
+    state.position = position;
+    state.set_target(position);
+    tree.mark_place();
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+}
+
+fn rendered_layers(tree: &Tree, window: (u32, u32)) -> Vec<crate::ScrollLayer> {
+    let scene = record_scene(tree, &[font()], None);
+    let mut canvases = crate::LayerCanvases::new(window.0, window.1);
+    crate::scroll_layers(&scene.root).iter().map(|plan| crate::render_layer(&scene.root, plan, &mut canvases, &[font()], false, [0, 0, 0, 255])).collect()
+}
+
+fn px(x: u32, y: u32, w: u32, h: u32) -> pixel_core::surfaces::Rect {
+    pixel_core::surfaces::Rect { x, y, w, h }
+}
+
+#[test]
+fn side_by_side_lists_each_get_their_own_layer() {
+    let row = Desc {
+        style: Style { flex_direction: FlexDirection::Row, width: Dimension::Px(80.0), height: Dimension::Px(100.0), ..Style::default() },
+        children: vec![keyed_list("left", 50, (40.0, 100.0), Style::default()), keyed_list("right", 50, (40.0, 100.0), Style::default())],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((80.0, 100.0), vec![row]);
+    let before = rendered_layers(&tree, (80, 100));
+    assert_eq!(before.iter().map(|l| l.area).collect::<Vec<_>>(), vec![px(0, 0, 40, 100), px(40, 0, 40, 100)]);
+    assert!(before.iter().all(|l| l.overlays.is_empty() && l.under.is_empty()));
+
+    scroll_key(&mut tree, "right", 300.0);
+    let after = rendered_layers(&tree, (80, 100));
+    assert_eq!(after[0], before[0], "scrolling the right list leaves the left one untouched");
+    assert_eq!(after[1].origin_y, before[1].origin_y - 300);
+}
+
+#[test]
+fn a_list_in_a_modal_over_a_bigger_list_gets_a_layer_above_it_that_the_big_one_never_repaints() {
+    let page = Desc {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(200.0), ..Style::default() },
+        children: vec![keyed_list("big", 100, (200.0, 200.0), Style::default()), modal(20.0, 160.0, vec![keyed_list("small", 200, (140.0, 120.0), Style::default())])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((200.0, 200.0), vec![page]);
+    let before = rendered_layers(&tree, (200, 200));
+    assert_eq!(before.iter().map(|l| l.area).collect::<Vec<_>>(), vec![px(0, 0, 200, 200), px(30, 30, 140, 120)], "layers come in paint order");
+    let big = &before[0];
+    assert_eq!(big.overlays.iter().map(|o| o.pixels.rect).collect::<Vec<_>>(), vec![px(20, 20, 160, 160)], "the modal is drawn over the big list");
+    let overlay = &big.overlays[0].pixels;
+    let alpha = |x: u32, y: u32| overlay.rgba[(((y - 20) * 160 + (x - 20)) * 4 + 3) as usize];
+    assert_eq!(alpha(25, 25), 255, "the modal frame stays in the big list's overlay");
+    assert_eq!(alpha(100, 100), 0, "the small list's area is left to its own layer");
+    assert!(before[1].overlays.is_empty());
+
+    for position in [20.0, 437.0, 1200.0] {
+        scroll_key(&mut tree, "small", position);
+        let after = rendered_layers(&tree, (200, 200));
+        assert_eq!(after[0], before[0], "scrolling the small list never changes what the big list uploads");
+        assert_eq!(after[1].origin_y, before[1].origin_y - position as i64);
+    }
+}
+
+#[test]
+fn a_list_hidden_under_a_solid_box_gets_no_layer() {
+    let page = Desc {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(200.0), ..Style::default() },
+        children: vec![keyed_list("big", 100, (200.0, 200.0), Style::default()), modal(0.0, 200.0, vec![keyed_list("small", 200, (140.0, 120.0), Style::default())])],
+        ..Desc::default()
+    };
+    let tree = tree_of((200.0, 200.0), vec![page]);
+    let layers = rendered_layers(&tree, (200, 200));
+    assert_eq!(layers.iter().map(|l| l.area).collect::<Vec<_>>(), vec![px(10, 10, 140, 120)], "only the list that shows is a layer");
+}
+
+#[test]
+fn a_list_inside_a_scrolling_list_scrolls_inside_its_parent_layer() {
+    let mut outer = keyed_list("outer", 30, (200.0, 200.0), Style::default());
+    outer.children.insert(2, keyed_list("inner", 50, (200.0, 100.0), Style::default()));
+    let mut tree = tree_of((200.0, 200.0), vec![outer]);
+    let before = rendered_layers(&tree, (200, 200));
+    assert_eq!(before.iter().map(|l| l.area).collect::<Vec<_>>(), vec![px(0, 0, 200, 200)], "only the outer list is a layer");
+
+    scroll_key(&mut tree, "inner", 200.0);
+    let after = rendered_layers(&tree, (200, 200));
+    assert_eq!(after, before, "the inner list's rows change the outer layer's pixels, not its placement");
+}
+
+#[test]
+fn a_lower_layer_is_reused_while_only_the_lists_above_it_scroll() {
+    let page = Desc {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(200.0), ..Style::default() },
+        children: vec![keyed_list("big", 100, (200.0, 200.0), Style::default()), modal(20.0, 160.0, vec![keyed_list("small", 200, (140.0, 120.0), Style::default())])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((200.0, 200.0), vec![page]);
+    let scene = |tree: &Tree| record_scene(tree, &[font()], None);
+    let before = scene(&tree);
+    scroll_key(&mut tree, "small", 300.0);
+    let small_scrolled = scene(&tree);
+    let plans = crate::scroll_layers(&small_scrolled.root);
+    assert!(plans[0].drawn_the_same(&before.root, &small_scrolled.root), "the big list's layer has nothing new to draw");
+    assert!(!plans[1].drawn_the_same(&before.root, &small_scrolled.root));
+    scroll_key(&mut tree, "big", 300.0);
+    let big_scrolled = scene(&tree);
+    assert!(!crate::scroll_layers(&big_scrolled.root)[0].drawn_the_same(&small_scrolled.root, &big_scrolled.root), "scrolling the big list draws it again");
+}
+
+#[test]
+fn every_list_on_screen_gets_a_layer_however_many_there_are() {
+    let row = Desc {
+        style: Style { flex_direction: FlexDirection::Row, width: Dimension::Px(240.0), height: Dimension::Px(100.0), ..Style::default() },
+        children: (0..6).map(|i| keyed_list(&format!("list{i}"), 50, (40.0, 100.0), Style::default())).collect(),
+        ..Desc::default()
+    };
+    let tree = tree_of((240.0, 100.0), vec![row]);
+    let layers = rendered_layers(&tree, (240, 100));
+    assert_eq!(layers.iter().map(|l| l.area).collect::<Vec<_>>(), (0..6).map(|i| px(i * 40, 0, 40, 100)).collect::<Vec<_>>());
 }
