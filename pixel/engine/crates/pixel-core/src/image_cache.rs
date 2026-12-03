@@ -128,7 +128,33 @@ fn premultiply(img: &image::RgbaImage) -> Option<tiny_skia::Pixmap> {
     Some(pixmap)
 }
 
+pub struct DecodedFrame {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub full: (u32, u32),
+}
+
+pub trait Decoder: Send + Sync {
+    fn dims(&self, src: &str) -> Option<(u32, u32)>;
+    fn decode(&self, src: &str, fit: Option<(u32, u32)>) -> Option<DecodedFrame>;
+}
+
+static DECODERS: std::sync::RwLock<Vec<Arc<dyn Decoder>>> = std::sync::RwLock::new(Vec::new());
+
+pub fn register_decoder(decoder: Arc<dyn Decoder>) {
+    DECODERS.write().unwrap().push(decoder);
+}
+
+fn registered<R>(read: impl Fn(&dyn Decoder) -> Option<R>) -> Option<R> {
+    DECODERS.read().unwrap().iter().find_map(|decoder| read(decoder.as_ref()))
+}
+
 fn decode(src: &str, fit: Option<(u32, u32)>) -> Option<(tiny_skia::Pixmap, (u32, u32))> {
+    if let Some(frame) = registered(|decoder| decoder.decode(src, fit)) {
+        let rgba = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba)?;
+        return Some((premultiply(&rgba)?, frame.full));
+    }
     let img = image::ImageReader::open(src)
         .ok()?
         .with_guessed_format()
@@ -143,7 +169,7 @@ fn decode(src: &str, fit: Option<(u32, u32)>) -> Option<(tiny_skia::Pixmap, (u32
     Some((premultiply(&img.into_rgba8())?, full))
 }
 
-fn cover_size(full: (u32, u32), fit: (u32, u32)) -> Option<(u32, u32)> {
+pub fn cover_size(full: (u32, u32), fit: (u32, u32)) -> Option<(u32, u32)> {
     if full.0 == 0 || full.1 == 0 || fit.0 == 0 || fit.1 == 0 {
         return None;
     }
@@ -157,6 +183,9 @@ fn cover_size(full: (u32, u32), fit: (u32, u32)) -> Option<(u32, u32)> {
 }
 
 fn sniff_dims(src: &str) -> Option<(u32, u32)> {
+    if let Some(dims) = registered(|decoder| decoder.dims(src)) {
+        return Some(dims);
+    }
     image::ImageReader::open(src)
         .ok()?
         .with_guessed_format()
@@ -823,6 +852,33 @@ mod tests {
         let path = dir.join(name);
         img.save(&path).unwrap();
         path
+    }
+
+    struct Solid;
+
+    impl Decoder for Solid {
+        fn dims(&self, src: &str) -> Option<(u32, u32)> {
+            src.starts_with("solid://").then_some((40, 20))
+        }
+
+        fn decode(&self, src: &str, fit: Option<(u32, u32)>) -> Option<DecodedFrame> {
+            if !src.starts_with("solid://") {
+                return None;
+            }
+            let (width, height) = fit.and_then(|fit| cover_size((40, 20), fit)).unwrap_or((40, 20));
+            Some(DecodedFrame { rgba: vec![200; (width * height * 4) as usize], width, height, full: (40, 20) })
+        }
+    }
+
+    #[test]
+    fn registered_decoders_size_and_draw_the_sources_they_claim_at_the_drawn_size() {
+        register_decoder(Arc::new(Solid));
+        assert_eq!(image_size("solid://frame", &[]), Some((40, 20)));
+        assert_eq!(drawn_status("solid://frame", &[], 10, 5), ImageStatus::Pending);
+        drain_until_landed();
+        assert_eq!(status("solid://frame", &[]), ImageStatus::Ready);
+        assert_eq!(with_image("solid://frame", |pixels| (pixels.width(), pixels.height())), Some((10, 5)));
+        assert_eq!(image_size("solid://frame", &[]), Some((40, 20)), "layout still sees the full size");
     }
 
     #[test]
