@@ -133,7 +133,7 @@ export const SETTINGS = {
     label: "Rounded Browser tab",
     hint: "Round the corners of the browser tab",
     schema: z.enum(["on", "off"]),
-    default: "on",
+    default: "off",
     choices: onOff,
   }),
   "render.fps": setting({
