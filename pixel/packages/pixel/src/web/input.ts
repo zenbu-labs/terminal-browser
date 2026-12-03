@@ -234,7 +234,7 @@ export class PageInput {
       case "osc":
       case "file": {
         const staged = nativeImage.createFromPath(image.path);
-        if (staged.isEmpty()) return;
+        if (staged.isEmpty()) return this.pasteText(image.path);
         const png = new Blob([new Uint8Array(staged.toPNG())], { type: "image/png" });
         await clipboard.write([new ClipboardItem({ "image/png": png })]);
         this.target.contents().paste();

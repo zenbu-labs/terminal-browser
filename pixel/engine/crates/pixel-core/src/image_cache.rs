@@ -182,7 +182,7 @@ pub fn cover_size(full: (u32, u32), fit: (u32, u32)) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-fn sniff_dims(src: &str) -> Option<(u32, u32)> {
+pub(crate) fn sniff_dims(src: &str) -> Option<(u32, u32)> {
     if let Some(dims) = registered(|decoder| decoder.dims(src)) {
         return Some(dims);
     }

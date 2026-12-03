@@ -25,19 +25,11 @@ pub(crate) fn temp_path(ext: &str) -> PathBuf {
     dir.join(format!("paste-{}-{n}.{ext}", std::process::id()))
 }
 
-fn dims(path: &Path) -> Option<(u32, u32)> {
-    image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .into_dimensions()
-        .ok()
-}
-
 fn from_file(path: &Path, source: PasteSource) -> Option<PastedImage> {
-    let (width, height) = dims(path)?;
+    let path = path.to_string_lossy().into_owned();
+    let (width, height) = crate::image_cache::sniff_dims(&path)?;
     Some(PastedImage {
-        path: path.to_string_lossy().into_owned(),
+        path,
         width,
         height,
         source,
@@ -161,6 +153,27 @@ mod tests {
         assert!(image_path_from_paste(&raw.replace(' ', "\\ ")).is_some());
         let url = format!("file://{}", raw.replace(' ', "%20"));
         assert!(image_path_from_paste(&url).is_some());
+    }
+
+    struct Clip;
+
+    impl crate::image_cache::Decoder for Clip {
+        fn dims(&self, src: &str) -> Option<(u32, u32)> {
+            src.ends_with(".clip").then_some((64, 36))
+        }
+
+        fn decode(&self, _: &str, _: Option<(u32, u32)>) -> Option<crate::image_cache::DecodedFrame> {
+            None
+        }
+    }
+
+    #[test]
+    fn paths_a_registered_decoder_claims_paste_as_images() {
+        crate::image_cache::register_decoder(std::sync::Arc::new(Clip));
+        let path = temp_dir().join("movie.clip");
+        std::fs::write(&path, "frames").unwrap();
+        let pasted = image_path_from_paste(&path.to_string_lossy()).unwrap();
+        assert_eq!((pasted.width, pasted.height), (64, 36));
     }
 
     #[test]
