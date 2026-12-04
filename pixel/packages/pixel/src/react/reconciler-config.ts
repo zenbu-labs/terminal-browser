@@ -236,6 +236,7 @@ export interface MarkedTextProps {
   id?: string;
   text: string;
   marks: MarkRef[];
+  spans?: TextSpan[];
   renderMark?: (id: number) => React.ReactNode;
   serializeMark?: (id: number) => string | undefined;
   onClick?: (event: ClickEvent) => void;
@@ -390,7 +391,7 @@ function serializeProps(
     mark: props.mark,
     surface: props.surface ? surfaceId(props.surface) : undefined,
   };
-  if ((type === "text" || type === "input") && props.spans?.length) {
+  if ((type === "text" || type === "input" || type === "marked-text") && props.spans?.length) {
     base.spans = props.spans.map((s) => ({
       start: s.start,
       end: s.end,
