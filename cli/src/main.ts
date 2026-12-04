@@ -487,7 +487,7 @@ async function newTabCommand(
     return 0;
   }
   const argv = [...(url ? [url] : []), ...(tabKey === undefined ? [] : [`--tab-key=${tabKey}`])];
-  if (!key && !mergeDisabled() && (await tryAdopt(argv, null))) return 0;
+  if (!key && !mergeDisabled() && (await tryAdopt(argv, null, true))) return 0;
   await requireGraphics(check);
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
@@ -634,9 +634,20 @@ function mergeDisabled(): boolean {
   return process.env.TERMINAL_BROWSER_NO_MERGE === "1";
 }
 
-async function tryAdopt(args: string[], direction: Direction | null): Promise<boolean> {
+async function holdsTabKey(socket: string, key: string): Promise<boolean> {
+  const state = (await control(socket, { cmd: "state" }).catch(() => null)) as { tabs?: { key: string | null }[] } | null;
+  return Boolean(state?.tabs?.some((tab) => tab.key === key));
+}
+
+async function tryAdopt(args: string[], direction: Direction | null, existingKeyOnly: boolean): Promise<boolean> {
   const terminal = (await currentTerminal()).terminal;
   let hosts = await findHosts(terminal).catch(() => []);
+  const tabKey = flagEq(args, "--tab-key");
+  // a browser's proxy and clipboard permission apply to every tab, so only reuse one that already holds the key
+  if (existingKeyOnly && tabKey !== undefined) {
+    const holding = await Promise.all(hosts.map((host) => holdsTabKey(host.socket, tabKey)));
+    hosts = hosts.filter((_, index) => holding[index]);
+  }
   if (hosts.length === 0) return false;
   if (direction) {
     if (!terminal?.neighbor || !terminal.getCurrentPane) return false;
@@ -651,7 +662,7 @@ async function tryAdopt(args: string[], direction: Direction | null): Promise<bo
   const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
   for (const host of hosts) {
     try {
-      const opened = await openInHost(host.socket, { url: resolved, key: flagEq(args, "--tab-key") });
+      const opened = await openInHost(host.socket, { url: resolved, key: tabKey });
       reportOpened(instanceKey(host), opened.tab);
       return true;
     } catch {}
@@ -679,8 +690,14 @@ async function openCommand(args: string[]) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
   const targeted = Boolean(process.env.TERMINAL_BROWSER_INTEROP_TARGET);
-  if (!noMerge && (split !== null || targeted || tabKey !== undefined) && !args.some((arg) => arg.startsWith("--ssh="))) {
-    if (await tryAdopt(args, targeted ? null : split)) return;
+  const launchedIntoSplit = flagEq(args, "--split-dir") !== undefined;
+  if (
+    !noMerge &&
+    !launchedIntoSplit &&
+    (split !== null || targeted || tabKey !== undefined) &&
+    !args.some((arg) => arg.startsWith("--ssh="))
+  ) {
+    if (await tryAdopt(args, targeted ? null : split, !targeted && split === null)) return;
   }
   await requireGraphics(await currentTerminal());
   if (!split && interactiveTty()) {
