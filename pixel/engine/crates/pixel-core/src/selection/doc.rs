@@ -45,6 +45,10 @@ pub(crate) struct DocSelectionState {
 }
 
 impl DocSelectionState {
+    pub(crate) fn selecting(&self) -> bool {
+        self.selecting
+    }
+
     pub(crate) fn has_selection(&self) -> bool {
         self.selection.is_some_and(|s| s.anchor != s.focus)
     }
