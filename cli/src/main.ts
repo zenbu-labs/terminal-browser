@@ -18,6 +18,8 @@ import {
   cannotOpenPanes,
   checkTerminal,
   detect,
+  readTermios,
+  resetTerminal,
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
@@ -325,32 +327,70 @@ async function kill(pid: number, why: string): Promise<number> {
 async function attachHere(argv: string[]): Promise<never> {
   const tty = process.env.PIXEL_TTY ?? ownTtyPath();
   if (!tty) throw new Error("not running on a tty");
-  const { socket, reply } = await openSession(argv, tty);
+  const embedded = Boolean(process.env.PIXEL_EMBED);
+  const savedTermios = embedded ? null : readTermios(tty);
+  let closedCleanly = false;
+  let settled = false;
+  let closing = false;
+  let activeSocket: net.Socket | null = null;
+
+  const finish = (code: number) => {
+    if (settled) return;
+    settled = true;
+    if (!closedCleanly && !embedded) resetTerminal(tty, savedTermios);
+    process.exit(code);
+  };
+
+  const requestClose = () => {
+    if (closing) {
+      finish(0);
+      return;
+    }
+    closing = true;
+    if (!activeSocket) {
+      finish(0);
+      return;
+    }
+    try {
+      activeSocket.write('{"cmd":"close"}\n');
+    } catch {
+      finish(0);
+      return;
+    }
+    setTimeout(() => finish(0), 2000).unref();
+  };
+
+  process.on("SIGINT", requestClose);
+  process.on("SIGTERM", requestClose);
+  process.on("SIGHUP", requestClose);
+
+  let socket: net.Socket;
+  let reply: DaemonReply;
+  try {
+    ({ socket, reply } = await openSession(argv, tty));
+  } catch (error) {
+    if (!embedded) resetTerminal(tty, savedTermios);
+    throw error;
+  }
+  activeSocket = socket;
   if (reply.ok === false || !reply.session) {
     socket.destroy();
+    if (!embedded) resetTerminal(tty, savedTermios);
     throw new Error(reply.error ?? "daemon refused the session");
   }
   nextReply(socket, (message) => {
-    if (message.event === "closed") process.exit(message.code ?? 0);
+    if (message.event === "closed") {
+      closedCleanly = true;
+      finish(message.code ?? 0);
+    }
   });
-  socket.on("close", () => process.exit(0));
-  socket.on("error", () => process.exit(1));
+  socket.on("close", () => finish(0));
+  socket.on("error", () => finish(1));
   process.on("SIGWINCH", () => {
     try {
       socket.write('{"cmd":"resize"}\n');
     } catch {}
   });
-  const requestClose = () => {
-    try {
-      socket.write('{"cmd":"close"}\n');
-    } catch {
-      process.exit(0);
-    }
-    setTimeout(() => process.exit(0), 2000);
-  };
-  process.on("SIGINT", requestClose);
-  process.on("SIGTERM", requestClose);
-  process.on("SIGHUP", requestClose);
   return new Promise<never>(() => {});
 }
 

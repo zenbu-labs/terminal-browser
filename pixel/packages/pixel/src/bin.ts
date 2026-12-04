@@ -8,7 +8,7 @@ import path from "node:path";
 import { appExecutable } from "./app-executable";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { RENDERER_ENV, checkTerminal, detect } from "./terminal";
+import { RENDERER_ENV, checkTerminal, detect, resetTerminal } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
 
 function fail(message: string): never {
@@ -33,20 +33,6 @@ function resolveEntry(given: string): string {
   }
   if (!fs.existsSync(target)) fail(`no such file ${target}`);
   return target;
-}
-
-const TERMINAL_RESET =
-  "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[0m\x1b[0 q" +
-  "\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
-
-function resetTerminal(tty: string | undefined) {
-  let fd = 1;
-  try {
-    if (tty) fd = fs.openSync(tty, "w");
-    fs.writeSync(fd, TERMINAL_RESET);
-    execFileSync("stty", ["sane"], { stdio: [fd, "ignore", "ignore"] });
-  } catch {}
-  if (fd !== 1) fs.closeSync(fd);
 }
 
 function appDir(entry: string): string {

@@ -61,14 +61,18 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   };
   scheduleIdleExit();
 
+  let stopping = false;
   const stopEverything = (code: number) => {
+    if (stopping) return;
+    stopping = true;
+    const hadSessions = sessions.size > 0;
     for (const open of [...sessions.values()]) {
       try {
         open.close();
       } catch {}
     }
     sessions.clear();
-    setTimeout(() => app.exit(code), 200);
+    setTimeout(() => app.exit(code), hadSessions ? 200 : 50);
   };
   process.on("SIGINT", () => stopEverything(130));
   process.on("SIGTERM", () => stopEverything(143));
@@ -141,7 +145,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();
-          setTimeout(() => app.exit(0), 50);
+          setImmediate(() => stopEverything(0));
         }
       }
     });

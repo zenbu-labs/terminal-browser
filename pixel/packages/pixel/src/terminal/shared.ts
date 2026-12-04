@@ -97,6 +97,48 @@ export function shellLiteral(text: string): string {
 
 export const PASTE_KEY = "\x16";
 
+export const TERMINAL_RESET =
+  "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[0m\x1b[0 q" +
+  "\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
+
+export function readTermios(tty?: string): string | null {
+  let fd = 0;
+  try {
+    if (tty) fd = fs.openSync(tty, fs.constants.O_RDONLY | fs.constants.O_NOCTTY);
+    const saved = execFileSync("stty", ["-g"], { stdio: [fd, "pipe", "ignore"], encoding: "utf8" }).trim();
+    return saved || null;
+  } catch {
+    return null;
+  } finally {
+    if (tty && fd !== 0) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+export function resetTerminal(tty?: string, savedTermios?: string | null): void {
+  let fd = 1;
+  try {
+    if (tty) fd = fs.openSync(tty, fs.constants.O_RDWR | fs.constants.O_NOCTTY);
+    fs.writeSync(fd, TERMINAL_RESET);
+    if (savedTermios) {
+      try {
+        execFileSync("stty", [savedTermios], { stdio: [fd, "ignore", "ignore"] });
+        return;
+      } catch {}
+    }
+    execFileSync("stty", ["sane"], { stdio: [fd, "ignore", "ignore"] });
+  } catch {} finally {
+    if (tty && fd !== 1) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
 export function bracketedPaste(text: string): string {
   if (!text.includes("\n")) return text;
   return `\x1b[200~${text.replaceAll("\x1b[201~", "")}\x1b[201~`;
