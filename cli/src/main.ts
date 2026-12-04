@@ -475,7 +475,6 @@ async function newTabCommand(
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  if (tabKey !== undefined && !key && (await openInKeyedTab(url, tabKey))) return 0;
   const argv = [...(url ? [url] : []), ...(tabKey === undefined ? [] : [`--tab-key=${tabKey}`])];
   await requireGraphics(check);
   if (interactiveTty()) return openHere(argv);
@@ -620,10 +619,12 @@ function requirePaneAccess(): void {
 }
 
 async function openInKeyedTab(url: string | undefined, tabKey: string): Promise<boolean> {
-  for (const browser of await browsers((await currentTerminal()).terminal)) {
+  const here = (await browsers((await currentTerminal()).terminal)).filter((browser) => browser.inCurrentTab);
+  for (const browser of here) {
     const tabs = await targets(browser).catch(() => []);
     if (!tabs.some((tab) => tab.key === tabKey)) continue;
-    const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
+    const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
+    const where = resolved ? { cmd: "open-tab", url: resolved, cwd: process.cwd() } : { cmd: "open-tab" };
     const opened = (await control(browser.socket, { ...where, key: tabKey })) as { openedTab?: number };
     reportOpened(recordKey(browser), opened.openedTab);
     return true;
@@ -650,7 +651,7 @@ async function openCommand(args: string[]) {
   }
   const launchedIntoSplit = flagEq(args, "--split-dir") !== undefined;
   const ssh = args.some((arg) => arg.startsWith("--ssh="));
-  if (tabKey !== undefined && !split && !launchedIntoSplit && !ssh) {
+  if (tabKey !== undefined && !launchedIntoSplit && !ssh) {
     if (await openInKeyedTab(positionals[0], tabKey)) return;
   }
   await requireGraphics(await currentTerminal());
