@@ -11,6 +11,11 @@ interface FiberLike {
   actualDuration?: number;
   child: FiberLike | null;
   sibling: FiberLike | null;
+  alternate: FiberLike | null;
+}
+
+function childrenWereSkipped(fiber: FiberLike): boolean {
+  return fiber.alternate !== null && fiber.child === fiber.alternate.child;
 }
 
 interface FiberRootLike {
@@ -68,7 +73,7 @@ function collect(fiber: FiberLike | null, depth: number, epoch: number) {
         childDepth = depth + 1;
       }
     }
-    collect(node.child, childDepth, epoch);
+    if (!childrenWereSkipped(node)) collect(node.child, childDepth, epoch);
   }
 }
 
@@ -103,7 +108,7 @@ export function installFiberHook() {
       if (!profilerStore.get().recording) return;
       if (root.containerInfo?.view !== 0) return;
       try {
-        collect(root.current.child, 0, performance.timeOrigin);
+        if (!childrenWereSkipped(root.current)) collect(root.current.child, 0, performance.timeOrigin);
       } catch {
       }
     },
