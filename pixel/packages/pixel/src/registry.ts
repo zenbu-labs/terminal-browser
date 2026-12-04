@@ -1,6 +1,6 @@
 import { createContext, useSyncExternalStore } from "react";
 
-import type { EngineKeyEvent, LayoutSnapshot, PastedImage, PixelRoot, PointerShape, TerminalColors } from "./react";
+import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
 import type { PageHost } from "./web/host";
@@ -16,9 +16,6 @@ export interface ViewEntry {
   externalDevtoolsCursor: ((shape: PointerShape) => void) | null;
   toggleDevtools(): void;
   handleKey(event: EngineKeyEvent): boolean;
-  // Views without a PageHost (a guest app's pixels) take these directly.
-  paste?(text: string): void;
-  setActive?(focused: boolean): void;
 }
 
 export interface RegistryHooks {
@@ -66,7 +63,6 @@ export class ViewRegistry {
     if (this.focused !== entry) {
       this.setActive(this.focused, false);
       this.focused = entry;
-      if (!entry.host) entry.setActive?.(true);
     }
     const host = entry.host;
     if (!host) return;
@@ -81,9 +77,7 @@ export class ViewRegistry {
   }
 
   private setActive(entry: ViewEntry | null, active: boolean) {
-    if (!entry) return;
-    if (entry.host) entry.host.setActive(active);
-    else entry.setActive?.(active);
+    entry?.host?.setActive(active);
   }
 
   quit(entry: ViewEntry | null) {
@@ -148,23 +142,12 @@ export class ViewRegistry {
     host.key(event);
   }
 
-  handlePaste(text: string) {
-    const host = this.focused?.host;
-    if (!host) {
-      this.focused?.paste?.(text);
-      return;
-    }
-    if (host.popup) host.popup.input.paste(text);
-    else if (host.devtoolsFocused && host.devtools) host.devtools.input.paste(text);
-    else host.paste(text);
-  }
-
-  handlePasteImage(image: PastedImage) {
+  handlePaste(event: PasteEvent) {
     const host = this.focused?.host;
     if (!host) return;
-    if (host.popup) host.popup.input.pasteImage(image);
-    else if (host.devtoolsFocused && host.devtools) host.devtools.input.pasteImage(image);
-    else host.pasteImage(image);
+    if (host.popup) host.popup.input.pasteEvent(event);
+    else if (host.devtoolsFocused && host.devtools) host.devtools.input.pasteEvent(event);
+    else host.pasteEvent(event);
   }
 
   handleTerminalFocus(focused: boolean) {

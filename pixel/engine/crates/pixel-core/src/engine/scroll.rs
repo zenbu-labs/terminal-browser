@@ -326,6 +326,12 @@ impl Engine {
             };
             let max = tree.scroll_max(node, axis);
             let mut moved = false;
+            if let Some(started) = &mut self.unconfirmed_scroll
+                && !started.iter().any(|&(v, n, a, _)| (v, n, a) == (view, node, axis))
+                && let Some(state) = tree.scroll_state(node, axis)
+            {
+                started.push((view, node, axis, state.position));
+            }
             if let Some(state) = tree.scroll_state_mut(node, axis) {
                 for delta in deltas {
                     let next = (state.position + delta).clamp(0.0, max);
@@ -340,6 +346,20 @@ impl Engine {
                 tree.mark_place();
             }
             tree.touch_bar(node, axis);
+        }
+    }
+
+    pub(super) fn undo_unconfirmed_scroll(&mut self) {
+        let Some(started) = self.unconfirmed_scroll.take() else { return };
+        for (view, node, axis, position) in started {
+            let Some(tree) = self.comp.views.get_mut(view).map(|v| &mut v.tree) else { continue };
+            let max = tree.scroll_max(node, axis);
+            if let Some(state) = tree.scroll_state_mut(node, axis) {
+                let back = position.clamp(0.0, max);
+                state.position = back;
+                state.set_target(back);
+                tree.mark_place();
+            }
         }
     }
 

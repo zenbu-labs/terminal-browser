@@ -60,8 +60,14 @@ impl Recorder<'_> {
             radius: node.style.corner_radius,
             fills: fills(tree, id),
             surface: node.surface,
+            mask: node.style.mask.clone(),
+            backdrop: node.style.backdrop_filter.clone(),
             ..Item::default()
         };
+        if item.mask.is_some() {
+            item.opaque = false;
+            item.fills.solid = false;
+        }
         item.layer = self.layer(id);
 
         if let Some(shape) = &node.shape {
@@ -307,28 +313,41 @@ impl Recorder<'_> {
             if top - line_h > visible.y + visible.h {
                 break;
             }
+            let cut = node
+                .style
+                .ellipsis
+                .as_ref()
+                .filter(|_| !node.style.wrap && marks.is_empty() && node.input.is_none())
+                .and_then(|ellipsis| crate::wrap::cut_line(text, line.clone(), ellipsis, font, px, (rect.w - padding.0 - padding.2).max(0.0)));
             if node.spans.is_empty() {
-                let cut = (node.style.ellipsis && !node.style.wrap && marks.is_empty() && node.input.is_none())
-                    .then(|| {
-                        let room = (rect.w - padding.0 - padding.2).max(0.0);
-                        crate::wrap::ellipsize(&text[line.clone()], font, px, room)
-                    })
-                    .flatten();
-                let (shown_text, shown_marks) = match cut {
-                    Some(cut) => (cut, Vec::new()),
+                let (shown_text, shown_marks) = match &cut {
+                    Some(cut) => (format!("{}{}{}", &text[line.start..cut.from], cut.marker, &text[cut.to..line.end]), Vec::new()),
                     None => (text[line.clone()].to_string(), rebased(marks, line.clone())),
                 };
                 out.push(run(shown_text, origin.0, top, font_index, 0.0, color, TextStyle::Run, shown_marks));
                 continue;
             }
+            let pieces: Vec<(Range<usize>, Option<&str>)> = match &cut {
+                Some(cut) => vec![(line.start..cut.from, None), (cut.from..cut.from, Some(cut.marker.as_str())), (cut.to..line.end, None)],
+                None => vec![(line.clone(), None)],
+            };
             let mut x = origin.0;
-            for (range, span) in split_by_spans(line.clone(), &node.spans, color) {
-                let Some(segment) = text.get(range) else { continue };
-                let face = font.variant(span.bold, span.italic).min(fonts.len() - 1);
-                let width = measure_text(font, segment, px);
-                let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
-                out.push(run(segment.to_string(), x, top, face, width, span.color, style, Vec::new()));
-                x += width;
+            for (piece, marker) in pieces {
+                let segments = match marker {
+                    Some(marker) => {
+                        let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
+                        let span = split_by_spans(at, &node.spans, color).first().map_or(TextSpan { color, ..TextSpan::default() }, |(_, span)| *span);
+                        vec![(marker.to_string(), span)]
+                    }
+                    None => split_by_spans(piece, &node.spans, color).into_iter().filter_map(|(range, span)| Some((text.get(range)?.to_string(), span))).collect(),
+                };
+                for (segment, span) in segments {
+                    let face = font.variant(span.bold, span.italic).min(fonts.len() - 1);
+                    let width = measure_text(font, &segment, px);
+                    let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
+                    out.push(run(segment, x, top, face, width, span.color, style, Vec::new()));
+                    x += width;
+                }
             }
         }
         if let Some(state) = &node.input
@@ -496,7 +515,8 @@ fn fills(tree: &Tree, id: NodeId) -> Fills {
         Some(Paint::Solid(color)) => color[3] > 0,
         Some(Paint::Gradient(_)) => true,
         None => false,
-    } || node.surface.is_some()
+    } || !node.style.backdrop_filter.is_empty()
+        || node.surface.is_some()
         || node.text.is_some()
         || !node.spans.is_empty()
         || node.image.is_some()

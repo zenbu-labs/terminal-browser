@@ -61,6 +61,24 @@ pub(crate) fn paint_subtree(canvas: &mut Canvas, item: &Item, fonts: &[Font], ho
 
 impl Painter<'_> {
     pub(crate) fn item(&mut self, item: &Item, skip: Option<&Skip<'_>>) {
+        if item.mask.is_none() && item.backdrop.is_empty() {
+            return self.contents(item, skip);
+        }
+        let region = self.canvas.region_in_clip(item.bounds);
+        let before = region.filter(|_| item.mask.is_some()).map(|r| self.canvas.raw_copy(r));
+        if let Some(region) = region {
+            for filter in &item.backdrop {
+                self.canvas.apply_filter(region, *filter);
+            }
+        }
+        self.contents(item, skip);
+        if let (Some(mask), Some(before)) = (&item.mask, before) {
+            let b = item.bounds;
+            self.canvas.mask_region(&before, &mask.sampler(b.x, b.y, b.w, b.h));
+        }
+    }
+
+    fn contents(&mut self, item: &Item, skip: Option<&Skip<'_>>) {
         for op in &item.ops {
             if matches!(op, Op::Surface(_))
                 && let Some(at) = self.occluders.iter().position(|(n, _)| *n == item.node)

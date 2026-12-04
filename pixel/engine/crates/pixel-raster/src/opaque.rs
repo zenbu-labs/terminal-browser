@@ -92,7 +92,7 @@ fn whole_pixels(area: PxRect) -> Option<pixel_core::surfaces::Rect> {
     })
 }
 
-fn without(rects: Vec<PxRect>, hole: PxRect) -> Vec<PxRect> {
+pub(crate) fn without(rects: Vec<PxRect>, hole: PxRect) -> Vec<PxRect> {
     let mut out = Vec::new();
     for r in rects {
         let cut = r.intersect(hole);
@@ -184,6 +184,9 @@ fn opaque_bands(rect: PxRect, radius: f32) -> [PxRect; 3] {
 }
 
 pub(crate) fn collect_surface_occluders(item: &Item, clip: Option<PxRect>, canvas: &mut Canvas, out: &mut Vec<(u64, u32)>) {
+    if item.mask.is_some() {
+        return;
+    }
     let rect = item.bounds;
     if let Some(surface) = item.surface
         && item.opaque

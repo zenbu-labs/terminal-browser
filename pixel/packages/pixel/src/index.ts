@@ -3,8 +3,6 @@ export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
 export type { RelaunchRequest } from "./relaunch";
-export type { Instance } from "./instances";
-export { findOwner, listInstances } from "./instances";
 export { WebView } from "./webview";
 export { initialWebViewState } from "./web/types";
 export type {
@@ -23,6 +21,8 @@ export type {
 } from "./webview";
 export { DevTools } from "./devtools";
 export { useRect } from "./layout";
+export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
+export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export type { Rect } from "./devtools-layout";
 export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
@@ -38,6 +38,7 @@ export {
   Image,
   MarkedText,
   Path,
+  PasteEvent,
   Markdown,
   Link,
   appLog,
@@ -52,6 +53,8 @@ export {
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoInfo,
+  videoStill,
   captureFilmstrip,
   encodeRecording,
   engineLogs,
@@ -92,6 +95,11 @@ export type {
   NodeHandle,
   Color,
   Edges,
+  Ellipsis,
+  Filter,
+  LinearGradient,
+  Mask,
+  MaskStop,
   InsetEdges,
   InsetValue,
   PointerShape,
@@ -107,6 +115,11 @@ export type {
   TerminalColors,
   SurfaceFrame,
   SurfaceTexture,
+  StillOptions,
+  VideoInfo,
+  VideoState,
+  VideoStats,
+  VideoStill,
   CaptureStats,
   CaptureFrameMeta,
   CaptureIndex,

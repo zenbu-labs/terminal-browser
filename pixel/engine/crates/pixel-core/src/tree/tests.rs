@@ -834,6 +834,33 @@ fn scroll_range_follows_content_height_and_no_overflow_hides_the_bar() {
 }
 
 #[test]
+fn text_that_ellipsizes_shrinks_in_a_row_and_other_text_holds_its_width() {
+    let long = "Bash(cd ~/terminal-projects/pixelcode && pnpm typecheck && pnpm build)";
+    let line = |key: &str, ellipsis: Option<crate::style::Ellipsis>, min_width: Dimension| Desc {
+        style: Style {
+            flex_direction: FlexDirection::Row,
+            width: Dimension::Px(100.0),
+            overflow: Overflow::Hidden,
+            ..Style::default()
+        },
+        children: vec![Desc { text: Some(long.into()), key: Some(key.into()), style: Style { wrap: false, ellipsis, min_width, ..Style::default() }, ..Desc::default() }],
+        ..Desc::default()
+    };
+    let tree = tree_of(
+        (400.0, 200.0),
+        vec![
+            line("cut", Some(crate::style::Ellipsis::default()), Dimension::Auto),
+            line("plain", None, Dimension::Auto),
+            line("floor", Some(crate::style::Ellipsis::default()), Dimension::Px(150.0)),
+        ],
+    );
+    let width = |key: &str| tree.rect(tree.find(key).unwrap()).unwrap().w;
+    assert_eq!(width("cut"), 100.0);
+    assert!(width("plain") > 100.0, "text without an ellipsis keeps its whole width");
+    assert_eq!(width("floor"), 150.0, "an explicit minWidth still holds");
+}
+
+#[test]
 fn wrapped_text_grows_taller_as_width_shrinks() {
     let label = |width: f32| {
         vec![Desc {
@@ -1913,6 +1940,23 @@ fn rows_added_above_while_following_the_end_line_up_once_caught_up() {
 }
 
 #[test]
+fn a_list_at_the_top_stays_at_the_top_when_its_first_rows_are_removed() {
+    let rows = |from: usize| {
+        let mut list = list_of(20, |_| 20.0, Style::default());
+        list[0].children.drain(..from);
+        list
+    };
+    let mut tree = tree_of((40.0, 100.0), rows(0));
+    let list = tree.find("list").unwrap();
+    for from in [1, 3] {
+        tree.reconcile(Desc { children: rows(from), ..Desc::default() });
+        tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+        assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 0.0, "after removing the first {from} rows");
+        assert_eq!(tree.rect(tree.find(&format!("row{from}")).unwrap()).unwrap().y, 0.0, "row{from} moves up to the top");
+    }
+}
+
+#[test]
 fn hits_and_selection_find_rows_of_a_list() {
     let mut tree = tree_of((40.0, 100.0), list_of(300, |_| 20.0, Style::default()));
     scroll_list(&mut tree, 4000.0);
@@ -2506,4 +2550,43 @@ fn a_fixed_gutter_beside_a_sideways_scroller_keeps_rows_lined_up() {
     assert_eq!((rect("long").y, rect("short").y), (rect("n1").y, rect("n2").y));
     assert_eq!(rect("short").w, rect("long").w);
     assert_eq!(tree.scroll_max(tree.find("code").unwrap(), Axis::X), rect("long").w - code.w);
+}
+
+fn framed(ratio: f32, child: Style) -> Vec<Desc> {
+    vec![Desc {
+        style: Style {
+            width: Dimension::Px(300.0),
+            height: Dimension::Px(300.0),
+            justify_content: Some(crate::style::Justify::Center),
+            align_items: Some(Align::Center),
+            ..Style::default()
+        },
+        children: vec![Desc {
+            style: Style { aspect_ratio: Some(ratio), ..child },
+            key: Some("media".into()),
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    }]
+}
+
+fn contained() -> Style {
+    Style { height: Dimension::Percent(1.0), max_width: Dimension::Percent(1.0), ..Style::default() }
+}
+
+#[test]
+fn aspect_ratio_sets_the_height_from_the_width() {
+    let tree = tree_of((400.0, 400.0), framed(2.0, Style { width: Dimension::Px(200.0), ..Style::default() }));
+    let rect = tree.rect(tree.find("media").unwrap()).unwrap();
+    assert_eq!((rect.w, rect.h), (200.0, 100.0));
+}
+
+#[test]
+fn aspect_ratio_with_max_sizes_fits_wide_and_tall_media_inside_its_frame() {
+    let wide = tree_of((400.0, 400.0), framed(2.0, contained()));
+    let rect = wide.rect(wide.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, 75.0, 300.0, 150.0));
+    let tall = tree_of((400.0, 400.0), framed(0.5, contained()));
+    let rect = tall.rect(tall.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (75.0, 0.0, 150.0, 300.0));
 }

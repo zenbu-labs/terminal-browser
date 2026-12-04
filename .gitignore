@@ -47,6 +47,7 @@ browser/.electron/
 cli/dist/
 terminals/dist/
 shared/dist/
+monitor/dist/
 .claude/worktrees/
 tools/
 dist-release/

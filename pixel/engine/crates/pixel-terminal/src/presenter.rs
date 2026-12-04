@@ -16,7 +16,6 @@ pub(crate) trait Presenter: Send {
     fn name(&self) -> &'static str;
     fn device(&self, cell: (u32, u32)) -> Device;
     fn whole_cells(&self) -> bool;
-    fn renew(&self, term: &mut Terminal, env: &SessionEnv) -> io::Result<Box<dyn Presenter>>;
     fn close(&mut self, term: &mut Terminal);
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize>;
@@ -126,10 +125,6 @@ impl Presenter for KittyPresenter {
         false
     }
 
-    fn renew(&self, term: &mut Terminal, env: &SessionEnv) -> io::Result<Box<dyn Presenter>> {
-        Ok(Box::new(Self::new(term, env)?))
-    }
-
     fn close(&mut self, _term: &mut Terminal) {
         self.kitty.close();
     }
@@ -187,7 +182,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.kitty.idle_flatten_at(), self.kitty.overlay_due()].into_iter().flatten().min()
+        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due()].into_iter().flatten().min()
     }
 
     fn schedule_present(&mut self, at: Option<Instant>) {
@@ -299,10 +294,6 @@ impl Presenter for CellsPresenter {
 
     fn whole_cells(&self) -> bool {
         true
-    }
-
-    fn renew(&self, _term: &mut Terminal, env: &SessionEnv) -> io::Result<Box<dyn Presenter>> {
-        Ok(Box::new(Self::new(env)))
     }
 
     fn close(&mut self, term: &mut Terminal) {

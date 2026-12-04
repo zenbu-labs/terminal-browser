@@ -278,7 +278,7 @@ fn to_taffy_px(style: &Style, hidden: bool, input: bool) -> taffy::Style {
             height: dimension(style.height),
         },
         min_size: taffy::Size {
-            width: if input && !style.wrap {
+            width: if !style.wrap && (input || (style.ellipsis.is_some() && style.min_width == Dimension::Auto)) {
                 length(0.0)
             } else {
                 dimension(style.min_width)
@@ -289,6 +289,7 @@ fn to_taffy_px(style: &Style, hidden: bool, input: bool) -> taffy::Style {
             width: dimension(style.max_width),
             height: dimension(style.max_height),
         },
+        aspect_ratio: style.aspect_ratio,
         padding: taffy::Rect {
             left: length(style.padding.left),
             right: length(style.padding.right),

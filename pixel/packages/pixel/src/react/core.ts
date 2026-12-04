@@ -12,11 +12,12 @@ import {
   MarkRef,
   reconciler,
 } from "./reconciler-config";
-import type { InputLine, PasteSource, PastedImage, SelectionPart } from "./reconciler-config";
+import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
-import { Surface } from "./surface";
+import { Surface, surfaceId } from "./surface";
+import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
   attachDevtools,
@@ -61,6 +62,7 @@ export {
   MarkedText,
   Path,
 } from "./components";
+export { PasteEvent };
 export type { NodeHandle } from "./components";
 export { appLog };
 export { layoutStore, profilerStore, engineLogs } from "./devtools/stores";
@@ -98,7 +100,7 @@ export type {
   ShapeStroke,
   PathProps,
 } from "./reconciler-config";
-export type { Color, Edges, FontFace, FontFamily, InsetEdges, InsetValue, PointerShape, ScrollbarStyle, Style } from "./styles";
+export type { Color, Edges, Ellipsis, Filter, FontFace, FontFamily, InsetEdges, InsetValue, LinearGradient, Mask, MaskStop, PointerShape, ScrollbarStyle, Style } from "./styles";
 export type {
   DeviceInfo,
   DiffEmphasis,
@@ -118,6 +120,9 @@ export type {
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
+export { videoInfo, videoStill } from "./video-files";
+export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
+export type { VideoStats } from "./video-host";
 export type {
   SurfaceFrame,
   SurfaceTexture,
@@ -189,17 +194,15 @@ export interface RootOptions {
   fonts?: FontFace[];
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
-  onPaste?: (text: string) => void;
+  onPaste?: (event: PasteEvent) => void;
   onFocus?: (focused: boolean) => void;
   onVisible?: (visible: boolean) => void;
-  onPasteImage?: (image: PastedImage) => void;
   onEngineExit?: (error: string | null) => void;
   onResize?: (size: { width: number; height: number; basePx: number }) => void;
   onColors?: (colors: TerminalColors) => void;
   onLayout?: (snapshot: LayoutSnapshot) => void;
   layoutIds?: () => number[];
   onHostClosed?: () => void;
-  onHandoff?: (handoff: { tty?: string; socket?: string }) => void;
   keyEventTypes?: boolean;
   devtools?: boolean;
   cwd?: string;
@@ -249,14 +252,12 @@ export interface PixelRoot {
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
-  retarget(target: RetargetTarget): Promise<void>;
 }
 
 export interface EngineRoot extends PixelRoot {
   sendToBackend(message: BackendMessage): void;
 }
 
-export type RetargetTarget = { tty: string; wrapper?: "tmux" } | { host: HostOptions };
 
 export interface SurfaceStats {
   submitted: number;
@@ -291,12 +292,9 @@ interface EngineEventJson {
   colors?: TerminalColors;
   message?: string;
   error?: string | null;
-  ok?: boolean;
-  info?: EngineInfo;
-  tty?: string | null;
-  socket?: string | null;
   path?: string;
   id?: number;
+  video?: number;
   cursor?: number;
   caret?: { x: number; y: number; w: number; h: number };
   lines?: InputLine[];
@@ -428,7 +426,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   );
   if (devtoolsEnabled) platform.installConsoleCapture();
 
-  const retargets: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  const videos = new Map<number, Playback>();
+  let nextVideoId = 1;
+  let nextSurfaceId = 1;
 
   const dispatch = (event: EngineEventJson) => {
     const view = event.view ?? APP_VIEW;
@@ -494,12 +494,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           height: event.height!,
           source: event.source as PasteSource,
         };
-        const props = bridge.propsById[view]?.get(event.node!);
-        if (props?.onPasteImage) {
-          props.onPasteImage(image);
-        } else if (view === APP_VIEW) {
-          options.onPasteImage?.(image);
-        }
+        const paste = new PasteEvent("", null, image);
+        bridge.propsById[view]?.get(event.node!)?.onPaste?.(paste);
+        if (!paste.defaultPrevented && view === APP_VIEW) options.onPaste?.(paste);
         break;
       }
       case "scroll": {
@@ -615,9 +612,20 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
-      case "paste":
-        if (view === APP_VIEW) options.onPaste?.(event.text!);
+      case "paste": {
+        const paste = new PasteEvent(event.text ?? "", (event.path as string | null | undefined) ?? null, null);
+        if (typeof event.token !== "number") {
+          if (view === APP_VIEW) options.onPaste?.(paste);
+          break;
+        }
+        try {
+          bridge.propsById[view]?.get(event.node!)?.onPaste?.(paste);
+        } finally {
+          bridge.push(view, { op: "resolvePaste", token: event.token, prevented: paste.defaultPrevented });
+          bridge.flush();
+        }
         break;
+      }
       case "focus":
         options.onFocus?.(!!event.focused);
         break;
@@ -679,20 +687,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       case "hostClosed":
         options.onHostClosed?.();
         break;
-      case "handoff":
-        options.onHandoff?.({ tty: event.tty ?? undefined, socket: event.socket ?? undefined });
-        break;
-      case "retargeted": {
-        const waiting = retargets.shift();
-        if (event.ok && event.info) {
-          Object.assign(info, event.info);
-          applyColors(info.colors);
-          waiting?.resolve();
-        } else {
-          waiting?.reject(new Error(event.error ?? "retarget failed"));
-        }
-        break;
-      }
       case "idle": {
         const callback = idleCallbacks.get(event.request!);
         idleCallbacks.delete(event.request!);
@@ -706,6 +700,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else settle?.resolve();
         break;
       }
+      case "video":
+        videos.get(event.video!)?.receive(event as unknown as VideoEventJson);
+        break;
       case "exit":
         if (options.onEngineExit) {
           options.onEngineExit(event.error ?? null);
@@ -767,9 +764,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     });
   };
 
-  let nextSurfaceId = 1;
-
-  return {
+  const engineRoot: EngineRoot = {
     info,
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
     render(element: ReactNode) {
@@ -896,14 +891,19 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       bridge.push(APP_VIEW, { op: "backendMessage", message });
       bridge.flush();
     },
-    retarget(target: RetargetTarget) {
-      return new Promise<void>((resolve, reject) => {
-        retargets.push({ resolve, reject });
-        bridge.push(APP_VIEW, { op: "retarget", ...target });
-        bridge.flush();
-      });
-    },
   };
+  registerVideoHost(engineRoot, {
+    open(path, receive) {
+      const id = nextVideoId++;
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
+        videos.delete(id),
+      );
+      videos.set(id, playback);
+      playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
+      return playback;
+    },
+  });
+  return engineRoot;
 }
 
 export { inspectorStore };

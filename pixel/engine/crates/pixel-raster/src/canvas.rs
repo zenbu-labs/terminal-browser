@@ -13,12 +13,13 @@ pub struct PixelFrame<'a> {
     pub repainted: &'a [Rect],
     pub opaque: &'a [OpaqueArea],
     pub ui_over_surfaces: &'a [Rect],
-    pub layer: Option<&'a ScrollLayer>,
+    pub layers: &'a [ScrollLayer],
     pub surfaces: Option<&'a pixel_core::surfaces::SurfaceLayout>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrollLayer {
+    pub unchanged: bool,
     pub area: Rect,
     pub origin_y: i64,
     pub under: Vec<Pixels>,
@@ -264,6 +265,12 @@ pub(crate) fn take_canvas_stats() -> (u64, u64, u64, u64) {
     })
 }
 
+fn pixel_span(start: f32, end: f32) -> (u32, u32) {
+    let first = start.round().max(0.0) as u32;
+    let last = end.round().max(0.0) as u32;
+    (first, last.saturating_sub(first))
+}
+
 fn subtract_rect(
     (fx1, fy1, fx2, fy2): (u32, u32, u32, u32),
     (hx1, hy1, hx2, hy2): (u32, u32, u32, u32),
@@ -398,7 +405,7 @@ impl Canvas {
         inside
     }
 
-    fn clip_bounds(&self) -> (u32, u32, u32, u32) {
+    pub(crate) fn clip_bounds(&self) -> (u32, u32, u32, u32) {
         self.clip_stack
             .last()
             .copied()
@@ -757,13 +764,8 @@ impl Canvas {
             }
             let mx1 = (x + strip).round().max(0.0) as u32;
             let mx2 = (x + w - strip).round().max(0.0) as u32;
-            self.fill_rect(
-                mx1,
-                y.round().max(0.0) as u32,
-                mx2.saturating_sub(mx1),
-                h.round().max(0.0) as u32,
-                color,
-            );
+            let (y1, rows) = pixel_span(y, y + h);
+            self.fill_rect(mx1, y1, mx2.saturating_sub(mx1), rows, color);
             return true;
         }
         let top = y + strip;
@@ -802,17 +804,13 @@ impl Canvas {
         let cx1 = (x + corner * 2.0).round().max(0.0) as u32;
         let cx2 = (x + w - corner * 2.0).round().max(0.0) as u32;
         if cx2 > cx1 {
-            let strip_px = strip.round().max(0.0) as u32;
-            self.fill_rect(cx1, y.round().max(0.0) as u32, cx2 - cx1, strip_px, color);
-            self.fill_rect(cx1, bottom.round().max(0.0) as u32, cx2 - cx1, strip_px, color);
+            let (y1, rows) = pixel_span(y, top);
+            self.fill_rect(cx1, y1, cx2 - cx1, rows, color);
+            let (y1, rows) = pixel_span(bottom, y + h);
+            self.fill_rect(cx1, y1, cx2 - cx1, rows, color);
         }
-        self.fill_rect(
-            x1,
-            top.round().max(0.0) as u32,
-            x2.saturating_sub(x1),
-            (bottom - top).round().max(0.0) as u32,
-            color,
-        );
+        let (y1, rows) = pixel_span(top, bottom);
+        self.fill_rect(x1, y1, x2.saturating_sub(x1), rows, color);
         true
     }
 
@@ -1419,6 +1417,18 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_fills_hanging_off_the_top_end_at_their_own_bottom_edge() {
+        for (width, height, rect_h, radius) in [(1000, 100, 74.0, 0.0), (1000, 100, 74.0, 4.0), (7000, 40, 10.0, 4.0)] {
+            let mut canvas = Canvas::new(width, height);
+            let above = rect_h - 5.0;
+            canvas.fill_rounded_rect(0.0, -above, width as f32, rect_h, [radius; 4], [9, 9, 9, 255]);
+            let row_painted = |y: u32| canvas.pixels[((y * width + width / 2) * 4) as usize] == 9;
+            assert!(row_painted(4), "{rect_h}px tall, radius {radius}: the last row on screen is filled");
+            assert!(!row_painted(5), "{rect_h}px tall, radius {radius}: nothing below the rect is filled");
+        }
+    }
 
     #[test]
     fn fills_inside_an_occluder_are_skipped_until_it_is_withdrawn() {

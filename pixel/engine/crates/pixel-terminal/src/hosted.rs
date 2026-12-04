@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::terminal::{
-    Event, Handoff, Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind,
+    Event, Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind,
     HostColors, WindowSize,
 };
 
@@ -134,12 +134,6 @@ pub(crate) fn parse_line(line: &[u8], state: &mut HostState) -> Option<Event> {
             Some(Event::Colors(state.colors))
         }
         "devtools" => Some(Event::Devtools),
-        "adopt" => Some(Event::Handoff(Handoff::Adopt {
-            tty: value["tty"].as_str()?.to_string(),
-        })),
-        "rejoin" => Some(Event::Handoff(Handoff::Rejoin {
-            socket: value["socket"].as_str()?.to_string(),
-        })),
         _ => None,
     }
 }
@@ -291,18 +285,6 @@ mod tests {
             image_id: None,
             transport: None,
         }
-    }
-
-    #[test]
-    fn handoff_lines_name_the_next_owner_or_where_to_rejoin() {
-        let adopt = parse_line(br#"{"type":"adopt","tty":"/dev/ttys004"}"#, &mut state());
-        assert!(
-            matches!(adopt, Some(Event::Handoff(Handoff::Adopt { ref tty })) if tty == "/dev/ttys004")
-        );
-        let rejoin = parse_line(br#"{"type":"rejoin","socket":"/tmp/o.sock"}"#, &mut state());
-        assert!(
-            matches!(rejoin, Some(Event::Handoff(Handoff::Rejoin { ref socket })) if socket == "/tmp/o.sock")
-        );
     }
 
     #[test]
@@ -485,7 +467,7 @@ mod tests {
         canvas.pixels[..4].copy_from_slice(&[1, 2, 3, 255]);
         let whole = [pixel_core::surfaces::Rect::sized(canvas.width, canvas.height)];
         kitty.sync(&term);
-        kitty.draw(&mut term, pixel_raster::PixelFrame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &whole, opaque: &[], ui_over_surfaces: &[], layer: None, surfaces: None })
+        kitty.draw(&mut term, pixel_raster::PixelFrame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &whole, opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: None })
             .unwrap();
         let header = frames.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(header.contains("\"format\":\"bgra\""), "{header}");
@@ -553,7 +535,7 @@ mod tests {
         let mut canvas = pixel_raster::Canvas::new(25, 30);
         canvas.pixels[..4].copy_from_slice(&[9, 8, 7, 255]);
         let whole = [pixel_core::surfaces::Rect::sized(canvas.width, canvas.height)];
-        let frame = pixel_raster::PixelFrame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &whole, opaque: &[], ui_over_surfaces: &[], layer: None, surfaces: None };
+        let frame = pixel_raster::PixelFrame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &whole, opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: None };
         kitty.sync(&term);
         kitty.draw(&mut term, frame).unwrap();
         kitty.draw(&mut term, frame).unwrap();

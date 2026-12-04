@@ -22,12 +22,9 @@ Options:
                         proxy the result back to the local terminal-browser instance
   --allow-clipboard-read
                         Lets websites read from clipboard.
-  --transparent         [placeholder copy: Let the terminal show through pages that do not paint
-                        a background. Persist it with terminal-browser config set window.transparent on]
-  --no-merge            Do not open the terminal-browser instance as a tab in a neighbor terminal-browser
+  --transparent         Draw websites with no background colors as transparent pixels
   --tab-key <key>       Reuse the tab opened with this key: load the url there and
                         bring it to the front. Opens a new tab with the key if none has it
-
 
 Examples:
   terminal-browser open localhost:3000
@@ -105,30 +102,6 @@ Options:
 Examples:
   terminal-browser clear-browsing-data
   terminal-browser clear-browsing-data --yes --cookies
-`,
-  },
-  apps: {
-    summary: "Lists registered terminal-browser apps",
-    usage: "terminal-browser apps [--json]",
-    body: `
-Lists the id, name, and binary path of registered terminal-browser apps. Apps can be registered
-using terminal-browser register-app. If an app is registered it can be opened through the terminal-browser
-new tab command palette after searching for its name.
-`,
-  },
-  "register-app": {
-    summary: "Register a terminal-browser application",
-    usage: "terminal-browser register-app --name <name> --bin <path> [--id <id>] [--args \"…\"]",
-    body: `
-Registers metadata for a terminal-browser application to ~/.local/share/terminal-browser-interop/apps/<id>.json. This enables functionality
-when a user is using terminal-browser, and lets other applications discover terminal-browser apps.
-`,
-  },
-  "unregister-app": {
-    summary: "Unregister a terminal-browser application",
-    usage: "terminal-browser unregister-app <id>",
-    body: `
-Remove application metadata from ~/.local/share/terminal-browser-interop/apps/<id>.json.
 `,
   },
   shutdown: {

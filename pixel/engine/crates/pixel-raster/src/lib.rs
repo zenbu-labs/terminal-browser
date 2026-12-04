@@ -1,5 +1,6 @@
 mod canvas;
 mod draw;
+mod effects;
 mod glyphs;
 mod layer;
 mod opaque;
@@ -12,7 +13,7 @@ use pixel_core::scene::{Damage, Divider, Frame, Item};
 use pixel_core::surfaces::{OpaqueArea, Rect, SurfaceCover, SurfaceLayout, SurfacePlacement};
 
 pub use canvas::{Canvas, Overlay, Pixels, PixelFrame, ScrollLayer};
-pub use layer::{LayerCanvases, render_layer, scroll_layer};
+pub use layer::{LayerCanvases, render_layer, scroll_layers};
 pub use opaque::{Opaque, opaque_areas, surface_covers};
 
 const DIVIDER_BG: Color = [32, 33, 38, 255];
@@ -31,8 +32,10 @@ struct ViewPixels {
     canvas: Canvas,
     opaque: Vec<OpaqueArea>,
     ui_over_surfaces: Vec<Rect>,
-    layer: Option<ScrollLayer>,
+    layers: Vec<ScrollLayer>,
     layer_canvases: Option<LayerCanvases>,
+    drawn_from: Option<Item>,
+    rendered_for: Vec<Option<(u64, Vec<u64>, Color)>>,
 }
 
 struct Painted {
@@ -51,7 +54,7 @@ pub struct Raster {
     direct: Option<usize>,
     opaque: Vec<OpaqueArea>,
     ui_over_surfaces: Vec<Rect>,
-    layer: Option<ScrollLayer>,
+    layers_of: Option<usize>,
     surface_layout: Option<SurfaceLayout>,
     last_divider: Option<(u32, bool)>,
 }
@@ -70,7 +73,7 @@ impl Raster {
             let (parts, whole, surface_parts) = match view.damage {
                 Damage::None => continue,
                 Damage::Whole { surfaces } => (vec![Rect::sized(view.size.0, view.size.1)], true, surfaces.to_vec()),
-                Damage::Parts(parts) => (parts.to_vec(), false, Vec::new()),
+                Damage::Parts(parts) => (effects::widen_to_backdrops(&view.scene.root, parts.to_vec(), view.size), false, Vec::new()),
             };
             if view.size.0 == 0 || view.size.1 == 0 {
                 continue;
@@ -90,15 +93,33 @@ impl Raster {
             let opaque = opaque_areas(root);
             pixels.opaque = opaque.areas;
             pixels.ui_over_surfaces = opaque.ui_over_surfaces;
-            pixels.layer = options.scroll_layer.then(|| scroll_layer(root)).flatten().map(|plan| {
-                pixel_core::profiler::span("paint.layer", || {
-                    let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
-                    if canvases.size() != view.size {
-                        *canvases = LayerCanvases::new(view.size.0, view.size.1);
+            let plans = if options.scroll_layer { scroll_layers(root) } else { Vec::new() };
+            let rendered_for = std::mem::take(&mut pixels.rendered_for);
+            let drawn_from = pixels.drawn_from.take();
+            let mut previous: Vec<Option<ScrollLayer>> = std::mem::take(&mut pixels.layers).into_iter().map(Some).collect();
+            pixels.layers = plans
+                .iter()
+                .map(|plan| {
+                    let unchanged = drawn_from.as_ref().zip(plan.key()).and_then(|(before, (list, later))| {
+                        let at = rendered_for.iter().position(|was| was.as_ref().is_some_and(|(l, la, clear)| *l == list && *la == later && *clear == view.clear))?;
+                        previous.get_mut(at)?.take_if(|layer| layer.area == plan.area && plan.drawn_the_same(before, root))
+                    });
+                    if let Some(mut layer) = unchanged {
+                        pixel_core::profiler::count("paint.layer.reused", || 1);
+                        layer.unchanged = true;
+                        return layer;
                     }
-                    render_layer(root, &plan, canvases, frame.fonts, options.host_surfaces, view.clear)
+                    pixel_core::profiler::span("paint.layer", || {
+                        let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
+                        if canvases.size() != view.size {
+                            *canvases = LayerCanvases::new(view.size.0, view.size.1);
+                        }
+                        render_layer(root, plan, canvases, frame.fonts, options.host_surfaces, view.clear)
+                    })
                 })
-            });
+                .collect();
+            pixels.rendered_for = plans.iter().map(|plan| plan.key().map(|(list, later)| (list, later, view.clear))).collect();
+            pixels.drawn_from = (!plans.is_empty()).then(|| root.clone());
             painted.push(Painted { view: view.view, parts, whole, surface_parts });
         }
         pixel_core::profiler::set_view(0);
@@ -126,7 +147,7 @@ impl Raster {
             repainted: &self.repainted,
             opaque: &self.opaque,
             ui_over_surfaces: &self.ui_over_surfaces,
-            layer: self.layer.as_ref(),
+            layers: self.layers_of.map_or(&[], |view| &self.views[view].layers),
             surfaces: self.surface_layout.as_ref(),
         }
     }
@@ -198,8 +219,8 @@ impl Raster {
     fn collect_opaque(&mut self, frame: &Frame<'_>) {
         self.opaque.clear();
         self.ui_over_surfaces.clear();
-        self.layer = match frame.views {
-            [only] if self.direct == Some(only.view) => self.views.get(only.view).and_then(|v| v.layer.clone()),
+        self.layers_of = match frame.views {
+            [only] if self.direct == Some(only.view) && only.view < self.views.len() => Some(only.view),
             _ => None,
         };
         for view in frame.views {

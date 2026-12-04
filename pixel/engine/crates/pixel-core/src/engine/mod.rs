@@ -6,6 +6,7 @@ mod frame;
 mod input;
 mod keys;
 mod overlay;
+mod paste;
 mod pointer;
 mod scroll;
 
@@ -26,7 +27,6 @@ use crate::scroll::ScrollProfile;
 use crate::style::Color;
 use crate::backend::Event;
 use crate::input::{KeyEvent, Mods, Mouse, MouseButton, MouseKind};
-use crate::text_input::InputReply;
 use crate::throttle::CpuThrottle;
 use crate::tree::{NodeId, PxRect};
 
@@ -159,7 +159,11 @@ pub enum EngineEvent {
     },
     Paste {
         view: usize,
+        node: Option<NodeId>,
+        key: Option<String>,
+        token: Option<u64>,
         text: String,
+        path: Option<String>,
     },
     Focus {
         focused: bool,
@@ -290,6 +294,7 @@ pub struct Engine {
     bar_hover: Option<(usize, NodeId, crate::scroll::Axis)>,
     bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
     rails: scroll::Rails,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
     pub key_capture: Vec<String>,
     pub cpu_throttle: CpuThrottle,
@@ -297,6 +302,7 @@ pub struct Engine {
     scroll_burst: u32,
     last_scroll_mark: Option<Instant>,
     clipboard: ClipboardFlows,
+    paste_hold: paste::PasteHold,
     focus_click: Option<(Instant, (f32, f32))>,
     last_pointer_activity: Option<Instant>,
     last_pointer_click: Option<Instant>,
@@ -375,6 +381,7 @@ impl Engine {
             bar_hover: None,
             bar_drag: None,
             rails: scroll::Rails::default(),
+            unconfirmed_scroll: None,
             reveal: false,
             key_capture: Vec::new(),
             cpu_throttle: CpuThrottle::new(),
@@ -382,6 +389,7 @@ impl Engine {
             scroll_burst: 0,
             last_scroll_mark: None,
             clipboard: ClipboardFlows::new(),
+            paste_hold: paste::PasteHold::default(),
             focus_click: None,
             last_pointer_activity: None,
             last_pointer_click: None,
@@ -592,6 +600,7 @@ impl Engine {
         };
         let deadlines = [
             self.clipboard.typed_paste_deadline(),
+            self.paste_hold.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
         ];
@@ -653,6 +662,7 @@ impl Engine {
             self.handle_event(current, &mut out)?;
             event = self.backend.poll(Some(Duration::ZERO))?;
         }
+        self.expire_paste(&mut out)?;
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {
@@ -811,25 +821,23 @@ impl Engine {
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
-    pub fn host_changed(&mut self) -> io::Result<()> {
-        self.pointer_shape = None;
-        let mut out = Vec::new();
-        while let Some(event) = self.backend.poll(Some(Duration::ZERO))? {
-            self.handle_event(event, &mut out)?;
-        }
-        self.pending.append(&mut out);
-        self.comp.dirty = true;
-        Ok(())
-    }
-
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();
+        }
+        if self.paste_hold.holds(&event) {
+            self.paste_hold.wait(event);
+            return Ok(());
         }
         match event {
             Event::Closed => out.push(EngineEvent::HostClosed),
             Event::Message(message) => out.push(EngineEvent::Message(message)),
             Event::Wheel { at, steps, mods } => self.wheel_steps(at, &steps, mods, out),
+            Event::WheelUnconfirmed => {
+                self.unconfirmed_scroll.get_or_insert_with(Vec::new);
+            }
+            Event::WheelConfirmed => self.unconfirmed_scroll = None,
+            Event::WheelRejected => self.undo_unconfirmed_scroll(),
             Event::Pinch { at, magnification } => self.pinch(at, magnification, out),
             Event::Resize(metrics) => self.apply_metrics(metrics),
             Event::Redraw => self.comp.dirty = true,
@@ -838,43 +846,7 @@ impl Engine {
                 crate::profiler::mark("paste", self.active_view as u32, || {
                     format!("paste ({} chars)", text.chars().count())
                 });
-                if let Some((view, focus)) = self.live_focus() {
-                    if let Some(image) = crate::clipboard_image::image_path_from_paste(&text) {
-                        self.push_paste_image(view, focus, image, out);
-                    } else {
-                        let rich = clipboard::parse_rich_paste(&text);
-                        if let Some((_, marks)) = &rich {
-                            self.next_pasted_mark += marks.len() as u64;
-                        }
-                        let first_id = self.next_pasted_mark
-                            - rich.as_ref().map_or(0, |(_, m)| m.len() as u64);
-                        if let Some(input) = self.comp.views[view].tree.input_mut(focus) {
-                            match rich {
-                                Some((rich_text, marks)) => {
-                                    input.insert_rich(&rich_text, &marks, first_id)
-                                }
-                                None => input.insert(&text),
-                            }
-                            self.finish_reply(
-                                view,
-                                focus,
-                                InputReply::Edited,
-                                ChangeSource::Paste,
-                                out,
-                            )?;
-                        }
-                    }
-                    // todo: review this better
-                } else if let Some(image) = crate::clipboard_image::image_path_from_paste(&text) {
-                    let view = self.active_view;
-                    let root = self.comp.views[view].tree.root();
-                    self.push_paste_image(view, root, image, out);
-                } else {
-                    out.push(EngineEvent::Paste {
-                        view: self.active_view,
-                        text,
-                    });
-                }
+                self.paste(text, out)?;
             }
             Event::Focus(focused) => {
                 let gained = focused && !self.host_focused;

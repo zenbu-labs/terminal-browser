@@ -12,7 +12,7 @@ use pixel_kitty::Wrapper;
 use serde_json::json;
 
 use crate::presenter::{CellsPresenter, KittyPresenter, Presenter};
-use crate::terminal::{self, Handoff, Retarget, SessionEnv, Terminal, WindowSize};
+use crate::terminal::{self, SessionEnv, Terminal, WindowSize};
 
 const CELL_REPLY_WAIT: Duration = Duration::from_millis(150);
 const COLOR_SETTLE_DELAY: Duration = Duration::from_millis(50);
@@ -62,7 +62,6 @@ pub struct TerminalOptions {
 pub struct TerminalBackend {
     presenter: Box<dyn Presenter>,
     term: Terminal,
-    session_env: SessionEnv,
     window: (u32, u32),
     cell: (u32, u32),
     cell_estimate: Option<(u32, u32)>,
@@ -123,7 +122,6 @@ impl TerminalBackend {
         Ok(Self {
             presenter,
             term,
-            session_env: options.session_env,
             window: (0, 0),
             cell: terminal::DEFAULT_CELL,
             cell_estimate: None,
@@ -171,22 +169,6 @@ impl TerminalBackend {
         if let Err(error) = self.presenter.overlay_font(font) {
             logging::warn("engine", format!("could not clear the presenter overlay: {error}"));
         }
-    }
-
-    pub fn retarget(&mut self, target: Retarget) -> io::Result<()> {
-        self.presenter.close(&mut self.term);
-        self.term.retarget(target)?;
-        self.presenter = self.presenter.renew(&mut self.term, &self.session_env)?;
-        self.presenter.start_input(&mut self.term);
-        let colors = self.term.query_colors()?;
-        self.queued.push_back(Event::Colors(colors));
-        self.cell_estimate = None;
-        let ws = self.term.size()?;
-        self.apply_window(&ws, "retarget")?;
-        if let Some(metrics) = self.resized.take() {
-            self.queued.push_back(Event::Resize(metrics));
-        }
-        Ok(())
     }
 
     fn apply_window(&mut self, ws: &WindowSize, source: &str) -> io::Result<()> {
@@ -289,16 +271,6 @@ impl TerminalBackend {
     fn translate(&mut self, event: terminal::Event) -> io::Result<Option<Event>> {
         Ok(match event {
             terminal::Event::HostClosed => Some(Event::Closed),
-            terminal::Event::Handoff(Handoff::Adopt { tty }) => Some(Event::Message(json!({
-                "type": "handoff",
-                "tty": tty,
-                "socket": null,
-            }))),
-            terminal::Event::Handoff(Handoff::Rejoin { socket }) => Some(Event::Message(json!({
-                "type": "handoff",
-                "tty": null,
-                "socket": socket,
-            }))),
             terminal::Event::Devtools => Some(Event::Message(json!({ "type": "devtools" }))),
             terminal::Event::Wheel { x, y, delta_x, delta_y, mods } => Some(Event::Wheel {
                 at: Some((x as f32, y as f32)),

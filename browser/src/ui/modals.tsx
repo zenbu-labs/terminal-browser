@@ -255,8 +255,7 @@ export function NewTabCard({
       </Box>
       {view.suggestions.length > 0 && (
         <Box style={{ flexDirection: "column" }}>
-          {view.suggestions.map((suggestion, i) => {
-            const text = suggestion.kind === "app" ? suggestion.name : suggestion.text;
+          {view.suggestions.map((text, i) => {
             const maxChars = Math.floor((cardW - rem * 4.05) / (rem * 1.2 * 0.6));
             const shown =
               text.length > maxChars
@@ -264,7 +263,7 @@ export function NewTabCard({
                 : text;
             return (
               <Box
-                key={suggestion.kind === "app" ? `app:${suggestion.id}` : `${i}:${text}`}
+                key={`${i}:${text}`}
                 style={{
                   height: rowH,
                   alignItems: "center",
@@ -276,11 +275,7 @@ export function NewTabCard({
                 }}
                 onClick={() => actions.newTabPick(i)}
               >
-                <Icon
-                  icon={suggestion.kind === "app" ? "terminal" : "search"}
-                  size={rem * 1.05}
-                  color={theme.disabled}
-                />
+                <Icon icon="search" size={rem * 1.05} color={theme.disabled} />
                 <Text
                   style={{
                     flexGrow: 1,

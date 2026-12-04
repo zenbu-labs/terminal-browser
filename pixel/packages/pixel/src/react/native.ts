@@ -42,6 +42,7 @@ export interface NativeEngine {
     scrollTree?: string,
   ): void;
   removeSurface(id: number): void;
+  videoCommand?(command: string): void;
   surfaceStats(): string;
   framesPresented?(): number;
   startSurfaceCapture(surfaceId: number, dir: string): number;

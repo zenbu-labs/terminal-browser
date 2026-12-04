@@ -17,6 +17,8 @@ pub struct LayerPlan<'a> {
     pub origin_y: i64,
     drawn: Vec<Drawn<'a>>,
     skip: HashSet<u64>,
+    above: Vec<Rect>,
+    later: Option<HashSet<u64>>,
 }
 
 struct Drawn<'a> {
@@ -42,39 +44,142 @@ impl LayerCanvases {
 }
 
 impl LayerPlan<'_> {
+    pub(crate) fn drawn_the_same(&self, before: &Item, now: &Item) -> bool {
+        self.later.as_ref().is_some_and(|later| same_except(before, now, later))
+    }
+
+    pub(crate) fn key(&self) -> Option<(u64, Vec<u64>)> {
+        let mut later: Vec<u64> = self.later.as_ref()?.iter().copied().collect();
+        later.sort_unstable();
+        Some((self.list.node, later))
+    }
+
     pub(crate) fn overlay_rects(&self) -> Vec<Rect> {
         merge(self.drawn.iter().flat_map(|d| d.rects.iter().copied()).collect())
     }
 }
 
-pub fn scroll_layer(root: &Item) -> Option<LayerPlan<'_>> {
-    let mut lists = Vec::new();
-    find_lists(root, None, &mut lists);
-    let (list, visible, scroll) = lists.into_iter().max_by(|a, b| (a.1.w * a.1.h).total_cmp(&(b.1.w * b.1.h)))?;
-    if visible.h < MIN_HEIGHT || visible.w <= 0.0 {
-        return None;
-    }
-    let area = inner_pixels(visible)?;
-    let mut plan = LayerPlan {
-        list,
-        scroll,
-        area,
-        origin_y: (list.bounds.y - scroll.offset).round() as i64 + scroll.anchored,
-        drawn: Vec::new(),
-        skip: HashSet::new(),
-    };
-    let mut after = false;
-    collect(root, None, &mut after, &mut plan);
-    Some(plan)
+struct List<'a> {
+    item: &'a Item,
+    visible: PxRect,
+    scroll: Scroll,
+    inside: Vec<u64>,
 }
 
-fn find_lists<'a>(item: &'a Item, clip: Option<PxRect>, out: &mut Vec<(&'a Item, PxRect, Scroll)>) {
-    if let Some(scroll) = item.scroll().filter(|s| s.list) {
-        out.push((item, clip.map_or(item.bounds, |c| item.bounds.intersect(c)), *scroll));
+pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
+    let mut lists = Vec::new();
+    find_lists(root, None, &mut Vec::new(), &mut lists);
+    let mut biggest_first: Vec<usize> = (0..lists.len()).collect();
+    biggest_first.sort_by(|&a, &b| area(lists[b].visible).total_cmp(&area(lists[a].visible)).then(b.cmp(&a)));
+    let mut chosen: Vec<(usize, Rect)> = Vec::new();
+    for at in biggest_first {
+        let list = &lists[at];
+        if list.visible.h < MIN_HEIGHT || list.visible.w <= 0.0 {
+            continue;
+        }
+        let nested = chosen.iter().any(|&(other, _)| list.inside.contains(&lists[other].item.node) || lists[other].inside.contains(&list.item.node));
+        if nested || hidden_under_solid(root, list.item, list.visible) {
+            continue;
+        }
+        if let Some(area) = inner_pixels(list.visible) {
+            chosen.push((at, area));
+        }
+    }
+    chosen.sort_by_key(|&(at, _)| at);
+    let plans = (0..chosen.len())
+        .map(|i| {
+            let (at, area) = chosen[i];
+            let List { item: list, scroll, .. } = lists[at];
+            let later = &chosen[i + 1..];
+            let above = later.iter().map(|&(_, a)| a).filter(|a| a.intersects(area)).collect();
+            let later = later.iter().all(|&(at, _)| whole(lists[at].visible)).then(|| later.iter().map(|&(at, _)| lists[at].item.node).collect());
+            let mut plan = LayerPlan { list, scroll, area, origin_y: (list.bounds.y - scroll.offset).round() as i64 + scroll.anchored, drawn: Vec::new(), skip: HashSet::new(), above, later };
+            let mut after = false;
+            collect(root, None, &mut after, &mut plan);
+            plan
+        })
+        .collect::<Vec<_>>();
+    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
+        return Vec::new();
+    }
+    plans
+}
+
+fn whole(r: PxRect) -> bool {
+    [r.x, r.y, r.w, r.h].iter().all(|v| v.fract() == 0.0)
+}
+
+fn same_except(before: &Item, now: &Item, lists: &HashSet<u64>) -> bool {
+    let media = |ops: &[Op]| ops.iter().any(|op| matches!(op, Op::Image(_) | Op::Surface(_)));
+    let shown = |item: &Item| item.layer.map(|l| (l.z, l.kind));
+    if before.node != now.node || before.bounds != now.bounds || before.clips != now.clips || before.opaque != now.opaque || before.radius != now.radius || before.fills != now.fills || before.mask != now.mask || before.backdrop != now.backdrop {
+        return false;
+    }
+    if now.surface.is_some() || before.surface.is_some() || media(&now.ops) || before.ops != now.ops {
+        return false;
+    }
+    if lists.contains(&now.node) {
+        return true;
+    }
+    shown(before) == shown(now)
+        && !media(&now.inner)
+        && !media(&now.after)
+        && before.inner == now.inner
+        && before.after == now.after
+        && before.children.len() == now.children.len()
+        && before.children.iter().zip(&now.children).all(|(b, n)| same_except(b, n, lists))
+}
+
+fn area(r: PxRect) -> f32 {
+    r.w * r.h
+}
+
+fn find_lists<'a>(item: &'a Item, clip: Option<PxRect>, inside: &mut Vec<u64>, out: &mut Vec<List<'a>>) {
+    if item.mask.is_some() {
+        return;
+    }
+    let list = item.scroll().filter(|s| s.list);
+    if let Some(scroll) = list {
+        out.push(List { item, visible: clip.map_or(item.bounds, |c| item.bounds.intersect(c)), scroll: *scroll, inside: inside.clone() });
+        inside.push(item.node);
     }
     let child_clip = child_clip(item, clip);
     for child in &item.children {
-        find_lists(child, child_clip, out);
+        find_lists(child, child_clip, inside, out);
+    }
+    if list.is_some() {
+        inside.pop();
+    }
+}
+
+fn hidden_under_solid(root: &Item, list: &Item, visible: PxRect) -> bool {
+    let mut shown = vec![visible];
+    let mut after = false;
+    uncover(root, list, None, &mut after, &mut shown);
+    shown.iter().all(|r| r.w < 1.0 || r.h < 1.0)
+}
+
+fn uncover(item: &Item, list: &Item, clip: Option<PxRect>, after: &mut bool, shown: &mut Vec<PxRect>) {
+    if shown.is_empty() {
+        return;
+    }
+    if *after && item.fills.solid {
+        let inset = item.radius.iter().copied().fold(0.0, f32::max);
+        let b = item.bounds;
+        for solid in [PxRect { x: b.x + inset, w: b.w - 2.0 * inset, ..b }, PxRect { y: b.y + inset, h: b.h - 2.0 * inset, ..b }] {
+            let solid = clip.map_or(solid, |c| solid.intersect(c));
+            if solid.w > 0.0 && solid.h > 0.0 {
+                *shown = crate::opaque::without(std::mem::take(shown), solid);
+            }
+        }
+    }
+    if item.node == list.node {
+        *after = true;
+        return;
+    }
+    let inner = child_clip(item, clip);
+    for child in &item.children {
+        uncover(child, list, inner, after, shown);
     }
 }
 
@@ -192,6 +297,9 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
         for drawn in after {
             paint_drawn(drawn, canvas, fonts, host_surfaces);
         }
+        for above in plan.above.iter().filter_map(|a| overlap(*a, *rect)) {
+            canvas.fill_rect(above.x, above.y, above.w, above.h, [0; 4]);
+        }
         canvas.pop_clip();
         overlays.push(Overlay { pixels: canvas.straight_copy(*rect), above: false });
     }
@@ -208,7 +316,7 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
         pixels.rect = rect;
         overlays.push(Overlay { pixels, above: true });
     }
-    ScrollLayer { area, origin_y: plan.origin_y, under, overlays }
+    ScrollLayer { unchanged: false, area, origin_y: plan.origin_y, under, overlays }
 }
 
 fn paint_drawn(drawn: &Drawn<'_>, canvas: &mut Canvas, fonts: &[Font], host_surfaces: bool) {
@@ -245,6 +353,12 @@ fn merge(mut rects: Vec<Rect>) -> Vec<Rect> {
     rects
 }
 
+fn overlap(a: Rect, b: Rect) -> Option<Rect> {
+    let (x, y) = (a.x.max(b.x), a.y.max(b.y));
+    let (right, bottom) = ((a.x + a.w).min(b.x + b.w), (a.y + a.h).min(b.y + b.h));
+    (right > x && bottom > y).then(|| Rect { x, y, w: right - x, h: bottom - y })
+}
+
 fn touches(a: Rect, b: Rect) -> bool {
     a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h
 }
@@ -261,4 +375,18 @@ fn outer_pixels(r: PxRect, area: Rect) -> Option<Rect> {
     let right = (r.x + r.w).ceil().min((area.x + area.w) as f32);
     let bottom = (r.y + r.h).ceil().min((area.y + area.h) as f32);
     (right > x && bottom > y).then_some(Rect { x: x as u32, y: y as u32, w: (right - x) as u32, h: (bottom - y) as u32 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rects_that_do_not_touch_have_no_overlap() {
+        let left = Rect { x: 0, y: 0, w: 10, h: 10 };
+        let right = Rect { x: 20, y: 30, w: 5, h: 5 };
+        assert_eq!(overlap(left, right), None);
+        assert_eq!(overlap(right, left), None);
+        assert_eq!(overlap(left, Rect { x: 5, y: 5, w: 10, h: 10 }), Some(Rect { x: 5, y: 5, w: 5, h: 5 }));
+    }
 }

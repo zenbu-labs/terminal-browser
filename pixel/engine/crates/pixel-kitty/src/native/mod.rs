@@ -15,6 +15,7 @@ pub type Waker = Box<dyn Fn() + Send>;
 pub const PHASE_BEGAN: u32 = 1;
 
 const KEEPALIVE: Duration = Duration::from_secs(2);
+const REARM: Duration = Duration::from_secs(6);
 
 pub type Point = (f32, f32);
 pub type Rect = (f32, f32, f32, f32);
@@ -253,6 +254,10 @@ impl NativeScroll {
             }
         }
         events
+    }
+
+    pub fn rearm_due(&self) -> Option<Instant> {
+        self.wants_positions.then_some(self.synced_at? + REARM)
     }
 
     pub fn request_positions(&mut self, want: bool) {

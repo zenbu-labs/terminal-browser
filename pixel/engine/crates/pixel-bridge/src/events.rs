@@ -281,10 +281,17 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "y": y,
         }),
         EngineEvent::Key { view, event } => key_json(*view, event),
-        EngineEvent::Paste { view, text } => json!({
+        EngineEvent::Paste { view, node, key, token, text, path } => json!({
             "type": "paste",
             "view": view,
+            "node": match node {
+                Some(node) => Some(ids.get(*view)?.ext(*node)?),
+                None => None,
+            },
+            "key": key,
+            "token": token,
             "text": text,
+            "path": path,
         }),
         EngineEvent::Focus { focused } => json!({
             "type": "focus",

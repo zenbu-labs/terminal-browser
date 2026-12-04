@@ -52,6 +52,9 @@ pub enum Event {
         steps: Vec<(f32, f32)>,
         mods: Mods,
     },
+    WheelUnconfirmed,
+    WheelConfirmed,
+    WheelRejected,
     Pinch {
         at: Option<(f32, f32)>,
         magnification: f32,

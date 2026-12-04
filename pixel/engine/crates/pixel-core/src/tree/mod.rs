@@ -170,6 +170,7 @@ pub struct InputProps {
     pub auto_focus: bool,
     pub submit: bool,
     pub lines: bool,
+    pub pastes: bool,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
 }
@@ -192,6 +193,7 @@ impl Default for InputProps {
             auto_focus: false,
             submit: false,
             lines: false,
+            pastes: false,
             gutter: None,
             active_line: None,
         }
@@ -267,6 +269,7 @@ pub(crate) struct InputState {
     pub selection_color: Color,
     pub submit: bool,
     pub lines: bool,
+    pub pastes: bool,
     pub reported_lines: Option<u64>,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
@@ -654,6 +657,7 @@ impl Tree {
                     selection_color: p.selection_color,
                     submit: p.submit,
                     lines: p.lines,
+                    pastes: p.pastes,
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
@@ -969,6 +973,7 @@ impl Tree {
                     state.reported_lines = None;
                 }
                 state.lines = p.lines;
+                state.pastes = p.pastes;
                 state.input.single_line = !node.style.wrap;
                 state.gutter = p.gutter;
                 state.active_line = p.active_line;
@@ -988,6 +993,7 @@ impl Tree {
                     selection_color: p.selection_color,
                     submit: p.submit,
                     lines: p.lines,
+                    pastes: p.pastes,
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
@@ -1155,6 +1161,10 @@ impl Tree {
         let node = self.get(id)?;
         let submit = node.input.as_ref()?.submit;
         Some((node.resolved, submit))
+    }
+
+    pub(crate) fn takes_pastes(&self, id: NodeId) -> bool {
+        self.get(id).and_then(|node| node.input.as_ref()).is_some_and(|input| input.pastes)
     }
 
     pub(crate) fn resolved_px(&self, id: NodeId) -> Option<f32> {
@@ -1663,7 +1673,8 @@ impl Tree {
             self.node(row).list_y + shown - cover
         } else {
             rows.get(anchor).map_or(position, |&row| position + self.node(row).list_y - anchor_y)
-        };
+        }
+        .max(0.0);
         let shift = rows.get(top_row).map_or(0.0, |&row| self.node(row).list_y - top_y);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;

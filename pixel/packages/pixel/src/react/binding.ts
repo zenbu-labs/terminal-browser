@@ -12,6 +12,9 @@ export interface NativeBinding {
   parseMarkdown(source: string, streaming?: boolean): MarkdownBlock[];
   encodeRecording?(jobJson: string, onProgress?: (err: unknown, percent: number) => void): Promise<void>;
   captureFilmstrip?(dir: string, frames: number[], tileWidth: number, width: number, height: number): Promise<Buffer>;
+  videoStill?(path: string, ms: number, width: number, height: number, exact: boolean): Promise<string>;
+  videoInfo?(path: string): Promise<string>;
+  removeVideoStills?(): void;
 }
 
 let installed: NativeBinding | null = null;

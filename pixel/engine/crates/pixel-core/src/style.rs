@@ -192,6 +192,85 @@ pub struct LinearGradient {
     pub stops: Vec<(f32, Color)>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StopAt {
+    Fraction(f32),
+    Px(f32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mask {
+    pub from: (f32, f32),
+    pub to: (f32, f32),
+    pub stops: Vec<(StopAt, f32)>,
+}
+
+impl Mask {
+    pub fn sampler(&self, x: f32, y: f32, w: f32, h: f32) -> MaskSampler {
+        let from = (x + self.from.0 * w, y + self.from.1 * h);
+        let axis = ((self.to.0 - self.from.0) * w, (self.to.1 - self.from.1) * h);
+        let length = (axis.0 * axis.0 + axis.1 * axis.1).sqrt();
+        let mut stops: Vec<(f32, f32)> = self
+            .stops
+            .iter()
+            .map(|&(at, alpha)| {
+                let at = match at {
+                    StopAt::Fraction(f) => f,
+                    StopAt::Px(px) if length > 0.0 => px / length,
+                    StopAt::Px(_) => 0.0,
+                };
+                (at, alpha.clamp(0.0, 1.0))
+            })
+            .collect();
+        stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+        MaskSampler { from, axis, length_sq: length * length, stops }
+    }
+}
+
+pub struct MaskSampler {
+    from: (f32, f32),
+    axis: (f32, f32),
+    length_sq: f32,
+    stops: Vec<(f32, f32)>,
+}
+
+impl MaskSampler {
+    pub fn at(&self, x: f32, y: f32) -> f32 {
+        let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else { return 1.0 };
+        let t = if self.length_sq > 0.0 { ((x - self.from.0) * self.axis.0 + (y - self.from.1) * self.axis.1) / self.length_sq } else { 0.0 };
+        if t <= first.0 {
+            return first.1;
+        }
+        if t >= last.0 {
+            return last.1;
+        }
+        let next = self.stops.iter().position(|s| s.0 > t).unwrap_or(self.stops.len() - 1);
+        let (a, b) = (self.stops[next - 1], self.stops[next]);
+        let span = b.0 - a.0;
+        if span <= 0.0 { b.1 } else { a.1 + (b.1 - a.1) * (t - a.0) / span }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CutAt {
+    Start,
+    Middle,
+    #[default]
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Ellipsis {
+    pub marker: Option<String>,
+    pub range: Option<std::ops::Range<usize>>,
+    pub at: CutAt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Filter {
+    Blur(f32),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Paint {
     Solid(Color),
@@ -210,6 +289,7 @@ pub struct Style {
     pub min_width: Dimension,
     pub max_width: Dimension,
     pub max_height: Dimension,
+    pub aspect_ratio: Option<f32>,
     pub padding: Edges,
     pub margin: Edges,
     pub gap: f32,
@@ -222,6 +302,8 @@ pub struct Style {
     pub justify_content: Option<Justify>,
     pub align_items: Option<Align>,
     pub background: Option<Paint>,
+    pub mask: Option<Mask>,
+    pub backdrop_filter: Vec<Filter>,
     pub corner_radius: [f32; 4], // i dont love this, maybe deconstruct into sepearte api's
     pub border: Option<Border>,
     pub color: Option<Color>,
@@ -233,7 +315,7 @@ pub struct Style {
     pub hover_color: Option<Color>,
     pub scrollbar: Option<ScrollbarStyle>,
     pub wrap: bool,
-    pub ellipsis: bool,
+    pub ellipsis: Option<Ellipsis>,
     pub selectable: Option<bool>,
     pub opaque: bool,
     pub selection_color: Option<Color>,
@@ -254,6 +336,7 @@ impl Default for Style {
             min_width: Dimension::default(),
             max_width: Dimension::default(),
             max_height: Dimension::default(),
+            aspect_ratio: None,
             padding: Edges::default(),
             margin: Edges::default(),
             gap: 0.0,
@@ -266,6 +349,8 @@ impl Default for Style {
             justify_content: None,
             align_items: None,
             background: None,
+            mask: None,
+            backdrop_filter: Vec::new(),
             corner_radius: [0.0; 4],
             border: None,
             color: None,
@@ -277,7 +362,7 @@ impl Default for Style {
             hover_color: None,
             scrollbar: None,
             wrap: true,
-            ellipsis: false,
+            ellipsis: None,
             opaque: false,
             selectable: None,
             selection_color: None,

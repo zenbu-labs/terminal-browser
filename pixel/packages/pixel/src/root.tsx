@@ -9,19 +9,6 @@ import type { ReactNode } from "react";
 import { app, screen } from "electron";
 
 import { debug } from "./debug";
-import { Shell } from "./host/shell";
-import { OwnerServer } from "./host/server";
-import { PaneShell } from "./host/strip";
-import {
-  InstanceRecord,
-  PROTOCOL,
-  clearHandoff,
-  findOwner,
-  instanceKey,
-  instancesDir,
-  markHandoff,
-} from "./instances";
-import type { Instance } from "./instances";
 import { RELAUNCH_FD_ENV } from "./relaunch";
 import type { RelaunchRequest } from "./relaunch";
 import { createRoot as createEngineRoot } from "./react";
@@ -52,7 +39,6 @@ export interface RootOptions
     | "layoutIds"
     | "host"
     | "onHostClosed"
-    | "onHandoff"
   > {
   name?: string;
   onKey?: (event: EngineKeyEvent) => boolean | void;
@@ -62,7 +48,7 @@ export interface RootOptions
 
 export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoFocus">;
 
-export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop" | "retarget"> {
+export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   readonly displayScale: number;
   readonly hosted: boolean;
   render(element: ReactNode): void;
@@ -94,20 +80,6 @@ function installSignals() {
   process.on("SIGHUP", stopAll(129));
 }
 
-const REJOIN_WAIT_MS = 5000;
-
-function waitForSocket(socket: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const deadline = Date.now() + REJOIN_WAIT_MS;
-    const check = () => {
-      if (fs.existsSync(socket)) return resolve();
-      if (Date.now() > deadline) return reject(new Error(`no owner appeared at ${socket}`));
-      setTimeout(check, 25);
-    };
-    check();
-  });
-}
-
 export function createRoot(options: RootOptions = {}): Root {
   if (!app.isReady()) {
     throw new Error(
@@ -120,22 +92,17 @@ export function createRoot(options: RootOptions = {}): Root {
   const tty = stream ? undefined : (options.tty ?? env.PIXEL_TTY ?? ownTty());
 
   const embed = stream ? null : (env.PIXEL_EMBED ?? null);
-  let owner: Instance | null = tty && !embed ? findOwner(tty) : null;
   const name = options.name ?? app.getName();
   const cellZoom = new CellZoomFollower();
-  const shell = new Shell(() => name);
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
-  let server: OwnerServer | null = null;
-  let record: InstanceRecord | null = null;
-  let handoff: { tty?: string; socket?: string } | null = null;
   let stopping = false;
   const relaunchFd = process.env[RELAUNCH_FD_ENV] ? Number(process.env[RELAUNCH_FD_ENV]) : null;
 
-  const shutdown = (code: number, then: () => void = () => finish(code)) => {
+  const shutdown = (code: number) => {
     if (stopping) return;
     stopping = true;
-    debug("shutdown", { code, hosted: owner != null });
+    debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
@@ -149,60 +116,31 @@ export function createRoot(options: RootOptions = {}): Root {
     try {
       engineRoot.stop();
     } catch {}
-    record?.withdraw();
-    server?.stop();
-    then();
+    finish(code);
   };
 
   const finish = (code: number) => {
-    if (tty) clearHandoff(tty, env);
     if (options.onExit) options.onExit(code);
     else app.exit(code);
   };
 
-
-  const finishAfterSuccessor = (code: number) => {
-    if (!tty) return finish(code);
-    const deadline = Date.now() + 15000;
-    const check = () => {
-      if (findOwner(tty, env) || Date.now() > deadline) return finish(code);
-      setTimeout(check, 25);
-    };
-    check();
-  };
-
-  const socketPath = tty ? path.join(instancesDir(env), `${instanceKey(tty)}.sock`) : null;
-
   const engineRoot = createEngineRoot({
     ...options,
-    tty: owner || embed ? undefined : tty,
+    tty: embed ? undefined : tty,
     stream: stream ?? undefined,
     sessionEnv: options.sessionEnv ?? (stream ? terminalFromEnv(env) : undefined),
-    host: owner
-      ? {
-          socket: owner.socket,
-          pane: env.PIXEL_PANE ?? randomBytes(8).toString("hex"),
-          name,
-        }
-      : embed && tty
-        ? { socket: embed, pane: randomBytes(8).toString("hex"), name, tty }
-        : undefined,
-    wrapper: options.wrapper ?? (owner || embed ? undefined : terminal?.wrapper),
+    host: embed && tty ? { socket: embed, pane: randomBytes(8).toString("hex"), name, tty } : undefined,
+    wrapper: options.wrapper ?? (embed ? undefined : terminal?.wrapper),
     keyEventTypes: true,
 
     devtools: options.devtools ?? process.env.NODE_ENV !== "production",
     onKey: (event) => {
-      if (shell.handleKey(event)) return;
-      if (!shell.guestActive() && options.onKey?.(event) === true) return;
+      if (options.onKey?.(event) === true) return;
       registry?.handleKey(event);
     },
-    onPaste: (text) => {
-      if (!shell.guestActive()) options.onPaste?.(text);
-      registry?.handlePaste(text);
-    },
-    onPasteImage: (image) => {
-      if (!shell.guestActive()) options.onPasteImage?.(image);
-      registry?.handlePasteImage(image);
+    onPaste: (event) => {
+      options.onPaste?.(event);
+      if (!event.defaultPrevented) registry?.handlePaste(event);
     },
     onFocus: (focused) => {
       options.onFocus?.(focused);
@@ -234,10 +172,7 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     onLayout: (snapshot) => registry?.layout.set(snapshot),
     layoutIds: () => registry?.watchedRects() ?? [],
-    onHandoff: (next) => {
-      handoff = next;
-    },
-    onHostClosed: () => (stream ? shutdown(0) : void ownerLeft()),
+    onHostClosed: () => shutdown(0),
     onEngineExit: (error) => {
       if (error) process.stderr.write(`pixel engine: ${error}\n`);
       shutdown(error ? 1 : 0);
@@ -266,86 +201,9 @@ export function createRoot(options: RootOptions = {}): Root {
   };
   installEmbedderApi(embedder);
 
-  const becomeOwner = () => {
-    if (!tty || !socketPath) return;
-    owner = null;
-    server = new OwnerServer(socketPath, () => ({
-      width: engineRoot.info.cellWidth,
-      height: engineRoot.info.cellHeight,
-    }));
-    server.onJoin = (guest) => {
-      const focused = views.focused;
-      shell.rememberFocus(() => {
-        if (focused && views.views.has(focused)) views.focus(focused);
-      });
-      guest.onClose = () => shell.remove(guest);
-      shell.add(guest);
-    };
-    record = new InstanceRecord(
-      {
-        tty,
-        pid: process.pid,
-        socket: socketPath,
-        protocol: PROTOCOL,
-        name,
-        title: currentTitle,
-        cwd: options.cwd ?? process.cwd(),
-        startedAt: Date.now(),
-      },
-      env,
-    );
-  };
-
-
-  const ownerLeft = async () => {
-    if (stopping) return;
-    const next = embed ? null : handoff;
-    handoff = null;
-    try {
-      if (next?.tty && socketPath) {
-        debug("adopting tty", { tty: next.tty });
-        await engineRoot.retarget({ tty: next.tty, wrapper: terminal?.wrapper });
-        becomeOwner();
-        engineRoot.nudgeResize();
-        return;
-      }
-      if (next?.socket) {
-        debug("rejoining", { socket: next.socket });
-        await waitForSocket(next.socket);
-        await engineRoot.retarget({
-          host: { socket: next.socket, pane: randomBytes(8).toString("hex"), name },
-        });
-        return;
-      }
-      shutdown(0);
-    } catch (error) {
-      process.stderr.write(`pixel: ${error instanceof Error ? error.message : String(error)}\n`);
-      shutdown(1);
-    }
-  };
-
-
-  shell.onCloseOwner = () => {
-    const successor = shell.successor();
-    if (!successor || !tty || !socketPath) {
-      quit(null);
-      return;
-    }
-    markHandoff(tty, env);
-    successor.send({ type: "adopt", tty });
-    for (const other of shell.others(successor)) other.send({ type: "rejoin", socket: socketPath });
-    shutdown(0, () => finishAfterSuccessor(0));
-  };
-
-  let currentTitle: string | null = null;
-  if (owner) {
-    debug("joined owner", { tty, owner: owner.name, pid: owner.pid });
-  } else {
-    becomeOwner();
-  }
   if (tty && !embed) {
     process.on("SIGWINCH", () => {
-      if (!stopping && !owner) engineRoot.nudgeResize();
+      if (!stopping) engineRoot.nudgeResize();
     });
   }
   installSignals();
@@ -367,7 +225,7 @@ export function createRoot(options: RootOptions = {}): Root {
     ...engineRoot,
     displayScale: views.displayScale,
     get hosted() {
-      return owner != null || embed != null;
+      return embed != null;
     },
     get info() {
       return engineRoot.info;
@@ -376,18 +234,12 @@ export function createRoot(options: RootOptions = {}): Root {
       debug("render", { width: engineRoot.info.width, height: engineRoot.info.height });
       engineRoot.render(
         <RootContext.Provider value={views}>
-          <PaneShell shell={shell}>{element}</PaneShell>
+          {element}
         </RootContext.Provider>,
       );
     },
     loadURL,
     loadFile: (file, options) => loadURL(pathToFileURL(path.resolve(file)).href, options),
-    setTitle(text: string) {
-      currentTitle = text || null;
-      engineRoot.setTitle(text);
-      record?.setTitle(currentTitle);
-      shell.changed();
-    },
     stop(code = 0) {
       shutdown(code);
     },

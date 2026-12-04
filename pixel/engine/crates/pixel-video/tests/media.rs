@@ -1,0 +1,563 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+use pixel_video::{Playback, Still, Surfaces, Tolerance, Videos};
+
+const FPS: f64 = 30.0;
+const FRAMES: u32 = 90;
+const BITS: u32 = 16;
+const BLOCK: u32 = 20;
+const STRIP: u32 = 60;
+
+fn barcode_clip() -> Option<&'static Path> {
+    static CLIP: OnceLock<Option<PathBuf>> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("pixel-video-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join("barcode.mp4");
+        let lum = format!("if(lt(Y,{STRIP}),if(mod(floor(N/pow(2,floor(X/{BLOCK}))),2),235,16),128)");
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("color=black:s=320x240:r={FPS}:d={}", f64::from(FRAMES) / FPS))
+            .args(["-vf", &format!("format=yuv420p,geq=lum='{lum}':cb=128:cr=128")])
+            .args(["-c:v", "libx264", "-profile:v", "high", "-g", "30", "-bf", "3", "-pix_fmt", "yuv420p"])
+            .arg(&path)
+            .status();
+        match status {
+            Ok(status) if status.success() => Some(path),
+            _ => {
+                eprintln!("ffmpeg is not available, skipping video tests");
+                None
+            }
+        }
+    })
+    .as_deref()
+}
+
+fn rotated_clip() -> Option<&'static Path> {
+    static CLIP: OnceLock<Option<PathBuf>> = OnceLock::new();
+    CLIP.get_or_init(|| {
+        let source = barcode_clip()?;
+        let path = source.with_file_name("rotated.mp4");
+        let status = Command::new("ffmpeg")
+            .args(["-y", "-hide_banner", "-loglevel", "error", "-display_rotation", "90", "-i"])
+            .arg(source)
+            .args(["-c", "copy"])
+            .arg(&path)
+            .status();
+        status.is_ok_and(|status| status.success()).then_some(path)
+    })
+    .as_deref()
+}
+
+fn rotated_frame_number(bgra: &[u8], width: u32, height: u32, stride: usize) -> u32 {
+    let (sx, sy) = (f64::from(width) / 240.0, f64::from(height) / 320.0);
+    let x = (f64::from(STRIP) / 2.0 * sx) as usize;
+    (0..BITS)
+        .filter(|bit| {
+            let y = ((320.0 - (f64::from(bit * BLOCK) + f64::from(BLOCK) / 2.0)) * sy) as usize;
+            bgra[y * stride + x * 4 + 1] > 128
+        })
+        .map(|bit| 1 << bit)
+        .sum()
+}
+
+fn rotation_is_applied_to_info_stills_and_playback() {
+    let Some(clip) = rotated_clip() else { return };
+    let info = pixel_video::info(clip).unwrap();
+    assert_eq!((info.width, info.height, info.rotation), (240, 320, 270));
+    let plain = pixel_video::info(barcode_clip().unwrap()).unwrap();
+    assert_eq!((plain.width, plain.height, plain.rotation), (320, 240, 0));
+    let still = pixel_video::still(clip, frame_ms(37), 400, 400, true).unwrap();
+    assert_eq!((still.width, still.height), (240, 320));
+    assert_eq!(rotated_frame_number(&still.bgra, still.width, still.height, still.width as usize * 4), 37);
+    let mut player = pixel_video::open(clip).unwrap();
+    wait_for("the rotated video to load", || player.status().info.is_some());
+    let info = player.status().info.unwrap();
+    assert_eq!((info.width, info.height, info.rotation), (240, 320, 270));
+    player.set_frame_size(Some((120, 160)));
+    for frame in [44, 13] {
+        player.seek(frame_ms(frame), Tolerance::Exact);
+        let mut shown = None;
+        wait_for("the rotated frame", || {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), (120, 160));
+                shown = Some(rotated_frame_number(f.bgra, f.width, f.height, f.stride));
+            }) && shown == Some(frame)
+        });
+    }
+}
+
+fn frame_number(bgra: &[u8], width: u32, height: u32, stride: usize) -> u32 {
+    let (sx, sy) = (f64::from(width) / 320.0, f64::from(height) / 240.0);
+    let y = (f64::from(STRIP) / 2.0 * sy) as usize;
+    (0..BITS)
+        .filter(|bit| {
+            let x = ((f64::from(bit * BLOCK) + f64::from(BLOCK) / 2.0) * sx) as usize;
+            bgra[y * stride + x * 4 + 1] > 128
+        })
+        .map(|bit| 1 << bit)
+        .sum()
+}
+
+fn still_number(still: &Still) -> u32 {
+    frame_number(&still.bgra, still.width, still.height, still.width as usize * 4)
+}
+
+fn frame_ms(frame: u32) -> f64 {
+    f64::from(frame) * 1000.0 / FPS + 0.5
+}
+
+fn an_exact_still_shows_the_requested_frame() {
+    let Some(clip) = barcode_clip() else { return };
+    for frame in [0, 1, 17, 29, 30, 31, 58, 89] {
+        let still = pixel_video::still(clip, frame_ms(frame), 320, 240, true).unwrap();
+        assert_eq!((still.width, still.height), (320, 240));
+        assert_eq!(still_number(&still), frame, "still at frame {frame}");
+    }
+}
+
+fn a_still_is_decoded_at_the_size_asked_for() {
+    let Some(clip) = barcode_clip() else { return };
+    let still = pixel_video::still(clip, frame_ms(45), 160, 400, true).unwrap();
+    assert_eq!((still.width, still.height), (160, 120));
+    assert_eq!(still_number(&still), 45);
+}
+
+fn variant(name: &str, args: &[&str]) -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let path = source.with_file_name(name);
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(args)
+        .arg(&path)
+        .status();
+    match status {
+        Ok(status) if status.success() => Some(path),
+        _ => panic!("ffmpeg could not make {name}"),
+    }
+}
+
+fn other_profiles_and_containers_decode_too() {
+    let cases: [(&str, &[&str]); 4] = [
+        ("baseline.mp4", &["-c:v", "libx264", "-profile:v", "baseline", "-g", "30", "-pix_fmt", "yuv420p"]),
+        ("main.mp4", &["-c:v", "libx264", "-profile:v", "main", "-g", "30", "-pix_fmt", "yuv420p"]),
+        ("barcode.mov", &["-c", "copy"]),
+        ("barcode.m4v", &["-c", "copy"]),
+    ];
+    for (name, args) in cases {
+        let Some(clip) = variant(name, args) else { return };
+        let still = pixel_video::still(&clip, frame_ms(52), 320, 240, true).unwrap();
+        assert_eq!(still_number(&still), 52, "{name}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn unsupported_files_fail_naming_what_they_are() {
+    let cases: [(&str, &[&str], &str); 5] = [
+        ("hevc.mp4", &["-c:v", "libx265", "-tag:v", "hvc1", "-x265-params", "log-level=none"], "HEVC (H.265) video (hvc1)"),
+        ("h264.mkv", &["-c:v", "copy"], "a Matroska/WebM container"),
+        ("ten-bit.mp4", &["-c:v", "libx264", "-pix_fmt", "yuv420p10le"], "10-bit H.264"),
+        ("four-two-two.mp4", &["-c:v", "libx264", "-pix_fmt", "yuv422p"], "4:2:2 H.264"),
+        ("interlaced.mp4", &["-c:v", "libx264", "-flags", "+ildct+ilme", "-x264opts", "interlaced=1", "-pix_fmt", "yuv420p"], "interlaced H.264"),
+    ];
+    for (name, args, found) in cases {
+        let Some(clip) = variant(name, args) else { return };
+        for error in [
+            pixel_video::open(&clip).err(),
+            pixel_video::info(&clip).err(),
+            pixel_video::still(&clip, 0.0, 64, 64, true).err(),
+        ] {
+            let error = error.unwrap_or_else(|| panic!("{name} opened"));
+            assert!(error.contains(found), "{name}: {error}");
+            assert!(error.contains("H.264 video in MP4, MOV or M4V"), "{name}: {error}");
+        }
+    }
+}
+
+fn ffmpeg(name: &str, before_input: &[&str], input: &Path, after_input: &[&str]) -> PathBuf {
+    let path = input.with_file_name(name);
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error"])
+        .args(before_input)
+        .arg("-i")
+        .arg(input)
+        .args(after_input)
+        .arg(&path)
+        .status();
+    assert!(status.is_ok_and(|status| status.success()), "ffmpeg could not make {name}");
+    path
+}
+
+struct Screen {
+    size: (u32, u32),
+    frame: Option<(u32, u32, Vec<u8>)>,
+    writes: usize,
+}
+
+impl Surfaces for Screen {
+    fn draw_size(&self, _surface: u32) -> Option<(u32, u32)> {
+        Some(self.size)
+    }
+
+    fn write(&mut self, _surface: u32, width: u32, height: u32, bgra: &[u8], stride: usize) {
+        let tight = (0..height as usize).flat_map(|row| &bgra[row * stride..row * stride + width as usize * 4]).copied().collect();
+        self.frame = Some((width, height, tight));
+        self.writes += 1;
+    }
+
+    fn delete(&mut self, _surface: u32) {}
+}
+
+struct Hub {
+    videos: Videos,
+    screen: Screen,
+}
+
+impl Hub {
+    fn open(path: &Path) -> Hub {
+        let mut hub = Hub { videos: Videos::default(), screen: Screen { size: (320, 240), frame: None, writes: 0 } };
+        hub.command(pixel_video::Command::Open { id: 1, path: path.to_path_buf(), surface: 1 });
+        hub.settle();
+        hub
+    }
+
+    fn command(&mut self, command: pixel_video::Command) {
+        self.videos.apply(&mut self.screen, &mut Vec::new(), command);
+    }
+
+    fn tick(&mut self) {
+        self.videos.tick(&mut self.screen, &mut Vec::new());
+        std::thread::sleep(Duration::from_millis(4));
+    }
+
+    fn settle(&mut self) -> u32 {
+        let before = self.screen.writes;
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while self.screen.writes == before && Instant::now() < deadline {
+            self.tick();
+        }
+        let quiet = Instant::now() + Duration::from_millis(150);
+        while Instant::now() < quiet {
+            self.tick();
+        }
+        self.number()
+    }
+
+    fn number(&self) -> u32 {
+        let (width, height, bgra) = self.screen.frame.as_ref().expect("a frame was drawn");
+        frame_number(bgra, *width, *height, *width as usize * 4)
+    }
+}
+
+const VFR_FRAMES: u32 = 16;
+
+fn variable_rate_clip() -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let path = source.with_file_name("variable-rate.mp4");
+    let lum = format!("if(lt(Y,{STRIP}),if(mod(floor(N/pow(2,floor(X/{BLOCK}))),2),235,16),128)");
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg(format!("color=black:s=320x240:r=100:d={}", f64::from(VFR_FRAMES) / 100.0))
+        .args([
+            "-vf",
+            &format!("format=yuv420p,geq=lum='{lum}':cb=128:cr=128,setpts='(floor(N/4)*0.2+mod(N,4)*0.01)/TB'"),
+            "-fps_mode",
+            "passthrough",
+            "-c:v",
+            "libx264",
+            "-g",
+            "8",
+            "-pix_fmt",
+            "yuv420p",
+        ])
+        .arg(&path)
+        .status();
+    assert!(status.is_ok_and(|status| status.success()), "ffmpeg could not make variable-rate.mp4");
+    Some(path)
+}
+
+fn stepping_visits_every_frame_of_a_variable_rate_clip_once() {
+    let Some(clip) = variable_rate_clip() else { return };
+    let mut hub = Hub::open(&clip);
+    let mut forward = vec![hub.number()];
+    for _ in 1..VFR_FRAMES {
+        hub.command(pixel_video::Command::Step { id: 1, frames: 1 });
+        forward.push(hub.settle());
+    }
+    assert_eq!(forward, (0..VFR_FRAMES).collect::<Vec<_>>(), "stepping forward");
+    let mut back = vec![hub.number()];
+    for _ in 1..VFR_FRAMES {
+        hub.command(pixel_video::Command::Step { id: 1, frames: -1 });
+        back.push(hub.settle());
+    }
+    assert_eq!(back, (0..VFR_FRAMES).rev().collect::<Vec<_>>(), "stepping back");
+}
+
+fn a_fast_seek_lands_inside_the_trim() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut hub = Hub::open(clip);
+    hub.command(pixel_video::Command::Range { id: 1, start: Some(frame_ms(35) - 0.5), end: Some(frame_ms(50)) });
+    hub.settle();
+    for frame in [41, 36, 49] {
+        hub.command(pixel_video::Command::Seek { id: 1, ms: frame_ms(frame), exact: false });
+        let shown = hub.settle();
+        assert!((35..=50).contains(&shown), "a fast seek to {frame} inside the trim 35..=50 showed {shown}");
+    }
+}
+
+fn edit_lists_choose_what_is_shown() {
+    let Some(source) = barcode_clip() else { return };
+    // A stream copy cut 1.4 s in keeps the keyframe before it (x264 put it at frame 32) and an edit list that shows
+    // 32 frames from frame 42, as ffmpeg itself and AVFoundation play it.
+    let trimmed = ffmpeg("trimmed.mp4", &["-ss", "1.4", "-t", "1.0"], source, &["-c", "copy"]);
+    let info = pixel_video::info(&trimmed).unwrap();
+    assert!((info.duration_ms - 32.0 * 1000.0 / FPS).abs() < 2.0, "trimmed duration {}", info.duration_ms);
+    for (ms, frame) in [(0.0, 42), (frame_ms(5), 47), (frame_ms(31), 73)] {
+        let still = pixel_video::still(&trimmed, ms, 320, 240, true).unwrap();
+        assert_eq!(still_number(&still), frame, "trimmed still at {ms} ms");
+    }
+    assert_eq!(Hub::open(&trimmed).number(), 42, "first frame the trimmed clip plays");
+    // An empty first edit holds the picture back half a second.
+    let delayed = ffmpeg("delayed.mp4", &["-itsoffset", "0.5"], source, &["-c", "copy"]);
+    let info = pixel_video::info(&delayed).unwrap();
+    assert!((info.duration_ms - 3500.0).abs() < 2.0, "delayed duration {}", info.duration_ms);
+    for frame in [0, 10, 89] {
+        let still = pixel_video::still(&delayed, 500.0 + frame_ms(frame), 320, 240, true).unwrap();
+        assert_eq!(still_number(&still), frame, "delayed still at frame {frame}");
+    }
+}
+
+// Rewrites the clip's edit list (stored after the media, so no offsets move) into two separate segments.
+#[cfg(target_os = "linux")]
+fn two_segment_clip() -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let mut data = std::fs::read(source).ok()?;
+    let find = |data: &[u8], kind: &[u8], from: usize| data[from..].windows(4).position(|w| w == kind).map(|at| from + at - 4);
+    let elst = find(&data, b"elst", 0)?;
+    let size = u32::from_be_bytes(data[elst..elst + 4].try_into().ok()?) as usize;
+    let mut entries = Vec::new();
+    for (duration, media_time) in [(1000u32, 1024i32), (1000, 31744)] {
+        entries.extend_from_slice(&duration.to_be_bytes());
+        entries.extend_from_slice(&media_time.to_be_bytes());
+        entries.extend_from_slice(&0x0001_0000u32.to_be_bytes());
+    }
+    let mut body = vec![0u8, 0, 0, 0];
+    body.extend_from_slice(&2u32.to_be_bytes());
+    body.extend_from_slice(&entries);
+    let grown = 8 + body.len() - size;
+    let mut replaced = (8 + body.len() as u32).to_be_bytes().to_vec();
+    replaced.extend_from_slice(b"elst");
+    replaced.extend_from_slice(&body);
+    data.splice(elst..elst + size, replaced);
+    for parent in [&b"moov"[..], b"trak", b"edts"] {
+        let at = find(&data, parent, 0)?;
+        let old = u32::from_be_bytes(data[at..at + 4].try_into().ok()?) as usize;
+        data[at..at + 4].copy_from_slice(&((old + grown) as u32).to_be_bytes());
+    }
+    let path = source.with_file_name("two-segments.mp4");
+    std::fs::write(&path, data).ok()?;
+    Some(path)
+}
+
+#[cfg(target_os = "linux")]
+fn an_edit_list_with_several_segments_is_refused() {
+    let Some(clip) = two_segment_clip() else { return };
+    let error = pixel_video::info(&clip).unwrap_err();
+    assert!(error.contains("an edit list with 2 segments"), "{error}");
+    assert!(pixel_video::open(&clip).is_err());
+}
+
+fn fragmented_files_play() {
+    let Some(source) = barcode_clip() else { return };
+    for (name, flags) in [
+        ("fragmented.mp4", "frag_keyframe+empty_moov+default_base_moof"),
+        ("fragments-after-moov.mp4", "frag_keyframe"),
+        ("fragments-without-offsets.mp4", "frag_keyframe+empty_moov+omit_tfhd_offset+separate_moof"),
+    ] {
+        let clip = ffmpeg(name, &[], source, &["-c", "copy", "-movflags", flags]);
+        let info = pixel_video::info(&clip).unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!((info.width, info.height), (320, 240), "{name}");
+        // Without an edit list the B-frame delay ffmpeg leaves in the composition times stays: frames start 2 in.
+        assert!((info.duration_ms - 92.0 * 1000.0 / FPS).abs() < 2.0, "{name} duration {}", info.duration_ms);
+        for frame in [0, 31, 87] {
+            let still = pixel_video::still(&clip, frame_ms(frame + 2), 320, 240, true).unwrap();
+            assert_eq!(still_number(&still), frame, "{name} still at frame {frame}");
+        }
+        let mut hub = Hub::open(&clip);
+        hub.command(pixel_video::Command::Seek { id: 1, ms: frame_ms(47 + 2), exact: true });
+        assert_eq!(hub.settle(), 47, "{name} exact seek");
+    }
+}
+
+fn a_still_of_a_missing_file_is_an_error() {
+    assert!(pixel_video::still(Path::new("/nonexistent/clip.mp4"), 0.0, 10, 10, true).is_err());
+    assert!(pixel_video::open(Path::new("/nonexistent/clip.mp4")).is_err());
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut player = pixel_video::open(clip).unwrap();
+    wait_for("the video to load", || player.status().info.is_some());
+    let info = player.status().info.unwrap();
+    assert_eq!((info.width, info.height), (320, 240));
+    assert!((info.frame_rate - FPS).abs() < 0.01, "frame rate {}", info.frame_rate);
+    assert!((info.duration_ms - 3000.0).abs() < 40.0, "duration {}", info.duration_ms);
+    assert!(!info.has_audio);
+    player.set_frame_size(Some((160, 120)));
+    for frame in [44, 13, 75, 31] {
+        player.seek(frame_ms(frame), Tolerance::Exact);
+        let mut shown = None;
+        wait_for("the seeked frame", || {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), (160, 120));
+                shown = Some(frame_number(f.bgra, f.width, f.height, f.stride));
+            }) && shown == Some(frame)
+        });
+        let status = player.status();
+        assert!(!status.seeking);
+        assert_eq!(status.playback, Playback::Paused);
+        assert!((status.time_ms - frame_ms(frame)).abs() < 2.0, "time {} for frame {frame}", status.time_ms);
+    }
+}
+
+fn playing_advances_the_clock_and_the_frames_together() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut player = pixel_video::open(clip).unwrap();
+    wait_for("the video to load", || player.status().info.is_some());
+    player.set_frame_size(Some((320, 240)));
+    player.set_playing(true);
+    let started = Instant::now();
+    let mut seen = Vec::new();
+    while started.elapsed() < Duration::from_millis(1500) {
+        player.take_frame(&mut |f| seen.push(frame_number(f.bgra, f.width, f.height, f.stride)));
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    let status = player.status();
+    assert_eq!(status.playback, Playback::Playing);
+    assert!(status.time_ms > 1000.0 && status.time_ms < 2000.0, "time {}", status.time_ms);
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "frames out of order: {seen:?}");
+    assert!(seen.len() >= 5, "only {} frames in 1.5s: {seen:?}", seen.len());
+    let mut last = 0;
+    wait_for("a fresh frame", || player.take_frame(&mut |f| last = frame_number(f.bgra, f.width, f.height, f.stride)));
+    let time_ms = player.status().time_ms;
+    assert!((f64::from(last) * 1000.0 / FPS - time_ms).abs() < 70.0, "frame {last} at {time_ms}ms");
+    player.set_rate(2.0);
+    wait_for("the end", || player.status().playback == Playback::Ended);
+    player.set_rate(1.0);
+    player.seek(0.0, Tolerance::Exact);
+    player.set_playing(true);
+    wait_for("playing again from the start", || player.status().playback == Playback::Playing);
+    player.seek(1000.0, Tolerance::Exact);
+    wait_for("playing after a seek", || {
+        player.take_frame(&mut |_| {});
+        let status = player.status();
+        status.playback == Playback::Playing && status.time_ms > 1000.0
+    });
+    player.seek(3000.0, Tolerance::Exact);
+    player.seek(0.0, Tolerance::Exact);
+    player.set_playing(true);
+    std::thread::sleep(Duration::from_millis(200));
+    player.seek(1000.0, Tolerance::Exact);
+    wait_for("playing after looping from the very end", || {
+        player.take_frame(&mut |_| {});
+        let status = player.status();
+        status.playback == Playback::Playing && status.time_ms > 1100.0
+    });
+}
+
+// AVFoundation updates a player's status on the main thread, as it does in an app, where the main thread runs its own
+// loop while the engine thread polls the player. The tests poll from their own thread the same way.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn run_main_loop_until(done: &std::sync::atomic::AtomicBool) {
+    use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
+    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+        unsafe { CFRunLoop::run_in_mode(kCFRunLoopDefaultMode, 0.01, false) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_main_loop_until(done: &std::sync::atomic::AtomicBool) {
+    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn main() {
+    let tests: Vec<(&str, fn())> = vec![
+        ("an_exact_still_shows_the_requested_frame", an_exact_still_shows_the_requested_frame),
+        ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
+        ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
+        (
+            "the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame",
+            the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame,
+        ),
+        ("playing_advances_the_clock_and_the_frames_together", playing_advances_the_clock_and_the_frames_together),
+        ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
+        ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
+        ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),
+        ("a_fast_seek_lands_inside_the_trim", a_fast_seek_lands_inside_the_trim),
+        ("edit_lists_choose_what_is_shown", edit_lists_choose_what_is_shown),
+        #[cfg(target_os = "linux")]
+        ("an_edit_list_with_several_segments_is_refused", an_edit_list_with_several_segments_is_refused),
+        ("fragmented_files_play", fragmented_files_play),
+        #[cfg(target_os = "linux")]
+        ("unsupported_files_fail_naming_what_they_are", unsupported_files_fail_naming_what_they_are),
+    ];
+    let filter = std::env::args().nth(1).filter(|arg| !arg.starts_with('-'));
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished = done.clone();
+    let runner = std::thread::spawn(move || {
+        let _finish = Finish(finished);
+        like_the_engine_thread();
+        let run = |label: &str| {
+            for &(name, test) in &tests {
+                if filter.as_ref().is_some_and(|filter| !name.contains(filter.as_str())) {
+                    continue;
+                }
+                println!("test {name}{label} ...");
+                test();
+                println!("test {name}{label} ok");
+            }
+        };
+        run("");
+    });
+    run_main_loop_until(&done);
+    if runner.join().is_err() {
+        std::process::exit(1);
+    }
+}
+
+// The engine thread runs at interactive priority; a background process may still see a 4ms sleep take 200ms.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn like_the_engine_thread() {
+    const QOS_CLASS_USER_INTERACTIVE: u32 = 0x21;
+    unsafe extern "C" {
+        fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+    }
+    unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+}
+
+#[cfg(not(target_os = "macos"))]
+fn like_the_engine_thread() {}
+
+struct Finish(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Finish {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}

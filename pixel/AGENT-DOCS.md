@@ -15,6 +15,8 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/react/components.ts` | component definitions, `NodeHandle` |
 | `packages/pixel/src/react/styles.ts` | `Style`, `Color`, borders, gradients |
 | `packages/pixel/src/react/surface.ts` | `Surface`, `SurfaceCapture` |
+| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoStill`: read a video file without playing it |
+| `packages/pixel/src/video.tsx` | `Video`, `VideoHandle`, `useVideoTime`, `useVideoState`, `useVideoInfo` |
 | `packages/pixel/src/react/native.ts` | `EngineInfo`, `TerminalColors`, `highlight`, `diff`, `parseMarkdown`, recording encoders |
 | `packages/pixel/src/react/markdown.tsx` | `Markdown` |
 | `packages/pixel/src/webview.tsx` | `WebView`, `WebViewProps`, `WebViewHandle`, `WebViewRecording` |
@@ -22,8 +24,6 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/devtools.tsx` | `DevTools` component |
 | `packages/pixel/src/theme.ts` | `makeTheme`, `Theme` |
 | `packages/pixel/src/layout.ts` | `useRect` |
-| `packages/pixel/src/instances.ts` | instance records, `listInstances`, `findOwner` |
-| `packages/pixel/src/host/` | same-pane tabs and TUI embedding |
 | `packages/pixel/src/ssh/index.ts` | `@zenbu-labs/pixel/ssh` |
 | `packages/pixel/src/pair/` | `@zenbu-labs/pixel/pair`: `transferToLocalRendering`, `handleLocalRendering` |
 | `packages/pixel/src/terminal/stream.ts` | drawing into a stream terminal: the env names, building and reading them |
@@ -38,6 +38,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `engine/crates/pixel-kitty/` | the pixel kitty renderer: kitty graphics frames for kitty, Ghostty, iTerm2, rex, tmux and herdr, the frame transports (shared memory, files, inline), macOS native scroll |
 | `engine/crates/pixel-bridge/` | the JSON op/event protocol between JS and the engine, shared by every host |
 | `engine/crates/pixel-node/` | the node addon; `register_backend` adds backends, `PixelEngine.withBackend` makes one |
+| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), info and stills, and `Videos`, which the engine thread ticks |
 
 ## Examples
 
@@ -45,13 +46,14 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | --- | --- |
 | `packages/create-pixel/template` | the `npm create @zenbu-labs/pixel@latest` starter; run it from the repo root with `pnpm starter` |
 | `examples/hello` | `createRoot` + `root.loadURL`, one full screen page |
-| `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script, guest tabs |
+| `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script |
 | `examples/transparent` | transparent root and transparent `WebView` |
 | `examples/ssh` | `connectSsh` with a remote bundle, proxied `WebView` |
 | `examples/daemon` | one Electron process serving many terminals via `createRoot({ tty, sessionEnv })` |
 | `examples/tui-host-ts` | TypeScript TUI that embeds a pixel app with `PIXEL_EMBED` |
 | `examples/tui-host` | the same host in Python |
 | `examples/geometry-debug` | WebView with custom chrome and a live panel of engine geometry, resize events and transmits |
+| `examples/video-player` | a custom player on `<Video>` and its ref: scrub bar with a `videoStill` filmstrip, rates, frame steps, loop, trim; `pixel examples/video-player -- <file> [--muted]` |
 | `../browser` | terminal-browser, the largest pixel app |
 | `../claude-code-plugin` | pixel frames rendered inside a Claude Code pane |
 
@@ -101,14 +103,13 @@ function createRoot(options?: RootOptions): Root
 
 | field | what it does |
 | --- | --- |
-| `name?: string` | name stored in the instance record and shown in tab strips |
+| `name?: string` | name sent to the embedding host |
 | `fonts?: FontFace[]` | font files added before the first frame, see Fonts |
 | `onKey?(event: EngineKeyEvent): boolean \| void` | called for every key; return `true` to stop it reaching the focused WebView or Input |
 | `onQuit?(view: WebViewHandle \| null)` | called when a page navigates to `pixel://quit` or calls `pixel.quit()`; default stops the root |
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
-| `onPaste?(text)` | text paste |
-| `onPasteImage?(image: PastedImage)` | image paste |
+| `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
@@ -131,10 +132,10 @@ function createRoot(options?: RootOptions): Root
 | `stop(code?)` | unmounts, restores the terminal, calls `onExit` |
 | `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
 | `displayScale: number` | device pixel ratio |
-| `hosted: boolean` | true when running as a guest tab or embedded |
+| `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setClipboard(text)` | copies via OSC 52 |
-| `requestClipboardImage()` | requests a clipboard image, delivered to `onPasteImage` |
+| `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
 | `setKeyCapture(keys: string[])` | listed keys go to `onKey` even while an `Input` is focused; a bare name (`"enter"`, `"a"`) matches only the unmodified key, a chord (`"shift+v"`, `"ctrl+r"`, `"shift+enter"`) matches exactly those modifiers, and a bare character (`"V"`, `":"`) also matches the shifted key that types it |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
@@ -167,6 +168,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `flexWrap` | `"nowrap" \| "wrap"`; wrapped lines pack to the start |
 | `flexGrow`, `flexShrink` | `number` |
 | `flexBasis`, `width`, `height`, `minWidth`, `maxWidth`, `maxHeight` | `number \| "${n}%" \| "auto"` |
+| `aspectRatio` | `number`, width ÷ height. With one side set, the other follows. Fitting media inside a box without measuring it: `{ height: "100%", maxWidth: "100%", aspectRatio }` in a centered row |
 | `padding`, `margin` | `number \| { top, right, bottom, left }` |
 | `gap` | `number` |
 | `position` | `"flow" \| "absolute" \| "sticky"` (sticky: `inset.top` is how close to the top of the scroll area it stops; it stays inside its parent and paints over the parent's other children) |
@@ -178,6 +180,8 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `justifyContent` | `"start" \| "center" \| "end" \| "space-between"` |
 | `alignItems` | `"start" \| "center" \| "end" \| "stretch"` |
 | `background` | `Color \| { from: [x, y], to: [x, y], stops: [{ at, color }] }` |
+| `mask` | `{ from: [x, y], to: [x, y], stops: [{ at, alpha }] }`. Fades the box and everything in it: each stop sets how much shows (0 to 1) at that point along `from`→`to`, which are fractions of the box. `at` is a fraction of that line or a pixel distance along it (`"48px"`). Fading a clipped box's top edge: `{ from: [0, 0], to: [0, 1], stops: [{ at: 0, alpha: 0 }, { at: "48px", alpha: 1 }] }`. It fades the box's own pixels, so whatever is behind shows through, a translucent terminal included. In the cell renderer a cell's colors mix toward what was under it |
+| `backdropFilter` | `{ blur }[]`. Blurs what is already drawn under the box (`blur` is the standard deviation in pixels) before the box draws; with a `mask` on the same box the blur fades out along it. Not drawn by the cell renderer |
 | `cornerRadius` | `number \| { topLeft, topRight, bottomRight, bottomLeft }` |
 | `border` | `{ width, color } \| { top?, right?, bottom?, left?: [width, color] }` |
 | `color`, `hoverBackground`, `hoverColor`, `selectionColor` | `Color` |
@@ -185,7 +189,8 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `fontFamily` | `string \| string[]`, see Fonts |
 | `fontWeight` | `number \| "normal" \| "bold"` |
 | `fontStyle` | `"normal" \| "italic"` |
-| `opaque`, `wrap`, `ellipsis`, `selectable` | `boolean` |
+| `opaque`, `wrap`, `selectable` | `boolean` |
+| `ellipsis` | `boolean \| { range?: [start, end], at?: "end" \| "start" \| "middle", marker? }`. A line that doesn't wrap and is too wide for its box is cut and shows `marker` (`"…"` by default) where it was cut. `range` is the part that gives way, as UTF-8 byte offsets into the text (the whole line when unset), and `at` is where in it the cut goes. Text with spans is cut too; the marker takes the look of the text just before the cut. `Bash(` + args + `)` with `range` over the args keeps the closing paren. In a row, text with `ellipsis` shrinks to fit like any clipped box rather than holding the row open at its full width; a `minWidth` still holds |
 | `scrollbar` | `ScrollbarStyle` |
 | `selectionMode` | `"text" \| "unified"` |
 | `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...) |
@@ -208,13 +213,14 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 | --- | --- |
 | `Box` | `BoxProps` `:87`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; the nearest box with the handler gets it, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (also fire when layout moves a box under or away from a pointer that is not moving), `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
 | `Text` | `TextProps` `:142`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPasteImage`, `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
-| `Image` | `ImageProps` `:228`. `src` path or url, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
+| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (called before pasted text is inserted; `event.preventDefault()` keeps it out, and must be called synchronously. The engine waits for the handler, and keys typed meanwhile land after the paste; an input without `onPaste` inserts immediately), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Image` | `ImageProps` `:228`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
 | `Path` | `PathProps` `:116`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
 | `MarkedText` | `MarkedTextProps` `:214`. `text`, `marks`, `renderMark`, `serializeMark` |
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
 | `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `highlight`, `highlightBg` |
 | `WebView` | see WebView |
+| `Video` | `packages/pixel/src/video.tsx`. `src`, `fit: "contain" \| "cover" \| "fill"`, `muted`, `loop`, `rate`, `volume`, `range`, `onReady`, `onTime`, `onState`, `ref` → `VideoHandle`, plus `Box` props except `surface` and `children`. See Video |
 | `DevTools` | `packages/pixel/src/devtools.tsx:100`. `target: RefObject<WebViewHandle> \| WebViewHandle`, `dock: "bottom" \| "right"`, `panel`, `onAction("close" \| "dock-bottom" \| "dock-right")`, `style`, `keepFrame` |
 
 ### Events
@@ -228,6 +234,7 @@ WheelEvent   { x, y, deltaX, deltaY, precise, mods }                     // :38
 PointerEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :47
 DragEvent    { phase: "start" | "move" | "end", x, y, mods }             // :60
 PastedImage  { path, width, height, source: "clipboard" | "osc" | "file" } // :164
+PasteEvent   { text, path, image, defaultPrevented, preventDefault() }  // :171. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text
 ```
 
 Coordinates are pixels relative to the element.
@@ -256,6 +263,69 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 | `clear()` | clears the surface |
 | `startCapture(dir): SurfaceCapture` | records frames to `dir` |
 | `close()` | releases the surface |
+
+## Video
+
+`packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
+
+`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
+
+```tsx
+const video = useRef<VideoHandle>(null);
+const [trim, setTrim] = useState<VideoRange | null>(null);
+
+<Video
+  ref={video}
+  src="/path/clip.mp4"
+  fit="contain"
+  muted loop rate={1} volume={1} range={trim}
+  onReady={() => video.current?.play()}
+  style={{ flexGrow: 1 }}
+/>
+<TimeLabel video={video} />          // useVideoTime(video) inside
+
+video.current?.seek(ms, { exact: true });
+video.current?.step(1);
+```
+
+### Props
+
+| prop | what it does |
+| --- | --- |
+| `src: string` | the file; a new value opens a new playback |
+| `fit` | `"contain"` (default: the whole frame, the box's background around it), `"cover"` (fills the box and crops), `"fill"` (stretches) |
+| `muted`, `loop`, `rate`, `volume` | default `false`, `false`, `1`, `1` (volume `0..1`); `loop` repeats the file, or the range |
+| `range: { startMs, endMs } \| null` | trim: playback, looping, seeks and steps stay inside it; setting a range moves a position outside it to its start |
+| `onReady(info)` | `VideoInfo` `{ durationMs, width, height, frameRate, hasAudio, rotation }` once the file is open; `width` and `height` are the displayed size, after the file's rotation (`rotation`, clockwise degrees). `hasAudio` is always `false` on Linux, which plays video silently |
+| `onTime(ms)` | about 8 times a second while playing, and right after every seek; never per frame |
+| `onState(state)` | `"loading" \| "paused" \| "playing" \| "buffering" \| "ended" \| { error }` |
+
+### VideoHandle (the ref)
+
+| member | what it does |
+| --- | --- |
+| `timeMs`, `state`, `info`, `playing` | the latest values |
+| `play()`, `pause()`, `toggle()` | playing past the end, or from outside the range, starts again at the range's start |
+| `seek(ms, { exact? })` | without `exact` it lands on a nearby keyframe, fast enough to follow a dragged scrubber; seek exactly on release. Seeks past the end land on the last frame |
+| `step(frames)` | pauses and moves by whole frames, frame accurate |
+| `currentTimeMs()` | the time now, estimated between updates, for a smoothly moving playhead |
+| `stats(): Promise<VideoStats>` | `{ framesShown, firstFrameMs, lastSeek: { exact, ms } }`, for measuring playback |
+
+Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)`. They work before the ref is attached (`0`, `"loading"`, `null`) and follow a new playback when `src` changes. Pass an object ref (`useRef`, `createRef`), not a callback ref.
+
+### Files without a player
+
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
+
+### How a frame travels
+
+- `Videos` (`pixel-video/src/hub.rs`) lives on the engine thread (`pixel-node/src/lib.rs` drains its commands and ticks it after each pump). Each tick it polls every player, applies loop and range, and asks the engine for the size its `<Video>` box is laid out at (`Engine::surface_draw_size`).
+- The player decodes at that size: on macOS `AVPlayerItemVideoOutput` with BGRA pixel buffer attributes at that size (AVFoundation decodes with VideoToolbox and scales; a rotated file gets an `AVVideoComposition` built from the asset), on Linux by the decoder's own scaling (below). The frame due at the player's clock is copied straight into the view's surface (`Engine::ingest_surface`), so painting never resamples it and only the video's rect is damaged; the kitty presenter sends just that region with its usual transports.
+- While a video plays the engine wakes about twice per source frame; when paused it sleeps. On macOS AVPlayer owns the clock, the sound and A/V sync; on Linux the player keeps the clock itself (`src/linux/player.rs`).
+- On Linux there are no system libraries: `mp4parse` reads the container and `openh264`, compiled from source into `pixel.node`, decodes, in the process (`src/linux/`). Each playback has one decoder on its own thread, which decodes a few frames ahead of the playhead into a small ring, already scaled and converted to BGRA at the drawn size in one bilinear pass (BT.709 or BT.601, limited or full range, from the stream's VUI) and turned by the file's rotation. An exact seek decodes from the keyframe before the target and drops frames up to it; a fast seek lands on the nearest keyframe; a step forward to a frame already decoded is free. `videoInfo` and `videoStill` use their own parser and decoder, and stills decode at the requested size.
+- What Linux plays: 8-bit 4:2:0 progressive H.264 (Baseline, Main and High profiles, CABAC and B-frames included) in MP4, MOV and M4V files, with rotation. It plays them silently. Anything else (HEVC, VP8/9, AV1, ProRes, Matroska/WebM and other containers, 10-bit, 4:2:2, 4:4:4, interlaced) fails to open with an error naming what the file is and what is supported; the list is at the top of `src/linux/mod.rs`.
+- Build: nothing extra on macOS or Linux. Other platforms don't build.
+- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
 
 ## WebView
 
@@ -331,10 +401,9 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `parseMarkdown(source, streaming?): MarkdownBlock[]` | `react/native.ts:238` | markdown blocks |
 | `captureFilmstrip(dir, frames, tileWidth, width, height)` | `react/native.ts:228` | image strip from recorded frames |
 | `encodeRecording(jobJson, onProgress?)` | `react/native.ts:215` | encodes recorded frames to video |
+| `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)` | `video.tsx` | the time (a few updates a second), state and info of the `<Video>` holding `ref` |
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
-| `listInstances(env?): Instance[]` | `instances.ts:66` | running pixel apps |
-| `findOwner(tty, env?): Instance \| null` | `instances.ts:88` | the app that owns a tty |
 | `QUIT_URL` | `web/host.ts:20` | `"pixel://quit"` |
 
 ## @zenbu-labs/pixel/ssh
@@ -441,7 +510,6 @@ Tests: `packages/pixel/test/pair.test.js`.
 | `shellIn(env): Run` | runs a command in a login shell |
 | `bracketedPaste(text)`, `shellLiteral(text)`, `PASTE_KEY` | text helpers for `sendText` |
 | `callerTty()` | `{ path, denied }` for the calling process |
-| `listInstances`, `findOwner`, `EMBED_PROTOCOL` | instance records |
 
 `Terminal` interface (`packages/pixel/src/terminal/terminal.ts:34`). Every method is optional:
 
@@ -455,24 +523,13 @@ SplitRequest { from: Pane; direction: "right" | "left" | "down" | "up"; command:
 
 Implementations: `packages/pixel/src/terminal/terminals/*.ts`, registered in `terminals/index.ts`. Terminals can also implement the same methods over a unix socket: `../README.md#implementing-the-api-in-your-terminal`, client in `../shared/src/terminal-socket.ts`.
 
-## Same-pane tabs
-
-`packages/pixel/src/host/`
-
-- The first pixel app on a tty owns it. It writes an instance record and listens on a unix socket.
-- A later `pixel` launch on the same tty joins the owner as a guest tab.
-- alt+1..9 selects a tab. alt+[ and alt+] cycle tabs.
-- When the owner exits, a guest takes over the tty.
-- `root.hosted` is true for guests.
-
 ## Embedding in a TUI
 
-`packages/pixel/src/host/server.ts` (`GuestMessage` at `:24`), env handling in `packages/pixel/src/root.tsx:117`. Reference hosts: `examples/tui-host-ts/src/host.ts`, `examples/tui-host/host.py`.
+Messages the app accepts are parsed in `engine/crates/pixel-terminal/src/hosted.rs` (`parse_line` at `:106`), env handling in `packages/pixel/src/root.tsx:94`. Reference hosts: `examples/tui-host-ts/src/host.ts`, `examples/tui-host/host.py`.
 
 The host starts the app with:
 - `PIXEL_EMBED=<socket path>`
 - `PIXEL_TTY=<host tty>`
-- `PIXEL_PANE` unset
 
 Messages are newline delimited JSON over that socket.
 
@@ -507,7 +564,7 @@ The engine draws through `pixel_core::backend::Backend` (`engine/crates/pixel-co
 - Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
 - Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`). `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
 - Surfaces drawn by the host: match them to JS surfaces with `surfaceId` from `@zenbu-labs/pixel/core`.
-- Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for retarget and the presenter overlay).
+- Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for the presenter overlay).
 - Node: a backend package ships its own `.node` built from `pixel-node` plus its crate, calls `register_backend`, and makes its engine with `PixelEngine.withBackend(name, options)`.
 - Hosts without node: install a binding with `setBinding` and use `createRoot({ engine })` from `@zenbu-labs/pixel/core`.
 - Terminal renderers: `TerminalBackend` holds one `Box<dyn Presenter>` and asks it everything that depends on how frames are drawn (presenting, idle work, deadlines, pointer shapes, the device, native scroll input). `KittyPresenter` wraps `pixel_kitty::Kitty`, which reaches the terminal through its `Tty` trait; `CellsPresenter` wraps `pixel_cells::CellPresenter`. `PIXEL_RENDERER=kitty|cells` picks one (kitty is the default, which `pixel` keeps when the graphics probe passes); `root.info.renderer` says which.
