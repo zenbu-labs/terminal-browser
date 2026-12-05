@@ -16,7 +16,7 @@ use objc2_core_video::{
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString};
 
-use super::{cm_time, file_url, ms_of, ns};
+use super::{cm_time, file_url, ms_of, ns, orientation};
 use crate::Still;
 
 struct Reading {
@@ -24,6 +24,7 @@ struct Reading {
     output: Retained<AVAssetReaderTrackOutput>,
     track: Retained<AVAssetTrack>,
     rotation: u32,
+    mirrored: bool,
 }
 
 fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
@@ -53,9 +54,8 @@ fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
     if !unsafe { reader.startReading() } {
         return Err(failure(&reader));
     }
-    let transform = unsafe { track.preferredTransform() };
-    let rotation = (transform.b.atan2(transform.a).to_degrees().round() as i32).rem_euclid(360) as u32;
-    Ok(Reading { reader, output, track, rotation })
+    let (rotation, mirrored) = orientation(&track);
+    Ok(Reading { reader, output, track, rotation, mirrored })
 }
 
 fn failure(reader: &AVAssetReader) -> String {
@@ -178,12 +178,12 @@ impl Frames {
         unsafe { CVPixelBufferUnlockBaseAddress(image, CVPixelBufferLockFlags::ReadOnly) };
         // fixme: placeholder copy
         let still = still.ok_or("the video frame's pixels could not be read")?;
-        let rotation = self.reading.rotation;
-        if !matches!(rotation, 90 | 180 | 270) {
+        let Reading { rotation, mirrored, .. } = self.reading;
+        if !matches!(rotation, 90 | 180 | 270) && !mirrored {
             return Ok(still);
         }
         let mut bgra = Vec::new();
-        crate::rotate::rotate(&still.bgra, width as usize, height as usize, rotation, &mut bgra);
+        crate::rotate::rotate(&still.bgra, width as usize, height as usize, rotation, mirrored, &mut bgra);
         let (width, height) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
         Ok(Still { width, height, bgra })
     }

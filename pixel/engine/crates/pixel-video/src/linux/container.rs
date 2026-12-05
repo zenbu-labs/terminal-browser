@@ -25,6 +25,7 @@ pub struct Movie {
     pub width: u32,
     pub height: u32,
     pub rotation: u32,
+    pub mirrored: bool,
 }
 
 impl Movie {
@@ -106,13 +107,13 @@ impl Movie {
         let entries = closed_entries(&rank, &syncs);
         let mut parameter_sets = config.sps.clone();
         parameter_sets.extend(config.pps.iter().cloned());
-        let rotation = track.tkhd.as_ref().map_or(0, |tkhd| {
-            let (a, b) = (f64::from(tkhd.matrix.a), f64::from(tkhd.matrix.b));
-            (b.atan2(a).to_degrees().round() as i32).rem_euclid(360) as u32 / 90 * 90
+        let (rotation, mirrored) = track.tkhd.as_ref().map_or((0, false), |tkhd| {
+            let (a, b, c, d) = (f64::from(tkhd.matrix.a), f64::from(tkhd.matrix.b), f64::from(tkhd.matrix.c), f64::from(tkhd.matrix.d));
+            ((b.atan2(a).to_degrees().round() as i32).rem_euclid(360) as u32 / 90 * 90, a * d - b * c < 0.0)
         });
         let (width, height) = if width > 0 && height > 0 { (width, height) } else { (sps.width, sps.height) };
         Ok((
-            Movie { samples, times_us, first_shown, last_shown, duration_us, entries, parameter_sets, length_size: config.length_size, sps, width, height, rotation },
+            Movie { samples, times_us, first_shown, last_shown, duration_us, entries, parameter_sets, length_size: config.length_size, sps, width, height, rotation, mirrored },
             file,
         ))
     }

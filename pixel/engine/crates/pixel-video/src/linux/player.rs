@@ -94,6 +94,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
 
 fn decode(channel: &Channel, mut stream: Stream) {
     let rotation = stream.movie().rotation;
+    let mirrored = stream.movie().mirrored;
     let sps = &stream.movie().sps;
     let colors = Colors::new(sps.matrix(), sps.full_range);
     let mut unrotated = Vec::new();
@@ -141,13 +142,13 @@ fn decode(channel: &Channel, mut stream: Stream) {
                 height: source_height,
             };
             let mut bgra = buffer.take().unwrap_or_default();
-            if rotation == 0 {
+            if rotation == 0 && !mirrored {
                 bgra.resize(width * height * 4, 0);
                 convert::to_bgra(&planes, colors, width, height, &mut bgra);
             } else {
                 unrotated.resize(convert_width * convert_height * 4, 0);
                 convert::to_bgra(&planes, colors, convert_width, convert_height, &mut unrotated);
-                crate::rotate::rotate(&unrotated, convert_width, convert_height, rotation, &mut bgra);
+                crate::rotate::rotate(&unrotated, convert_width, convert_height, rotation, mirrored, &mut bgra);
             }
             produced.push(Decoded { generation, index, width: size.0, height: size.1, bgra });
         });
