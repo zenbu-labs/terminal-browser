@@ -21,23 +21,26 @@ function fingerprint(electronApp: string): string {
 }
 
 export function devAppExecutable(electronApp: string): string {
-  const app = path.join(DEV_DIR, "terminal-browser.app");
+  const stamp = fingerprint(electronApp).slice(0, 16);
+  const app = path.join(DEV_DIR, stamp, "terminal-browser.app");
   const executable = path.join(app, "Contents", "MacOS", "terminal-browser");
-  const stampFile = path.join(DEV_DIR, "stamp");
-  const stamp = fingerprint(electronApp);
-  try {
-    if (fs.readFileSync(stampFile, "utf8") === stamp && fs.existsSync(executable)) return executable;
-  } catch {}
+  if (fs.existsSync(executable)) return executable;
   process.stderr.write("terminal-browser: preparing the dev app bundle\n");
-  const staging = `${app}.${process.pid}`;
+  const staging = path.join(DEV_DIR, `staging-${process.pid}`, "terminal-browser.app");
   try {
+    fs.mkdirSync(path.dirname(app), { recursive: true });
     execFileSync("bash", [BRAND_SCRIPT, electronApp, staging, DEV_BUNDLE_ID], { stdio: ["ignore", "ignore", "inherit"] });
     execFileSync("codesign", ["--force", "--sign", "-", "--timestamp=none", staging], { stdio: ["ignore", "ignore", "inherit"] });
-    fs.rmSync(app, { recursive: true, force: true });
-    fs.renameSync(staging, app);
-    fs.writeFileSync(stampFile, stamp);
+    try {
+      fs.renameSync(staging, app);
+    } catch (error) {
+      if (!fs.existsSync(executable)) throw error;
+    }
   } finally {
-    fs.rmSync(staging, { recursive: true, force: true });
+    fs.rmSync(path.dirname(staging), { recursive: true, force: true });
+  }
+  for (const entry of fs.readdirSync(DEV_DIR)) {
+    if (entry !== stamp && !entry.startsWith("staging-")) fs.rmSync(path.join(DEV_DIR, entry), { recursive: true, force: true });
   }
   return executable;
 }

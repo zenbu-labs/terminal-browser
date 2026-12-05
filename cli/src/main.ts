@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -91,7 +92,7 @@ function electronBinary(): string {
   return path.join(electronDist, "pixel");
 }
 
-function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string } {
+function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
   let electron: string;
   try {
@@ -119,13 +120,13 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string 
     argv = [...argv, "--ozone-platform=headless", "--screen-info={8192x8192}"];
   }
   ensureDataDir();
-  const logDir = LOGS_DIR;
-  fs.mkdirSync(logDir, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  const log = path.join(LOGS_DIR, "stderr.log");
   const quoted = [electron, main, ...argv]
     .map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`)
     .join(" ");
-  const line = `exec ${quoted} 2>>'${logDir.replaceAll("'", `'\\''`)}/stderr.log'`;
-  return { command: ["/bin/sh", "-c", line], cwd: browserDir };
+  const line = `exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
+  return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
 }
 
 function clientLaunchCommand(argv: string[]): string[] {
@@ -170,30 +171,86 @@ function connectDaemon(): Promise<net.Socket> {
   });
 }
 
-function spawnDaemon() {
-  const { command, cwd } = browserLaunchCommand(["--daemon"]);
+const DAEMON_START_LIMIT_MS = 120_000;
+
+interface StartingDaemon {
+  child: ChildProcess;
+  log: string;
+  logStart: number;
+  exit: string | null;
+}
+
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+function spawnDaemon(): StartingDaemon {
+  const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key)),
   );
   env.NODE_ENV ??= "production";
+  const logStart = fileSize(log);
   const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "ignore", env });
   child.unref();
+  const daemon: StartingDaemon = { child, log, logStart, exit: null };
+  child.once("error", (error) => {
+    // fixme: placeholder copy
+    daemon.exit = `could not be started (${error.message})`;
+  });
+  child.once("exit", (code, signal) => {
+    // fixme: placeholder copy
+    daemon.exit = signal ? `was killed by ${signal}` : `exited with code ${code}`;
+  });
+  return daemon;
+}
+
+function logSince(log: string, start: number): string {
+  try {
+    const written = fs.readFileSync(log).subarray(start).toString("utf8").trim();
+    return written.split("\n").slice(-20).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function startFailure(daemon: StartingDaemon, why: string): Error {
+  const output = logSince(daemon.log, daemon.logStart);
+  const indented = output.replace(/^/gm, "  ");
+  // fixme: placeholder copy
+  const detail = output ? `, and it wrote:\n\n${indented}\n\n` : ". ";
+  // fixme: placeholder copy
+  return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
 async function daemonSocket(): Promise<net.Socket> {
   try {
     return await connectDaemon();
   } catch {}
-  spawnDaemon();
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
+  const daemon = spawnDaemon();
+  const deadline = Date.now() + DAEMON_START_LIMIT_MS;
+  for (;;) {
     try {
       return await connectDaemon();
-    } catch {
-      await sleep(200);
+    } catch {}
+    if (daemon.exit) {
+      try {
+        return await connectDaemon();
+      } catch {}
+      // fixme: placeholder copy
+      throw startFailure(daemon, `${daemon.exit} before it was ready`);
     }
+    if (Date.now() > deadline) {
+      daemon.child.kill("SIGKILL");
+      // fixme: placeholder copy
+      throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
+    }
+    await sleep(200);
   }
-  throw new Error("daemon did not start");
 }
 
 interface DaemonReply {
@@ -360,7 +417,10 @@ async function openHere(argv: string[]): Promise<never> {
   await sshSetup(argv).catch((error) =>
     fail(error instanceof Error ? error.message : String(error)),
   );
-  return attachHere(argv).catch((error) => fail(`could not start the browser: ${String(error)}`));
+  return attachHere(argv).catch((error) =>
+    // fixme: placeholder copy
+    fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}`),
+  );
 }
 
 function flagEq(argv: string[], flag: string): string | undefined {
