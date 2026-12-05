@@ -294,7 +294,6 @@ const ROW_COLUMN_DIACRITICS: [char; 297] = [
 pub(crate) const MAX_PLACEHOLDER_CELLS: u32 = ROW_COLUMN_DIACRITICS.len() as u32;
 
 pub(crate) fn placeholder_grid(image_id: u32, cols: u32, rows: u32) -> Vec<u8> {
-    let cols = cols.min(MAX_PLACEHOLDER_CELLS);
     let rows = rows.min(MAX_PLACEHOLDER_CELLS);
     let (r, g, b) = (image_id >> 16 & 0xff, image_id >> 8 & 0xff, image_id & 0xff);
     let mut out = format!("\x1b[38;2;{r};{g};{b}m");
@@ -302,8 +301,10 @@ pub(crate) fn placeholder_grid(image_id: u32, cols: u32, rows: u32) -> Vec<u8> {
         out.push_str(&format!("\x1b[{};1H", row + 1));
         for col in 0..cols {
             out.push(PLACEHOLDER);
-            out.push(ROW_COLUMN_DIACRITICS[row as usize]);
-            out.push(ROW_COLUMN_DIACRITICS[col as usize]);
+            if col < MAX_PLACEHOLDER_CELLS {
+                out.push(ROW_COLUMN_DIACRITICS[row as usize]);
+                out.push(ROW_COLUMN_DIACRITICS[col as usize]);
+            }
         }
     }
     out.push_str("\x1b[39m");
@@ -457,8 +458,22 @@ mod tests {
         assert_eq!(row2_cells[1], '\u{030D}', "second row uses the next row diacritic");
         assert_eq!(row2_cells.len(), 9);
 
-        let out = String::from_utf8(placeholder_grid(1, 1000, 1)).unwrap();
+        let out = String::from_utf8(placeholder_grid(1, 1000, 1000)).unwrap();
+        let rows = out.matches(";1H").count();
+        assert_eq!(rows, MAX_PLACEHOLDER_CELLS as usize, "rows stop at the table");
         let cells = out.chars().filter(|&c| c == PLACEHOLDER).count();
-        assert_eq!(cells, MAX_PLACEHOLDER_CELLS as usize);
+        assert_eq!(cells, 1000 * MAX_PLACEHOLDER_CELLS as usize, "columns don't");
+    }
+
+    #[test]
+    fn placeholder_grid_writes_columns_past_the_table_bare() {
+        let out = String::from_utf8(placeholder_grid(1, MAX_PLACEHOLDER_CELLS + 2, 1)).unwrap();
+        let cells: Vec<char> = out[out.find("\x1b[1;1H").unwrap() + 6..out.len() - 5].chars().collect();
+        let last = ROW_COLUMN_DIACRITICS[MAX_PLACEHOLDER_CELLS as usize - 1];
+        assert_eq!(
+            cells[cells.len() - 5..],
+            [PLACEHOLDER, '\u{0305}', last, PLACEHOLDER, PLACEHOLDER],
+            "the last addressable cell, then two that continue it"
+        );
     }
 }
