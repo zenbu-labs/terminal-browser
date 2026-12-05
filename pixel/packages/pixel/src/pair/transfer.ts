@@ -3,15 +3,13 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import tty from "node:tty";
 
+import { TERMINAL_RESET } from "../terminal/shared";
 import { terminalVariables } from "../terminal/stream";
 import { Wire, olderSide, protocolRange, trace, type Control, type ProtocolRange } from "./wire";
 
 const START_MS = 30_000;
 const QUIT_DRAIN_MS = 250;
 const STOP_MS = 3000;
-const TERMINAL_RESET =
-  "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[0m\x1b[0 q" +
-  "\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
 
 const SIZE_POLL_MS = 250;
 
