@@ -25,7 +25,7 @@ import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
 import { ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
-import { browsers, describe, recordKey } from "./instances";
+import { browsers, describe, recordKey, targets } from "./instances";
 import type { Browser } from "./instances";
 import { lsCommand } from "./ls";
 import { instances } from "./registry";
@@ -59,6 +59,13 @@ function takeFlag(args: string[], name: string): string | undefined {
   if (value === undefined) fail(`${name} requires a value`);
   args.splice(at, 2);
   return value;
+}
+
+function takeTabKeyFlag(args: string[]): string | undefined {
+  const at = args.findIndex((arg) => arg.startsWith("--tab-key="));
+  const key = at >= 0 ? args.splice(at, 1)[0].slice("--tab-key=".length) : takeFlag(args, "--tab-key");
+  if (key === "") fail("--tab-key needs a non-empty key");
+  return key;
 }
 
 function takeBoolFlag(args: string[], name: string): boolean {
@@ -455,20 +462,24 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
   return here[0];
 }
 
-async function newTabCommand(url: string | undefined, key: string | undefined): Promise<number> {
+async function newTabCommand(
+  url: string | undefined,
+  key: string | undefined,
+  tabKey: string | undefined,
+): Promise<number> {
   const check = await currentTerminal();
   const target = chooseBrowser(await browsers(check.terminal), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
-    const opened = (await control(target.socket, where)) as { openedTab?: number };
+    const opened = (await control(target.socket, { ...where, key: tabKey })) as { openedTab?: number };
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
+  const argv = [...(url ? [url] : []), ...(tabKey === undefined ? [] : [`--tab-key=${tabKey}`])];
   await requireGraphics(check);
-  const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
-  const split = url && fs.existsSync(url) ? [path.resolve(url)] : argv;
+  const split = argv.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
   split.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
   if (tty) split.push(`--parent-tty=${tty}`);
@@ -553,6 +564,7 @@ const BROWSER_FLAGS = [
   "--ssh=",
   "--split-dir=",
   "--parent-tty=",
+  "--tab-key=",
 ];
 
 const APP_MODE_FLAGS = [
@@ -606,8 +618,24 @@ function requirePaneAccess(): void {
   if (refusal) fail(refusal);
 }
 
+async function openInKeyedTab(url: string | undefined, tabKey: string): Promise<boolean> {
+  const here = (await browsers((await currentTerminal()).terminal)).filter((browser) => browser.inCurrentTab);
+  for (const browser of here) {
+    const tabs = await targets(browser).catch(() => []);
+    if (!tabs.some((tab) => tab.key === tabKey)) continue;
+    const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
+    const where = resolved ? { cmd: "open-tab", url: resolved, cwd: process.cwd() } : { cmd: "open-tab" };
+    const opened = (await control(browser.socket, { ...where, key: tabKey })) as { openedTab?: number };
+    reportOpened(recordKey(browser), opened.openedTab);
+    return true;
+  }
+  return false;
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  const tabKey = takeTabKeyFlag(args);
+  if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
     return openHere(args);
@@ -620,6 +648,11 @@ async function openCommand(args: string[]) {
   const positionals = args.filter((arg) => !arg.startsWith("-"));
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
+  }
+  const launchedIntoSplit = flagEq(args, "--split-dir") !== undefined;
+  const ssh = args.some((arg) => arg.startsWith("--ssh="));
+  if (tabKey !== undefined && !launchedIntoSplit && !ssh) {
+    if (await openInKeyedTab(positionals[0], tabKey)) return;
   }
   await requireGraphics(await currentTerminal());
   if (!split && interactiveTty()) {
@@ -712,7 +745,8 @@ async function main(): Promise<number> {
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
-    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+    const tabKey = takeTabKeyFlag(args);
+    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key, tabKey);
   }
   if (command === "clear-browsing-data") {
     requirePaneAccess();
@@ -725,6 +759,7 @@ async function main(): Promise<number> {
       browserKey: takeFlag(own, "--browser"),
       tabId: takeTabFlag(own),
       targetId: takeFlag(own, "--target"),
+      tabKey: takeTabKeyFlag(own),
       follow: takeBoolFlag(own, "--follow"),
       done: false,
       passthrough,
