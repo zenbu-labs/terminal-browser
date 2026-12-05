@@ -400,11 +400,21 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `diff(old, new, contextLines?): DiffRow[]` | `react/native.ts:211` | line diff with word emphasis |
 | `parseMarkdown(source, streaming?): MarkdownBlock[]` | `react/native.ts:238` | markdown blocks |
 | `captureFilmstrip(dir, frames, tileWidth, width, height)` | `react/native.ts:228` | image strip from recorded frames |
-| `encodeRecording(jobJson, onProgress?)` | `react/native.ts:215` | encodes recorded frames to video |
+| `encodeRecording(jobJson, onProgress?)` | `react/native.ts:197` | encodes recorded frames or a media file to video ([job](#encoderecording-job)) |
 | `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)` | `video.tsx` | the time (a few updates a second), state and info of the `<Video>` holding `ref` |
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
 | `QUIT_URL` | `web/host.ts:20` | `"pixel://quit"` |
+
+### encodeRecording job
+
+<!-- fixme: placeholder copy -->
+The job names its frames with exactly one of:
+
+- `captureDir`: a folder of frames pixel recorded.
+- `sourceFile`: an image (png, jpg, gif's first frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v), read at its full size, turned upright, at the times its frames show.
+
+`crops[]` and `shots[]` take an optional `frame`, an index into the source's frames; without it the frame on screen at `tMs` is used. Everything else (`markup`, `region`, `trim`, `pointer`, `clicks`, `links`, `stage: "stills" | "video"`) works the same for both.
 
 ## @zenbu-labs/pixel/ssh
 

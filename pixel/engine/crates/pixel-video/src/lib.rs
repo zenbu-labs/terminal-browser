@@ -1,6 +1,7 @@
 use std::path::Path;
 
 mod hub;
+mod rotate;
 mod still;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -91,6 +92,35 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
         return Err(format!("video file not found: {}", path.display()));
     }
     platform::still(path, ms.max(0.0), max_width.max(1), max_height.max(1), exact)
+}
+
+pub struct Frames {
+    frames: platform::Frames,
+    from_ms: f64,
+}
+
+impl Iterator for Frames {
+    type Item = Result<(f64, Still), String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let from_ms = self.from_ms;
+        self.frames.next().map(|frame| frame.map(|(ms, still)| (ms.max(from_ms), still)))
+    }
+}
+
+pub fn frames(path: &Path, from_ms: f64) -> Result<Frames, String> {
+    if !path.exists() {
+        return Err(format!("video file not found: {}", path.display()));
+    }
+    let from_ms = from_ms.max(0.0);
+    platform::frames(path, from_ms).map(|frames| Frames { frames, from_ms })
+}
+
+pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
+    if !path.exists() {
+        return Err(format!("video file not found: {}", path.display()));
+    }
+    platform::frame_times(path)
 }
 
 pub fn fit_inside(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {

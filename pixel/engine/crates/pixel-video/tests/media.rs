@@ -393,6 +393,58 @@ fn fragmented_files_play() {
     }
 }
 
+fn read_every_frame(clip: &Path, frames: u32) {
+    let times = pixel_video::frame_times(clip).unwrap();
+    assert_eq!(times.len(), frames as usize, "{}", clip.display());
+    let mut numbers = Vec::new();
+    for (frame, time) in pixel_video::frames(clip, 0.0).unwrap().zip(&times) {
+        let (ms, still) = frame.unwrap();
+        assert_eq!((still.width, still.height), (320, 240));
+        assert!((ms - time).abs() < 0.01, "{}: decoded at {ms}, listed at {time}", clip.display());
+        numbers.push(still_number(&still));
+    }
+    assert_eq!(numbers, (0..frames).collect::<Vec<_>>(), "{}", clip.display());
+}
+
+fn reading_frames_in_order_matches_the_frame_times() {
+    let Some(clip) = barcode_clip() else { return };
+    read_every_frame(clip, FRAMES);
+    read_every_frame(&variable_rate_clip().unwrap(), VFR_FRAMES);
+    let fragmented = ffmpeg("fragmented-frames.mp4", &[], clip, &["-c", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof"]);
+    read_every_frame(&fragmented, FRAMES);
+    let times = pixel_video::frame_times(clip).unwrap();
+    let from_middle: Vec<(f64, u32)> = pixel_video::frames(clip, frame_ms(45))
+        .unwrap()
+        .take(3)
+        .map(|frame| frame.map(|(ms, still)| (ms, still_number(&still))).unwrap())
+        .collect();
+    assert_eq!(from_middle.iter().map(|&(_, n)| n).collect::<Vec<_>>(), vec![45, 46, 47]);
+    assert!((from_middle[0].0 - frame_ms(45)).abs() < 0.01, "the first frame read shows from the time asked for: {from_middle:?}");
+    assert!((from_middle[1].0 - times[46]).abs() < 0.01, "{from_middle:?} {:?}", &times[44..48]);
+}
+
+fn read_frames_are_turned_and_follow_edit_lists() {
+    let Some(source) = barcode_clip() else { return };
+    let rotated = rotated_clip().unwrap();
+    let (_, still) = pixel_video::frames(rotated, frame_ms(37)).unwrap().next().unwrap().unwrap();
+    assert_eq!((still.width, still.height), (240, 320));
+    assert_eq!(rotated_frame_number(&still.bgra, still.width, still.height, still.width as usize * 4), 37);
+    let trimmed = ffmpeg("trimmed-frames.mp4", &["-ss", "1.4", "-t", "1.0"], source, &["-c", "copy"]);
+    let times = pixel_video::frame_times(&trimmed).unwrap();
+    let read: Vec<(f64, u32)> =
+        pixel_video::frames(&trimmed, 0.0).unwrap().map(|frame| frame.map(|(ms, still)| (ms, still_number(&still))).unwrap()).collect();
+    assert_eq!(read.iter().map(|&(_, n)| n).collect::<Vec<_>>(), (42..74).collect::<Vec<_>>(), "{times:?}");
+    assert_eq!(times.len(), read.len(), "{times:?} {read:?}");
+    assert!(times[0].abs() < 0.5, "{times:?}");
+    let delayed = ffmpeg("delayed-frames.mp4", &["-itsoffset", "0.5"], source, &["-c", "copy"]);
+    let times = pixel_video::frame_times(&delayed).unwrap();
+    assert!((times[0] - 500.0).abs() < 0.5, "{times:?}");
+    let (ms, still) = pixel_video::frames(&delayed, 500.0 + frame_ms(10)).unwrap().next().unwrap().unwrap();
+    assert_eq!(still_number(&still), 10);
+    assert!((ms - (500.0 + frame_ms(10))).abs() < 0.01, "{ms}");
+    assert!((times[10] - (500.0 + 10.0 * 1000.0 / FPS)).abs() < 0.5, "{times:?}");
+}
+
 fn a_still_of_a_missing_file_is_an_error() {
     assert!(pixel_video::still(Path::new("/nonexistent/clip.mp4"), 0.0, 10, 10, true).is_err());
     assert!(pixel_video::open(Path::new("/nonexistent/clip.mp4")).is_err());
@@ -500,6 +552,8 @@ fn main() {
         ("an_exact_still_shows_the_requested_frame", an_exact_still_shows_the_requested_frame),
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
+        ("reading_frames_in_order_matches_the_frame_times", reading_frames_in_order_matches_the_frame_times),
+        ("read_frames_are_turned_and_follow_edit_lists", read_frames_are_turned_and_follow_edit_lists),
         (
             "the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame",
             the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame,
