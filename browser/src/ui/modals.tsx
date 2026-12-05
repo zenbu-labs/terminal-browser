@@ -9,19 +9,21 @@ import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./typ
 export function Backdrop({
   layout,
   top = 0,
+  area = { x: 0, y: top, width: layout.width, height: layout.height - top },
   onClose,
 }: {
   layout: ChromeLayout;
   top?: number;
+  area?: { x: number; y: number; width: number; height: number };
   onClose(): void;
 }) {
   return (
     <Box
       style={{
         position: "absolute",
-        inset: { top, left: 0 },
-        width: layout.width,
-        height: layout.height - top,
+        inset: { top: area.y, left: area.x },
+        width: area.width,
+        height: area.height,
       }}
       onClick={onClose}
     />
@@ -29,12 +31,13 @@ export function Backdrop({
 }
 
 
-function ModalCard({
+export function ModalCard({
   layout,
   theme,
   width,
   borderWidth = 1,
   backdropTop = 0,
+  backdropArea,
   onClose,
   children,
 }: {
@@ -43,12 +46,13 @@ function ModalCard({
   width: number;
   borderWidth?: number;
   backdropTop?: number;
+  backdropArea?: { x: number; y: number; width: number; height: number };
   onClose(): void;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <Backdrop layout={layout} top={backdropTop} onClose={onClose} />
+      <Backdrop layout={layout} top={backdropTop} area={backdropArea} onClose={onClose} />
       <Box
         style={{
           position: "absolute",

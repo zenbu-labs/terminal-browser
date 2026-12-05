@@ -8,6 +8,8 @@ import {
 } from "./browser-session";
 import type { DownloadProgress, PermissionCheck, PermissionGate, PermissionRequest, ProxySetting } from "./browser-session";
 import { cursorShapeFor } from "./cursor";
+import { PageDialogs } from "./dialogs";
+import type { DialogHandler } from "./dialogs";
 import { DevtoolsWindow } from "./devtools";
 import { FaviconCache } from "./favicon";
 import type { DevtoolsAction } from "./devtools";
@@ -26,6 +28,13 @@ export const QUIT_URL = "pixel://quit";
 
 export type OpenWindowDecision = "popup" | "deny" | "navigate";
 export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+
+type UnloadAction =
+  | { kind: "navigate"; url: string }
+  | { kind: "back" }
+  | { kind: "forward" }
+  | { kind: "reload" }
+  | { kind: "close" };
 
 export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
   return details.disposition === "new-window" ? "popup" : "navigate";
@@ -119,6 +128,12 @@ export class PageHost {
   onQuit: (() => void) | null = null;
   onDownload: ((progress: DownloadProgress) => void) | null = null;
   onPermission: PermissionGate | null = null;
+  onDialog: DialogHandler | null = null;
+  private readonly dialogs = new PageDialogs(() => this.onDialog);
+  private unloadAction: UnloadAction | null = null;
+  private leaving = false;
+  private closeRequest: Promise<boolean> | null = null;
+  private resolveClose: ((closed: boolean) => void) | null = null;
   private readonly popups: PopupWindow[] = [];
   onPopupChange: (() => void) | null = null;
   get popup(): PopupWindow | null {
@@ -158,6 +173,8 @@ export class PageHost {
     if (this.clipboardRead) allowClipboardRead(this.window.webContents);
     onDownloadFor(this.window.webContents, (progress) => this.onDownload?.(progress));
     this.gatePermissions(this.window.webContents);
+    this.dialogs.watch(this.window.webContents);
+    this.window.webContents.on("will-prevent-unload", this.onUnloadBlocked);
     this.input = new PageInput({
       contents: () => this.window.webContents,
       scale: () => this.layout.scale,
@@ -213,11 +230,17 @@ export class PageHost {
     );
     this.window.webContents.on("did-stop-loading", () => this.updateNavigation(false));
     this.window.webContents.on("did-navigate", (_event, url) => {
+      this.unloadSettled();
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
       this.updateNavigation(this.state.loading, url);
     });
     this.window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
-      if (mainFrame) this.updateNavigation(this.state.loading, url);
+      if (!mainFrame) return;
+      this.unloadSettled();
+      this.updateNavigation(this.state.loading, url);
+    });
+    this.window.webContents.on("did-fail-load", (_event, _code, _description, _url, mainFrame) => {
+      if (mainFrame) this.unloadSettled();
     });
     this.window.webContents.on("page-favicon-updated", (_event, favicons) => {
       void this.loadFavicon(favicons);
@@ -295,24 +318,93 @@ export class PageHost {
   }
 
   navigate(url: string) {
-    void this.window.webContents.loadURL(url);
+    this.unload({ kind: "navigate", url });
   }
 
   back() {
-    if (this.window.webContents.navigationHistory.canGoBack()) {
-      this.window.webContents.navigationHistory.goBack();
-    }
+    if (this.window.webContents.navigationHistory.canGoBack()) this.unload({ kind: "back" });
   }
 
   forward() {
-    if (this.window.webContents.navigationHistory.canGoForward()) {
-      this.window.webContents.navigationHistory.goForward();
-    }
+    if (this.window.webContents.navigationHistory.canGoForward()) this.unload({ kind: "forward" });
   }
 
   reload() {
     if (this.state.loading) this.window.webContents.stop();
-    else this.window.webContents.reload();
+    else this.unload({ kind: "reload" });
+  }
+
+  requestClose(): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(true);
+    this.closeRequest ??= new Promise<boolean>((resolve) => {
+      this.resolveClose = resolve;
+      this.unload({ kind: "close" });
+    });
+    return this.closeRequest;
+  }
+
+  private unload(action: UnloadAction) {
+    this.dialogs.dismiss();
+    this.unloadAction = action;
+    this.perform(action);
+  }
+
+  private perform(action: UnloadAction) {
+    const contents = this.window.webContents;
+    switch (action.kind) {
+      case "navigate":
+        contents.loadURL(action.url).catch(() => {});
+        return;
+      case "back":
+        contents.navigationHistory.goBack();
+        return;
+      case "forward":
+        contents.navigationHistory.goForward();
+        return;
+      case "reload":
+        contents.reload();
+        return;
+      case "close":
+        this.window.close();
+        return;
+    }
+  }
+
+  private readonly onUnloadBlocked = (event: Electron.Event) => {
+    const action = this.unloadAction;
+    this.unloadAction = null;
+    if (this.leaving || !action || !this.onDialog) {
+      this.leaving = false;
+      event.preventDefault();
+      return;
+    }
+    const contents = this.window.webContents;
+    void this.dialogs
+      .ask(contents, {
+        type: "beforeunload",
+        message: "",
+        defaultText: "",
+        origin: urlOrigin(contents.getURL()),
+        reload: action.kind === "reload",
+      })
+      .then((answer) => {
+        if (action.kind === "close") return this.settleClose(answer.accepted);
+        if (!answer.accepted || this.stopped) return;
+        this.leaving = true;
+        this.perform(action);
+      });
+  };
+
+  private unloadSettled() {
+    this.unloadAction = null;
+    this.leaving = false;
+  }
+
+  private settleClose(closed: boolean) {
+    if (closed) return this.stop();
+    this.resolveClose?.(false);
+    this.resolveClose = null;
+    this.closeRequest = null;
   }
 
   zoom(direction: ZoomDirection): number {
@@ -456,7 +548,7 @@ export class PageHost {
   }
 
   blurContent() {
-    if (!this.contentFocused) return;
+    if (!this.contentFocused || this.stopped) return;
     this.input.releaseKeys();
     this.window.blurWebView();
     this.contentFocused = false;
@@ -502,6 +594,7 @@ export class PageHost {
   }
 
   setActive(active: boolean) {
+    if (this.stopped) return;
     if (!active) {
       this.blurContent();
       this.input.releaseModifiers();
@@ -516,6 +609,9 @@ export class PageHost {
   }
 
   private teardown() {
+    this.dialogs.dismiss();
+    this.resolveClose?.(true);
+    this.resolveClose = null;
     for (const popup of [...this.popups]) popup.close();
     this.devtools?.close();
     this.stopWatchingFrameRate?.();
@@ -617,6 +713,7 @@ export class PageHost {
   private adoptPopup(child: Electron.BrowserWindow) {
     if (this.clipboardRead) allowClipboardRead(child.webContents);
     this.gatePermissions(child.webContents);
+    this.dialogs.watch(child.webContents);
     const size = this.pendingPopupSize ?? { width: 480, height: 360 };
     this.pendingPopupSize = null;
     child.webContents.on("did-create-window", (grandchild) => this.adoptPopup(grandchild));
@@ -677,6 +774,14 @@ function renderScaleFor(layout: SurfaceLayout) {
   if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
   const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
   return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
+}
+
+function urlOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
 }
 
 function urlHost(url: string): string {

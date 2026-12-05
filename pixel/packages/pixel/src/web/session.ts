@@ -5,6 +5,7 @@ import { app, ipcMain } from "electron";
 import type { IpcMainEvent, Session } from "electron";
 
 import { configureBrowserSession } from "./browser-session";
+import { enablePagePrompts } from "./dialogs";
 import type { PageHost } from "./host";
 
 export interface TerminalTheme {
@@ -56,6 +57,7 @@ export function prepareSession(ses: Session): void {
   if (prepared.has(ses)) return;
   prepared.add(ses);
   configureBrowserSession(ses);
+  enablePagePrompts(ses);
   ses.registerPreloadScript({ type: "frame", filePath: apiPreloadPath() });
 }
 

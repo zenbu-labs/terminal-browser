@@ -70,6 +70,7 @@ import { browserIcon, findSources, ImportError, importProfile } from "../import"
 import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
+import { TabDialogs } from "./dialogs";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
@@ -262,6 +263,21 @@ class Session {
     requestRender: () => this.render(),
     deviceAccess: (device) => this.deviceAccess(device),
   });
+  private readonly dialogs = new TabDialogs({
+    requestRender: () => this.render(),
+    opened: (tabId) => {
+      if (tabId !== this.tabs.active?.id) return;
+      this.blurToOverlay();
+      if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
+    },
+    answered: (tabId) => {
+      if (tabId !== this.tabs.active?.id || this.overlayOpen()) return;
+      this.root?.setKeyCapture(this.pageKeyCapture());
+      if (!this.findOpen) this.refocusPage();
+    },
+  });
+  private readonly closing = new Set<number>();
+  private readonly activeBeforeLeaveQuestion = new Map<number, number>();
   private records = new Map<number, RecordSession>();
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
@@ -301,6 +317,8 @@ class Session {
       {
         onActivated: () => {
           this.pageMenu = null;
+          if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
+          if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
           this.reconcileRecord();
           this.recalculateLayout();
           this.render();
@@ -310,6 +328,7 @@ class Session {
         onPageMenu: (params) => this.openPageMenu(params),
         onTabOpened: (opener, url) => this.records.get(opener.id)?.linkOpened(url),
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
+        dialogOpen: (id) => this.dialogs.has(id),
         onTabsChanged: () => {
           this.registry?.update();
           if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
@@ -440,7 +459,17 @@ class Session {
     return searchUrlFor(this.settings.get("search.engine"));
   }
 
-  private closeOrShutdown(id: number) {
+  private async closeOrShutdown(id: number) {
+    const handle = this.tabs.get(id)?.ref.current;
+    if (handle) {
+      this.closing.add(id);
+      const closed = await handle.requestClose();
+      this.closing.delete(id);
+      const previous = this.activeBeforeLeaveQuestion.get(id);
+      this.activeBeforeLeaveQuestion.delete(id);
+      if (!closed) return;
+      if (previous !== undefined && this.tabs.active?.id === id && this.tabs.has(previous)) this.tabs.activate(previous);
+    }
     if (this.tabs.count <= 1) this.shutdown();
     else this.closeTab(id);
   }
@@ -499,10 +528,20 @@ class Session {
     },
     permissionRequest: (id, request) => this.permissions.request(id, request),
     permissionCheck: (check) => this.permissions.check(check),
+    dialog: (id, request) => {
+      const answer = this.dialogs.request(id, request);
+      const active = this.tabs.active;
+      if (request.type === "beforeunload" && this.closing.has(id) && active && id !== active.id) {
+        this.activeBeforeLeaveQuestion.set(id, active.id);
+        this.tabs.activate(id);
+      }
+      return answer;
+    },
   };
 
   private closeTab(id: number) {
     this.permissions.closed(id);
+    this.dialogs.closed(id);
     this.tabs.close(id);
   }
 
@@ -568,6 +607,7 @@ class Session {
         }
         pageMenu={this.pageMenuView()}
         permissionPrompt={this.tabs.active ? this.permissions.view(this.tabs.active.id) : null}
+        dialog={this.tabs.active ? this.dialogs.view(this.tabs.active.id) : null}
         settings={this.settings.view()}
         clearData={
           this.clearData
@@ -607,6 +647,14 @@ class Session {
     permissionDecide: (decision) => {
       const tab = this.tabs.active;
       if (tab) this.permissions.decide(tab.id, decision);
+    },
+    dialogAnswer: (accepted, text) => {
+      const tab = this.tabs.active;
+      if (tab) this.dialogs.answer(tab.id, accepted, text);
+    },
+    dialogText: (text) => {
+      const tab = this.tabs.active;
+      if (tab) this.dialogs.type(tab.id, text);
     },
     toastDismiss: () => {
       this.toast = null;
@@ -651,7 +699,7 @@ class Session {
     profileStop: () => void this.toggleProfile(),
     paletteClose: () => this.closePalette(),
     tabSwitch: (id) => this.tabs.activate(id),
-    tabClose: (id) => this.closeOrShutdown(id),
+    tabClose: (id) => void this.closeOrShutdown(id),
     tabMove: (id, index) => this.tabs.move(id, index),
     tabNew: () => this.openNewTabModal(),
     tabMenu: () => this.toggleToolbarMenu(),
@@ -722,7 +770,7 @@ class Session {
   }
 
   private leaveOverlay() {
-    this.root?.setKeyCapture(this.findOpen ? ["enter"] : []);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
   }
 
@@ -917,6 +965,12 @@ class Session {
       if (event.key === "escape") this.closeTabRename();
       return true;
     }
+    const asking = this.tabs.active;
+    if (asking && this.dialogs.has(asking.id)) {
+      if (event.key === "enter" || event.key === "escape") this.dialogs.answer(asking.id, event.key === "enter");
+      else if (command) this.runCommand(command);
+      return true;
+    }
     const prompted = this.tabs.active;
     if (event.key === "escape" && prompted && this.permissions.hasPending(prompted.id)) {
       this.permissions.decide(prompted.id, "dismiss");
@@ -956,7 +1010,7 @@ class Session {
         return;
       case "tab.close": {
         const tab = this.tabs.active;
-        if (tab && !this.activeRecord()?.reviewing) this.closeOrShutdown(tab.id);
+        if (tab && !this.activeRecord()?.reviewing) void this.closeOrShutdown(tab.id);
         return;
       }
       case "tab.duplicate":
@@ -1167,8 +1221,16 @@ class Session {
     this.tabs.activeHandle?.blur();
   }
 
+  private pageKeyCapture(): string[] {
+    const keys = this.findOpen ? ["enter"] : [];
+    const tab = this.tabs.active;
+    return tab && this.dialogs.has(tab.id) ? [...keys, "escape"] : keys;
+  }
+
   private refocusPage() {
-    this.tabs.activeHandle?.focus();
+    const tab = this.tabs.active;
+    if (tab && this.dialogs.has(tab.id)) return;
+    tab?.ref.current?.focus();
   }
 
   private toggleDevtools() {
@@ -1470,7 +1532,7 @@ class Session {
         this.openTabRename(tabId);
         return;
       case "tab.close":
-        this.closeOrShutdown(tabId);
+        void this.closeOrShutdown(tabId);
         return;
     }
   }
@@ -1719,7 +1781,7 @@ class Session {
     if (!this.newTab) return;
     if (this.newTab.timer) clearTimeout(this.newTab.timer);
     this.newTab = null;
-    this.root?.setKeyCapture(this.findOpen ? ["enter"] : []);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }
@@ -1771,7 +1833,7 @@ class Session {
     if (!this.findOpen) return;
     this.findOpen = false;
     this.tabs.activeHandle?.stopFind();
-    this.root?.setKeyCapture([]);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }
