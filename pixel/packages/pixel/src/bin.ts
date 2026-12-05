@@ -115,14 +115,17 @@ async function main(): Promise<number> {
   const entry = resolveEntry(own[0] ?? ".");
 
   const streamed = isStreamed();
+  const ownsTerminal = !streamed && !process.env.PIXEL_EMBED;
+  if (ownsTerminal && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    fail("tty required");
+  }
+  if (ownsTerminal && process.env.TERM === "dumb") {
+    // fixme: placeholder copy
+    fail("this terminal can't draw full screen apps (TERM=dumb)");
+  }
   const tty = streamed ? "" : process.env.PIXEL_EMBED ? (process.env.PIXEL_TTY ?? ownTty()) : (ownTty() ?? process.env.PIXEL_TTY);
   let renderer = process.env[RENDERER_ENV];
-  if (!streamed && !process.env.PIXEL_EMBED) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      fail("tty required");
-    }
-    if (!renderer && (await checkTerminal(detect())).graphics === "unsupported") renderer = "cells";
-  }
+  if (ownsTerminal && !renderer && (await checkTerminal(detect())).graphics === "unsupported") renderer = "cells";
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
