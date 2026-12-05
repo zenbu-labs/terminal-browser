@@ -124,6 +124,8 @@ function createRoot(options?: RootOptions): Root
 
 `packages/pixel/src/root.tsx:61`, engine methods at `packages/pixel/src/react/index.ts:199`
 
+<!-- fixme: placeholder copy (the `setStatus` row) -->
+
 | member | what it does |
 | --- | --- |
 | `render(element)` | mounts a React tree |
@@ -134,6 +136,7 @@ function createRoot(options?: RootOptions): Root
 | `displayScale: number` | device pixel ratio |
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
+| `setStatus(status: ProgramStatus)` | tells the terminal what the app is doing via OSC 7501, so a tab can show it; `{ state: "idle" \| "working" \| "done" \| "blocked" \| "error" \| "clear", id?, kind?: "permission" \| "question" \| "auth", progress?, app?, title?, msg? }`. `id` names a record (up to 8 `/` separated parts of letters, digits, `-`, `_`, `.`), so one app can report several, and `clear` removes it; `kind` only applies to `blocked`, `progress` (0 to 100) to `working` and `blocked`. A status with an unknown state or a malformed `id` or `app` is dropped |
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
@@ -537,7 +540,7 @@ Messages are newline delimited JSON over that socket.
 app  → { type: "join" }
 host → { type: "init", cols, rows, width, height, cell: [w, h], imageId, transport: "file" | "inline", focused, colors? }
 app  → { type: "placed", imageId, cols, rows }        // host prints U+10EEEE placeholder cells for imageId
-app  → { type: "title" | "pointer" | "clipboard", ... }
+app  → { type: "title" | "pointer" | "clipboard" | "status", ... }
 host → { type: "key", key, kind: "press", mods, text? }
 host → { type: "mouse", kind: "down" | "up" | "move" | "scrollup" | "scrolldown", button, mods, x, y }
 host → { type: "size" | "paste" | "wheel" | "focus" | "colors" | "devtools", ... }
@@ -561,7 +564,7 @@ The engine is device-neutral. It knows how text measures and what step layout la
 The engine draws through `pixel_core::backend::Backend` (`engine/crates/pixel-core/src/backend.rs`). The terminal is one backend (`pixel-terminal`); others live in their own repos and depend on `pixel-core`, `pixel-bridge` and usually `pixel-raster`.
 
 - Required: `start` (first size, colors and `Device`), `waker`, `poll(timeout)` (the only place the engine thread blocks), `present(Frame)`.
-- Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
+- Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_status`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
 - Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`). `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
 - Surfaces drawn by the host: match them to JS surfaces with `surfaceId` from `@zenbu-labs/pixel/core`.
 - Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for the presenter overlay).
