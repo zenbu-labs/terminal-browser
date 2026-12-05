@@ -85,7 +85,7 @@ if [ -n "$DARWIN_ARCH" ]; then
   APP="$STAGE/electron/terminal-browser.app"
   "$ROOT/scripts/brand-app.sh" "$ELECTRON_DIST/Electron.app" "$APP" dev.zenbu.terminal-browser
   ELECTRON_EXE="electron/terminal-browser.app/Contents/MacOS/terminal-browser"
-  NATIVE_SCROLL='export NATIVE_SCROLL_HELPER="${NATIVE_SCROLL_HELPER:-$ROOT/bin/native-scroll-helper}"'
+  NATIVE_SCROLL='export NATIVE_SCROLL_SOCKET_HELPER="$ROOT/bin/native-scroll-helper"'
   FUSE_TARGET="$APP"
 else
   cp -a "$ELECTRON_DIST/." "$STAGE/electron/"
