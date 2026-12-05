@@ -80,7 +80,11 @@ export const tmux: Detect = (env, run) => {
   return {
     name: "tmux",
     wrapper: "tmux",
-    prepare: () => prepareTmux(env),
+    passthroughAllowed: () => passthroughSetting(env) !== "off",
+    allowPassthrough() {
+      tmuxIn(env, ["set-option", "-p", ...paneTarget(env), "allow-passthrough", "on"]);
+      return passthroughSetting(env) !== "off";
+    },
     getCurrentPane: () => paneById(panes, env.TMUX_PANE),
     listPanes,
     neighbor,
@@ -117,19 +121,19 @@ export const tmux: Detect = (env, run) => {
   };
 };
 
-function prepareTmux(env: NodeJS.ProcessEnv): void {
-  const tmux = (args: string[]): string | null => {
-    try {
-      return execFileSync("tmux", args, { env, encoding: "utf8", timeout: 5000 }).trim();
-    } catch {
-      return null;
-    }
-  };
-
-  tmux(["set", "-p", "allow-passthrough", "on"]);
-  tmux(["set", "-s", "focus-events", "on"]);
-  tmux(["set", "-s", "extended-keys", "on"]);
-  tmux(["set", "-s", "extended-keys-format", "csi-u"]);
-  const termname = tmux(["display", "-p", "#{client_termname}"]);
-  if (termname) tmux(["set", "-as", "terminal-features", `${termname}:extkeys`]);
+function tmuxIn(env: NodeJS.ProcessEnv, args: string[]): string | null {
+  try {
+    return execFileSync("tmux", args, { env, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
 }
+
+function paneTarget(env: NodeJS.ProcessEnv): string[] {
+  return env.TMUX_PANE ? ["-t", env.TMUX_PANE] : [];
+}
+
+function passthroughSetting(env: NodeJS.ProcessEnv): string | null {
+  return tmuxIn(env, ["show-options", "-Apv", ...paneTarget(env), "allow-passthrough"]);
+}
+

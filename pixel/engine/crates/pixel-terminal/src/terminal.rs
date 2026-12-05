@@ -836,7 +836,7 @@ impl Terminal {
         if let Some(state) = &self.hosted {
             return Ok(state.cell.or_else(|| state.size.cell_size()));
         }
-        self.io.out().write_all(&self.wrapper.wrap(b"\x1b[16t"))?;
+        self.io.out().write_all(b"\x1b[16t")?;
         self.io.out().flush()?;
         Ok(None)
     }
