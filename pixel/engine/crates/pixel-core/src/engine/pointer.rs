@@ -292,10 +292,10 @@ impl Engine {
                 }
                 let step = super::scroll::sideways(step, mouse.mods);
                 if step.0 != 0.0 {
-                    self.wheel_tick(view, local, Axis::X, step.0);
+                    self.wheel_tick(view, point, local, Axis::X, step.0);
                 }
                 if step.1 != 0.0 {
-                    self.wheel_tick(view, local, Axis::Y, step.1);
+                    self.wheel_tick(view, point, local, Axis::Y, step.1);
                 }
             }
             _ => {}

@@ -27,6 +27,7 @@ pub(crate) struct NativePairing {
     rejected: bool,
     ready: Vec<(f32, f32)>,
     marks: Vec<(usize, Mark)>,
+    swipes: Vec<usize>,
     zoom: f32,
 }
 
@@ -55,6 +56,7 @@ impl NativePairing {
             rejected: false,
             ready: Vec::new(),
             marks: Vec::new(),
+            swipes: Vec::new(),
             zoom: 1.0,
         }
     }
@@ -121,6 +123,7 @@ impl NativePairing {
                         self.forget_net();
                         self.paired = false;
                         self.rejected = false;
+                        self.swipes.push(self.ready.len());
                     }
                     let px = (delta_x * scale, delta_y * scale);
                     if self.paired {
@@ -218,6 +221,10 @@ impl NativePairing {
 
     pub fn take_marks(&mut self) -> Vec<(usize, Mark)> {
         std::mem::take(&mut self.marks)
+    }
+
+    pub fn take_swipes(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.swipes)
     }
 
     pub fn settle_due(&self) -> Option<Instant> {
