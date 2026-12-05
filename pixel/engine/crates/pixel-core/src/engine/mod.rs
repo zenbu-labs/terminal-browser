@@ -9,6 +9,8 @@ mod overlay;
 mod paste;
 mod pointer;
 mod scroll;
+#[cfg(test)]
+mod tests;
 
 use std::io;
 use std::time::{Duration, Instant};

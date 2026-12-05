@@ -493,10 +493,24 @@ impl Engine {
         }
         self.hover_checked_at = Some(placed);
         let local = self.comp.to_local(view, point);
-        self.track_hover(view, local);
-        let mut out = std::mem::take(&mut self.pending);
-        self.update_hover_target(view, local, &mut out);
-        self.pending = out;
+        let tree = &self.comp.views[view].tree;
+        if let Some((v, node)) = self.hover
+            && (v != view || tree.hover_at(local.0, local.1) != Some(node))
+        {
+            self.comp.views[v].tree.mark_paint();
+            self.hover = None;
+        }
+        let tree = &self.comp.views[view].tree;
+        if let Some((v, node)) = self.hover_target
+            && (v != view || tree.hit_hover(local.0, local.1) != Some(node))
+        {
+            self.pending.push(EngineEvent::HoverLeave {
+                view: v,
+                node,
+                key: self.comp.views[v].tree.key_of(node).map(str::to_string),
+            });
+            self.hover_target = None;
+        }
     }
 
     pub(super) fn track_bar_hover(&mut self, view: usize, local: (f32, f32)) {
