@@ -13,7 +13,7 @@ use pixel_core::fonts::Font;
 use pixel_core::scene::{Damage, Divider, Frame, Item};
 use pixel_core::surfaces::{OpaqueArea, Rect, SurfaceCover, SurfaceLayout, SurfacePlacement};
 
-pub use canvas::{Canvas, Overlay, Pixels, PixelFrame, ScrollLayer};
+pub use canvas::{Canvas, Moved, Overlay, Pixels, PixelFrame, ScrollLayer};
 pub use layer::{LayerCanvases, Unchanged, render_layer, scroll_layers};
 pub use opaque::{Opaque, opaque_areas, surface_covers};
 
@@ -56,6 +56,7 @@ pub struct Raster {
     surface_layout: Option<SurfaceLayout>,
     last_divider: Option<(u32, bool)>,
     overlaid: bool,
+    serial: u64,
 }
 
 impl Raster {
@@ -65,6 +66,9 @@ impl Raster {
 
     pub fn render(&mut self, frame: &Frame<'_>, options: RasterOptions) -> PixelFrame<'_> {
         let mut painted = Vec::new();
+        self.serial += 1;
+        let whole_frame = !frame.overlay.is_empty() || self.overlaid || frame.relayout;
+        let shown_alone = self.shown_alone(frame, whole_frame, options.direct);
         for view in frame.views {
             if self.views.len() <= view.view {
                 self.views.resize_with(view.view + 1, ViewPixels::default);
@@ -72,7 +76,7 @@ impl Raster {
             let (parts, whole) = match view.damage {
                 Damage::None => continue,
                 Damage::Whole => (vec![Rect::sized(view.size.0, view.size.1)], true),
-                Damage::Parts(parts) => (effects::widen_to_backdrops(&view.scene.root, parts.to_vec(), view.size), false),
+                Damage::Parts(parts) => (parts.to_vec(), false),
             };
             if view.size.0 == 0 || view.size.1 == 0 {
                 continue;
@@ -83,20 +87,31 @@ impl Raster {
             if resized {
                 pixels.canvas = Canvas::new(view.size.0, view.size.1);
             }
-            let (parts, whole) = if resized { (vec![Rect::sized(view.size.0, view.size.1)], true) } else { (parts, whole) };
+            let (mut parts, whole) = if resized { (vec![Rect::sized(view.size.0, view.size.1)], true) } else { (parts, whole) };
+            let shift = view.shift.filter(|_| !whole);
+            if let Some(shift) = shift {
+                pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shift.rect, shift.dy));
+                parts.extend(shift.over.iter().copied());
+            }
             let root = &view.scene.root;
+            if !whole {
+                parts = effects::widen_to_backdrops(root, parts, view.size);
+            }
             pixel_core::profiler::count("paint.px", || parts.iter().map(|p| p.area()).sum());
             draw::paint_scene(&mut pixels.canvas, root, frame.fonts, options.host_surfaces, &parts, Some(view.clear), None);
             if verify::enabled() {
-                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts);
+                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift);
             }
+            let changed: Vec<Rect> = parts.iter().copied().chain(shift.map(|s| s.rect)).collect();
             let opaque = opaque_areas(root);
             pixels.opaque = opaque.areas;
             pixels.ui_over_surfaces = opaque.ui_over_surfaces;
-            let plans = if options.scroll_layer { scroll_layers(root) } else { Vec::new() };
+            let presented = shown_alone == Some(view.view);
+            let plans = if options.scroll_layer && presented { scroll_layers(root) } else { Vec::new() };
             let rendered_for = std::mem::take(&mut pixels.rendered_for);
             let drawn_from = pixels.drawn_from.take();
             let mut previous: Vec<Option<ScrollLayer>> = std::mem::take(&mut pixels.layers).into_iter().map(Some).collect();
+            let serial = self.serial;
             pixels.layers = plans
                 .iter()
                 .map(|plan| {
@@ -105,31 +120,45 @@ impl Raster {
                     let same = drawn_from.as_ref().zip(at).and_then(|(before, at)| {
                         previous.get_mut(at)?.take_if(|layer| layer.area == plan.area && plan.drawn_the_same(before, root))
                     });
-                    if let Some(mut layer) = same {
-                        pixel_core::profiler::count("paint.layer.reused", || 1);
-                        layer.unchanged = true;
-                        return layer;
-                    }
-                    let kept = at.filter(|_| !whole).and_then(|at| previous.get_mut(at)?.take());
-                    pixel_core::profiler::span("paint.layer", || {
-                        let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
-                        if canvases.size() != view.size {
-                            *canvases = LayerCanvases::new(view.size.0, view.size.1);
+                    let mut layer = match same {
+                        Some(mut layer) => {
+                            pixel_core::profiler::count("paint.layer.reused", || 1);
+                            layer.unchanged = true;
+                            layer
                         }
-                        let unchanged = Unchanged { previous: kept.as_ref(), damage: &parts };
-                        render_layer(root, plan, canvases, frame.fonts, options.host_surfaces, view.clear, unchanged)
-                    })
+                        None => {
+                            let kept = at.filter(|_| !whole).and_then(|at| previous.get_mut(at)?.take());
+                            pixel_core::profiler::span("paint.layer", || {
+                                let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
+                                if canvases.size() != view.size {
+                                    *canvases = LayerCanvases::new(view.size.0, view.size.1);
+                                }
+                                let unchanged = Unchanged { previous: kept.as_ref(), damage: &changed, overlay_damage: &parts };
+                                render_layer(root, plan, canvases, frame.fonts, options.host_surfaces, view.clear, unchanged)
+                            })
+                        }
+                    };
+                    layer.serial = serial;
+                    layer.moved = shift.filter(|s| s.rect == layer.area).map(|s| Moved {
+                        dy: s.dy,
+                        changed: parts.iter().copied().chain(layer.under.iter().map(|u| u.rect)).map(|p| intersect(p, s.rect)).filter(|p| !p.is_empty()).collect(),
+                    });
+                    layer
                 })
                 .collect();
+            if verify::enabled() {
+                verify::check_layers(view.view, &pixels.canvas, &pixels.layers, root, frame.fonts, options.host_surfaces, view.clear);
+            }
             pixels.rendered_for = plans.iter().map(|plan| plan.reuse_key(view.clear)).collect();
             pixels.drawn_from = (!plans.is_empty()).then(|| root.clone());
-            painted.push(Painted { view: view.view, parts });
+            painted.push(Painted { view: view.view, parts: changed });
         }
         pixel_core::profiler::set_view(0);
         let overlays = !frame.overlay.is_empty();
         pixel_core::profiler::span("compose", || {
             let overlaid = std::mem::replace(&mut self.overlaid, overlays);
             self.compose(frame, &painted, overlays || overlaid || frame.relayout, options.direct);
+            debug_assert_eq!(self.direct.is_some(), shown_alone.is_some());
             if overlays {
                 let mut painter = draw::Painter { canvas: &mut self.frame, fonts: frame.fonts, host_surfaces: options.host_surfaces, occluders: Vec::new(), only: None };
                 for op in frame.overlay {
@@ -158,6 +187,15 @@ impl Raster {
     pub fn warm_glyphs(fonts: &[Font], until: std::time::Instant) {
         if canvas::glyphs_to_warm() {
             canvas::warm_glyphs(fonts, until);
+        }
+    }
+
+    // Only a view drawn straight to the screen has its scroll layer reach the presenter.
+    fn shown_alone(&self, frame: &Frame<'_>, whole_frame: bool, direct: bool) -> Option<usize> {
+        let resized = (self.frame.width, self.frame.height) != frame.window;
+        match frame.views {
+            [only] if only.origin_x == 0 && only.size == frame.window && !resized && !whole_frame && direct => Some(only.view),
+            _ => None,
         }
     }
 
@@ -283,6 +321,14 @@ fn surface_items(item: &Item, clip: Option<pixel_core::PxRect>, out: &mut Vec<(u
     for child in &item.children {
         surface_items(child, inner, out);
     }
+}
+
+fn intersect(a: Rect, b: Rect) -> Rect {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    let right = (a.x + a.w).min(b.x + b.w);
+    let bottom = (a.y + a.h).min(b.y + b.h);
+    if right <= x || bottom <= y { Rect::default() } else { Rect { x, y, w: right - x, h: bottom - y } }
 }
 
 fn blit(dst: &mut Canvas, src: &Canvas, origin_x: u32, region: Rect, straighten: bool) {

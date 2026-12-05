@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use pixel_core::fonts::Font;
 use pixel_core::scene::{Item, LayerKind, Op, Scroll};
@@ -200,9 +201,7 @@ fn child_clip(item: &Item, clip: Option<PxRect>) -> Option<PxRect> {
 
 fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mut LayerPlan<'a>) {
     if *after {
-        let mut rects = Vec::new();
-        subtree_rects(item, clip, &mut rects);
-        let rects: Vec<Rect> = rects.into_iter().filter_map(|r| outer_pixels(r, plan.area)).collect();
+        let rects: Vec<Rect> = reach(item, clip).and_then(|r| outer_pixels(r, plan.area)).into_iter().collect();
         if !rects.is_empty() {
             plan.skip.insert(item.node);
             plan.drawn.push(Drawn { item, clip, rects, inside_list: false });
@@ -211,7 +210,7 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
     }
     let inner = child_clip(item, clip);
     if item.node == plan.list.node {
-        stuck(item, inner, plan);
+        stuck(item, inner, &mut Vec::new(), plan);
         *after = true;
         return;
     }
@@ -220,47 +219,36 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
     }
 }
 
-fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, plan: &mut LayerPlan<'a>) {
-    for child in &item.children {
+// A stuck item covered by something the list paints later can't be shown as an overlay above the content.
+fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, later: &mut Vec<&'a [Arc<Item>]>, plan: &mut LayerPlan<'a>) {
+    for (i, child) in item.children.iter().enumerate() {
+        later.push(&item.children[i + 1..]);
         if matches!(child.layer, Some(LayerKind::Sticky { stuck: true })) {
-            let mut rects = Vec::new();
-            subtree_rects(child, clip, &mut rects);
-            let rects: Vec<Rect> = rects.into_iter().filter_map(|r| outer_pixels(r, plan.area)).collect();
-            if !rects.is_empty() {
+            let reach = reach(child, clip);
+            let covered = reach.is_some_and(|r| later.iter().flat_map(|items| items.iter()).any(|l| l.extent.intersects(r)));
+            let rects: Vec<Rect> = reach.and_then(|r| outer_pixels(r, plan.area)).into_iter().collect();
+            if !rects.is_empty() && !covered {
                 plan.skip.insert(child.node);
                 plan.drawn.push(Drawn { item: child, clip, rects, inside_list: true });
             }
         } else {
-            stuck(child, clip, plan);
+            stuck(child, clip, later, plan);
         }
+        later.pop();
     }
 }
 
-fn subtree_rects(item: &Item, clip: Option<PxRect>, out: &mut Vec<PxRect>) {
-    out.extend(painted(item, clip));
-    let inner = child_clip(item, clip);
-    for child in &item.children {
-        subtree_rects(child, inner, out);
-    }
-}
-
-fn painted(item: &Item, clip: Option<PxRect>) -> Vec<PxRect> {
-    let mut rects = Vec::new();
-    if item.fills.content || item.fills.hover || item.fills.border {
-        rects.push(item.bounds);
-    }
-    if let Some(bar) = item.scroll().and_then(|s| s.bar).filter(|b| b.opacity > 0.0) {
-        rects.push(bar.zone);
-    }
-    match clip {
-        Some(clip) => rects.into_iter().map(|r| r.intersect(clip)).filter(|r| r.w > 0.0 && r.h > 0.0).collect(),
-        None => rects,
-    }
+fn reach(item: &Item, clip: Option<PxRect>) -> Option<PxRect> {
+    let reach = clip.map_or(item.extent, |c| item.extent.intersect(c));
+    (reach.w > 0.0 && reach.h > 0.0).then_some(reach)
 }
 
 pub struct Unchanged<'a> {
     pub previous: Option<&'a ScrollLayer>,
+    // What changed under the overlays, including anything a scroll moved.
     pub damage: &'a [Rect],
+    // What changed in the overlays themselves; a scroll alone does not change them.
+    pub overlay_damage: &'a [Rect],
 }
 
 impl Unchanged<'_> {
@@ -269,7 +257,7 @@ impl Unchanged<'_> {
     }
 
     fn overlay(&self, rect: Rect) -> Option<Overlay> {
-        self.kept(rect).then(|| self.previous?.overlays.iter().find(|o| o.pixels.rect == rect && !o.above).cloned()).flatten()
+        (!self.overlay_damage.iter().any(|d| d.intersects(rect))).then(|| self.previous?.overlays.iter().find(|o| o.pixels.rect == rect && !o.above).cloned()).flatten()
     }
 
     fn kept(&self, rect: Rect) -> bool {
@@ -352,7 +340,7 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
         pixels.rect = rect;
         overlays.push(Overlay { pixels, above: true });
     }
-    ScrollLayer { unchanged: false, area, origin_y: plan.origin_y, under, overlays }
+    ScrollLayer { unchanged: false, area, origin_y: plan.origin_y, serial: 0, moved: None, under, overlays }
 }
 
 fn paint_drawn(drawn: &Drawn<'_>, canvas: &mut Canvas, fonts: &[Font], host_surfaces: bool) {

@@ -836,7 +836,7 @@ fn a_scrolled_list_is_described_as_content_that_moves_with_what_is_drawn_over_it
     let scene = record_scene(&tree, &[font()]);
     let layers = crate::scroll_layers(&scene.root);
     let layer = &layers[0];
-    assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 0, w: 40, h: 10 }], "the stuck header is drawn over the content");
+    assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 0, w: 40, h: 12 }], "the stuck header and the edge pixels around its fill are drawn over the content");
 }
 
 #[test]
@@ -1051,7 +1051,7 @@ fn scroll_key(tree: &mut Tree, key: &str, position: f32) {
 fn rendered_layers(tree: &Tree, window: (u32, u32)) -> Vec<crate::ScrollLayer> {
     let scene = record_scene(tree, &[font()]);
     let mut canvases = crate::LayerCanvases::new(window.0, window.1);
-    crate::scroll_layers(&scene.root).iter().map(|plan| crate::render_layer(&scene.root, plan, &mut canvases, &[font()], false, [0, 0, 0, 255], crate::Unchanged { previous: None, damage: &[] })).collect()
+    crate::scroll_layers(&scene.root).iter().map(|plan| crate::render_layer(&scene.root, plan, &mut canvases, &[font()], false, [0, 0, 0, 255], crate::Unchanged { previous: None, damage: &[], overlay_damage: &[] })).collect()
 }
 
 fn px(x: u32, y: u32, w: u32, h: u32) -> pixel_core::surfaces::Rect {
@@ -1087,9 +1087,9 @@ fn a_list_in_a_modal_over_a_bigger_list_gets_a_layer_above_it_that_the_big_one_n
     let before = rendered_layers(&tree, (200, 200));
     assert_eq!(before.iter().map(|l| l.area).collect::<Vec<_>>(), vec![px(0, 0, 200, 200), px(30, 30, 140, 120)], "layers come in paint order");
     let big = &before[0];
-    assert_eq!(big.overlays.iter().map(|o| o.pixels.rect).collect::<Vec<_>>(), vec![px(20, 20, 160, 160)], "the modal is drawn over the big list");
+    assert_eq!(big.overlays.iter().map(|o| o.pixels.rect).collect::<Vec<_>>(), vec![px(18, 18, 164, 164)], "the modal and the edge pixels around its fill are drawn over the big list");
     let overlay = &big.overlays[0].pixels;
-    let alpha = |x: u32, y: u32| overlay.rgba[(((y - 20) * 160 + (x - 20)) * 4 + 3) as usize];
+    let alpha = |x: u32, y: u32| overlay.rgba[(((y - 18) * 164 + (x - 18)) * 4 + 3) as usize];
     assert_eq!(alpha(25, 25), 255, "the modal frame stays in the big list's overlay");
     assert_eq!(alpha(100, 100), 0, "the small list's area is left to its own layer");
     assert!(before[1].overlays.is_empty());

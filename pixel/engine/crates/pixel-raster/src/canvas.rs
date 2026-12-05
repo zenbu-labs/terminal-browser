@@ -21,8 +21,16 @@ pub struct ScrollLayer {
     pub unchanged: bool,
     pub area: Rect,
     pub origin_y: i64,
+    pub serial: u64,
+    pub moved: Option<Moved>,
     pub under: Vec<Pixels>,
     pub overlays: Vec<Overlay>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub dy: i32,
+    pub changed: Vec<Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -411,7 +419,31 @@ impl Canvas {
             .unwrap_or((0, 0, self.width, self.height))
     }
 
-    // weird impl, but its a fast way to fill an array to a given color without allocating memory beforehand
+    // The rows the move uncovers keep stale pixels; the caller repaints them.
+    pub(crate) fn shift_rows(&mut self, rect: Rect, dy: i32) {
+        let rect = rect.clamped(self.width, self.height);
+        let stride = self.width as usize * 4;
+        let (left, right) = (rect.x as usize * 4, (rect.x + rect.w) as usize * 4);
+        let (top, rows) = (rect.y as usize, rect.h as usize);
+        if (stride - (right - left)) * 8 > stride {
+            pixel_core::parallel::move_rows(&mut self.pixels, stride, left..right, top..top + rows, dy as isize, 1 << 20);
+            return;
+        }
+        let mut beside = Vec::with_capacity(rows * (stride - (right - left)));
+        for y in top..top + rows {
+            beside.extend_from_slice(&self.pixels[y * stride..y * stride + left]);
+            beside.extend_from_slice(&self.pixels[y * stride + right..(y + 1) * stride]);
+        }
+        pixel_core::parallel::move_rows(&mut self.pixels, stride, 0..stride, top..top + rows, dy as isize, 1 << 20);
+        let mut at = 0;
+        for y in top..top + rows {
+            self.pixels[y * stride..y * stride + left].copy_from_slice(&beside[at..at + left]);
+            at += left;
+            self.pixels[y * stride + right..(y + 1) * stride].copy_from_slice(&beside[at..at + stride - right]);
+            at += stride - right;
+        }
+    }
+
     pub(crate) fn raw_copy(&self, rect: Rect) -> Pixels {
         let stride = self.width as usize * 4;
         let row_len = rect.w as usize * 4;
