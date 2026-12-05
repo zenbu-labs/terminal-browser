@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::{Engine, EngineEvent};
 use crate::input::{KeyEvent, KeyKind};
 
-pub const KEY_ACK_TIMEOUT: Duration = Duration::from_millis(150);
+pub const KEY_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct KeyAck {

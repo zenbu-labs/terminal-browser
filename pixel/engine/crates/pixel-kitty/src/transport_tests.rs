@@ -27,25 +27,17 @@ impl Tty for PtyTty {
     fn read_reply(
         &mut self,
         timeout_ms: u64,
-        keep_input: bool,
         find: &mut dyn FnMut(&[u8]) -> Option<std::ops::Range<usize>>,
     ) -> io::Result<bool> {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         let start = self.pending.len();
         loop {
             if let Some(range) = find(&self.pending[start..]) {
-                if keep_input {
-                    self.pending.drain(start + range.start..start + range.end);
-                } else {
-                    self.pending.truncate(start);
-                }
+                self.pending.drain(start + range.start..start + range.end);
                 return Ok(true);
             }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                if !keep_input {
-                    self.pending.truncate(start);
-                }
                 return Ok(false);
             }
             let mut fds = [rustix::event::PollFd::new(&self.file, rustix::event::PollFlags::IN)];

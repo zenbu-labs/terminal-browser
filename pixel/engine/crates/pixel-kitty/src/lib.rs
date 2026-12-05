@@ -27,7 +27,6 @@ pub trait Tty {
     fn read_reply(
         &mut self,
         timeout_ms: u64,
-        keep_input: bool,
         find: &mut dyn FnMut(&[u8]) -> Option<std::ops::Range<usize>>,
     ) -> io::Result<bool>;
     fn host_send(&mut self, message: serde_json::Value) -> io::Result<()>;
@@ -114,11 +113,10 @@ pub struct Kitty {
 fn ask<T>(
     tty: &mut dyn Tty,
     timeout_ms: u64,
-    keep_input: bool,
     parse: impl Fn(&[u8]) -> Option<(T, std::ops::Range<usize>)>,
 ) -> io::Result<Option<T>> {
     let mut found = None;
-    tty.read_reply(timeout_ms, keep_input, &mut |buf| {
+    tty.read_reply(timeout_ms, &mut |buf| {
         let (value, range) = parse(buf)?;
         found = Some(value);
         Some(range)
@@ -357,7 +355,7 @@ impl Kitty {
             self.wrapper,
         ))?;
         self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), true, |buf| {
+        let reply = ask(tty, self.frame_probe_ms(), |buf| {
             parse_probe_reply(buf, b"Gi=300;")
         })?;
         let _ = std::fs::remove_file(&path);
@@ -378,7 +376,7 @@ impl Kitty {
             self.wrapper,
         ))?;
         self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), true, |buf| {
+        let reply = ask(tty, self.frame_probe_ms(), |buf| {
             parse_probe_reply(buf, b"Gi=299;")
         })?;
         let _ = rustix::shm::unlink(&name);

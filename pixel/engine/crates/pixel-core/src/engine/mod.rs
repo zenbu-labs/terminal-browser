@@ -558,6 +558,12 @@ impl Engine {
         }
     }
 
+    fn flush_active_layouts(&mut self) {
+        for view in self.comp.active_views() {
+            self.flush_view_layout(view);
+        }
+    }
+
     pub fn set_focus(&mut self, view: usize, id: Option<NodeId>) {
         if view >= self.comp.views.len() {
             return;

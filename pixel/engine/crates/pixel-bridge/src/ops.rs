@@ -1561,7 +1561,7 @@ mod key_ack_tests {
     use pixel_core::backend::{Frame, HostInfo, Metrics};
     use pixel_core::{
         Backend, Engine, EngineConfig, EngineEvent, Event, HostColors, KEY_ACK_TIMEOUT, Key, KeyEvent, KeyKind, Mods,
-        Waker,
+        Mouse, MouseButton, MouseKind, NodeId, Waker,
     };
 
     use super::{IdMap, NoHostOps, apply_ops};
@@ -1721,6 +1721,53 @@ mod key_ack_tests {
 
         std::thread::sleep(KEY_ACK_TIMEOUT);
         assert_eq!(chars(&page.pump()), vec!['a']);
+    }
+
+    fn click(kind: MouseKind) -> Event {
+        Event::Mouse(Mouse { kind, button: MouseButton::Left, mods: Mods::default(), x: 200, y: 100 })
+    }
+
+    fn replace_input_with_pointer_view(page: &mut Page, token: u64) -> NodeId {
+        page.ops(&format!(
+            r#"{{"op":"remove","id":1}},{{"op":"create","id":2,"props":{{"style":{{"width":400,"height":200}},"pointerEvents":true}}}},{{"op":"insertBefore","parent":0,"child":2}},{{"op":"ackKey","token":{token}}}"#
+        ));
+        page.ids[0].node(2).unwrap()
+    }
+
+    fn pointed_at(events: &[EngineEvent], target: NodeId) -> Vec<MouseKind> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Pointer { node, kind, .. } if *node == target => Some(*kind),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_click_behind_a_key_the_app_is_slow_to_handle_waits_for_the_view_it_renders() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('w')]);
+        let [('w', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+w with a token: {events:?}");
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up)]);
+        assert!(!events.iter().any(|event| matches!(event, EngineEvent::Pointer { .. })), "{events:?}");
+        let target = replace_input_with_pointer_view(&mut page, token);
+        assert_eq!(pointed_at(&page.pump(), target), vec![MouseKind::Down, MouseKind::Up]);
+    }
+
+    #[test]
+    fn a_click_right_after_a_key_reaches_the_view_the_key_put_under_the_pointer() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('w')]);
+        let [('w', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+w with a token: {events:?}");
+        };
+        let target = replace_input_with_pointer_view(&mut page, token);
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up)]);
+        assert_eq!(pointed_at(&events, target), vec![MouseKind::Down, MouseKind::Up], "{events:?}");
     }
 
     #[test]
