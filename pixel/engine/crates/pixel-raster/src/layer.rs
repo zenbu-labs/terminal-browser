@@ -17,6 +17,7 @@ pub struct LayerPlan<'a> {
     pub origin_y: i64,
     drawn: Vec<Drawn<'a>>,
     skip: HashSet<u64>,
+    moves_rects: bool,
     above: Vec<Rect>,
     later: Option<HashSet<u64>>,
 }
@@ -93,13 +94,13 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
             let later = &chosen[i + 1..];
             let above = later.iter().map(|&(_, a)| a).filter(|a| a.intersects(area)).collect();
             let later = later.iter().all(|&(at, _)| whole(lists[at].visible)).then(|| later.iter().map(|&(at, _)| lists[at].item.node).collect());
-            let mut plan = LayerPlan { list, scroll, area, origin_y: (list.bounds.y - scroll.offset).round() as i64 + scroll.anchored, drawn: Vec::new(), skip: HashSet::new(), above, later };
+            let mut plan = LayerPlan { list, scroll, area, origin_y: (list.bounds.y - scroll.offset).round() as i64 + scroll.anchored, drawn: Vec::new(), skip: HashSet::new(), moves_rects: false, above, later };
             let mut after = false;
             collect(root, None, &mut after, &mut plan);
             plan
         })
         .collect::<Vec<_>>();
-    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
+    if plans.iter().any(|plan| plan.moves_rects || plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
         return Vec::new();
     }
     plans
@@ -187,8 +188,11 @@ fn child_clip(item: &Item, clip: Option<PxRect>) -> Option<PxRect> {
     if item.clips { Some(clip.map_or(item.bounds, |c| c.intersect(item.bounds))) } else { clip }
 }
 
+// A box's `rects` are drawn after its children and stay put while a list scrolls, so a layer that would
+// have to draw them apart from the rest of the frame is not used and the frame is painted whole.
 fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mut LayerPlan<'a>) {
     if *after {
+        plan.moves_rects |= rects_over(item, plan.area);
         let mut rects = Vec::new();
         subtree_rects(item, clip, &mut rects);
         let rects: Vec<Rect> = rects.into_iter().filter_map(|r| outer_pixels(r, plan.area)).collect();
@@ -200,6 +204,7 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
     }
     let inner = child_clip(item, clip);
     if item.node == plan.list.node {
+        plan.moves_rects |= has_rects(item);
         stuck(item, inner, plan);
         *after = true;
         return;
@@ -207,11 +212,34 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
     for child in &item.children {
         collect(child, inner, after, plan);
     }
+    if *after {
+        plan.moves_rects |= own_rects(item).any(|r| outer_pixels(r, plan.area).is_some());
+    }
+}
+
+fn own_rects(item: &Item) -> impl Iterator<Item = PxRect> + '_ {
+    item.after.iter().filter_map(|op| match op {
+        Op::Rect { rect, .. } => Some(*rect),
+        _ => None,
+    })
+}
+
+fn has_rects(item: &Item) -> bool {
+    own_rects(item).next().is_some()
+}
+
+fn has_rects_within(item: &Item) -> bool {
+    has_rects(item) || item.children.iter().any(has_rects_within)
+}
+
+fn rects_over(item: &Item, area: Rect) -> bool {
+    own_rects(item).any(|r| outer_pixels(r, area).is_some()) || item.children.iter().any(|child| rects_over(child, area))
 }
 
 fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, plan: &mut LayerPlan<'a>) {
     for child in &item.children {
         if matches!(child.layer.map(|l| l.kind), Some(LayerKind::Sticky { stuck: true })) {
+            plan.moves_rects |= has_rects_within(child);
             let mut rects = Vec::new();
             subtree_rects(child, clip, &mut rects);
             let rects: Vec<Rect> = rects.into_iter().filter_map(|r| outer_pixels(r, plan.area)).collect();
@@ -220,7 +248,9 @@ fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, plan: &mut LayerPlan<'a>) {
                 plan.drawn.push(Drawn { item: child, clip, rects, inside_list: true });
             }
         } else {
+            let found = plan.drawn.len();
             stuck(child, clip, plan);
+            plan.moves_rects |= plan.drawn.len() > found && has_rects(child);
         }
     }
 }

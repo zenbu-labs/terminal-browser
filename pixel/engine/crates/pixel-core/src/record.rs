@@ -154,6 +154,12 @@ impl Recorder<'_> {
                 item.children.push(child);
             }
         }
+        for fill in &node.rects {
+            let at = rect_of(rect.x + fill.rect.x, rect.y + fill.rect.y, fill.rect.w, fill.rect.h).intersect(rect);
+            if at.w > 0.0 && at.h > 0.0 && fill.color[3] > 0 {
+                item.after.push(Op::Rect { rect: at, radius: [0.0; 4], color: fill.color });
+            }
+        }
         for axis in Axis::BOTH {
             if let Some(bar) = scrollbar(tree, id, axis) {
                 item.after.push(Op::Scrollbar(bar));
@@ -305,6 +311,7 @@ impl Recorder<'_> {
                 marks,
             })
         };
+        let runs = TextRuns::of(tree, id, fonts, origin.0, color);
         for (i, line) in lines.iter().enumerate() {
             let top = origin.1 + line_h * i as f32;
             if top + 2.0 * line_h < visible.y {
@@ -313,47 +320,7 @@ impl Recorder<'_> {
             if top - line_h > visible.y + visible.h {
                 break;
             }
-            let cut = node
-                .style
-                .ellipsis
-                .as_ref()
-                .filter(|_| !node.style.wrap && marks.is_empty() && node.input.is_none())
-                .and_then(|ellipsis| crate::wrap::cut_line(text, line.clone(), ellipsis, font, px, (rect.w - padding.0 - padding.2).max(0.0)));
-            if node.spans.is_empty() {
-                let (shown_text, shown_marks) = match &cut {
-                    Some(cut) => (format!("{}{}{}", &text[line.start..cut.from], cut.marker, &text[cut.to..line.end]), Vec::new()),
-                    None => (text[line.clone()].to_string(), rebased(marks, line.clone())),
-                };
-                out.push(run(shown_text, origin.0, top, font_index, 0.0, color, TextStyle::Run, shown_marks));
-                continue;
-            }
-            let pieces: Vec<(Range<usize>, Option<&str>)> = match &cut {
-                Some(cut) => vec![(line.start..cut.from, None), (cut.from..cut.from, Some(cut.marker.as_str())), (cut.to..line.end, None)],
-                None => vec![(line.clone(), None)],
-            };
-            let mut x = origin.0;
-            for (piece, marker) in pieces {
-                let segments: Vec<(String, TextSpan, f32, Vec<Mark>)> = match marker {
-                    Some(marker) => {
-                        let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
-                        let span = split_by_spans(at, &node.spans, color).first().map_or(TextSpan { color, ..TextSpan::default() }, |(_, span)| *span);
-                        vec![(marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
-                    }
-                    None => split_by_spans(piece, &node.spans, color)
-                        .into_iter()
-                        .filter_map(|(range, span)| {
-                            let segment = text.get(range.clone())?.to_string();
-                            Some((segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
-                        })
-                        .collect(),
-                };
-                for (segment, span, width, segment_marks) in segments {
-                    let face = font.variant(span.bold, span.italic).min(fonts.len() - 1);
-                    let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
-                    out.push(run(segment, x, top, face, width, span.color, style, segment_marks));
-                    x += width;
-                }
-            }
+            out.extend(runs.iter().flat_map(|runs| runs.line(line.clone(), top)).map(|run| Op::Text(run.text)));
         }
         if let Some(state) = &node.input
             && let Some(gutter) = state.gutter
@@ -404,6 +371,104 @@ impl Recorder<'_> {
         if clips_text {
             out.push(Op::Unclip);
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LineRun {
+    pub(crate) source: Option<usize>,
+    pub(crate) text: Text,
+}
+
+pub(crate) struct TextRuns<'a> {
+    text: &'a str,
+    fonts: &'a [Font],
+    font_index: usize,
+    px: f32,
+    ascent: f32,
+    marks: &'a [Mark],
+    spans: &'a [TextSpan],
+    ellipsis: Option<(&'a crate::style::Ellipsis, f32)>,
+    x: f32,
+    color: Color,
+}
+
+impl<'a> TextRuns<'a> {
+    pub(crate) fn of(tree: &'a Tree, id: NodeId, fonts: &'a [Font], x: f32, color: Color) -> Option<Self> {
+        let node = tree.get(id)?;
+        let text = node.text.as_deref()?;
+        let font_index = node.resolved.font.min(fonts.len().checked_sub(1)?);
+        let px = node.resolved.px;
+        let ascent = fonts[font_index].horizontal_line_metrics(px)?.ascent;
+        let marks = node.marks();
+        let room = tree
+            .taffy
+            .layout(node.taffy)
+            .map_or(node.abs.w, |l| node.abs.w - l.padding.left - l.border.left - l.padding.right - l.border.right)
+            .max(0.0);
+        let ellipsis = node
+            .style
+            .ellipsis
+            .as_ref()
+            .filter(|_| !node.style.wrap && marks.is_empty() && node.input.is_none())
+            .map(|ellipsis| (ellipsis, room));
+        Some(TextRuns { text, fonts, font_index, px, ascent, marks, spans: &node.spans, ellipsis, x, color })
+    }
+
+    // Each run's `source` is the byte offset in the node's text where the run's text starts; the ellipsis marker has none.
+    pub(crate) fn line(&self, line: Range<usize>, top: f32) -> Vec<LineRun> {
+        let (text, font, px, marks) = (self.text, &self.fonts[self.font_index], self.px, self.marks);
+        let run = |source: Option<usize>, string: String, x: f32, face: usize, width: f32, color: Color, style: TextStyle, marks: Vec<Mark>| LineRun {
+            source,
+            text: Text {
+                text: string,
+                font: self.font_index,
+                face,
+                px,
+                x,
+                top,
+                ascent: self.ascent,
+                width,
+                color,
+                bold: self.fonts[face].bold,
+                italic: self.fonts[face].italic,
+                style,
+                marks,
+            },
+        };
+        let cut = self.ellipsis.and_then(|(ellipsis, room)| crate::wrap::cut_line(text, line.clone(), ellipsis, font, px, room));
+        let pieces: Vec<(Range<usize>, Option<&str>)> = match &cut {
+            Some(cut) => vec![(line.start..cut.from, None), (cut.from..cut.from, Some(cut.marker.as_str())), (cut.to..line.end, None)],
+            None if self.spans.is_empty() => {
+                return vec![run(Some(line.start), text[line.clone()].to_string(), self.x, self.font_index, 0.0, self.color, TextStyle::Run, rebased(marks, line))];
+            }
+            None => vec![(line.clone(), None)],
+        };
+        let mut x = self.x.trunc();
+        let mut out = Vec::new();
+        for (piece, marker) in pieces {
+            let segments: Vec<(Option<usize>, String, TextSpan, f32, Vec<Mark>)> = match marker {
+                Some(marker) => {
+                    let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
+                    let span = split_by_spans(at, self.spans, self.color).first().map_or(TextSpan { color: self.color, ..TextSpan::default() }, |(_, span)| *span);
+                    vec![(None, marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
+                }
+                None => split_by_spans(piece, self.spans, self.color)
+                    .into_iter()
+                    .filter_map(|(range, span)| {
+                        let segment = text.get(range.clone())?.to_string();
+                        Some((Some(range.start), segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
+                    })
+                    .collect(),
+            };
+            for (source, segment, span, width, segment_marks) in segments {
+                let face = font.variant(span.bold, span.italic).min(self.fonts.len() - 1);
+                let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
+                out.push(run(source, segment, x, face, width, span.color, style, segment_marks));
+                x += width;
+            }
+        }
+        out
     }
 }
 

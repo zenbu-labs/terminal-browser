@@ -21,6 +21,31 @@ pub(crate) struct Painter<'a> {
     pub occluders: Vec<(u64, u32)>,
 }
 
+pub(crate) fn baseline_of(t: &Text) -> i32 {
+    (t.top + t.ascent) as i32
+}
+
+// Draws the glyphs of `t` whose byte offsets fall in `ink`; the rest only move the pen, so every glyph lands where a full draw puts it.
+pub(crate) fn draw_glyphs(canvas: &mut Canvas, fonts: &[Font], t: &Text, baseline: i32, ink: std::ops::Range<usize>) {
+    let font = &fonts[t.font.min(fonts.len() - 1)];
+    let face = &fonts[t.face.min(fonts.len() - 1)];
+    let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
+    let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.px / 24.0).max(1.0) as i32));
+    match t.style {
+        TextStyle::Label => canvas.draw_marked_sheared(font, &t.text, 0..t.text.len(), t.x as i32, baseline, t.px, t.color, &[], 0.0, ink),
+        TextStyle::Run => {
+            for dx in passes {
+                canvas.draw_marked_sheared(face, &t.text, 0..t.text.len(), t.x as i32 + dx, baseline, t.px, t.color, &t.marks, shear, ink.clone());
+            }
+        }
+        TextStyle::Span { .. } => {
+            for dx in passes {
+                canvas.draw_fitted(face, font, &t.text, t.x + dx as f32, baseline, t.px, t.color, shear, &t.marks, ink.clone());
+            }
+        }
+    }
+}
+
 pub(crate) fn paint_scene(
     canvas: &mut Canvas,
     root: &Item,
@@ -132,29 +157,14 @@ impl Painter<'_> {
     }
 
     fn text(&mut self, t: &Text) {
-        let font = &self.fonts[t.font.min(self.fonts.len() - 1)];
-        let face = &self.fonts[t.face.min(self.fonts.len() - 1)];
-        let baseline = (t.top + t.ascent) as i32;
-        let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
-        let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.px / 24.0).max(1.0) as i32));
-        match t.style {
-            TextStyle::Label => self.canvas.draw_text(font, &t.text, t.x as i32, baseline, t.px, t.color),
-            TextStyle::Run => {
-                for dx in passes {
-                    self.canvas.draw_marked_sheared(face, &t.text, 0..t.text.len(), t.x as i32 + dx, baseline, t.px, t.color, &t.marks, shear);
-                }
+        draw_glyphs(self.canvas, self.fonts, t, baseline_of(t), 0..t.text.len());
+        if let TextStyle::Span { underline, strikethrough } = t.style {
+            let thickness = (t.px / 14.0).max(1.0);
+            if underline {
+                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent + thickness, t.width, thickness, [0.0; 4], t.color);
             }
-            TextStyle::Span { underline, strikethrough } => {
-                for dx in passes {
-                    self.canvas.draw_fitted(face, font, &t.text, t.x as i32 + dx, baseline, t.px, t.color, shear);
-                }
-                let thickness = (t.px / 14.0).max(1.0);
-                if underline {
-                    self.canvas.fill_rounded_rect(t.x, t.top + t.ascent + thickness, t.width, thickness, [0.0; 4], t.color);
-                }
-                if strikethrough {
-                    self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.px * 0.28, t.width, thickness, [0.0; 4], t.color);
-                }
+            if strikethrough {
+                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.px * 0.28, t.width, thickness, [0.0; 4], t.color);
             }
         }
     }

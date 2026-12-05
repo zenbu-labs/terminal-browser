@@ -19,6 +19,7 @@ import type {
   MarkRef,
   PathProps,
   TextProps,
+  TextRange,
 } from "./reconciler-config";
 
 export interface NodeHandle {
@@ -32,6 +33,7 @@ export interface NodeHandle {
   selectAll(): void;
   addMark(mark: number, offset?: number): void;
   removeMark(mark: number): void;
+  measureText(start: number, end: number): Promise<TextRange | null>;
 }
 
 type Host<P> = ForwardRefExoticComponent<P & RefAttributes<NodeHandle>>;

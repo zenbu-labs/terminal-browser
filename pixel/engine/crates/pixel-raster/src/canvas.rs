@@ -332,6 +332,8 @@ pub struct Canvas {
     occluders: Vec<(u32, (f32, f32, f32, f32))>,
     next_occluder: u32,
     scratch: Vec<u8>,
+    glyph_origin: (i32, i32),
+    glyph_ink: Option<Option<(i32, i32, i32, i32)>>,
 }
 
 impl Default for Canvas {
@@ -350,6 +352,8 @@ impl Canvas {
             occluders: Vec::new(),
             next_occluder: 0,
             scratch: Vec::new(),
+            glyph_origin: (0, 0),
+            glyph_ink: None,
         }
     }
 
@@ -363,6 +367,30 @@ impl Canvas {
             occluders: Vec::new(),
             next_occluder: 0,
             scratch: Vec::new(),
+            glyph_origin: (0, 0),
+            glyph_ink: None,
+        }
+    }
+
+    // Glyphs land `origin` pixels up and left of where they would on a window-sized canvas, moved after rounding.
+    pub(crate) fn place_glyphs_from(&mut self, origin: (i32, i32)) {
+        self.glyph_origin = origin;
+    }
+
+    pub(crate) fn track_glyph_ink(&mut self) {
+        self.glyph_ink = Some(None);
+    }
+
+    pub(crate) fn glyph_ink(&self) -> Option<(i32, i32, i32, i32)> {
+        self.glyph_ink.flatten()
+    }
+
+    fn note_glyph_ink(&mut self, left: i32, top: i32, right: i32, bottom: i32) {
+        if let Some(ink) = &mut self.glyph_ink
+            && right > left
+            && bottom > top
+        {
+            *ink = Some(ink.map_or((left, top, right, bottom), |(l, t, r, b)| (l.min(left), t.min(top), r.max(right), b.max(bottom))));
         }
     }
 
@@ -550,17 +578,7 @@ impl Canvas {
         color: [u8; 4],
         shear: f32,
     ) {
-        self.draw_marked_sheared(
-            font,
-            text,
-            0..text.len(),
-            x,
-            baseline,
-            px,
-            color,
-            &[],
-            shear,
-        );
+        self.draw_marked_sheared(font, text, 0..text.len(), x, baseline, px, color, &[], shear, 0..text.len());
     }
 
     // Draws `face`'s glyphs on `layout`'s advances, each centered in its cell, so a bold or italic face keeps the
@@ -571,18 +589,24 @@ impl Canvas {
         face: &pixel_core::fonts::Font,
         layout: &pixel_core::fonts::Font,
         text: &str,
-        x: i32,
+        x: f32,
         baseline: i32,
         px: f32,
         color: [u8; 4],
         shear: f32,
+        marks: &[Mark],
+        ink: std::ops::Range<usize>,
     ) {
-        let mut pen_x = x as f32;
-        for ch in text.chars() {
-            let advance = char_advance(layout, ch, 0, px, &[]);
-            let glyph_x = pen_x + ((advance - char_advance(face, ch, 0, px, &[])) / 2.0).round();
+        let mut pen_x = x;
+        for (i, ch) in text.char_indices() {
+            let advance = char_advance(layout, ch, i, px, marks);
+            if ch == MARK_CHAR || !ink.contains(&i) {
+                pen_x += advance;
+                continue;
+            }
+            let glyph_x = (pen_x + ((advance - char_advance(face, ch, i, px, marks)) / 2.0).round()).round();
             let mut buf = [0u8; 4];
-            self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear);
+            self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear, 0..ch.len_utf8());
             pen_x += advance;
         }
     }
@@ -599,6 +623,7 @@ impl Canvas {
         color: [u8; 4],
         marks: &[Mark],
         shear: f32,
+        ink: std::ops::Range<usize>,
     ) {
         let mut pen_x = x as f32;
         GLYPH_CACHE.with_borrow_mut(|cache| {
@@ -612,10 +637,21 @@ impl Canvas {
                     rasterize_glyph(font, ch, px)
                 });
                 let metrics = glyph.metrics;
+                if !ink.contains(&(range.start + i)) {
+                    pen_x += metrics.advance_width;
+                    continue;
+                }
                 let glyph_x = pen_x.round() as i32 + metrics.xmin;
                 // ymin is the bottom edge's offset from the baseline (positive = up),
                 // so the bitmap's top row sits at baseline - height - ymin.
                 let glyph_y = baseline - metrics.height as i32 - metrics.ymin;
+                let (w, h) = (metrics.width as i32, metrics.height as i32);
+                let lean = |py: i32| ((baseline - py) as f32 * shear).floor() as i32;
+                match (glyph.color, shear == 0.0) {
+                    (false, false) => self.note_glyph_ink(glyph_x + lean(glyph_y + h - 1).min(lean(glyph_y)), glyph_y, glyph_x + lean(glyph_y).max(lean(glyph_y + h - 1)) + w + 1, glyph_y + h),
+                    _ => self.note_glyph_ink(glyph_x, glyph_y, glyph_x + w, glyph_y + h),
+                }
+                let (glyph_x, glyph_y, baseline) = (glyph_x - self.glyph_origin.0, glyph_y - self.glyph_origin.1, baseline - self.glyph_origin.1);
                 if glyph.color {
                     self.blend_color(glyph_x, glyph_y, metrics.width, &glyph.pixels, color[3]);
                 } else {

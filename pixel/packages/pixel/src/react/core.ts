@@ -12,7 +12,7 @@ import {
   MarkRef,
   reconciler,
 } from "./reconciler-config";
-import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
+import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart, type TextRange, type TextRangeRow } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
@@ -73,6 +73,12 @@ export type {
   BoxProps,
   TextProps,
   TextSpan,
+  TextRange,
+  TextRangeRow,
+  TextRangeChar,
+  TextRangeMask,
+  TextRangeRect,
+  FillRect,
   InputGutter,
   InputProps,
   MarkRef,
@@ -311,6 +317,8 @@ interface EngineEventJson {
   lines?: InputLine[];
   source?: string;
   request?: number;
+  range?: TextRangeJson | null;
+  selection?: { start: number; end: number } | null;
   applyMs?: number;
   seq?: number;
   token?: number;
@@ -341,6 +349,16 @@ interface EngineEventJson {
   }>;
   counters?: Array<{ name: string; at: number; value: number }>;
   marks?: unknown[];
+}
+
+type TextRangeJson = Omit<TextRange, "rows"> & { rows: Array<Omit<TextRangeRow, "mask"> & { mask: (Omit<NonNullable<TextRangeRow["mask"]>, "alpha"> & { alpha: string }) | null }> };
+
+function textRangeOf(range: TextRangeJson | null | undefined): TextRange | null {
+  if (!range) return null;
+  return {
+    ...range,
+    rows: range.rows.map((row) => ({ ...row, mask: row.mask && { ...row.mask, alpha: Uint8Array.from(atob(row.mask.alpha), (c) => c.charCodeAt(0)) } })),
+  };
 }
 
 function applyColors(colors: TerminalColors): void {
@@ -459,6 +477,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         props?.onChange?.(event.text!, {
           cursor: event.cursor ?? 0,
           ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+          selection: event.selection ?? null,
           source: (event.source as ChangeSource) ?? "edit",
           marks: (event.marks as MarkRef[] | undefined) ?? [],
         });
@@ -469,6 +488,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         props?.onCaret?.({
           cursor: event.cursor ?? 0,
           ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+          selection: event.selection ?? null,
         });
         break;
       }
@@ -709,6 +729,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         fontRequests.delete(event.request!);
         if (event.error) settle?.reject(new Error(`font ${event.path} failed to load: ${event.error}`));
         else settle?.resolve();
+        break;
+      }
+      case "textRange": {
+        const settle = bridge.textRanges.get(event.request!);
+        bridge.textRanges.delete(event.request!);
+        settle?.(textRangeOf(event.range));
         break;
       }
       case "video":

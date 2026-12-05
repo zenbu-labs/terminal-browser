@@ -103,7 +103,16 @@ export interface BoxProps {
   onSelection?: (selection: ContainerSelection) => void;
   contentHeight?: number;
   surface?: Surface;
+  rects?: FillRect[];
   children?: React.ReactNode;
+}
+
+export interface FillRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  color: Color;
 }
 
 export interface ShapeStroke {
@@ -125,6 +134,44 @@ export interface PathProps {
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onDrag?: (event: DragEvent) => void;
+}
+
+export interface TextRangeChar {
+  start: number;
+  end: number;
+  x: number;
+  width: number;
+}
+
+export interface TextRangeMask {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  alpha: Uint8Array;
+}
+
+export interface TextRangeRow {
+  start: number;
+  end: number;
+  y: number;
+  height: number;
+  baseline: number;
+  chars: TextRangeChar[];
+  mask: TextRangeMask | null;
+}
+
+export interface TextRangeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface TextRange {
+  node: TextRangeRect;
+  visible: TextRangeRect | null;
+  rows: TextRangeRow[];
 }
 
 export interface TextSpan {
@@ -188,6 +235,7 @@ export interface CaretInfo {
   y: number;
   w: number;
   h: number;
+  selection: { start: number; end: number } | null;
 }
 
 export interface InputLine {
@@ -303,6 +351,8 @@ export class Bridge {
   onFlush: ((sample: FlushSample) => void) | null = null;
   onTreeMutation: ((view: number) => void) | null = null;
   afterCommit: ((view: number) => void) | null = null;
+  textRanges = new Map<number, (range: TextRange | null) => void>();
+  private nextTextRange = 1;
   private queues: Op[][] = [[], []];
   private nextId = 1;
   private seq = 0;
@@ -314,6 +364,15 @@ export class Bridge {
 
   allocId(): number {
     return this.nextId++;
+  }
+
+  measureText(view: number, id: number, start: number, end: number): Promise<TextRange | null> {
+    const request = this.nextTextRange++;
+    return new Promise((resolve) => {
+      this.textRanges.set(request, resolve);
+      this.push(view, { op: "measureText", id, request, start, end });
+      this.flush();
+    });
   }
 
   push(view: number, op: Op) {
@@ -390,6 +449,7 @@ function serializeProps(
     slot: props.slot,
     mark: props.mark,
     surface: props.surface ? surfaceId(props.surface) : undefined,
+    rects: props.rects?.map((rect) => ({ x: rect.x, y: rect.y, w: rect.w, h: rect.h, color: parseColor(rect.color) })),
   };
   if ((type === "text" || type === "input" || type === "marked-text") && props.spans?.length) {
     base.spans = props.spans.map((s) => ({
@@ -724,6 +784,10 @@ const hostConfig = {
         const b = instance.bridge;
         b.push(instance.view, { op: "removeMark", id: instance.id, mark });
         b.flush();
+      },
+      measureText: (start: number, end: number) => {
+        if (type !== "input" && type !== "text") return Promise.resolve(null);
+        return instance.bridge.measureText(instance.view, instance.id, start, end);
       },
     };
   },
