@@ -3,6 +3,7 @@ mod draw;
 mod effects;
 mod glyphs;
 mod layer;
+mod mask;
 mod opaque;
 #[cfg(test)]
 mod tree_tests;
@@ -14,6 +15,7 @@ use pixel_core::surfaces::{OpaqueArea, Rect, SurfaceCover, SurfaceLayout, Surfac
 
 pub use canvas::{Canvas, Overlay, Pixels, PixelFrame, ScrollLayer};
 pub use layer::{LayerCanvases, render_layer, scroll_layers};
+pub use mask::{TextMask, text_mask};
 pub use opaque::{Opaque, opaque_areas, surface_covers};
 
 const DIVIDER_BG: Color = [32, 33, 38, 255];

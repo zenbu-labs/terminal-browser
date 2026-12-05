@@ -1176,3 +1176,434 @@ fn every_list_on_screen_gets_a_layer_however_many_there_are() {
     let layers = rendered_layers(&tree, (240, 100));
     assert_eq!(layers.iter().map(|l| l.area).collect::<Vec<_>>(), (0..6).map(|i| px(i * 40, 0, 40, 100)).collect::<Vec<_>>());
 }
+
+fn line_of(text: &str, spans: Vec<TextSpan>) -> Desc {
+    Desc {
+        style: Style {
+            padding: Edges { left: 3.4, right: 0.0, top: 1.6, bottom: 0.0 },
+            color: Some([255, 255, 255, 255]),
+            ..Style::default()
+        },
+        text: Some(text.into()),
+        spans,
+        ..Desc::default()
+    }
+}
+
+#[test]
+fn spans_draw_every_glyph_where_the_same_text_without_spans_draws_it() {
+    let text = "git add --all and the rest";
+    let span = |start: usize, end: usize| TextSpan { start, end, color: [255, 255, 255, 255], ..TextSpan::default() };
+    let plain = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, Vec::new())]), (400, 40), None);
+    for spans in [vec![span(0, 26)], vec![span(4, 7)], (0..26).map(|i| span(i, i + 1)).collect()] {
+        let spanned = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, spans)]), (400, 40), None);
+        assert!(plain.pixels == spanned.pixels, "a span moved or changed the glyphs");
+    }
+}
+
+#[test]
+fn rects_fill_inside_their_box_on_top_of_its_content() {
+    let mut tree = Tree::new((20.0, 20.0));
+    tree.reconcile(Desc::default());
+    let id = tree.create(Props {
+        style: Style { width: Dimension::Px(10.0), height: Dimension::Px(10.0), background: Some(Paint::Solid([1, 1, 1, 255])), ..Style::default() },
+        rects: vec![
+            FillRect { rect: PxRect { x: 2.0, y: 2.0, w: 2.0, h: 2.0 }, color: [200, 0, 0, 255] },
+            FillRect { rect: PxRect { x: 8.0, y: 8.0, w: 6.0, h: 6.0 }, color: [0, 200, 0, 255] },
+        ],
+        ..Props::default()
+    });
+    let root = tree.root();
+    tree.insert_before(root, id, None);
+    let canvas = painted(&mut tree, (20, 20), None);
+    assert_eq!(pixel(&canvas, 3, 3), [200, 0, 0, 255]);
+    assert_eq!(pixel(&canvas, 9, 9), [0, 200, 0, 255]);
+    assert_eq!(pixel(&canvas, 5, 5), [1, 1, 1, 255]);
+    assert_eq!(pixel(&canvas, 12, 12)[3], 0);
+}
+
+fn painted_with(tree: &mut Tree, fonts: &mut pixel_core::fonts::FontRegistry, window: (u32, u32)) -> Canvas {
+    let mut canvas = Canvas::new(window.0, window.1);
+    tree.flush_layout(fonts, 16.0);
+    let scene = record_scene(tree, fonts, None);
+    crate::draw::paint_scene(&mut canvas, &scene.root, fonts, false, None, None);
+    canvas
+}
+
+fn first_child(tree: &Tree) -> NodeId {
+    tree.children(tree.root())[0]
+}
+
+fn mask_of(fonts: &[pixel_core::fonts::Font], row: &TextRangeRow) -> crate::TextMask {
+    crate::text_mask(fonts, row).expect("the range draws ink")
+}
+
+fn assert_mask_is_drawn(canvas: &Canvas, mask: &crate::TextMask) -> u32 {
+    let inside = |x: i32, y: i32| x >= mask.x && y >= mask.y && x < mask.x + mask.width as i32 && y < mask.y + mask.height as i32;
+    let at = |x: i32, y: i32| if inside(x, y) { mask.alpha[((y - mask.y) as u32 * mask.width + (x - mask.x) as u32) as usize] } else { 0 };
+    let mut ink = 0;
+    for y in 0..canvas.height as i32 {
+        for x in 0..canvas.width as i32 {
+            let drawn = pixel(canvas, x as u32, y as u32)[3];
+            assert_eq!(at(x, y), drawn, "mask differs from the drawn text at {x},{y}");
+            ink += u32::from(drawn > 0);
+        }
+    }
+    let on_canvas = |x: i32, y: i32| x >= 0 && y >= 0 && x < canvas.width as i32 && y < canvas.height as i32;
+    for y in mask.y..mask.y + mask.height as i32 {
+        for x in mask.x..mask.x + mask.width as i32 {
+            assert!(on_canvas(x, y) || at(x, y) == 0, "the mask has ink off the canvas at {x},{y}");
+        }
+    }
+    ink
+}
+
+fn styled(start: usize, end: usize, bold: bool, italic: bool, color: Color) -> TextSpan {
+    TextSpan { start, end, color, bold, italic, ..TextSpan::default() }
+}
+
+fn real_variants() -> pixel_core::fonts::FontRegistry {
+    let mut fonts = crate::tests::fonts();
+    let inter = || fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..], fontdue::FontSettings::default()).unwrap();
+    fonts.add_face(pixel_core::fonts::MONOSPACE, 700, false, inter(), "test:bold");
+    fonts.add_face(pixel_core::fonts::MONOSPACE, 400, true, inter(), "test:italic");
+    fonts
+}
+
+#[test]
+fn a_text_range_mask_is_the_coverage_its_glyphs_are_drawn_with_in_every_face() {
+    let text = "git add --all";
+    let white = [255, 255, 255, 255];
+    let cases: Vec<(&str, pixel_core::fonts::FontRegistry, Vec<TextSpan>, Option<(bool, bool)>)> = vec![
+        ("plain", crate::tests::fonts(), Vec::new(), None),
+        ("real bold", real_variants(), vec![styled(0, text.len(), true, false, white)], Some((false, false))),
+        ("real italic", real_variants(), vec![styled(0, text.len(), false, true, white)], Some((false, false))),
+        ("synthetic bold", crate::tests::fonts(), vec![styled(0, text.len(), true, false, white)], Some((true, false))),
+        ("synthetic italic", crate::tests::fonts(), vec![styled(0, text.len(), false, true, white)], Some((false, true))),
+        ("mixed", crate::tests::fonts(), vec![styled(0, 3, true, false, white), styled(4, 7, false, true, white)], None),
+    ];
+    for (name, mut fonts, spans, synthetic) in cases {
+        if let (Some((bold, italic)), Some(span)) = (synthetic, spans.first()) {
+            let face = &fonts[fonts[0].variant(span.bold, span.italic)];
+            assert_eq!((face.synthetic_bold, face.synthetic_italic), (bold, italic), "{name} draws with the face the case is about");
+        }
+        let mut tree = tree_of((400.0, 40.0), vec![line_of(text, spans)]);
+        let canvas = painted_with(&mut tree, &mut fonts, (400, 40));
+        let range = tree.text_range(first_child(&tree), 0..text.len(), &fonts).unwrap();
+        assert_eq!(range.rows.len(), 1);
+        assert_eq!(range.rows[0].chars.len(), text.chars().count());
+        assert!(assert_mask_is_drawn(&canvas, &mask_of(&fonts, &range.rows[0])) > 50, "{name} drew text");
+    }
+}
+
+#[test]
+fn a_partial_range_mask_holds_only_the_glyphs_of_that_range() {
+    let text = "git add --all";
+    let (white, clear) = ([255, 255, 255, 255], [0, 0, 0, 0]);
+    for (bold, italic) in [(false, false), (true, false), (false, true)] {
+        let mut fonts = crate::tests::fonts();
+        let measured_spans = if bold || italic { vec![styled(0, text.len(), bold, italic, white)] } else { Vec::new() };
+        let mut tree = tree_of((400.0, 40.0), vec![line_of(text, measured_spans)]);
+        tree.flush_layout(&mut fonts, 16.0);
+        let range = tree.text_range(first_child(&tree), 4..7, &fonts).unwrap();
+        assert_eq!(range.rows[0].chars.iter().map(|c| c.start).collect::<Vec<_>>(), vec![4, 5, 6]);
+        let only = vec![styled(0, 4, bold, italic, clear), styled(4, 7, bold, italic, white), styled(7, text.len(), bold, italic, clear)];
+        let canvas = painted_with(&mut tree_of((400.0, 40.0), vec![line_of(text, only)]), &mut fonts, (400, 40));
+        assert!(assert_mask_is_drawn(&canvas, &mask_of(&fonts, &range.rows[0])) > 10);
+    }
+}
+
+#[test]
+fn an_empty_range_is_one_row_at_its_offset_with_no_characters() {
+    let mut fonts = crate::tests::fonts();
+    let row_of = |tree: &Tree, fonts: &pixel_core::fonts::FontRegistry, at: usize| {
+        let range = tree.text_range(first_child(tree), at..at, fonts).unwrap();
+        assert_eq!(range.rows.len(), 1, "one row for {at}..{at}");
+        let row = &range.rows[0];
+        assert!(row.chars.is_empty() && row.runs.is_empty());
+        assert_eq!((row.start, row.end), (at, at));
+        row.top
+    };
+    let mut tree = tree_of((400.0, 60.0), vec![line_of("ab\ncd", Vec::new())]);
+    tree.flush_layout(&mut fonts, 16.0);
+    let first = row_of(&tree, &fonts, 1);
+    assert_eq!(row_of(&tree, &fonts, 2), first, "the end of a line stays on that line");
+    assert!(row_of(&tree, &fonts, 3) > first);
+    assert!(row_of(&tree, &fonts, 5) > first, "the end of the text is on the last line");
+    let reversed = tree.text_range(first_child(&tree), 4..1, &fonts).unwrap();
+    assert_eq!(reversed.rows.len(), 1);
+
+    let wrapped = Desc { style: Style { width: Dimension::Px(60.0), wrap: true, ..line_of("", Vec::new()).style }, ..line_of("aaaa bbbb", Vec::new()) };
+    let mut tree = tree_of((400.0, 60.0), vec![wrapped]);
+    tree.flush_layout(&mut fonts, 16.0);
+    let lines = tree.text_range(first_child(&tree), 0..9, &fonts).unwrap().rows;
+    assert_eq!(lines.len(), 2, "the text wraps");
+    let boundary = lines[1].start;
+    assert_eq!(row_of(&tree, &fonts, boundary), lines[1].top, "an offset at a wrap starts the next row");
+    assert_eq!(row_of(&tree, &fonts, 9), lines[1].top);
+}
+
+#[test]
+fn an_ellipsized_line_measures_only_what_is_drawn_where_it_is_drawn() {
+    let text = "long-report-name.txt";
+    for at in [CutAt::End, CutAt::Start, CutAt::Middle] {
+        for spans in [Vec::new(), vec![styled(0, text.len(), true, false, [255, 255, 255, 255])]] {
+            let mut fonts = crate::tests::fonts();
+            let mut cut = line_of(text, spans.clone());
+            cut.style.width = Dimension::Px(90.0);
+            cut.style.wrap = false;
+            cut.style.ellipsis = Some(Ellipsis { marker: Some("...".into()), range: None, at });
+            let mut tree = tree_of((400.0, 40.0), vec![cut]);
+            let canvas = painted_with(&mut tree, &mut fonts, (400, 40));
+            let range = tree.text_range(first_child(&tree), 0..text.len(), &fonts).unwrap();
+            let chars = &range.rows[0].chars;
+            let gap = chars.windows(2).position(|w| w[0].end != w[1].start);
+            let (from, to) = match (at, gap) {
+                (CutAt::End, None) => (chars.last().unwrap().end, text.len()),
+                (CutAt::Start, None) => (0, chars[0].start),
+                (CutAt::Middle, Some(i)) => (chars[i].end, chars[i + 1].start),
+                _ => panic!("{at:?} cut the wrong part: {chars:?}"),
+            };
+            assert!(to > from, "{at:?} cut something");
+            assert!(chars.iter().all(|c| c.end <= from || c.start >= to), "cut characters are left out");
+            let shown = format!("{}...{}", &text[..from], &text[to..]);
+
+            let mut plain = tree_of((400.0, 40.0), vec![line_of(&shown, spans.iter().map(|s| TextSpan { end: shown.len(), ..*s }).collect())]);
+            let plain_canvas = painted_with(&mut plain, &mut fonts, (400, 40));
+            assert!(canvas.pixels == plain_canvas.pixels, "{at:?}: the ellipsized line draws like its shown text");
+            let suffix = from + 3;
+            let drawn = plain.text_range(first_child(&plain), 0..from, &fonts).unwrap().rows.remove(0);
+            let after = plain.text_range(first_child(&plain), suffix..shown.len(), &fonts).unwrap().rows.remove(0);
+            let expected: Vec<f32> = drawn.chars.iter().chain(&after.chars).map(|c| c.x).collect();
+            assert_eq!(chars.len(), expected.len());
+            assert!(chars.iter().zip(&expected).all(|(c, x)| (c.x - x).abs() < 1e-3), "{at:?}: kept characters sit where they are drawn: {chars:?} vs {expected:?}");
+
+            let both = TextRangeRow { runs: drawn.runs.iter().chain(&after.runs).cloned().collect(), ..drawn.clone() };
+            let mask = mask_of(&fonts, &range.rows[0]);
+            assert!(mask == mask_of(&fonts, &both), "{at:?}: the mask holds the kept glyphs and not the marker");
+            assert!(mask.alpha.iter().any(|&a| a > 0));
+        }
+    }
+}
+
+fn composited_layers(tree: &Tree, window: (u32, u32)) -> (Canvas, Canvas) {
+    let full = paint_now(tree, window);
+    let mut shown = Canvas::from_rgba(full.pixels.clone(), window.0, window.1);
+    for layer in rendered_layers(tree, window) {
+        for under in &layer.under {
+            for y in 0..under.rect.h {
+                let from = (y * under.rect.w * 4) as usize;
+                let to = (((under.rect.y + y) * window.0 + under.rect.x) * 4) as usize;
+                shown.pixels[to..to + (under.rect.w * 4) as usize].copy_from_slice(&under.rgba[from..from + (under.rect.w * 4) as usize]);
+            }
+        }
+        for overlay in &layer.overlays {
+            let p = &overlay.pixels;
+            for y in 0..p.rect.h {
+                for x in 0..p.rect.w {
+                    let src = &p.rgba[((y * p.rect.w + x) * 4) as usize..][..4];
+                    let at = (((p.rect.y + y) * window.0 + p.rect.x + x) * 4) as usize;
+                    let a = u32::from(src[3]);
+                    for k in 0..3 {
+                        let dst = u32::from(shown.pixels[at + k]);
+                        shown.pixels[at + k] = ((u32::from(src[k]) * a + dst * (255 - a) + 127) / 255) as u8;
+                    }
+                }
+            }
+        }
+    }
+    (full, shown)
+}
+
+fn assert_layers_paint_like_the_frame(tree: &Tree, window: (u32, u32)) {
+    let (full, shown) = composited_layers(tree, window);
+    for y in 0..window.1 {
+        for x in 0..window.0 {
+            assert_eq!(pixel(&shown, x, y), pixel(&full, x, y), "the layered frame differs from the full frame at {x},{y}");
+        }
+    }
+}
+
+fn filled(x: f32, y: f32, w: f32, h: f32, color: Color) -> FillRect {
+    FillRect { rect: PxRect { x, y, w, h }, color }
+}
+
+#[test]
+fn a_list_s_rects_stay_drawn_over_a_stuck_row() {
+    let mut list = sections(10);
+    list[0].style.height = Dimension::Px(100.0);
+    let red = [210, 0, 0, 255];
+    list[0].rects = vec![filled(10.0, 2.0, 6.0, 60.0, red)];
+    let mut tree = tree_of((40.0, 100.0), list);
+    scroll_list(&mut tree, 230.0);
+    assert!(tree.placement(tree.find("header2").unwrap()).unwrap().stuck);
+    assert_eq!(pixel(&paint_now(&tree, (40, 100)), 12, 5), red, "the rect paints over the stuck header");
+    assert!(rendered_layers(&tree, (40, 100)).is_empty(), "rects on the list paint the frame whole");
+    assert_layers_paint_like_the_frame(&tree, (40, 100));
+}
+
+#[test]
+fn what_is_drawn_after_a_list_s_rects_stays_over_them_in_its_layer() {
+    let (red, blue, green) = ([210, 0, 0, 255], [0, 0, 210, 255], [0, 210, 0, 255]);
+    let mut list = keyed_list("list", 50, (40.0, 100.0), Style::default());
+    list.rects = vec![filled(5.0, 0.0, 6.0, 100.0, red)];
+    let cover = Desc {
+        style: Style {
+            position: Position::Absolute,
+            inset: pixel_core::Inset { top: Some(InsetValue::Px(60.0)), left: Some(InsetValue::Px(0.0)), ..Default::default() },
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(10.0),
+            ..Style::default()
+        },
+        rects: vec![filled(0.0, 0.0, 40.0, 10.0, green)],
+        ..Desc::default()
+    };
+    let parent = Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), ..Style::default() },
+        rects: vec![filled(0.0, 30.0, 40.0, 10.0, blue)],
+        children: vec![list, cover],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 100.0), vec![parent]);
+    scroll_key(&mut tree, "list", 37.0);
+    let full = paint_now(&tree, (40, 100));
+    assert_eq!([pixel(&full, 7, 10), pixel(&full, 7, 35), pixel(&full, 7, 65)], [red, blue, green]);
+    assert!(rendered_layers(&tree, (40, 100)).is_empty());
+    assert_layers_paint_like_the_frame(&tree, (40, 100));
+}
+
+fn sticky_header(key: &str) -> Desc {
+    Desc {
+        style: Style { height: Dimension::Px(10.0), flex_shrink: 0.0, position: Position::Sticky, inset: pixel_core::Inset { top: Some(InsetValue::Px(0.0)), ..Default::default() }, background: Some(Paint::Solid([200, 2, 0, 255])), ..Style::default() },
+        key: Some(key.into()),
+        ..Desc::default()
+    }
+}
+
+fn block(height: f32, color: Color) -> Desc {
+    Desc { style: Style { height: Dimension::Px(height), flex_shrink: 0.0, background: Some(Paint::Solid(color)), ..Style::default() }, ..Desc::default() }
+}
+
+fn scrolling(width: f32, children: Vec<Desc>) -> Desc {
+    Desc {
+        style: Style { width: Dimension::Px(width), height: Dimension::Px(100.0), overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+        key: Some("list".into()),
+        children,
+        ..Desc::default()
+    }
+}
+
+fn assert_stuck_and_painted_whole(tree: &mut Tree, header: &str, position: f32, width: u32) {
+    scroll_list(tree, position);
+    assert!(tree.placement(tree.find(header).unwrap()).unwrap().stuck, "{header} sticks");
+    assert!(rendered_layers(tree, (width, 100)).is_empty(), "rects the layer would draw apart from the frame paint it whole");
+    assert_layers_paint_like_the_frame(tree, (width, 100));
+}
+
+#[test]
+fn a_masked_section_s_rects_over_its_stuck_header_paint_the_frame_whole() {
+    let mut list = sections(10);
+    list[0].style.height = Dimension::Px(100.0);
+    list[0].children[2].style.mask = Some(fade(0.0));
+    list[0].children[2].rects = vec![filled(10.0, 0.0, 6.0, 100.0, [210, 0, 0, 255])];
+    let mut tree = tree_of((40.0, 100.0), list);
+    assert_stuck_and_painted_whole(&mut tree, "header2", 230.0, 40);
+}
+
+#[test]
+fn a_wide_rect_under_a_clipping_row_with_a_stuck_header_paints_the_frame_whole() {
+    let section = Desc {
+        style: Style { width: Dimension::Px(80.0), flex_shrink: 0.0, flex_direction: FlexDirection::Column, ..Style::default() },
+        rects: vec![filled(0.0, 0.0, 80.0, 300.0, [210, 0, 0, 255])],
+        children: vec![sticky_header("header"), block(290.0, [0, 0, 100, 255])],
+        ..Desc::default()
+    };
+    let row = Desc {
+        style: Style { width: Dimension::Px(60.0), height: Dimension::Px(300.0), flex_shrink: 0.0, overflow: Overflow::Hidden, ..Style::default() },
+        children: vec![section],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((100.0, 100.0), vec![scrolling(100.0, vec![block(40.0, [0, 100, 0, 255]), row, block(400.0, [0, 100, 0, 255])])]);
+    assert_stuck_and_painted_whole(&mut tree, "header", 100.0, 100);
+}
+
+#[test]
+fn a_later_row_over_a_stuck_section_s_rect_paints_the_frame_whole() {
+    let section = Desc {
+        style: Style { flex_shrink: 0.0, flex_direction: FlexDirection::Column, ..Style::default() },
+        rects: vec![filled(0.0, 80.0, 40.0, 10.0, [210, 0, 0, 255])],
+        children: vec![sticky_header("header"), block(90.0, [0, 0, 100, 255])],
+        ..Desc::default()
+    };
+    let mut card = block(30.0, [0, 210, 0, 255]);
+    card.style.margin = Edges { top: -15.0, ..Edges::default() };
+    let mut tree = tree_of((40.0, 100.0), vec![scrolling(40.0, vec![section, card, block(400.0, [0, 100, 0, 255])])]);
+    assert_stuck_and_painted_whole(&mut tree, "header", 30.0, 40);
+}
+
+#[test]
+fn a_stuck_header_drawn_only_with_rects_over_another_stuck_header_paints_the_frame_whole() {
+    let mut red = sticky_header("red");
+    red.style.background = Some(Paint::Solid([210, 0, 0, 255]));
+    let mut blue = sticky_header("blue");
+    blue.style.background = None;
+    blue.rects = vec![filled(0.0, 0.0, 40.0, 10.0, [0, 0, 210, 255])];
+    let section = Desc {
+        style: Style { flex_shrink: 0.0, flex_direction: FlexDirection::Column, ..Style::default() },
+        children: vec![block(20.0, [0, 100, 0, 255]), red, blue, block(400.0, [0, 0, 100, 255])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 100.0), vec![scrolling(40.0, vec![section, block(400.0, [0, 100, 0, 255])])]);
+    scroll_list(&mut tree, 100.0);
+    assert!(tree.placement(tree.find("blue").unwrap()).unwrap().stuck);
+    assert_eq!(pixel(&paint_now(&tree, (40, 100)), 20, 5), [0, 0, 210, 255], "the later header's rect paints over the earlier header");
+    assert_stuck_and_painted_whole(&mut tree, "red", 100.0, 40);
+}
+
+#[test]
+fn a_list_with_no_rects_anywhere_keeps_its_scroll_layer() {
+    let mut list = sections(10);
+    list[0].style.height = Dimension::Px(100.0);
+    let mut tree = tree_of((40.0, 100.0), list);
+    scroll_list(&mut tree, 230.0);
+    let layers = rendered_layers(&tree, (40, 100));
+    assert_eq!(layers.len(), 1);
+    assert!(!layers[0].overlays.is_empty(), "the stuck header is drawn over the moving content");
+    assert_layers_paint_like_the_frame(&tree, (40, 100));
+}
+
+#[test]
+fn a_mask_far_along_an_unwrapped_line_is_as_small_as_the_same_glyph_near_its_start() {
+    let mut fonts = crate::tests::fonts();
+    let text = format!("y{}y", "a".repeat(6_000_000));
+    let mut line = line_of(&text, Vec::new());
+    line.style.wrap = false;
+    let mut tree = tree_of((400.0, 40.0), vec![line]);
+    tree.flush_layout(&mut fonts, 16.0);
+    let id = first_child(&tree);
+    let near = tree.text_range(id, 0..1, &fonts).unwrap().rows.remove(0);
+    let far = tree.text_range(id, text.len() - 1..text.len(), &fonts).unwrap().rows.remove(0);
+    assert!(far.chars[0].x > 50_000_000.0, "the last glyph sits past where a mask from the window's left edge would overflow");
+    let (near_mask, far_mask) = (mask_of(&fonts, &near), mask_of(&fonts, &far));
+    assert_eq!((far_mask.width, far_mask.height, &far_mask.alpha), (near_mask.width, near_mask.height, &near_mask.alpha));
+    assert_eq!(far_mask.y, near_mask.y);
+    assert!((far_mask.x as f32 - far.chars[0].x).abs() < 16.0);
+}
+
+#[test]
+fn an_italic_mask_holds_ink_that_reaches_past_its_characters() {
+    let mut fonts = crate::tests::fonts();
+    let text = "f/e\u{336}";
+    let mut line = line_of(text, vec![styled(0, text.len(), false, true, [255, 255, 255, 255])]);
+    line.style.font_size = Some(24.0);
+    let mut tree = tree_of((200.0, 60.0), vec![line]);
+    let canvas = painted_with(&mut tree, &mut fonts, (200, 60));
+    let id = first_child(&tree);
+    assert!(fonts[fonts[tree.text_geometry(id).unwrap().font].variant(false, true)].synthetic_italic);
+    let range = tree.text_range(id, 0..text.len(), &fonts).unwrap();
+    assert!(assert_mask_is_drawn(&canvas, &mask_of(&fonts, &range.rows[0])) > 50);
+    let stroke = tree.text_range(id, 3..text.len(), &fonts).unwrap().rows.remove(0);
+    let cell = &stroke.chars[0];
+    let stroke_mask = mask_of(&fonts, &stroke);
+    assert!((stroke_mask.x as f32) < cell.x - 24.0 / 4.0, "the overlay stroke reaches more than a quarter em left of its empty cell: {stroke_mask:?} {cell:?}");
+}

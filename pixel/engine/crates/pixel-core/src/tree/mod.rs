@@ -1,7 +1,7 @@
 mod layout;
 mod text_layout;
 
-pub use text_layout::{TextLayout, TextLeaf, TextLine};
+pub use text_layout::{TextLayout, TextLeaf, TextLine, TextRange, TextRangeChar, TextRangeRow, TextRangeRun};
 
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
@@ -232,6 +232,12 @@ pub struct TextSpan {
     pub strikethrough: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FillRect {
+    pub rect: PxRect,
+    pub color: Color,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Props {
     pub style: Style,
@@ -247,6 +253,7 @@ pub struct Props {
     pub marks: Vec<(u64, usize)>,
     pub content_height: Option<f32>,
     pub shape: Option<ShapeProps>,
+    pub rects: Vec<FillRect>,
     pub scroll_events: bool,
     pub stick_events: bool,
     pub wheel_events: bool,
@@ -322,6 +329,7 @@ pub(crate) struct RNode {
     pub scroll_max_x: f32,
     pub content_height: Option<f32>,
     pub shape: Option<ShapeProps>,
+    pub rects: Vec<FillRect>,
     pub scroll_events: bool,
     pub wheel_events: bool,
     pub pointer_events: bool,
@@ -444,7 +452,7 @@ impl RNode {
             None => false,
         };
         let border = self.style.border.is_some_and(|b| [b.top, b.right, b.bottom, b.left].iter().flatten().any(|s| s.width > 0.0 && s.color[3] > 0));
-        background || border || self.text.is_some() || self.image.is_some() || self.shape.is_some() || self.surface.is_some() || self.input.is_some()
+        background || border || self.text.is_some() || self.image.is_some() || self.shape.is_some() || self.surface.is_some() || self.input.is_some() || !self.rects.is_empty()
     }
 
     fn cell_caret(&self) -> bool {
@@ -679,6 +687,7 @@ impl Tree {
             scroll_max_x: 0.0,
             content_height: props.content_height,
             shape: props.shape,
+            rects: props.rects,
             scroll_events: props.scroll_events,
             wheel_events: props.wheel_events,
             pointer_events: props.pointer_events,
@@ -901,6 +910,10 @@ impl Tree {
         }
         if node.spans != props.spans {
             node.spans = props.spans;
+            changed = true;
+        }
+        if node.rects != props.rects {
+            node.rects = props.rects;
             changed = true;
         }
         node.links = props.links;

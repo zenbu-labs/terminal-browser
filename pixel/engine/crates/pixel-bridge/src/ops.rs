@@ -6,7 +6,7 @@ use pixel_core::{
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
     CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
-    SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
+    SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data, FillRect, PxRect,
 };
 use serde::Deserialize;
 
@@ -211,6 +211,12 @@ enum Op {
     InputSelectAll {
         id: u32,
     },
+    MeasureText {
+        id: u32,
+        request: u64,
+        start: usize,
+        end: usize,
+    },
     InsertMark {
         id: u32,
         mark: u64,
@@ -255,6 +261,33 @@ fn register_font(engine: &mut Engine, request: u64, family: &str, path: &str, we
         Err(error) => serde_json::json!({ "type": "fontRegistered", "request": request, "path": path, "error": error }),
     }
     .to_string()
+}
+
+fn rect_json(rect: pixel_core::PxRect) -> serde_json::Value {
+    serde_json::json!({ "x": rect.x, "y": rect.y, "width": rect.w, "height": rect.h })
+}
+
+fn text_range_json(fonts: &[pixel_core::fonts::Font], range: &pixel_core::TextRange, visible: Option<pixel_core::PxRect>) -> serde_json::Value {
+    use base64::Engine as _;
+    let rows: Vec<serde_json::Value> = range
+        .rows
+        .iter()
+        .map(|row| {
+            let mask = pixel_raster::text_mask(fonts, row).map(|mask| {
+                serde_json::json!({ "x": mask.x, "y": mask.y, "width": mask.width, "height": mask.height, "alpha": base64::engine::general_purpose::STANDARD.encode(mask.alpha) })
+            });
+            serde_json::json!({
+                "start": row.start,
+                "end": row.end,
+                "y": row.top,
+                "height": row.height,
+                "baseline": row.baseline,
+                "chars": row.chars.iter().map(|c| serde_json::json!({ "start": c.start, "end": c.end, "x": c.x, "width": c.width })).collect::<Vec<_>>(),
+                "mask": mask,
+            })
+        })
+        .collect();
+    serde_json::json!({ "node": rect_json(range.node), "visible": visible.map(rect_json), "rows": rows })
 }
 
 fn default_pane_slot() -> usize {
@@ -317,6 +350,7 @@ struct PropsDto {
     marks: Vec<MarkInitDto>,
     content_height: Option<f32>,
     shape: Option<ShapeDto>,
+    rects: Vec<RectDto>,
     scroll_events: bool,
     stick_events: bool,
     wheel_events: bool,
@@ -328,6 +362,15 @@ struct PropsDto {
     selection_events: bool,
     move_events: bool,
     spans: Vec<SpanDto>,
+}
+
+#[derive(Deserialize)]
+struct RectDto {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    color: Color,
 }
 
 #[derive(Deserialize)]
@@ -923,6 +966,7 @@ impl PropsDto {
             marks: self.marks.iter().map(|m| (m.id, m.offset)).collect(),
             content_height: self.content_height,
             shape: self.shape.map(ShapeDto::into_props),
+            rects: self.rects.into_iter().map(|r| FillRect { rect: PxRect { x: r.x, y: r.y, w: r.w, h: r.h }, color: r.color }).collect(),
             scroll_events: self.scroll_events,
             stick_events: self.stick_events,
             wheel_events: self.wheel_events,
@@ -1144,6 +1188,11 @@ fn apply_op(
             if let Some(node) = map.live(tree, id) {
                 engine.select_all_input(view, node);
             }
+        }
+        Op::MeasureText { id, request, start, end } => {
+            let measured = map.live(tree, id).and_then(|node| Some((node, engine.text_range(view, node, start, end)?)));
+            let rows = measured.map(|(node, range)| text_range_json(&engine.fonts, &range, engine.comp.views[view].tree.visible_rect(node)));
+            replies.push(serde_json::json!({ "type": "textRange", "request": request, "range": rows }).to_string());
         }
         Op::InsertMark { id, mark, offset } => {
             if let Some(node) = map.live(tree, id) {

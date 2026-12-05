@@ -16,6 +16,7 @@ pub struct Desc {
     pub scroll_events: bool,
     pub stick_events: bool,
     pub wheel_events: bool,
+    pub rects: Vec<crate::tree::FillRect>,
     pub children: Vec<Desc>,
 }
 
@@ -35,6 +36,7 @@ impl Desc {
             marks: Vec::new(),
             content_height: self.content_height,
             shape: None,
+            rects: self.rects.clone(),
             scroll_events: self.scroll_events,
             stick_events: self.stick_events,
             wheel_events: self.wheel_events,

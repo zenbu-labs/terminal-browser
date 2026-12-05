@@ -34,6 +34,14 @@ impl Engine {
         self.pending.append(&mut events);
     }
 
+    pub fn text_range(&mut self, view: usize, id: NodeId, start: usize, end: usize) -> Option<crate::tree::TextRange> {
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        let tree = &mut self.comp.views.get_mut(view)?.tree;
+        tree.flush_layout(fonts, base_px);
+        tree.text_range(id, start..end, fonts)
+    }
+
     pub fn select_all_input(&mut self, view: usize, id: NodeId) {
         let Some(input) = self.comp.views[view].tree.input_mut(id) else {
             return;
@@ -221,7 +229,7 @@ impl Engine {
         source: ChangeSource,
         out: &mut Vec<EngineEvent>,
     ) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         let Some(text) = self.comp.views[view].tree.input_text(id) else {
@@ -236,6 +244,7 @@ impl Engine {
             marks: self.input_marks(view, id),
             cursor,
             caret,
+            selection,
             source,
         });
     }
@@ -257,7 +266,7 @@ impl Engine {
     }
 
     fn push_caret(&mut self, view: usize, id: NodeId, out: &mut Vec<EngineEvent>) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         out.push(EngineEvent::Caret {
@@ -266,10 +275,11 @@ impl Engine {
             key: self.comp.views[view].tree.key_of(id).map(str::to_string),
             cursor,
             caret,
+            selection,
         });
     }
 
-    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect)> {
+    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect, Option<std::ops::Range<usize>>)> {
         let fonts = &mut self.fonts;
         let base_px = self.base_px;
         self.comp.views[view].tree.flush_layout(fonts, base_px);
@@ -280,6 +290,7 @@ impl Engine {
         Some((
             cursor,
             geometry.caret_rect(input.text(), input.marks(), cursor, fonts),
+            input.selection(),
         ))
     }
 

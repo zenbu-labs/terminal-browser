@@ -999,10 +999,12 @@ dependencies = [
 name = "pixel-bridge"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "fontdue",
  "napi",
  "napi-derive",
  "pixel-core",
+ "pixel-raster",
  "pulldown-cmark",
  "serde",
  "serde_json",

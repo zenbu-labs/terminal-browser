@@ -9,6 +9,8 @@ napi = ["dep:napi", "dep:napi-derive"]
 
 [dependencies]
 pixel-core = { workspace = true }
+pixel-raster = { workspace = true }
+base64 = { workspace = true }
 napi = { version = "2", default-features = false, features = ["napi8"], optional = true }
 napi-derive = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }

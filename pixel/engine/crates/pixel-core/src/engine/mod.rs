@@ -99,6 +99,7 @@ pub enum EngineEvent {
         marks: Vec<MarkRef>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
     },
     Caret {
@@ -107,6 +108,7 @@ pub enum EngineEvent {
         key: Option<String>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
     },
     Lines {
         view: usize,
