@@ -178,15 +178,15 @@ fn selection_rects_tint_the_cells_under_the_text() {
 }
 
 #[test]
-fn a_webview_draws_as_a_labelled_box() {
+fn a_surface_draws_as_a_labelled_box() {
     let (mut engine, handle) = engine(14, 4, ColorTier::TrueColor);
     let surface = Desc {
-        style: Style { width: Dimension::Px(120.0), height: Dimension::Px(60.0), ..Style::default() },
+        style: Style { width: Dimension::Px(130.0), height: Dimension::Px(60.0), ..Style::default() },
         surface: Some(7),
         ..Desc::default()
     };
     show(&mut engine, column(vec![surface]));
-    assert_eq!(handle.snapshot(), "╭──────────╮\n│ web view │\n╰──────────╯\n\n");
+    assert_eq!(handle.snapshot(), "╭───────────╮\n│ live view │\n╰───────────╯\n\n");
 }
 
 #[test]
