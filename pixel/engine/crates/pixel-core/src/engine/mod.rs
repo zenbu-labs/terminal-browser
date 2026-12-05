@@ -293,6 +293,7 @@ pub struct Engine {
     )>,
     bar_hover: Option<(usize, NodeId, crate::scroll::Axis)>,
     bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
+    select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
     unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
@@ -380,6 +381,7 @@ impl Engine {
             last_selection: None,
             bar_hover: None,
             bar_drag: None,
+            select_scroll_since: None,
             rails: scroll::Rails::default(),
             unconfirmed_scroll: None,
             reveal: false,
@@ -685,6 +687,7 @@ impl Engine {
         let dt = now.duration_since(self.last_step).as_secs_f32().min(0.05);
         self.last_step = now;
         self.step_scrolls(dt);
+        self.step_select_scroll(dt);
         self.step_bars(dt);
         if self.reveal {
             self.reveal = false;

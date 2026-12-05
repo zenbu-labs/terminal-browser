@@ -83,7 +83,11 @@ impl Engine {
                 .iter()
                 .any(|&id| Axis::BOTH.iter().any(|&axis| scrolling(tree, id, axis)))
         });
-        scrolling || self.bars_animating() || self.backend.animating() || self.backend.pending_present()
+        scrolling
+            || self.select_scrolling()
+            || self.bars_animating()
+            || self.backend.animating()
+            || self.backend.pending_present()
     }
 
     pub(super) fn moving(&self) -> bool {

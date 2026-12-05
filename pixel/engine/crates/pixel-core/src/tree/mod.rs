@@ -2429,6 +2429,19 @@ impl Tree {
         })
     }
 
+    pub fn below_stuck(&self, x: f32, mut y: f32) -> f32 {
+        while let Some(bottom) = self.nodes_at(x, y).into_iter().find_map(|id| {
+            let node = self.get(id)?;
+            node.stuck.then_some(node.visible.y + node.visible.h)
+        }) {
+            if bottom <= y {
+                break;
+            }
+            y = bottom;
+        }
+        y
+    }
+
     pub fn hit_any(&self, x: f32, y: f32) -> Option<NodeId> {
         self.nodes_at(x, y).into_iter().next()
     }
@@ -2900,6 +2913,10 @@ impl Tree {
         if self.with_doc(|doc, tree| doc.select_drag(tree, point, fonts)) {
             self.needs_paint = true;
         }
+    }
+
+    pub fn doc_selecting(&self) -> bool {
+        self.doc.selecting()
     }
 
     pub fn doc_select_up(&mut self) {
