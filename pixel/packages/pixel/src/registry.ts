@@ -36,6 +36,7 @@ export class ViewRegistry {
     at: 0,
   });
   readonly colors: Store<TerminalColors>;
+  pageZoom = 1;
 
   constructor(
     readonly root: PixelRoot,

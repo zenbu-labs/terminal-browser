@@ -254,6 +254,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     const browserWindowOptions = {
       ...passthrough,
       webPreferences: {
+        zoomFactor: registry.pageZoom,
         ...passthrough.webPreferences,
         ...(initial.partition
           ? { partition: initial.persist === false ? memoryPartition(initial.partition) : persistentPartition(initial.partition) }
