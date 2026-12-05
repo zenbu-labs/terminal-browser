@@ -50,6 +50,7 @@ export const LOGS_DIR = path.join(STATE_HOME, APP_DIR_NAME, "logs");
 export const FAVICONS_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "favicons");
 export const INSTANCES_DIR = path.join(RUNTIME_HOME, APP_DIR_NAME, "instances");
 export const AGENT_SOCKETS_DIR = path.join(RUNTIME_HOME, APP_DIR_NAME, "agent-browser");
+export const agentBrowserSession = (browserKey: string) => `terminal-browser-${browserKey}`;
 export const DAEMON_SOCKET = path.join(RUNTIME_HOME, APP_DIR_NAME, "daemon.sock");
 export const DB_FILE = path.join(DATA_DIR, "terminal-browser.db");
 
