@@ -165,10 +165,11 @@ export class Sampler extends EventEmitter {
   private first = true;
 
   private readonly driver = detect(process.env);
-  private readonly ownTty = process.env.PIXEL_TTY ?? callerTty().path ?? null;
+  private readonly ownTty: string | null;
 
-  constructor(private readonly terminal: TerminalInfo | null) {
+  constructor(private readonly terminal: TerminalInfo | null, tty: string | undefined) {
     super();
+    this.ownTty = tty ?? callerTty().path ?? null;
   }
 
   start(): void {

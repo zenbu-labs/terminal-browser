@@ -9,7 +9,7 @@ import type { ReactNode } from "react";
 import { app, screen } from "electron";
 
 import { debug } from "./debug";
-import { RELAUNCH_FD_ENV } from "./relaunch";
+import { takeLaunchEnv } from "./launch";
 import type { RelaunchRequest } from "./relaunch";
 import { createRoot as createEngineRoot } from "./react";
 import type { EngineKeyEvent, PixelRoot, RootOptions as EngineRootOptions } from "./react";
@@ -51,6 +51,7 @@ export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoF
 export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   readonly displayScale: number;
   readonly hosted: boolean;
+  readonly tty: string | undefined;
   render(element: ReactNode): void;
   loadURL(url: string, options?: LoadOptions): WebViewHandle;
   loadFile(file: string, options?: LoadOptions): WebViewHandle;
@@ -86,7 +87,8 @@ export function createRoot(options: RootOptions = {}): Root {
       "createRoot() needs electron to be ready. Run your entry with `pixel .`, which waits for app.whenReady() before loading it.",
     );
   }
-  const env = options.sessionEnv ?? process.env;
+  const launched = takeLaunchEnv();
+  const env = options.sessionEnv ?? { ...process.env, ...launched };
   const stream = options.stream ?? streamFromEnv(env);
   const terminal = stream ? null : detect(env);
   const tty = stream ? undefined : (options.tty ?? env.PIXEL_TTY ?? ownTty());
@@ -97,7 +99,7 @@ export function createRoot(options: RootOptions = {}): Root {
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
   let stopping = false;
-  const relaunchFd = process.env[RELAUNCH_FD_ENV] ? Number(process.env[RELAUNCH_FD_ENV]) : null;
+  const relaunchFd = launched.PIXEL_RELAUNCH_FD ? Number(launched.PIXEL_RELAUNCH_FD) : null;
 
   const shutdown = (code: number) => {
     if (stopping) return;
@@ -224,6 +226,7 @@ export function createRoot(options: RootOptions = {}): Root {
   const root: Root = {
     ...engineRoot,
     displayScale: views.displayScale,
+    tty,
     get hosted() {
       return embed != null;
     },

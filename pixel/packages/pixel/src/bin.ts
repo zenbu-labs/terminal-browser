@@ -110,7 +110,7 @@ async function main(): Promise<number> {
   const entry = resolveEntry(own[0] ?? ".");
 
   const streamed = isStreamed();
-  const tty = streamed ? "" : (process.env.PIXEL_TTY ?? ownTty());
+  const tty = streamed ? "" : process.env.PIXEL_EMBED ? (process.env.PIXEL_TTY ?? ownTty()) : (ownTty() ?? process.env.PIXEL_TTY);
   let renderer = process.env[RENDERER_ENV];
   if (!streamed && !process.env.PIXEL_EMBED) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
