@@ -56,7 +56,9 @@ APP="$DATA_HOME/terminal-browser/app"
 rm -rf "$APP.new"
 mkdir -p "$APP.new"
 tar -xzf "$TARBALL" -C "$APP.new" --strip-components 1
-pkill -f 'terminal-browser/app/browser/dist/main\.js' 2>/dev/null || true
+if [ -d "$APP" ]; then
+  pkill -f "$(cd "$APP" && pwd -P)/browser/dist/main\.js" 2>/dev/null || true
+fi
 rm -rf "$APP"
 mv "$APP.new" "$APP"
 
