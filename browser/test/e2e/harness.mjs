@@ -92,7 +92,7 @@ export function sandbox(extra = {}) {
     async cleanup(afterShutdown = async () => {}) {
       await this.cli(["shutdown"]).catch(() => {});
       await afterShutdown().catch(() => {});
-      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 });
     },
   };
 }

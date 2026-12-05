@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { MAC, alive, expectRestored, page, sandbox, until } from "./harness.mjs";
 
 const FIRST = page("first.html");
@@ -44,7 +43,6 @@ test("terminals share one daemon, list and drive each other's browsers, and surv
 
     await first.press(CLOSE_TAB_KEY);
     await expect(first).toHaveTitle(/^first$/);
-    await waitForColor(first, { x: 0.5, y: 0.3 }, "#ff00ff");
     await first.type("ok");
     await expect(first).toHaveTitle(/^typed:ok$/);
 

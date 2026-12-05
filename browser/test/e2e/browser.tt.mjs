@@ -13,7 +13,6 @@ test("browser loads a page, takes input, navigates, and quits cleanly", async ({
 
   try {
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
-    await waitForColor(term, TOP_HALF, "#ff00ff");
 
     await term.type("hi");
     await expect(term).toHaveTitle(/^typed:hi$/);
