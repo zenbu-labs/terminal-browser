@@ -91,7 +91,12 @@ function ownTty(): string {
   return fail("could not work out which tty this shell is on");
 }
 
+function openStderrWhileTheTerminalIsUp(): void {
+  void process.stderr;
+}
+
 async function main(): Promise<number> {
+  openStderrWhileTheTerminalIsUp();
   const args = process.argv.slice(2);
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
@@ -139,7 +144,9 @@ async function main(): Promise<number> {
   const log = logFile(appDir(entry));
 
   let child: ChildProcess | null = null;
+  let terminalClosed = false;
   const forward = (signal: NodeJS.Signals) => () => {
+    if (signal === "SIGHUP") terminalClosed = true;
     const target = child;
     try {
       target?.kill(signal);
@@ -172,6 +179,7 @@ async function main(): Promise<number> {
         resolve(1);
       });
       spawned.on("close", (code, signal) => {
+        if (terminalClosed) return resolve(code ?? 128);
         if (signal && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
         if (code) {
           process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
@@ -184,7 +192,7 @@ async function main(): Promise<number> {
   };
 
   let run = await launch(appArgs, {});
-  while (run.relaunch) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
+  while (run.relaunch && !terminalClosed) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
   return run.code;
 }
 
