@@ -342,11 +342,13 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
       return <Box style={{ height: theme.separatorWidth ?? 1, background: theme.separator }} />;
     case "image":
       return (
-        <Image
-          src={block.src}
-          style={{ height: rem * 8, cornerRadius: rem * 0.4 }}
-          placeholder={<Box style={{ background: theme.codeBg }} />}
-        />
+        <Box style={{ flexDirection: "column", alignItems: "start" }}>
+          <Image
+            src={block.src}
+            style={{ maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
+            placeholder={<Box style={{ background: theme.codeBg }} />}
+          />
+        </Box>
       );
     case "table":
       return <Table block={block} theme={theme} rem={rem} nav={nav} index={index} />;

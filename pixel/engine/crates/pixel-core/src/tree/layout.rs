@@ -18,6 +18,7 @@ pub(crate) enum MeasureCtx {
     Image {
         src: String,
         size: Option<(u32, u32)>,
+        max: (Option<f32>, Option<f32>),
     },
 }
 
@@ -29,7 +30,7 @@ pub(super) fn measure(
 ) -> taffy::Size<f32> {
     match context {
         None => taffy::Size::ZERO,
-        Some(MeasureCtx::Image { size, .. }) => measure_image(known, available, *size),
+        Some(MeasureCtx::Image { size, max, .. }) => measure_image(known, available, *size, *max),
         Some(MeasureCtx::Text {
             text,
             px,
@@ -56,6 +57,7 @@ fn measure_image(
     known: taffy::Size<Option<f32>>,
     available: taffy::Size<taffy::AvailableSpace>,
     size: Option<(u32, u32)>,
+    max: (Option<f32>, Option<f32>),
 ) -> taffy::Size<f32> {
     let Some((nw, nh)) = size else {
         return taffy::Size::ZERO;
@@ -75,10 +77,12 @@ fn measure_image(
             height: h,
         },
         (None, None) => {
-            let width = match available.width {
+            let room = match available.width {
                 taffy::AvailableSpace::Definite(aw) => nw.min(aw),
                 _ => nw,
             };
+            let width = max.0.map_or(room, |limit| room.min(limit));
+            let width = max.1.map_or(width, |limit| width.min(limit * nw / nh));
             taffy::Size {
                 width,
                 height: width * nh / nw,

@@ -2160,6 +2160,37 @@ fn laying_out_images_reads_their_headers_and_decodes_none() {
 }
 
 #[test]
+fn an_image_with_max_sizes_keeps_its_shape_and_is_never_drawn_larger_than_it_is() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-contained-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tree = Tree::new((400.0, 400.0));
+    let row = tree.create(Props {
+        style: Style { flex_direction: crate::style::FlexDirection::Row, align_items: Some(Align::Start), ..Style::default() },
+        ..Props::default()
+    });
+    tree.append(tree.root(), row);
+    let mut shown = |name: &str, size: (u32, u32)| {
+        let path = dir.join(format!("{name}.png"));
+        image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([0, 0, 200, 255])).save(&path).unwrap();
+        let image = tree.create(Props {
+            style: Style { max_width: Dimension::Px(300.0), max_height: Dimension::Px(100.0), flex_shrink: 0.0, ..Style::default() },
+            image: Some(ImageProps { src: path.to_string_lossy().to_string(), equal_to: Vec::new(), glyph: None }),
+            ..Props::default()
+        });
+        tree.append(row, image);
+        tree.mark_layout();
+        tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+        let rect = tree.rect(image).unwrap();
+        tree.remove(image);
+        (rect.w, rect.h)
+    };
+    assert_eq!(shown("screenshot", (1800, 1200)), (150.0, 100.0));
+    assert_eq!(shown("banner", (1200, 100)), (300.0, 25.0));
+    assert_eq!(shown("icon", (40, 20)), (40.0, 20.0));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn rows_on_screen_below_a_row_taller_than_the_screen_are_measured_again() {
     let rows = |grown: usize, added: bool| {
         let block = |key: &str, lines: usize| Desc {

@@ -1870,6 +1870,11 @@ impl Tree {
         let children = node.children.clone();
         let image = node.image.clone();
         let wrap = node.style.wrap;
+        let px = |d: Dimension| match d {
+            Dimension::Px(v) => Some(v),
+            _ => None,
+        };
+        let image_max = (px(node.style.max_width), px(node.style.max_height));
         let is_input = node.input.is_some();
         let cell_caret = node.cell_caret();
         let marks = node.marks().to_vec();
@@ -1900,6 +1905,7 @@ impl Tree {
                 Some(MeasureCtx::Image {
                     size,
                     src: image.src,
+                    max: image_max,
                 })
             } else {
                 None
