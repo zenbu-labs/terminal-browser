@@ -407,8 +407,12 @@ function Paragraph({
 
 function withLinkMarks(text: string, spans: MarkdownSpan[], nav: Nav) {
   const inserts: { at: number; href: string; node: ReactNode }[] = [];
+  let run: { href: string; end: number } | null = null;
   for (const span of spans) {
-    if (!span.link || inserts.some((insert) => insert.at === span.start)) continue;
+    if (!span.link) continue;
+    const continues = run !== null && run.href === span.link && run.end === span.start;
+    run = { href: span.link, end: span.end };
+    if (continues || inserts.some((insert) => insert.at === span.start)) continue;
     const node = nav.linkMark(span.link);
     if (node != null) inserts.push({ at: span.start, href: span.link, node });
   }
