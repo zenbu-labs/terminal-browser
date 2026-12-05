@@ -53,7 +53,6 @@ export function Dropdown({
         alignItems: "center",
         gap: rem * 0.5,
         padding: { left: rem * 0.7, right: rem * 0.6 },
-        cornerRadius: rem * 0.35,
         background: open ? theme.hoverStrong : theme.field,
         hoverBackground: theme.hoverStrong,
         border: { width: 1, color: theme.fieldBorder },
@@ -120,7 +119,6 @@ export function DropdownMenu({
         flexDirection: "column",
         padding,
         background: withAlpha(mix(theme.overlay, theme.fg, 0.08), 255),
-        cornerRadius: rem * 0.3,
         border: { width: 1, color: theme.fieldBorder },
       }}
       onClickOutside={onDismiss}
@@ -140,7 +138,6 @@ export function DropdownMenu({
                 alignItems: "center",
                 gap: rem * 0.5,
                 padding: { left: rem * 0.6, right: rem * 0.5 },
-                cornerRadius: rem * 0.25,
                 background: active ? theme.hover : undefined,
                 hoverBackground: theme.hoverStrong,
                 flexShrink: 0,
@@ -175,7 +172,7 @@ function ChoiceLogo({ src, size }: { src: string; size: number }) {
     <Image
       src={src}
       error={<Box style={{ width: size, height: size }} />}
-      style={{ width: size, height: size, cornerRadius: size * 0.2, flexShrink: 0 }}
+      style={{ width: size, height: size, flexShrink: 0 }}
     />
   );
 }

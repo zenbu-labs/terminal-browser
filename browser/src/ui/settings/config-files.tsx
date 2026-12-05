@@ -67,7 +67,6 @@ function PathLine({
             height: rem * 1.6,
             alignItems: "center",
             justifyContent: "center",
-            cornerRadius: rem * 0.3,
             hoverBackground: theme.hover,
           }}
           onClick={() => {

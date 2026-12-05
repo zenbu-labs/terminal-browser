@@ -10,6 +10,8 @@ import type { Theme } from "./theme";
 import type { ChromeActions, TabRow } from "./types";
 
 const ANIM_MS = 200;
+const ACTIVE_TAB_ALPHA = 0.08;
+const HOVER_TAB_ALPHA = 0.04;
 const WHEEL_NOTCH_SCALE = 4;
 const DRAG_EDGE_ZONE_REMS = 2;
 const DRAG_EDGE_MIN_STEP_REMS = 0.25;
@@ -166,7 +168,6 @@ function Indicator({
         height: slot,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.2,
         hoverBackground: hover,
         flexShrink: 0,
       }}
@@ -179,10 +180,13 @@ function Indicator({
 
 interface TabMetrics {
   rem: number;
+  stroke: number;
+  frame: number;
+  separatorColor: Rgba;
+  tabH: number;
   slotW: number;
   padX: number;
   innerGap: number;
-  gap: number;
 }
 
 function isCompact(tab: TabRow, width: number, single: boolean, { rem, slotW, padX, innerGap }: TabMetrics): boolean {
@@ -197,6 +201,7 @@ function TabFace({
   tab,
   width,
   ghost,
+  separator,
   lifted,
   floating,
   scrolling,
@@ -220,6 +225,7 @@ function TabFace({
   tab: TabRow;
   width: number;
   ghost: boolean;
+  separator: boolean;
   lifted: boolean;
   floating: boolean;
   scrolling?: boolean;
@@ -240,19 +246,24 @@ function TabFace({
   onHover?(hovering: boolean): void;
   onContextMenu?(event: ContextMenuEvent): void;
 }) {
-  const { rem, slotW, padX, innerGap, gap } = metrics;
+  const { rem, slotW, padX, innerGap, stroke, frame, separatorColor, tabH } = metrics;
   const node = useRef<NodeHandle | null>(null);
   const rect = useRect(node);
   if (rect) onRect?.(rect);
   const visible = !ghost && !lifted;
   const compact = isCompact(tab, width, single, metrics);
+  const raised = floating || (!single && tab.active && visible);
+  const raisedFill = floating
+    ? mix(theme.overlay, theme.fg, ACTIVE_TAB_ALPHA)
+    : withAlpha(theme.fg, Math.round(255 * ACTIVE_TAB_ALPHA));
   return (
     <Box
       ref={node}
       style={{
         width,
         minWidth: 0,
-        height: rem * 1.6,
+        height: tabH,
+        margin: single || floating ? undefined : { bottom: frame },
         alignItems: "center",
         justifyContent: single || compact ? "center" : undefined,
         gap: innerGap,
@@ -262,22 +273,15 @@ function TabFace({
               left: Math.min(padX, width * 0.25),
               right: Math.min(padX, width * 0.25),
             },
-        margin: floating
-          ? undefined
-          : {
-              left: ghost ? Math.min(gap / 2, width / 2) : gap / 2,
-              right: ghost ? Math.min(gap / 2, width / 2) : gap / 2,
-            },
         position: floating ? "absolute" : undefined,
         inset,
-        cornerRadius: rem * 0.45,
-        background: floating
-          ? mix(theme.overlay, theme.fg, theme.hover[3] / 255)
-          : !single && tab.active && visible
+        background: raised ? raisedFill : undefined,
+        hoverBackground: !visible || floating || (tab.active && !single)
+          ? undefined
+          : single
             ? theme.hover
-            : undefined,
-        hoverBackground: !visible || floating || (tab.active && !single) ? undefined : theme.hover,
-        flexShrink: tab.active && !ghost && !floating && !scrolling ? 1 : 0,
+            : withAlpha(theme.fg, Math.round(255 * HOVER_TAB_ALPHA)),
+        flexShrink: !ghost && !floating && !scrolling ? 1 : 0,
         overflow: "hidden",
       }}
       onClick={onClick}
@@ -286,6 +290,17 @@ function TabFace({
       onMouseEnter={onHover && (() => onHover(true))}
       onMouseLeave={onHover && (() => onHover(false))}
     >
+      {separator && (
+        <Box
+          style={{
+            position: "absolute",
+            inset: { left: 0, top: (tabH - rem * 0.8) / 2 },
+            width: stroke,
+            height: rem * 0.8,
+            background: separatorColor,
+          }}
+        />
+      )}
       {!lifted && !ghost && (
         <>
           {hovered && !ghost && (!compact || closing) ? (
@@ -311,7 +326,6 @@ function TabFace({
                 style={{
                   width: slotW * 0.5,
                   height: slotW * 0.5,
-                  cornerRadius: slotW * 0.25,
                   background: withAlpha(theme.accent, Math.round(255 * dotPulse)),
                 }}
               />
@@ -323,7 +337,6 @@ function TabFace({
               style={{
                 width: slotW,
                 height: slotW,
-                cornerRadius: rem * 0.15,
                 flexShrink: 0,
               }}
             />
@@ -368,7 +381,6 @@ function TabFace({
                 style={{
                   width: slotW * 0.5,
                   height: slotW * 0.5,
-                  cornerRadius: slotW * 0.25,
                   background: theme.red,
                 }}
               />
@@ -450,10 +462,14 @@ export function TabStrip({
   url,
   theme,
   scroll,
+  stroke,
+  frame,
 }: {
   tabs: TabRow[];
   actions: ChromeActions;
   rem: number;
+  stroke: number;
+  frame: number;
   width: number;
   url: string;
   theme: Theme;
@@ -488,46 +504,22 @@ export function TabStrip({
     (capturing(tab) ? 1 : 0) + (tab.audible || tab.muted ? 1 : 0);
   const charW = rem * 0.82 * 0.6;
   const slotW = rem * 0.85;
-  const padX = rem * 0.7;
   const innerGap = rem * 0.35;
-  const gap = rem * 0.3;
-  const metrics: TabMetrics = { rem, slotW, padX, innerGap, gap };
-  const avail = Math.max(0, width - rem * 1.75) - gap * tabs.length;
+  const single = tabs.length <= 1;
+  const padX = single ? rem * 0.7 : rem * 0.35;
+  const metrics: TabMetrics = {
+    rem,
+    stroke,
+    separatorColor: theme.frame,
+    frame,
+    tabH: single || !stripRect ? rem * 1.6 : (stripRect.height + rem * 1.6) / 2 - frame,
+    slotW,
+    padX,
+    innerGap,
+  };
+  const avail = stripRect?.width ?? Math.max(0, width - rem * 1.75);
   const minInactive = padX * 2 + slotW;
   const minSqueezed = rem * 6;
-  const capInactive = rem * 10;
-  const minActive = Math.min(rem * 10, avail);
-  const inactiveWidths = new Map<number, number>();
-  const budget = avail - minActive;
-  const renaming = tabs.find((tab) => tab.renaming && !tab.active);
-  const renamingWidth = renaming ? Math.min(capInactive, Math.max(minSqueezed, budget)) : 0;
-  let sum = 0;
-  for (const tab of tabs) {
-    if (tab.active || tab === renaming) continue;
-    const intrinsic =
-      padX * 2 +
-      slotW +
-      innerGap +
-      Math.min(label(tab).length, 24) * charW +
-      indicatorCount(tab) * (slotW + innerGap);
-    const w = Math.min(Math.max(intrinsic, minInactive), capInactive);
-    inactiveWidths.set(tab.id, w);
-    sum += w;
-  }
-  const squeezeBudget = budget - renamingWidth;
-  if (sum > squeezeBudget && sum > 0) {
-    const scale = Math.max(0, squeezeBudget) / sum;
-    sum = 0;
-    for (const [id, w] of inactiveWidths) {
-      const squeezed = Math.max(minInactive, scroll ? Math.min(w, minSqueezed) : 0, w * scale);
-      inactiveWidths.set(id, squeezed);
-      sum += squeezed;
-    }
-  }
-  if (renaming) {
-    inactiveWidths.set(renaming.id, renamingWidth);
-    sum += renamingWidth;
-  }
   // A lone tab has no resting background, so a box wider than its label would
   // appear from nowhere on hover; it fits its content instead of taking the cap.
   const active = tabs.find((tab) => tab.active);
@@ -537,20 +529,22 @@ export function TabStrip({
     innerGap +
     (active ? label(active).length + 1 : 0) * charW +
     (active ? indicatorCount(active) * (slotW + innerGap) : 0);
-  const activeWidth =
-    tabs.length === 1
-      ? Math.max(rem * 4, Math.min(intrinsicActive, avail))
-      : Math.max(minActive, rem * 4, Math.min(rem * 26, avail - sum));
+  const sharedWidth = Math.max(scroll ? minSqueezed : minInactive, avail / Math.max(1, tabs.length));
+  const activeWidth = tabs.length === 1 ? Math.max(rem * 4, Math.min(intrinsicActive, avail)) : sharedWidth;
   const { entries, unfreeze } = useCompactTabs(
     tabs,
-    (tab) => (tab.active ? activeWidth : inactiveWidths.get(tab.id) ?? minInactive),
+    () => activeWidth,
     pointerIn,
     dropped,
   );
-  const single = tabs.length <= 1;
-  const slotOf = (entry: { width: number; ghost: boolean }) =>
-    entry.width + (entry.ghost ? 2 * Math.min(gap / 2, entry.width / 2) : gap);
-  const contentWidth = entries.reduce((total, entry) => total + slotOf(entry), 0);
+  const showSeparator = (index: number) => {
+    const entry = entries[index];
+    const before = entries.slice(0, index).filter((e) => !e.ghost).at(-1);
+    if (single || !entry || entry.ghost || !before) return false;
+    const highlighted = (tab: TabRow) => tab.active || (tab.id === hovered && tab.id !== dragged?.id);
+    return !highlighted(entry.tab) && !highlighted(before.tab);
+  };
+  const contentWidth = entries.reduce((total, entry) => total + entry.width, 0);
   const scrolling = scroll && stripRect != null && contentWidth > stripRect.width + 0.5;
   // After a close, the tab that takes its place is pinned to the same left edge, so the
   // next close button sits under the cursor until the pointer leaves the strip.
@@ -560,10 +554,10 @@ export function TabStrip({
   let trail = 0;
   if (anchored && anchorTab && stripRect) {
     const at = entries.findIndex((entry) => entry.tab.id === anchorTab.id);
-    const before = entries.slice(0, at).reduce((total, entry) => total + slotOf(entry), 0);
+    const before = entries.slice(0, at).reduce((total, entry) => total + entry.width, 0);
     const entry = entries[at];
     const offset = entry ? closeButtonOffset(anchorTab, entry.width, single, metrics) : 0;
-    lead = Math.max(0, anchored.left + anchored.scroll - before - gap / 2 - offset);
+    lead = Math.max(0, anchored.left + anchored.scroll - before - offset);
     trail = Math.max(0, anchored.scroll + stripRect.width - lead - contentWidth);
   } else if (stripRect && !scrolling) {
     lead = Math.max(0, (stripRect.width - contentWidth) / 2);
@@ -576,8 +570,8 @@ export function TabStrip({
   } else if (g.wasAnchored || g.count !== tabs.length) {
     const at = g.keep ? entries.findIndex((entry) => !entry.ghost && entry.tab.id === g.keep!.id) : -1;
     if (g.keep && at >= 0) {
-      const before = entries.slice(0, at).reduce((total, entry) => total + slotOf(entry), 0);
-      g.from = g.keep.x - (lead + before + gap / 2 - scrollX);
+      const before = entries.slice(0, at).reduce((total, entry) => total + entry.width, 0);
+      g.from = g.keep.x - (lead + before - scrollX);
     } else {
       g.from = g.shown - lead;
     }
@@ -643,8 +637,8 @@ export function TabStrip({
     if (!scrolling || !stripRect || !activeRect || revealed.current === revealKey) return;
     const settled = Math.abs(activeRect.width - activeWidth) < 1;
     if (settled) revealed.current = revealKey;
-    const left = activeRect.x - stripRect.x + scrollX - gap;
-    const right = activeRect.x - stripRect.x + scrollX + activeWidth + gap;
+    const left = activeRect.x - stripRect.x + scrollX;
+    const right = activeRect.x - stripRect.x + scrollX + activeWidth;
     const target = left < scrollX ? left : right > scrollX + stripRect.width ? right - stripRect.width : null;
     if (target != null) strip.current?.scrollTo(target, settled, false, "x");
   });
@@ -680,12 +674,12 @@ export function TabStrip({
     const before = others[dropIndex - 1];
     const afterRect = after && tabRects.get(after.id);
     const beforeRect = before && tabRects.get(before.id);
-    if (afterRect) return afterRect.x - gap / 2 - stripRect.x;
-    if (beforeRect) return beforeRect.x + beforeRect.width + gap / 2 - stripRect.x;
+    if (afterRect) return afterRect.x - stripRect.x;
+    if (beforeRect) return beforeRect.x + beforeRect.width - stripRect.x;
     return null;
   })();
-  const tabHeight = rem * 1.6;
-  const top = stripRect ? (stripRect.height - tabHeight) / 2 : 0;
+  const tabHeight = metrics.tabH;
+  const top = !stripRect ? 0 : single ? (stripRect.height - tabHeight) / 2 : stripRect.height - frame - tabHeight;
   const markerW = Math.max(2, rem * 0.12);
   const edgeStep = (() => {
     if (!scrolling || !dragged || !drag || !stripRect) return 0;
@@ -764,7 +758,7 @@ export function TabStrip({
           flexGrow: 1,
           flexBasis: 0,
           height: "100%",
-          alignItems: "center",
+          alignItems: single ? "center" : "end",
           justifyContent: stripRect ? "start" : "center",
           overflow: "hidden",
           overflowX: scroll ? "scroll" : undefined,
@@ -775,12 +769,13 @@ export function TabStrip({
         onMouseLeave={() => leavePart("strip")}
       >
         {lead > 0 && <Box style={{ width: lead, flexShrink: 0 }} />}
-        {entries.map(({ tab, width: tabWidth, ghost }) => (
+        {entries.map(({ tab, width: tabWidth, ghost }, index) => (
           <TabFace
             key={tab.id}
             tab={tab}
             width={tabWidth}
             ghost={ghost}
+            separator={showSeparator(index)}
             lifted={tab.id === dragged?.id}
             floating={false}
             scrolling={scrolling || anchored != null}
@@ -815,7 +810,6 @@ export function TabStrip({
               inset: { left: scrollX + markerX - markerW / 2, top },
               width: markerW,
               height: tabHeight,
-              cornerRadius: markerW / 2,
               background: theme.accent,
             }}
           />
@@ -825,6 +819,7 @@ export function TabStrip({
             tab={dragged}
             width={drag.width}
             ghost={false}
+            separator={false}
             lifted={false}
             floating
             single={false}
@@ -845,7 +840,6 @@ export function TabStrip({
           height: rem * 1.5,
           alignItems: "center",
           justifyContent: "center",
-          cornerRadius: rem * 0.3,
           hoverBackground: theme.hover,
           flexShrink: 0,
         }}
