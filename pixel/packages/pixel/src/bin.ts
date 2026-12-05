@@ -8,7 +8,8 @@ import path from "node:path";
 import { appExecutable } from "./app-executable";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { RENDERER_ENV, checkTerminal, detect } from "./terminal";
+import { PASSTHROUGH_HINT, RENDERER_ENV, askToAllowPassthrough, checkTerminal, detect } from "./terminal";
+import type { GraphicsSupport } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
 
 function fail(message: string): never {
@@ -95,6 +96,17 @@ function openStderrWhileTheTerminalIsUp(): void {
   void process.stderr;
 }
 
+async function graphicsSupport(): Promise<GraphicsSupport> {
+  const terminal = detect();
+  const check = await checkTerminal(terminal);
+  if (check.passthrough || !terminal) return check.graphics;
+  if (!(await askToAllowPassthrough(terminal))) {
+    process.stdout.write(`pixel: ${PASSTHROUGH_HINT}`);
+    process.exit(1);
+  }
+  return (await checkTerminal(terminal)).graphics;
+}
+
 async function main(): Promise<number> {
   openStderrWhileTheTerminalIsUp();
   const args = process.argv.slice(2);
@@ -125,7 +137,7 @@ async function main(): Promise<number> {
   }
   const tty = streamed ? "" : process.env.PIXEL_EMBED ? (process.env.PIXEL_TTY ?? ownTty()) : (ownTty() ?? process.env.PIXEL_TTY);
   let renderer = process.env[RENDERER_ENV];
-  if (ownsTerminal && !renderer && (await checkTerminal(detect())).graphics === "unsupported") renderer = "cells";
+  if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];

@@ -293,17 +293,38 @@ const ROW_COLUMN_DIACRITICS: [char; 297] = [
 
 pub(crate) const MAX_PLACEHOLDER_CELLS: u32 = ROW_COLUMN_DIACRITICS.len() as u32;
 
+const ANSI_COLORS: u32 = 16;
+
+pub(crate) fn placeholder_image_id(seed: u32) -> u32 {
+    let indexed_colors = 256 - ANSI_COLORS;
+    let low = ANSI_COLORS + seed % indexed_colors;
+    let high = (seed / indexed_colors) & 0xff;
+    (high << 24) | low
+}
+
+fn placeholder_color(image_id: u32) -> String {
+    if (image_id >> 8) & 0xffff == 0 {
+        return format!("\x1b[38;5;{}m", image_id & 0xff);
+    }
+    let (r, g, b) = (image_id >> 16 & 0xff, image_id >> 8 & 0xff, image_id & 0xff);
+    format!("\x1b[38;2;{r};{g};{b}m")
+}
+
 pub(crate) fn placeholder_grid(image_id: u32, cols: u32, rows: u32) -> Vec<u8> {
     let cols = cols.min(MAX_PLACEHOLDER_CELLS);
     let rows = rows.min(MAX_PLACEHOLDER_CELLS);
-    let (r, g, b) = (image_id >> 16 & 0xff, image_id >> 8 & 0xff, image_id & 0xff);
-    let mut out = format!("\x1b[38;2;{r};{g};{b}m");
+    let mut out = placeholder_color(image_id);
+    let high = (image_id >> 24) as usize;
     for row in 0..rows {
         out.push_str(&format!("\x1b[{};1H", row + 1));
-        for col in 0..cols {
+        out.push(PLACEHOLDER);
+        out.push(ROW_COLUMN_DIACRITICS[row as usize]);
+        out.push(ROW_COLUMN_DIACRITICS[0]);
+        if high > 0 {
+            out.push(ROW_COLUMN_DIACRITICS[high]);
+        }
+        for _ in 1..cols {
             out.push(PLACEHOLDER);
-            out.push(ROW_COLUMN_DIACRITICS[row as usize]);
-            out.push(ROW_COLUMN_DIACRITICS[col as usize]);
         }
     }
     out.push_str("\x1b[39m");
@@ -445,20 +466,42 @@ mod tests {
         let row1_cells: Vec<char> = out[out.find("\x1b[1;1H").unwrap() + 6..row2]
             .chars()
             .collect();
-        assert_eq!(
-            row1_cells,
-            [
-                PLACEHOLDER, '\u{0305}', '\u{0305}',
-                PLACEHOLDER, '\u{0305}', '\u{030D}',
-                PLACEHOLDER, '\u{0305}', '\u{030E}',
-            ]
-        );
+        assert_eq!(row1_cells, [PLACEHOLDER, '\u{0305}', '\u{0305}', PLACEHOLDER, PLACEHOLDER]);
         let row2_cells: Vec<char> = out[row2 + 6..out.len() - 5].chars().collect();
         assert_eq!(row2_cells[1], '\u{030D}', "second row uses the next row diacritic");
-        assert_eq!(row2_cells.len(), 9);
+        assert_eq!(row2_cells.len(), 5);
 
         let out = String::from_utf8(placeholder_grid(1, 1000, 1)).unwrap();
         let cells = out.chars().filter(|&c| c == PLACEHOLDER).count();
         assert_eq!(cells, MAX_PLACEHOLDER_CELLS as usize);
+    }
+
+    #[test]
+    fn placeholder_ids_survive_a_relay_that_only_knows_256_colors() {
+        let ids: std::collections::HashSet<u32> = (0..60_000).map(placeholder_image_id).collect();
+        assert_eq!(ids.len(), 60_000);
+        for &id in &ids {
+            assert_eq!((id >> 8) & 0xffff, 0);
+            assert!(id & 0xff >= ANSI_COLORS);
+        }
+
+        let id = placeholder_image_id(70_000);
+        assert_eq!(id, ((70_000 / 240) & 0xff) << 24 | (16 + 70_000 % 240));
+        let out = String::from_utf8(placeholder_grid(id, 2, 1)).unwrap();
+        assert!(out.starts_with(&format!("\x1b[38;5;{}m", id & 0xff)));
+        let first: Vec<char> = out.chars().skip_while(|&c| c != PLACEHOLDER).take(5).collect();
+        assert_eq!(first, [PLACEHOLDER, '\u{0305}', '\u{0305}', ROW_COLUMN_DIACRITICS[(id >> 24) as usize], PLACEHOLDER]);
+
+        let small = String::from_utf8(placeholder_grid(placeholder_image_id(5), 1, 1)).unwrap();
+        assert_eq!(small.chars().filter(|c| ROW_COLUMN_DIACRITICS.contains(c)).count(), 2);
+    }
+
+    #[test]
+    fn a_full_pane_of_placeholders_stays_under_what_tmux_buffers_before_discarding() {
+        for (cols, rows) in [(80, 24), (100, 30), (240, 70)] {
+            let grid = placeholder_grid(placeholder_image_id(70_000), cols, rows);
+            let tmux_discards_above = (cols * rows * 8) as usize;
+            assert!(grid.len() < tmux_discards_above, "{cols}x{rows}: {} bytes", grid.len());
+        }
     }
 }

@@ -787,10 +787,7 @@ fn frame_image_id(relayed: bool) -> u32 {
     if !relayed {
         return 1;
     }
-    match std::process::id() & 0xff_ffff {
-        0 | SHM_PROBE_ID => SHM_PROBE_ID + 1,
-        id => id,
-    }
+    crate::kitty::placeholder_image_id(std::process::id())
 }
 
 
