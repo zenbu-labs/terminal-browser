@@ -177,6 +177,7 @@ pub struct Terminal {
     relay_cell: Option<(u32, u32)>,
     wrapper: Wrapper,
     wake_rx: Option<rustix::fd::OwnedFd>,
+    wake_missed_by_blocking_wait: bool,
     waker: Option<Waker>,
     resize_slot: Option<usize>,
     // if the terminal supports https://sw.kovidgoyal.net/kitty/clipboard/
@@ -428,6 +429,7 @@ impl Terminal {
             relay_cell: None,
             wrapper,
             wake_rx: None,
+            wake_missed_by_blocking_wait: false,
             waker: None,
             resize_slot: None,
             clipboard_data: false,
@@ -703,7 +705,11 @@ impl Terminal {
         Ok(())
     }
 
-    fn wait_for_input(&self, wait: Option<Duration>) -> io::Result<bool> {
+    fn wait_for_input(&mut self, wait: Option<Duration>) -> io::Result<bool> {
+        let blocking = wait != Some(Duration::ZERO);
+        if blocking && std::mem::take(&mut self.wake_missed_by_blocking_wait) {
+            return Ok(false);
+        }
         let timeout = match wait {
             Some(w) => Some(
                 rustix::event::Timespec::try_from(w)
@@ -732,11 +738,14 @@ impl Terminal {
                     rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN),
                 ];
                 poll(&mut fds)?;
-                if fds[1].revents().contains(rustix::event::PollFlags::IN) {
+                let woken = fds[1].revents().contains(rustix::event::PollFlags::IN);
+                if woken {
                     let mut sink = [0u8; 64];
                     while matches!(rustix::io::read(wake, &mut sink), Ok(n) if n > 0) {}
                 }
-                Ok(fds[0].revents().contains(rustix::event::PollFlags::IN))
+                let input = fds[0].revents().contains(rustix::event::PollFlags::IN);
+                self.wake_missed_by_blocking_wait = woken && !blocking;
+                Ok(input)
             }
         }
     }
@@ -2837,6 +2846,20 @@ mod tty_tests {
             matches!(&got, Some(Event::Key(key)) if key.key == Key::Escape),
             "a terminal without kitty keys sends escape as a bare 0x1b: {got:?}"
         );
+    }
+
+    #[test]
+    fn a_wake_seen_by_a_quick_poll_still_ends_the_next_blocking_poll() {
+        let (master, _slave, path) = open_pty();
+        let _terminal = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        let waker = term.waker().unwrap();
+
+        waker.wake();
+        assert!(term.poll_event(Some(Duration::ZERO)).unwrap().is_none());
+        let started = Instant::now();
+        assert!(term.poll_event(Some(Duration::from_secs(5))).unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
