@@ -37,8 +37,11 @@ export function sandbox(extra = {}) {
     dir,
     env,
     open(launch, args, options = {}) {
+      return this.run(launch, ["node", CLI, "open", ...args], options);
+    },
+    run(launch, command, options = {}) {
       const shared = home ? { isolate: false, env: homeEnv() } : { isolate: true };
-      const term = launch(["node", CLI, "open", ...args], {
+      const term = launch(command, {
         cols: 100,
         rows: 30,
         timeout: 20000,

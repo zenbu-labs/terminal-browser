@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect } from "testingterm";
 import { waitForColors } from "./png.mjs";
+import { Screen, screenSocketPath } from "./screen.mjs";
 
 const PIXEL = path.resolve(import.meta.dirname, "../../dist/bin.js");
 const APP = path.resolve(import.meta.dirname, "app");
@@ -68,6 +69,7 @@ export const ENVIRONMENTS = [
   { group: "identity", name: "apple terminal with 256 colors", capabilities: "apple-terminal", env: { TERM_PROGRAM: "Apple_Terminal" }, renderer: "cells", kittyKeyboard: false },
   { group: "identity", name: "tmux-like terminal without passthrough", capabilities: "tmux", renderer: "cells", kittyKeyboard: false },
   { group: "tmux", name: "inside tmux with passthrough on", tmux: ["allow-passthrough on"], kittyKeyboard: false, components: "tmux" },
+  { group: "tmux", name: "inside tmux with its default config, so a status bar and no window titles", tmux: ["allow-passthrough on"], defaultConfig: true, kittyKeyboard: false },
   { group: "tmux", name: "inside tmux, frames sent inline", tmux: ["allow-passthrough on"], env: { TERMINAL_BROWSER_FRAMES: "inline" }, kittyKeyboard: false },
   { group: "tmux", name: "inside tmux, frames sent through a file", tmux: ["allow-passthrough on"], env: { TERMINAL_BROWSER_FRAMES: "file" }, kittyKeyboard: false },
   { group: "tmux", name: "inside tmux, enter at the passthrough prompt turns it on", tmux: [], prompt: "enter", kittyKeyboard: false },
@@ -98,9 +100,9 @@ export function installed(program) {
   }
 }
 
-function inTmux(socket, options, program) {
+function inTmux(socket, options, program, config = TMUX_CONF) {
   const settings = options.flatMap((option) => [";", "set", "-g", ...option.split(" ")]);
-  return ["tmux", "-L", socket, "-f", TMUX_CONF, "start-server", ...settings, ";", "new-session", ...program];
+  return ["tmux", "-L", socket, "-f", config, "start-server", ...settings, ";", "new-session", ...program];
 }
 
 function shellWords(words) {
@@ -113,7 +115,7 @@ function command(row, socket, app) {
     return inTmux(socket, ["allow-passthrough on"], [inner]);
   }
   if (row.tmux && row.prompt === "q") return inTmux(socket, row.tmux, [`${shellWords(["node", PIXEL, app])}; echo ${EXIT_LINE} $?`]);
-  if (row.tmux) return inTmux(socket, row.tmux, ["node", PIXEL, app]);
+  if (row.tmux) return inTmux(socket, row.tmux, ["node", PIXEL, app], row.defaultConfig ? "/dev/null" : TMUX_CONF);
   if (row.stdin || row.stdout) {
     const redirects = [row.stdin && `< ${row.stdin}`, row.stdout && `> ${row.stdout}`].filter(Boolean).join(" ");
     return ["sh", "-c", `exec node "$0" "$1" ${redirects}`, PIXEL, app];
@@ -124,6 +126,8 @@ function command(row, socket, app) {
 export function start(launch, row, { app = APP, env: extra } = {}) {
   const socket = `pixel-e2e-${process.pid}-${Math.random().toString(36).slice(2)}`;
   const env = Object.fromEntries(HOST_TERMINAL.map((name) => [name, undefined]));
+  const screenSocket = row.defaultConfig ? screenSocketPath() : null;
+  if (screenSocket) env.PIXEL_SCREEN_SOCKET = screenSocket;
   const term = launch(command(row, socket, app), {
     cols: 100,
     rows: 30,
@@ -135,7 +139,7 @@ export function start(launch, row, { app = APP, env: extra } = {}) {
     env: { ...env, ...row.env, ...extra },
   });
   const tmux = (...args) => execFileSync("tmux", ["-L", socket, ...args], { encoding: "utf8" }).trim();
-  return { term, tmux };
+  return { term, tmux, screen: screenSocket ? new Screen(screenSocket) : null };
 }
 
 function passthroughSetting(tmux) {
@@ -193,7 +197,32 @@ async function expectDrawnAs(term, row, text) {
   expect(screen.text.includes("drawn")).toBe(false);
 }
 
-async function expectApp(term, row) {
+function titleReports(term) {
+  return {
+    started: () => expect(term).toHaveTitle(new RegExp(`size:\\d+x\\d+ clicks:0 bg:${BACKGROUND}`)),
+    noKeyYet: async () => expect((await term.screen()).title.includes("key:")).toBe(false),
+    key: (name) => expect(term).toHaveTitle(new RegExp(`key:${name}$`)),
+    clicks: (count) => expect(term).toHaveTitle(new RegExp(`clicks:${count}`)),
+    size: async () => (await term.screen()).title,
+    resizedFrom: (before) => expect(term).not.toHaveTitle(before),
+  };
+}
+
+function drawnReports(screen) {
+  const label = /^drawn clicks:/;
+  return {
+    started: () => screen.waitForText("drawn clicks:0 key:none", 60000),
+    noKeyYet: () => screen.waitForText("key:none"),
+    key: (name) => screen.waitForText(new RegExp(`key:${name}$`)),
+    clicks: (count) => screen.waitForText(`clicks:${count} `),
+    size: async () => (await screen.node(label)).y,
+    // fixme: placeholder copy
+    resizedFrom: (before) => screen.until((drawn) => drawn.nodes.find((node) => label.test(node.text) && node.y !== before), "the label moved by the resize"),
+  };
+}
+
+async function expectApp(term, row, drawn) {
+  const reports = drawn ? drawnReports(drawn) : titleReports(term);
   const backgrounds = [MAGENTA, CYAN];
   let presses = 0;
   const expectColors = (button, background) =>
@@ -204,14 +233,14 @@ async function expectApp(term, row) {
   const press = async (key, name) => {
     await term.press(key);
     presses++;
-    await expect(term).toHaveTitle(new RegExp(`key:${name}$`));
+    await reports.key(name);
     await expectColors(YELLOW, backgrounds[presses % 2]);
   };
 
-  await expect(term).toHaveTitle(new RegExp(`size:\\d+x\\d+ clicks:0 bg:${BACKGROUND}`));
+  await reports.started();
   await expectColors(YELLOW, MAGENTA);
   await expectDrawnAs(term, row, "drawn clicks:0 key:none");
-  expect((await term.screen()).title.includes("key:")).toBe(false);
+  await reports.noKeyYet();
   expect((await term.screen()).kittyKeyboard > 0).toBe(row.kittyKeyboard !== false);
 
   await press("a", "a");
@@ -222,17 +251,17 @@ async function expectApp(term, row) {
   await term.click({ col: 10, row: 5 });
   if (row.mouse === false) {
     await press("b", "b");
-    await expect(term).toHaveTitle(/clicks:0/);
+    await reports.clicks(0);
   } else {
-    await expect(term).toHaveTitle(/clicks:1/);
+    await reports.clicks(1);
     await term.click({ col: 90, row: 25 });
     await press("c", "c");
-    await expect(term).toHaveTitle(/clicks:1/);
+    await reports.clicks(1);
   }
 
-  const before = (await term.screen()).title;
+  const before = await reports.size();
   await term.resize(60, 20);
-  await expect(term).not.toHaveTitle(before);
+  await reports.resizedFrom(before);
   await expectColors(YELLOW, backgrounds[presses % 2]);
   await expectDrawnAs(term, row, "drawn clicks:");
 
@@ -259,10 +288,14 @@ export function environments(group) {
       title: skip ? `${row.name} (skipped: ${skip})` : `${row.name}: ${what}`,
       skip: Boolean(skip),
       async check(launch) {
-        const { term, tmux } = start(launch, row);
-        if (row.refuses) return expectRefusal(term, row);
-        if (row.prompt && !(await answerPassthroughPrompt(term, tmux, row))) return;
-        await expectApp(term, row);
+        const { term, tmux, screen } = start(launch, row);
+        try {
+          if (row.refuses) return await expectRefusal(term, row);
+          if (row.prompt && !(await answerPassthroughPrompt(term, tmux, row))) return;
+          await expectApp(term, row, screen);
+        } finally {
+          screen?.close();
+        }
       },
     };
   });
