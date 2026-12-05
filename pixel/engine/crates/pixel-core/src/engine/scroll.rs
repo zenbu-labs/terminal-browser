@@ -548,12 +548,12 @@ mod tests {
         tree.touch_bar(scroller, Axis::Y);
         while tree.step_bar(scroller, Axis::Y, true, 0.05, Instant::now()) {}
         assert!(tree.bar_opacity(scroller, Axis::Y) > 0.0);
-        let scene = crate::record::record_changes(&mut tree, &fonts, &crate::scene::Scene::default(), true).0;
+        let scene = crate::record::record_changes(&mut tree, &fonts, &crate::scene::Scene::default(), true).scene;
         let notch = crate::scroll::profiles::Notch { rows: 3.0, tau: 0.05 };
         tick_scroll(&mut tree, scroller, Axis::Y, &notch, 20.0);
         assert_eq!(tree.scroll_state(scroller, Axis::Y).unwrap().position, max, "the tick lands the running animation at its target");
         tree.flush_layout(&mut fonts, 16.0);
-        let kept = crate::record::record_changes(&mut tree, &fonts, &scene, false).0;
+        let kept = crate::record::record_changes(&mut tree, &fonts, &scene, false).scene;
         assert!(kept == crate::record::record_scene(&tree, &fonts), "the landed offset is recorded");
     }
 

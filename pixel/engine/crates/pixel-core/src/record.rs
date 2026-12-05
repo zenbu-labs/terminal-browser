@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+mod moved;
+
 use crate::fonts::Font;
-use crate::scene::{BarState, Caret, Fills, Icon, Image, Item, LayerKind, Op, Scene, Scroll, Scrollbar, Surface, Text, TextStyle};
+use crate::scene::{BarState, Caret, Fills, Icon, Image, Item, LayerKind, Op, Scene, Scroll, Scrollbar, Shift, Surface, Text, TextStyle};
 use crate::scroll::Axis;
 use crate::style::{Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
@@ -20,19 +22,27 @@ struct Recorder<'a> {
     blocks: &'a Blocks,
     redo: Option<HashSet<NodeId>>,
     damage: Vec<PxRect>,
+    view: PxRect,
+    moved: Option<moved::Moved>,
+}
+
+pub struct Recorded {
+    pub scene: Scene,
+    pub damage: Option<Vec<PxRect>>,
+    pub shift: Option<Shift>,
 }
 
 pub fn record_scene(tree: &Tree, fonts: &[Font]) -> Scene {
     assert!(!fonts.is_empty());
     crate::profiler::span("tree.scene", || {
         let blocks = tree.doc_selection_blocks(fonts);
-        let mut recorder = Recorder { tree, fonts, cursor: tree.cursor(), blocks: &blocks, redo: None, damage: Vec::new() };
+        let mut recorder = Recorder { tree, fonts, cursor: tree.cursor(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None };
         Scene { root: recorder.item(tree.root(), None, None, None, None).unwrap_or_default() }
     })
 }
 
-// No damage areas means the whole view has to be drawn again.
-pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: bool) -> (Scene, Option<Vec<PxRect>>) {
+// A `damage` of None means the whole view has to be drawn again.
+pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: bool) -> Recorded {
     assert!(!fonts.is_empty());
     let repaint = tree.take_repaint();
     let ranges = tree.doc_selection_ranges();
@@ -40,7 +50,7 @@ pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: 
     let painted = std::mem::replace(&mut tree.painted_selection, PaintedSelection { ranges, blocks });
     let tree = &*tree;
     if whole || repaint.all {
-        return (record_scene(tree, fonts), None);
+        return Recorded { scene: record_scene(tree, fonts), damage: None, shift: None };
     }
     crate::profiler::span("tree.scene", || {
         let mut dirty = repaint.nodes;
@@ -65,9 +75,15 @@ pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: 
             blocks: &now.blocks,
             redo: Some(with_ancestors(tree, dirty)),
             damage: Vec::new(),
+            view: tree.get(tree.root()).map_or(PxRect::ZERO, |n| n.abs),
+            moved: None,
         };
         let root = recorder.item(tree.root(), None, Some(&previous.root), None, None).unwrap_or_default();
-        (Scene { root }, Some(recorder.damage))
+        let (damage, shift) = match recorder.moved.take() {
+            Some(moved) => moved::finish(moved, &root, recorder.damage, recorder.view),
+            None => (recorder.damage, None),
+        };
+        Recorded { scene: Scene { root }, damage: Some(damage), shift }
     })
 }
 
@@ -124,6 +140,18 @@ fn extent(item: &Item) -> PxRect {
     if item.backdrop.is_empty() { own } else { own.union(item.bounds) }
 }
 
+fn text_change(fonts: &[Font], a: &Text, b: &Text) -> PxRect {
+    let same_run = (a.x, a.top, a.px, a.ascent, a.font, a.face, a.color, a.style) == (b.x, b.top, b.px, b.ascent, b.font, b.face, b.color, b.style);
+    if !same_run || !a.marks.is_empty() || !b.marks.is_empty() || a.style != TextStyle::Run {
+        return a.reach().union(b.reach());
+    }
+    let common = a.text.char_indices().zip(b.text.chars()).take_while(|((_, x), y)| x == y).last().map_or(0, |((i, c), _)| i + c.len_utf8());
+    let font = &fonts[a.face.min(fonts.len() - 1)];
+    let from = a.x + measure_text(font, &a.text[..common], a.px) - a.px * 0.5;
+    let to = (a.x + a.width).max(b.x + b.width) + a.px;
+    PxRect { x: from, y: a.top - a.px * 0.5, w: to - from, h: a.ascent + a.px * 1.5 }
+}
+
 impl Recorder<'_> {
     fn damage(&mut self, rect: PxRect, clip: Option<PxRect>) {
         let rect = clip.map_or(rect, |c| rect.intersect(c));
@@ -145,6 +173,7 @@ impl Recorder<'_> {
             old.map(|old| old.children.iter().enumerate().map(|(i, c)| (c.node, (i, c))).collect()).unwrap_or_default();
         let mut kept = HashSet::new();
         let mut latest = 0;
+        let mark = self.damage.len();
         let tree = self.tree;
         for child in tree.paint_children(id) {
             if tree.get(child).is_some_and(|n| {
@@ -177,8 +206,14 @@ impl Recorder<'_> {
         }
         item.extent = extent(&item);
         if let Some(old) = old {
-            for gone in old.children.iter().filter(|c| !kept.contains(&c.node)) {
-                self.damage(gone.extent, old_child_clip);
+            let moved = if self.moved.is_none() { moved::children(self.fonts, self.view, old, &item, clip, old_clip) } else { None };
+            if let Some(moved) = moved.filter(|m| m.cheaper_than(&self.damage[mark..])) {
+                self.damage.truncate(mark);
+                self.moved = Some(moved);
+            } else {
+                for gone in old.children.iter().filter(|c| !kept.contains(&c.node)) {
+                    self.damage(gone.extent, old_child_clip);
+                }
             }
             self.compare(old, &item, clip, old_clip);
         }
@@ -216,7 +251,7 @@ impl Recorder<'_> {
             for (a, b) in old.iter().zip(new).filter(|(a, b)| a != b) {
                 match (a, b) {
                     (Op::Text(a), Op::Text(b)) => {
-                        let rect = self.text_change(a, b);
+                        let rect = text_change(self.fonts, a, b);
                         self.damage(rect, clip);
                     }
                     _ => {
@@ -230,18 +265,6 @@ impl Recorder<'_> {
         for op in old.iter().chain(new) {
             self.damage(op.reach().unwrap_or_default(), clip);
         }
-    }
-
-    fn text_change(&self, a: &Text, b: &Text) -> PxRect {
-        let same_run = (a.x, a.top, a.px, a.ascent, a.font, a.face, a.color, a.style) == (b.x, b.top, b.px, b.ascent, b.font, b.face, b.color, b.style);
-        if !same_run || !a.marks.is_empty() || !b.marks.is_empty() || a.style != TextStyle::Run {
-            return a.reach().union(b.reach());
-        }
-        let common = a.text.char_indices().zip(b.text.chars()).take_while(|((_, x), y)| x == y).last().map_or(0, |((i, c), _)| i + c.len_utf8());
-        let font = &self.fonts[a.face.min(self.fonts.len() - 1)];
-        let from = a.x + measure_text(font, &a.text[..common], a.px) - a.px * 0.5;
-        let to = (a.x + a.width).max(b.x + b.width) + a.px;
-        PxRect { x: from, y: a.top - a.px * 0.5, w: to - from, h: a.ascent + a.px * 1.5 }
     }
 
     fn own(&self, id: NodeId, enclosing: Option<usize>) -> Option<(Item, Option<usize>)> {

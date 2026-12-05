@@ -491,7 +491,7 @@ impl Kitty {
         if order.iter().filter(|(steady, ..)| !steady).count() > 1 {
             for (_, _, id, origin, area, holes) in order.iter().filter(|(steady, ..)| !steady) {
                 let node = web.nodes.get_mut(id).expect("listed above");
-                let layer = ScrollLayer { unchanged: false, area: *area, origin_y: *origin, under: Vec::new(), overlays: Vec::new() };
+                let layer = ScrollLayer { unchanged: false, area: *area, origin_y: *origin, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
                 let report = self.draw_node(frame, &layer, &mut node.layer, holes, false, out);
                 node.origin = Some(*origin);
                 staged.push(*id);
@@ -520,7 +520,7 @@ impl Kitty {
                 }
                 continue;
             }
-            let layer = ScrollLayer { unchanged: false, area, origin_y: origin, under: Vec::new(), overlays: Vec::new() };
+            let layer = ScrollLayer { unchanged: false, area, origin_y: origin, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
             match self.draw_node(frame, &layer, &mut node.layer, &holes, true, out) {
                 Ok(report) => {
                     node.origin = Some(origin);
