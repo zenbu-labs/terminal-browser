@@ -17,7 +17,7 @@ import { RootContext, ViewRegistry } from "./registry";
 import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
-import { CellZoomFollower, hostDisplayScale } from "./scale";
+import { PageScaler, electronDisplays, hostDisplayScale } from "./scale";
 import { detect } from "./terminal";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
@@ -72,6 +72,13 @@ function ownTty(): string | undefined {
 const liveRoots = new Set<{ stop(code: number): void }>();
 let signalsInstalled = false;
 
+function zoomPages(registry: ViewRegistry, ratio: number) {
+  for (const host of registry.hosts()) {
+    host.scaleZoom(ratio);
+    host.popup?.scaleZoom(ratio);
+  }
+}
+
 function installSignals() {
   if (signalsInstalled) return;
   signalsInstalled = true;
@@ -96,7 +103,7 @@ export function createRoot(options: RootOptions = {}): Root {
 
   const embed = stream ? null : (env.PIXEL_EMBED ?? null);
   const name = options.name ?? app.getName();
-  const cellZoom = new CellZoomFollower();
+  let scaler: PageScaler | null = null;
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
   let stopping = false;
@@ -153,14 +160,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     onVisible: (visible) => options.onVisible?.(visible),
     onResize: (size) => {
-      const ratio = cellZoom.ratio(engineRoot.info);
+      const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {
-        if (ratio != null) {
-          for (const host of registry.hosts()) {
-            host.scaleZoom(ratio);
-            host.popup?.scaleZoom(ratio);
-          }
-        }
+        if (ratio != null) zoomPages(registry, ratio);
         for (const listener of registry.resizeListeners) listener();
       }
       options.onResize?.(size);
@@ -184,7 +186,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
-  cellZoom.ratio(engineRoot.info);
+  const displayScale = hostDisplayScale(terminal, env);
+  scaler = new PageScaler(electronDisplays, displayScale);
+  scaler.resized(engineRoot.info);
 
   const quit = (entry: ViewEntry | null) => {
     if (options.onQuit) options.onQuit((entry?.handle as WebViewHandle | null) ?? null);
@@ -193,7 +197,7 @@ export function createRoot(options: RootOptions = {}): Root {
 
   registry = new ViewRegistry(
     engineRoot,
-    hostDisplayScale(terminal, env),
+    displayScale,
     !engineRoot.info.kittyKeyboard,
     { quit: (entry: ViewEntry | null) => quit(entry) },
   );
