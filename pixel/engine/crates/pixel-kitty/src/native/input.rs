@@ -101,7 +101,9 @@ impl NativeInput {
         if magnification != 0.0 && pinch_here {
             queued.push_back(Event::Pinch { at: pointer, magnification });
         }
-        let marks = self.pairing.take_marks();
+        let mut marks: Vec<(usize, Option<Mark>)> = self.pairing.take_marks().into_iter().map(|(at, mark)| (at, Some(mark))).collect();
+        marks.extend(self.pairing.take_swipes().into_iter().map(|at| (at, None)));
+        marks.sort_by_key(|&(at, _)| at);
         if !scrolls.is_empty() && !self.native_delivering {
             self.native_delivering = true;
             logging::info("engine", "native scroll delivering");
@@ -121,9 +123,10 @@ impl NativeInput {
             wheel(&scrolls[from..at], queued);
             from = at;
             queued.push_back(match mark {
-                Mark::Unconfirmed => Event::WheelUnconfirmed,
-                Mark::Confirmed => Event::WheelConfirmed,
-                Mark::Rejected => Event::WheelRejected,
+                Some(Mark::Unconfirmed) => Event::WheelUnconfirmed,
+                Some(Mark::Confirmed) => Event::WheelConfirmed,
+                Some(Mark::Rejected) => Event::WheelRejected,
+                None => Event::WheelBegan,
             });
         }
         wheel(&scrolls[from..], queued);
@@ -216,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn unconfirmed_scrolls_reach_the_engine_between_their_marks_in_order() {
+    fn scrolls_reach_the_engine_between_their_marks_and_swipe_starts_in_order() {
         let mut input = located();
         feed(&mut input, vec![scroll(10.0, PHASE_BEGAN), scroll(10.0, 0), scroll(5.0, PHASE_BEGAN)]);
         let mut queued = VecDeque::new();
@@ -228,7 +231,7 @@ mod tests {
                 other => format!("{other:?}"),
             })
             .collect();
-        assert_eq!(kinds, ["WheelUnconfirmed", "wheel 2", "WheelRejected", "WheelUnconfirmed", "wheel 1"]);
+        assert_eq!(kinds, ["WheelUnconfirmed", "WheelBegan", "wheel 2", "WheelRejected", "WheelUnconfirmed", "WheelBegan", "wheel 1"]);
     }
 
     // a pinch never produces a wheel report, so it stays gated by geometry alone

@@ -295,6 +295,7 @@ pub struct Engine {
     bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
     select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
+    latch: scroll::Latch,
     unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
     pub key_capture: Vec<String>,
@@ -383,6 +384,7 @@ impl Engine {
             bar_drag: None,
             select_scroll_since: None,
             rails: scroll::Rails::default(),
+            latch: scroll::Latch::default(),
             unconfirmed_scroll: None,
             reveal: false,
             key_capture: Vec::new(),
@@ -840,6 +842,10 @@ impl Engine {
                 self.unconfirmed_scroll.get_or_insert_with(Vec::new);
             }
             Event::WheelConfirmed => self.unconfirmed_scroll = None,
+            Event::WheelBegan => {
+                self.latch = scroll::Latch::default();
+                self.rails = scroll::Rails::default();
+            }
             Event::WheelRejected => self.undo_unconfirmed_scroll(),
             Event::Pinch { at, magnification } => self.pinch(at, magnification, out),
             Event::Resize(metrics) => self.apply_metrics(metrics),
