@@ -102,6 +102,9 @@ fn run_app(backend: AppKitBackend) -> std::io::Result<()> {
                     count += 1;
                     apply(&mut bridge, &mut engine, &[update(3, &label(count))]);
                 }
+                EngineEvent::Key { token: Some(token), .. } => {
+                    apply(&mut bridge, &mut engine, &[format!(r#"{{"op":"ackKey","token":{token}}}"#)]);
+                }
                 EngineEvent::HostClosed => std::process::exit(0),
                 _ => {}
             }

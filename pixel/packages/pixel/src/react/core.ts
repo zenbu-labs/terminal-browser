@@ -605,15 +605,25 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "key": {
-        if (view === DEVTOOLS_VIEW) {
-          if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
-        } else {
-          options.onKey?.({
-            key: event.key!,
-            kind: event.kind as "press" | "repeat" | "release",
-            text: event.text,
-            mods: event.mods!,
+        try {
+          reconciler.flushSync(() => {
+            if (view === DEVTOOLS_VIEW) {
+              if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
+            } else {
+              options.onKey?.({
+                key: event.key!,
+                kind: event.kind as "press" | "repeat" | "release",
+                text: event.text,
+                mods: event.mods!,
+              });
+            }
           });
+        } finally {
+          if (typeof event.token === "number") {
+            bridge.flush();
+            bridge.push(view, { op: "ackKey", token: event.token });
+            bridge.flush();
+          }
         }
         break;
       }
