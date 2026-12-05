@@ -1,0 +1,27 @@
+<!doctype html>
+<title>loading</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 24px sans-serif; }
+  body { display: grid; grid-template-rows: repeat(4, 1fr); }
+  form, a, button { display: block; margin: 0; border: 0; color: black; }
+  form { background: #ff00ff; }
+  input { font-size: 24px; }
+  a[download] { background: #00ffff; }
+  a[target] { background: #ffff00; }
+  button { background: #00ff00; font: inherit; text-align: left; }
+</style>
+<form method="post" action="/submit"><input name="name" autofocus></form>
+<a href="/download" download>download</a>
+<a href="/other" target="_blank">new tab</a>
+<button>notify</button>
+<script>
+  const loads = Number(sessionStorage.getItem("loads") ?? 0) + 1;
+  sessionStorage.setItem("loads", loads);
+  requestAnimationFrame(() => requestAnimationFrame(() => (document.title = `web ${loads}`)));
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `typed:${input.value}`));
+  document.querySelector("button").addEventListener("click", async () => {
+    document.title = "asking";
+    document.title = `notifications:${await Notification.requestPermission()}`;
+  });
+</script>
