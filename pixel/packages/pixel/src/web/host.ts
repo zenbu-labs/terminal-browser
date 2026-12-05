@@ -12,6 +12,7 @@ import { PageDialogs } from "./dialogs";
 import type { DialogHandler } from "./dialogs";
 import { DevtoolsWindow } from "./devtools";
 import { FaviconCache } from "./favicon";
+import { untilFirstDocument, untilRendered } from "./first-render";
 import type { DevtoolsAction } from "./devtools";
 import { frameRate, onFrameRateChange } from "./frame-rate";
 import { PageInput } from "./input";
@@ -111,6 +112,7 @@ export class PageHost {
   private faviconSeq = 0;
   private findText = "";
   private cdpAttached = false;
+  private cdpReady: Promise<void> | null = null;
   private cdpEventHandlers = new Map<string, (params: unknown) => void>();
   private readonly onDisplayChange = () => {
     if (this.stopped) return;
@@ -184,6 +186,7 @@ export class PageHost {
         return this.cdp(method, params);
       },
     });
+    this.input.holdUntil(untilFirstDocument(this.window.webContents));
     this.window.webContents.setFrameRate(frameRate());
     this.window.on("closed", this.onWindowClosed);
     this.window.webContents.on("will-navigate", (event, url) => {
@@ -231,6 +234,7 @@ export class PageHost {
     this.window.webContents.on("did-stop-loading", () => this.updateNavigation(false));
     this.window.webContents.on("did-navigate", (_event, url) => {
       this.unloadSettled();
+      this.input.holdUntil(untilRendered(this.window.webContents));
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
       this.updateNavigation(this.state.loading, url);
     });
@@ -419,16 +423,27 @@ export class PageHost {
     return factor;
   }
 
-  async attachCdp(): Promise<void> {
-    if (this.cdpAttached) return;
+  attachCdp(): Promise<void> {
+    this.cdpReady ??= this.attachDebugger().catch((error: unknown) => {
+      this.cdpReady = null;
+      throw error;
+    });
+    return this.cdpReady;
+  }
+
+  private async attachDebugger(): Promise<void> {
+    if (!this.cdpAttached) this.listenToDebugger();
+    await this.cdp("Runtime.enable");
+    await this.cdp("Page.enable");
+    await this.emulateColorScheme();
+  }
+
+  private listenToDebugger() {
     this.window.webContents.debugger.attach("1.3");
     this.cdpAttached = true;
     this.window.webContents.debugger.on("message", (_event, method, params) => {
       this.cdpEventHandlers.get(method)?.(params);
     });
-    await this.cdp("Runtime.enable");
-    await this.cdp("Page.enable");
-    await this.emulateColorScheme();
   }
 
   async setBackground(background: string): Promise<void> {
