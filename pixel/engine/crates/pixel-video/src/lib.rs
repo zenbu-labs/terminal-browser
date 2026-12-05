@@ -28,6 +28,7 @@ pub struct Info {
     pub frame_rate: f64,
     pub has_audio: bool,
     pub rotation: u32,
+    pub mirrored: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

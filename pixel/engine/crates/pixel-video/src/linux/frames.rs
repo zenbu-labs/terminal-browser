@@ -63,7 +63,7 @@ impl Frames {
             unrotated.resize(width * height * 4, 0);
             convert::to_bgra(&planes, *colors, width, height, unrotated);
             let mut bgra = Vec::new();
-            crate::rotate::rotate(unrotated, width, height, movie.rotation, &mut bgra);
+            crate::rotate::rotate(unrotated, width, height, movie.rotation, movie.mirrored, &mut bgra);
             let (shown_width, shown_height) = movie.displayed_size();
             ready.push_back((
                 movie.times_us[index] as f64 / 1000.0,

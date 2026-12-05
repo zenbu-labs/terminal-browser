@@ -445,6 +445,49 @@ fn read_frames_are_turned_and_follow_edit_lists() {
     assert!((times[10] - (500.0 + 10.0 * 1000.0 / FPS)).abs() < 0.5, "{times:?}");
 }
 
+fn flipped_frame_number(bgra: &[u8], width: u32, height: u32, stride: usize, left_to_right: bool, top_to_bottom: bool) -> u32 {
+    let (sx, sy) = (f64::from(width) / 320.0, f64::from(height) / 240.0);
+    let strip = f64::from(STRIP) / 2.0;
+    let y = ((if top_to_bottom { 240.0 - strip } else { strip }) * sy) as usize;
+    (0..BITS)
+        .filter(|bit| {
+            let block = f64::from(bit * BLOCK) + f64::from(BLOCK) / 2.0;
+            let x = ((if left_to_right { 320.0 - block } else { block }) * sx) as usize;
+            bgra[y * stride + x * 4 + 1] > 128
+        })
+        .map(|bit| 1 << bit)
+        .sum()
+}
+
+fn mirroring_is_applied_to_stills_read_frames_and_playback() {
+    let Some(source) = barcode_clip() else { return };
+    for (name, flag, left_to_right, top_to_bottom) in
+        [("flipped-across.mp4", "-display_hflip", true, false), ("flipped-down.mp4", "-display_vflip", false, true)]
+    {
+        let clip = ffmpeg(name, &[flag], source, &["-c", "copy"]);
+        let number = |bgra: &[u8], width: u32, height: u32, stride: usize| {
+            flipped_frame_number(bgra, width, height, stride, left_to_right, top_to_bottom)
+        };
+        let info = pixel_video::info(&clip).unwrap();
+        assert_eq!((info.width, info.height, info.mirrored), (320, 240, true), "{name}");
+        let still = pixel_video::still(&clip, frame_ms(37), 320, 240, true).unwrap();
+        assert_eq!(number(&still.bgra, still.width, still.height, still.width as usize * 4), 37, "a still of {name}");
+        let (_, read) = pixel_video::frames(&clip, frame_ms(37)).unwrap().next().unwrap().unwrap();
+        assert_eq!((read.width, read.height), (320, 240), "{name}");
+        assert_eq!(number(&read.bgra, read.width, read.height, read.width as usize * 4), 37, "a read frame of {name}");
+        let mut player = pixel_video::open(&clip).unwrap();
+        wait_for("the mirrored video to load", || player.status().info.is_some());
+        player.set_frame_size(Some((320, 240)));
+        for frame in [44, 13] {
+            player.seek(frame_ms(frame), Tolerance::Exact);
+            let mut shown = None;
+            wait_for("the mirrored frame", || {
+                player.take_frame(&mut |f| shown = Some(number(f.bgra, f.width, f.height, f.stride))) && shown == Some(frame)
+            });
+        }
+    }
+}
+
 fn a_still_of_a_missing_file_is_an_error() {
     assert!(pixel_video::still(Path::new("/nonexistent/clip.mp4"), 0.0, 10, 10, true).is_err());
     assert!(pixel_video::open(Path::new("/nonexistent/clip.mp4")).is_err());
@@ -560,6 +603,10 @@ fn main() {
         ),
         ("playing_advances_the_clock_and_the_frames_together", playing_advances_the_clock_and_the_frames_together),
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
+        (
+            "mirroring_is_applied_to_stills_read_frames_and_playback",
+            mirroring_is_applied_to_stills_read_frames_and_playback,
+        ),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),
         ("a_fast_seek_lands_inside_the_trim", a_fast_seek_lands_inside_the_trim),

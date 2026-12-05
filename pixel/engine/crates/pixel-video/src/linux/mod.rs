@@ -43,6 +43,7 @@ fn info_of(movie: &Movie) -> Info {
         frame_rate: if duration_ms > 0.0 { (movie.last_shown + 1 - movie.first_shown) as f64 * 1000.0 / duration_ms } else { 0.0 },
         has_audio: false,
         rotation: movie.rotation,
+        mirrored: movie.mirrored,
     }
 }
 
@@ -59,7 +60,7 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
     let movie = Arc::new(movie);
     let (display_width, display_height) = movie.displayed_size();
     let (width, height) = fit_inside(display_width, display_height, max_width, max_height);
-    let rotation = movie.rotation;
+    let (rotation, mirrored) = (movie.rotation, movie.mirrored);
     let (convert_width, convert_height) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
     let colors = Colors::new(movie.sps.matrix(), movie.sps.full_range);
     let us = (ms * 1000.0) as u64;
@@ -102,6 +103,6 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
     }
     let bgra = converted.ok_or_else(|| "no frame could be decoded at that time".to_string())?;
     let mut turned = Vec::new();
-    crate::rotate::rotate(&bgra, convert_width as usize, convert_height as usize, rotation, &mut turned);
+    crate::rotate::rotate(&bgra, convert_width as usize, convert_height as usize, rotation, mirrored, &mut turned);
     Ok(Still { width, height, bgra: turned })
 }

@@ -436,7 +436,7 @@ mod tests {
     use super::*;
     use crate::Status;
 
-    const INFO: Info = Info { duration_ms: 10_000.0, width: 1920, height: 1080, frame_rate: 25.0, has_audio: true, rotation: 0 };
+    const INFO: Info = Info { duration_ms: 10_000.0, width: 1920, height: 1080, frame_rate: 25.0, has_audio: true, rotation: 0, mirrored: false };
 
     #[derive(Default)]
     struct Fake {

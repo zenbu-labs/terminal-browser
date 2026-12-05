@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_av_foundation::{
-    AVMediaTypeAudio, AVMediaTypeVideo, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput,
+    AVAssetTrack, AVMediaTypeAudio, AVMediaTypeVideo, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput,
     AVPlayerTimeControlStatus, AVURLAsset, AVVideoComposition,
 };
 use objc2_core_foundation::CFString;
@@ -55,18 +55,23 @@ pub(crate) fn ms_of(time: CMTime) -> f64 {
 fn asset_info(asset: &AVURLAsset) -> Info {
     let video = unsafe { AVMediaTypeVideo }.and_then(|kind| unsafe { asset.tracksWithMediaType(kind) }.firstObject());
     let has_audio = unsafe { AVMediaTypeAudio }.is_some_and(|kind| unsafe { asset.tracksWithMediaType(kind) }.count() > 0);
-    let (width, height, frame_rate, rotation) = match &video {
+    let (width, height, frame_rate, rotation, mirrored) = match &video {
         Some(track) => {
             let size = unsafe { track.naturalSize() };
-            let transform = unsafe { track.preferredTransform() };
-            let rotation = (transform.b.atan2(transform.a).to_degrees().round() as i32).rem_euclid(360) as u32;
+            let (rotation, mirrored) = orientation(track);
             let (w, h) = (size.width.round() as u32, size.height.round() as u32);
             let (w, h) = if rotation % 180 == 90 { (h, w) } else { (w, h) };
-            (w, h, f64::from(unsafe { track.nominalFrameRate() }), rotation)
+            (w, h, f64::from(unsafe { track.nominalFrameRate() }), rotation, mirrored)
         }
-        None => (0, 0, 0.0, 0),
+        None => (0, 0, 0.0, 0, false),
     };
-    Info { duration_ms: ms_of(unsafe { asset.duration() }), width, height, frame_rate, has_audio, rotation }
+    Info { duration_ms: ms_of(unsafe { asset.duration() }), width, height, frame_rate, has_audio, rotation, mirrored }
+}
+
+fn orientation(track: &AVAssetTrack) -> (u32, bool) {
+    let transform = unsafe { track.preferredTransform() };
+    let rotation = (transform.b.atan2(transform.a).to_degrees().round() as i32).rem_euclid(360) as u32;
+    (rotation, transform.a * transform.d - transform.b * transform.c < 0.0)
 }
 
 pub fn info(path: &Path) -> Result<Info, String> {
@@ -174,7 +179,7 @@ impl Player for AvPlayer {
         }
         if self.info.is_none() {
             let info = self.read_info();
-            if info.rotation != 0 {
+            if info.rotation != 0 || info.mirrored {
                 let composition = unsafe { AVVideoComposition::videoCompositionWithPropertiesOfAsset(&self.asset) };
                 unsafe { self.item.setVideoComposition(Some(&composition)) };
             }
