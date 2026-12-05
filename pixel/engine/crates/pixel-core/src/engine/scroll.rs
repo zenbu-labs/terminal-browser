@@ -311,7 +311,8 @@ impl Engine {
         let view = self.comp.view_at(point.0);
         self.mark_scroll(view);
         let local = self.comp.to_local(view, point);
-        self.emit_wheel(
+        self.dispatch_wheel(
+            crate::backend::Event::Pinch { at, magnification },
             view,
             local,
             0.0,
@@ -341,7 +342,8 @@ impl Engine {
         self.mark_scroll(view);
         let local = self.comp.to_local(view, point);
         let delta = steps.iter().fold((0.0, 0.0), |sum, step| (sum.0 + step.0, sum.1 + step.1));
-        if self.emit_wheel(view, local, delta.0, delta.1, true, mods, out) {
+        let event = crate::backend::Event::Wheel { at, steps: steps.to_vec(), mods };
+        if !self.dispatch_wheel(event, view, local, delta.0, delta.1, true, mods, out) {
             return;
         }
         let now = Instant::now();

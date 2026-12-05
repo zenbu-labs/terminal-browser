@@ -175,6 +175,7 @@ pub struct InputProps {
     pub submit: bool,
     pub lines: bool,
     pub pastes: bool,
+    pub paste_cancel: bool,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
 }
@@ -198,6 +199,7 @@ impl Default for InputProps {
             submit: false,
             lines: false,
             pastes: false,
+            paste_cancel: false,
             gutter: None,
             active_line: None,
         }
@@ -262,6 +264,12 @@ pub struct Props {
     pub drag_events: bool,
     pub selection_events: bool,
     pub move_events: bool,
+    pub key_events: bool,
+    pub mouse_down_events: bool,
+    pub wheel_cancel: bool,
+    pub key_cancel: bool,
+    pub cancel_keys: Vec<String>,
+    pub mouse_down_cancel: bool,
     pub spans: Vec<TextSpan>,
     pub links: Vec<TextLink>,
 }
@@ -274,6 +282,7 @@ pub(crate) struct InputState {
     pub submit: bool,
     pub lines: bool,
     pub pastes: bool,
+    pub paste_cancel: bool,
     pub reported_lines: Option<u64>,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
@@ -290,6 +299,7 @@ pub(crate) struct Resolved {
     pub font_id: usize,
     pub selectable: bool,
     pub selection_color: Color,
+    pub hit_testable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -336,6 +346,12 @@ pub(crate) struct RNode {
     pub drag_events: bool,
     pub selection_events: bool,
     pub move_events: bool,
+    pub key_events: bool,
+    pub mouse_down_events: bool,
+    pub wheel_cancel: bool,
+    pub key_cancel: bool,
+    pub cancel_keys: Vec<String>,
+    pub mouse_down_cancel: bool,
     pub spans: Vec<TextSpan>,
     pub links: Vec<TextLink>,
     pub last_scroll_emit: (f32, f32),
@@ -509,7 +525,7 @@ pub struct Tree {
     repaint: HashSet<NodeId>,
     repaint_all: bool,
     hover_styled: HashSet<NodeId>,
-    cursor: Option<(f32, f32)>,
+    hovered: Vec<NodeId>,
     selection_moved: bool,
     pub(crate) painted_selection: PaintedSelection,
     changed_surfaces: Vec<u32>,
@@ -543,6 +559,7 @@ pub(crate) const DEFAULT_RESOLVED: Resolved = Resolved {
     font_id: usize::MAX,
     selectable: true,
     selection_color: DEFAULT_SELECTION_COLOR,
+    hit_testable: true,
 };
 
 const LOOK_AHEAD_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
@@ -586,7 +603,7 @@ impl Tree {
             repaint: HashSet::new(),
             repaint_all: true,
             hover_styled: HashSet::new(),
-            cursor: None,
+            hovered: Vec::new(),
             selection_moved: false,
             painted_selection: PaintedSelection::default(),
             changed_surfaces: Vec::new(),
@@ -698,6 +715,7 @@ impl Tree {
                     submit: p.submit,
                     lines: p.lines,
                     pastes: p.pastes,
+                    paste_cancel: p.paste_cancel,
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
@@ -729,6 +747,12 @@ impl Tree {
             drag_events: props.drag_events,
             selection_events: props.selection_events,
             move_events: props.move_events,
+            key_events: props.key_events,
+            mouse_down_events: props.mouse_down_events,
+            wheel_cancel: props.wheel_cancel,
+            key_cancel: props.key_cancel,
+            cancel_keys: props.cancel_keys.clone(),
+            mouse_down_cancel: props.mouse_down_cancel,
             spans: props.spans,
             links: props.links,
             last_scroll_emit: (0.0, 0.0),
@@ -940,6 +964,12 @@ impl Tree {
         node.drag_events = props.drag_events;
         node.selection_events = props.selection_events;
         node.move_events = props.move_events;
+        node.key_events = props.key_events;
+        node.mouse_down_events = props.mouse_down_events;
+        node.wheel_cancel = props.wheel_cancel;
+        node.key_cancel = props.key_cancel;
+        node.cancel_keys = props.cancel_keys;
+        node.mouse_down_cancel = props.mouse_down_cancel;
         node.stick_events = props.stick_events;
         let mut place_changed = false;
         if node.shape != props.shape {
@@ -1021,6 +1051,7 @@ impl Tree {
                 }
                 state.lines = p.lines;
                 state.pastes = p.pastes;
+                state.paste_cancel = p.paste_cancel;
                 state.input.single_line = !node.style.wrap;
                 state.gutter = p.gutter;
                 state.active_line = p.active_line;
@@ -1041,6 +1072,7 @@ impl Tree {
                     submit: p.submit,
                     lines: p.lines,
                     pastes: p.pastes,
+                    paste_cancel: p.paste_cancel,
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
@@ -1220,6 +1252,10 @@ impl Tree {
         self.get(id).and_then(|node| node.input.as_ref()).is_some_and(|input| input.pastes)
     }
 
+    pub(crate) fn cancels_pastes(&self, id: NodeId) -> bool {
+        self.get(id).and_then(|node| node.input.as_ref()).is_some_and(|input| input.paste_cancel)
+    }
+
     pub(crate) fn resolved_px(&self, id: NodeId) -> Option<f32> {
         Some(self.get(id)?.resolved.px)
     }
@@ -1336,23 +1372,22 @@ impl Tree {
         Repaint { nodes: std::mem::take(&mut self.repaint), all: std::mem::take(&mut self.repaint_all) }
     }
 
-    pub fn cursor(&self) -> Option<(f32, f32)> {
-        self.cursor
+    pub fn hovered(&self) -> &[NodeId] {
+        &self.hovered
     }
 
-    pub fn set_cursor(&mut self, cursor: Option<(f32, f32)>) {
-        if cursor == self.cursor {
+    pub fn set_hovered(&mut self, hovered: Vec<NodeId>) {
+        if hovered == self.hovered {
             return;
         }
-        let over = |node: &RNode, at: Option<(f32, f32)>| at.is_some_and(|(x, y)| node.visible.contains(x, y));
         let flipped: Vec<NodeId> = self
             .hover_styled
             .iter()
             .copied()
-            .filter(|&id| self.get(id).is_some_and(|node| over(node, self.cursor) != over(node, cursor)))
+            .filter(|id| self.hovered.contains(id) != hovered.contains(id))
             .collect();
         self.repaint.extend(flipped);
-        self.cursor = cursor;
+        self.hovered = hovered;
     }
 
     fn nodes(&self) -> impl Iterator<Item = (NodeId, &RNode)> + '_ {
@@ -1971,6 +2006,7 @@ impl Tree {
                 .style
                 .selection_color
                 .unwrap_or(inherited.selection_color),
+            hit_testable: node.style.hit_testable.unwrap_or(inherited.hit_testable),
         };
         let restyled = node.resolved != resolved;
         node.resolved = resolved;
@@ -2523,42 +2559,45 @@ impl Tree {
         Some(self.get(id)?.visible)
     }
 
-    pub fn hit_wheel(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).wheel_events)
-    }
-
-    // we may want to be more principled with event propagation than this
-    pub fn hit_pointer(&self, x: f32, y: f32) -> Option<NodeId> {
-        for id in self.nodes_at(x, y) {
-            let node = self.node(id);
-            if node.pointer_events {
-                return Some(id);
-            }
-            if node.clickable || node.input.is_some() || node.drag_events {
-                return None;
-            }
+    pub fn hit_path(&self, x: f32, y: f32) -> Vec<NodeId> {
+        let Some(target) = self
+            .nodes_at(x, y)
+            .into_iter()
+            .find(|&id| self.node(id).resolved.hit_testable)
+        else {
+            return Vec::new();
+        };
+        let mut path = self.ancestry(target);
+        if let Some(modal) = path.iter().position(|&node| Some(node) == self.modal) {
+            path.truncate(modal + 1);
         }
-        None
+        path
     }
 
-    pub fn hit_context_menu(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).context_menu_events)
+    pub fn ancestry(&self, id: NodeId) -> Vec<NodeId> {
+        let mut path = Vec::new();
+        let mut current = Some(id);
+        while let Some(node) = current.filter(|&node| self.get(node).is_some()) {
+            path.push(node);
+            current = self.node(node).parent;
+        }
+        path
     }
 
-    pub fn hit_drag(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).drag_events)
+    pub(crate) fn path_where(&self, path: &[NodeId], wanted: impl Fn(&RNode) -> bool) -> Vec<NodeId> {
+        path.iter()
+            .copied()
+            .filter(|&id| self.get(id).is_some_and(&wanted))
+            .collect()
+    }
+
+    pub fn has_hover_style(&self, id: NodeId) -> bool {
+        self.get(id)
+            .is_some_and(|node| node.style.hover_background.is_some() || node.style.hover_color.is_some())
     }
 
     pub fn drawn_after(&self, a: NodeId, b: NodeId) -> bool {
         self.path_from_root(a) > self.path_from_root(b)
-    }
-
-    pub fn hit_move(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).move_events)
-    }
-
-    pub fn hit_hover(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).hover_events)
     }
 
     pub fn box_metrics(&self, id: NodeId) -> Option<BoxMetrics> {
@@ -2619,7 +2658,7 @@ impl Tree {
     }
 
     pub fn hit_click(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| self.node(id).clickable)
+        self.hit_path(x, y).into_iter().find(|&id| self.node(id).clickable)
     }
 
     pub fn outside_click_targets(&self, x: f32, y: f32) -> Vec<NodeId> {
@@ -2636,13 +2675,6 @@ impl Tree {
             stack.extend(node.children.iter().rev());
         }
         targets
-    }
-
-    pub fn hover_at(&self, x: f32, y: f32) -> Option<NodeId> {
-        self.nodes_at(x, y).into_iter().find(|&id| {
-            let node = self.node(id);
-            node.style.hover_background.is_some() || node.style.hover_color.is_some()
-        })
     }
 
     pub fn hit_target(&self, x: f32, y: f32) -> Option<HitTarget> {

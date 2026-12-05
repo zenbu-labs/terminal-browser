@@ -170,7 +170,13 @@ function Indicator({
         hoverBackground: hover,
         flexShrink: 0,
       }}
-      onClick={onClick}
+      onClick={
+        onClick &&
+        ((event) => {
+          event.stopPropagation();
+          onClick();
+        })
+      }
     >
       <Icon icon={icon} size={rem * 0.8} color={color} />
     </Box>
@@ -479,7 +485,6 @@ export function TabStrip({
   const dropped = useRef(new Set<number>()).current;
   const dragRef = useRef<TabDrag | null>(null);
   const pointerIn = useRef(false);
-  const hoveredPart = useRef<number | "strip" | null>(null);
   const glide = useRef({
     shown: 0,
     from: 0,
@@ -588,21 +593,14 @@ export function TabStrip({
     if (event.mods.shift || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
     strip.current?.scrollBy(event.deltaY * (event.precise ? 1 : WHEEL_NOTCH_SCALE), true, "x");
   };
-  // pixel fixme: look into this impl, a bit hacky
-  const enterPart = (part: number | "strip") => {
-    hoveredPart.current = part;
+  const enterStrip = () => {
     pointerIn.current = true;
   };
-  const leavePart = (part: number | "strip") => {
-    if (hoveredPart.current !== part) return;
-    hoveredPart.current = null;
-    setTimeout(() => {
-      if (hoveredPart.current != null || !pointerIn.current) return;
-      pointerIn.current = false;
-      setAnchor(null);
-      dropped.clear();
-      unfreeze();
-    }, 0);
+  const leaveStrip = () => {
+    pointerIn.current = false;
+    setAnchor(null);
+    dropped.clear();
+    unfreeze();
   };
   const closeTab = (tab: TabRow) => {
     const index = tabs.findIndex((t) => t.id === tab.id);
@@ -760,8 +758,8 @@ export function TabStrip({
         }}
         onScroll={scroll ? (event) => setScrollX(event.offsetX) : undefined}
         onWheel={scroll ? wheelSideways : undefined}
-        onMouseEnter={() => enterPart("strip")}
-        onMouseLeave={() => leavePart("strip")}
+        onMouseEnter={enterStrip}
+        onMouseLeave={leaveStrip}
       >
         {lead > 0 && <Box style={{ width: lead, flexShrink: 0 }} />}
         {entries.map(({ tab, width: tabWidth, ghost }, index) => (
@@ -790,11 +788,7 @@ export function TabStrip({
             onClose={() => closeTab(tab)}
             onDrag={ghost || single || tab.renaming ? undefined : (event) => dragTab(tab, event)}
             onContextMenu={ghost ? undefined : (event) => actions.tabContextMenu(tab.id, event.x, event.y)}
-            onHover={(hovering) => {
-              if (hovering) enterPart(tab.id);
-              else leavePart(tab.id);
-              setHovered((id) => (hovering ? tab.id : id === tab.id ? null : id));
-            }}
+            onHover={(hovering) => setHovered((id) => (hovering ? tab.id : id === tab.id ? null : id))}
           />
         ))}
         {trail > 0 && <Box style={{ width: trail, flexShrink: 0 }} />}

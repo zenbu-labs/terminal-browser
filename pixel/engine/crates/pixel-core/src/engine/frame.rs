@@ -91,7 +91,7 @@ impl Engine {
             self.frame_deferred = false;
         }
         self.frame_due = None;
-        self.sync_cursor();
+        self.sync_hover();
         self.backend.before_frame()?;
         if !self.draws_something() {
             self.backend.idle()?;
@@ -254,10 +254,10 @@ impl Engine {
         }
     }
 
-    pub(super) fn sync_cursor(&mut self) {
+    pub(super) fn sync_hover(&mut self) {
         for i in self.comp.active_views() {
-            let cursor = self.cursor.filter(|&(x, _)| self.comp.view_at(x) == i).map(|c| self.comp.to_local(i, c));
-            self.comp.views[i].tree.set_cursor(cursor);
+            let hovered = self.hover.as_ref().filter(|(view, _)| *view == i).map(|(_, path)| path.clone()).unwrap_or_default();
+            self.comp.views[i].tree.set_hovered(hovered);
         }
     }
 

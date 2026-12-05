@@ -407,7 +407,16 @@ function Paragraph({
       style={{ color: theme.fg, wrap: true, selectable: true }}
       renderMark={(id) => {
         const found = marked.marks.find((m) => m.id === id);
-        return found ? <Box onClick={() => nav.follow(found.href)}>{found.node}</Box> : null;
+        return found ? (
+          <Box
+            onClick={(event) => {
+              event.stopPropagation();
+              nav.follow(found.href);
+            }}
+          >
+            {found.node}
+          </Box>
+        ) : null;
       }}
       onClick={linkClick(marked.spans, nav)}
     />
@@ -454,7 +463,9 @@ function linkClick(spans: MarkdownSpan[], nav?: Nav) {
     const hit = spans.find(
       (s) => s.link && s.start <= event.offset! && event.offset! < s.end
     );
-    if (hit?.link) nav.follow(hit.link);
+    if (!hit?.link) return;
+    event.stopPropagation();
+    nav.follow(hit.link);
   };
 }
 

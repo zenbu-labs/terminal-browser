@@ -24,7 +24,8 @@ fn tree_of(window: (f32, f32), children: Vec<Desc>) -> Tree {
 fn painted(tree: &mut Tree, window: (u32, u32), cursor: Option<(f32, f32)>) -> Canvas {
     let mut canvas = Canvas::new(window.0, window.1);
     tree.flush_layout(&mut crate::tests::fonts(), 16.0);
-    tree.set_cursor(cursor);
+    let hovered = cursor.map_or_else(Vec::new, |(x, y)| tree.hit_path(x, y));
+    tree.set_hovered(hovered);
     let scene = record_scene(tree, &[font()]);
     crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None);
     canvas
@@ -69,8 +70,8 @@ fn nodes_are_found_by_key_and_hover_swaps_their_background() {
     assert!(tree.find("missing").is_none());
     let canvas = painted(&mut tree, (10, 10), Some((5.0, 5.0)));
     assert_eq!(pixel(&canvas, 0, 0), [9, 9, 9, 255]);
-    assert!(tree.hover_at(5.0, 5.0).is_some());
-    assert!(tree.hover_at(50.0, 50.0).is_none());
+    assert!(tree.hit_path(5.0, 5.0).iter().any(|&id| tree.has_hover_style(id)));
+    assert!(!tree.hit_path(50.0, 50.0).iter().any(|&id| tree.has_hover_style(id)));
 
     let canvas = painted(&mut tree, (10, 10), Some((50.0, 50.0)));
     assert_eq!(pixel(&canvas, 0, 0), [1, 1, 1, 255]);

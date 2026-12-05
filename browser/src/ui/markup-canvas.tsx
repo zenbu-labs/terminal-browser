@@ -1,5 +1,5 @@
-import { Box, Input, Path, Text } from "@zenbu-labs/pixel";
-import type { Rgba, Surface } from "@zenbu-labs/pixel";
+import { Box, Input, Path, Text, cancelable } from "@zenbu-labs/pixel";
+import type { Rgba, Surface, WheelEvent } from "@zenbu-labs/pixel";
 import {
   CROP_SCOPES,
   MARKUP_COLORS,
@@ -84,7 +84,10 @@ export function MarkupCanvas({
         overflow: "hidden",
       }}
       onDrag={actions.record.canvasDrag}
-      onWheel={actions.record.canvasWheel}
+      onWheel={cancelable((event: WheelEvent) => {
+        event.preventDefault();
+        actions.record.canvasWheel(event);
+      })}
       onMouseMove={actions.record.canvasMove}
     >
       <Box
@@ -768,7 +771,10 @@ function Toolbar({
           flexDirection: "column",
           gap: 3,
         }}
-        onDrag={actions.record.toolbarDrag}
+        onDrag={(event) => {
+          event.stopPropagation();
+          actions.record.toolbarDrag(event);
+        }}
       >
         {[0, 1, 2].map((row) => (
           <Box key={row} style={{ gap: 3 }}>

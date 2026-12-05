@@ -1,0 +1,399 @@
+use std::io;
+use std::time::Duration;
+
+use super::{Engine, EngineConfig, EngineEvent};
+use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
+use crate::desc::Desc;
+use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
+use crate::scroll::Axis;
+use crate::tree::{InputProps, NodeId, Props};
+use crate::scene::{Item, Op};
+use crate::style::{Dimension, FlexDirection, Overflow, Style};
+
+struct StillBackend;
+
+impl Backend for StillBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        Ok(HostInfo {
+            metrics: Metrics { window: (200, 120), cell: (10, 20) },
+            colors: Default::default(),
+            device: Default::default(),
+        })
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        Ok(Waker::new(|| {}))
+    }
+
+    fn poll(&mut self, _timeout: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _frame: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+fn engine() -> Engine {
+    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let fonts = crate::fonts::FontRegistry::new(
+        face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
+        face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
+    );
+    Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend: Box::new(StillBackend) }).unwrap()
+}
+
+fn block(key: &str, height: f32, hover: bool) -> Desc {
+    Desc {
+        key: Some(key.into()),
+        style: Style {
+            height: Dimension::Px(height),
+            flex_shrink: 0.0,
+            hover_background: hover.then_some([255, 0, 0, 255]),
+            ..Style::default()
+        },
+        ..Desc::default()
+    }
+}
+
+fn set_spacer(engine: &mut Engine, height: f32) {
+    let tree = &mut engine.comp.views[0].tree;
+    let spacer = tree.find("spacer").unwrap();
+    tree.update(spacer, block("spacer", height, false).props());
+}
+
+fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
+    let mut events = Vec::new();
+    for _ in 0..3 {
+        events.extend(engine.pump(Some(Duration::ZERO)).unwrap());
+    }
+    events
+}
+
+fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
+    let mut out = Vec::new();
+    let mouse = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Default::default(), x, y };
+    engine.handle_mouse(mouse, &mut out).unwrap();
+    out.extend(pump(engine));
+    out
+}
+
+fn hover_events(events: &[EngineEvent]) -> Vec<(&'static str, Option<String>)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::HoverEnter { key, .. } => Some(("enter", key.clone())),
+            EngineEvent::HoverLeave { key, .. } => Some(("leave", key.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn card_setup() -> Engine {
+    let mut engine = engine();
+    engine.comp.views[0].tree.reconcile(Desc {
+        style: Style { flex_direction: FlexDirection::Column, ..Style::default() },
+        children: vec![block("spacer", 100.0, false), block("card", 20.0, true)],
+        ..Desc::default()
+    });
+    let tree = &mut engine.comp.views[0].tree;
+    let card = tree.find("card").unwrap();
+    let mut props = block("card", 20.0, true).props();
+    props.hover_events = true;
+    tree.update(card, props);
+    pump(&mut engine);
+    engine
+}
+
+fn hovered(engine: &Engine) -> Option<String> {
+    let (view, path) = engine.hover.as_ref()?;
+    let tree = &engine.comp.views[*view].tree;
+    path.iter().find(|&&node| tree.has_hover_style(node)).and_then(|&node| tree.key_of(node).map(str::to_string))
+}
+
+fn paints_hover(item: &Item) -> bool {
+    item.ops.iter().any(|op| matches!(op, Op::Rect { color: [255, 0, 0, 255], .. })) || item.children.iter().any(|child| paints_hover(child))
+}
+
+fn hover_painted(engine: &Engine) -> bool {
+    paints_hover(&engine.comp.views[0].scene.root)
+}
+
+#[test]
+fn layout_moving_a_node_under_a_still_pointer_does_not_hover_it_until_the_pointer_moves() {
+    let mut engine = card_setup();
+    assert!(hover_events(&move_to(&mut engine, 50, 10)).is_empty());
+    assert_eq!(hovered(&engine), None);
+
+    set_spacer(&mut engine, 0.0);
+    let events = pump(&mut engine);
+    assert!(hover_events(&events).is_empty());
+    assert_eq!(hovered(&engine), None);
+    assert!(!hover_painted(&engine));
+
+    let events = move_to(&mut engine, 51, 10);
+    assert_eq!(hover_events(&events), vec![("enter", Some("card".into()))]);
+    assert_eq!(hovered(&engine).as_deref(), Some("card"));
+    assert!(hover_painted(&engine));
+}
+
+#[test]
+fn layout_moving_the_hovered_node_away_from_a_still_pointer_drops_its_hover() {
+    let mut engine = card_setup();
+    let events = move_to(&mut engine, 50, 110);
+    assert_eq!(hover_events(&events), vec![("enter", Some("card".into()))]);
+    assert_eq!(hovered(&engine).as_deref(), Some("card"));
+    assert!(hover_painted(&engine));
+
+    set_spacer(&mut engine, 0.0);
+    let events = pump(&mut engine);
+    assert_eq!(hover_events(&events), vec![("leave", Some("card".into()))]);
+    assert_eq!(hovered(&engine), None);
+
+    assert!(!hover_painted(&engine));
+
+    set_spacer(&mut engine, 100.0);
+    let events = pump(&mut engine);
+    assert!(hover_events(&events).is_empty());
+    assert_eq!(hovered(&engine), None);
+    assert!(!hover_painted(&engine));
+}
+
+fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
+    let tree = &mut engine.comp.views[0].tree;
+    let id = tree.create(props);
+    let parent = parent.unwrap_or(tree.root());
+    tree.append(parent, id);
+    id
+}
+
+fn sized(width: f32, height: f32) -> Style {
+    Style { width: Dimension::Px(width), height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() }
+}
+
+fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEvent> {
+    let mut out = Vec::new();
+    let mouse = Mouse { kind, button: MouseButton::Left, mods: Default::default(), x, y };
+    engine.handle_mouse(mouse, &mut out).unwrap();
+    out.extend(pump(engine));
+    out
+}
+
+fn send(engine: &mut Engine, event: crate::backend::Event) -> Vec<EngineEvent> {
+    let mut out = Vec::new();
+    engine.handle_event(event, &mut out).unwrap();
+    out.extend(pump(engine));
+    out
+}
+
+fn wheel(at: (f32, f32)) -> crate::backend::Event {
+    crate::backend::Event::Wheel { at: Some(at), steps: vec![(0.0, 30.0)], mods: Default::default() }
+}
+
+fn typed(c: char) -> crate::backend::Event {
+    crate::backend::Event::Key(KeyEvent { text: Some(c.to_string()), ..KeyEvent::plain(Key::Char(c)) })
+}
+
+fn token_of(events: &[EngineEvent]) -> Option<u64> {
+    events.iter().find_map(|event| match event {
+        EngineEvent::Wheel { token, .. } | EngineEvent::MouseDown { token, .. } | EngineEvent::NodeKey { token, .. } => *token,
+        _ => None,
+    })
+}
+
+#[test]
+fn a_click_bubbles_from_the_target_through_every_listening_ancestor() {
+    let mut engine = engine();
+    let outer = add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
+    let middle = add(&mut engine, Some(outer), Props { style: sized(150.0, 80.0), ..Props::default() });
+    let inner = add(&mut engine, Some(middle), Props { style: sized(100.0, 50.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+    press(&mut engine, MouseKind::Down, 10, 10);
+    let events = press(&mut engine, MouseKind::Up, 10, 10);
+    let paths: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Click { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(paths, vec![vec![inner, outer]]);
+}
+
+#[test]
+fn hover_follows_the_path_so_a_parent_stays_hovered_over_its_children() {
+    let mut engine = engine();
+    let hovering = |key: &str, width: f32, height: f32| Props {
+        style: sized(width, height),
+        key: Some(key.into()),
+        hover_events: true,
+        ..Props::default()
+    };
+    let outer = add(&mut engine, None, hovering("outer", 200.0, 100.0));
+    add(&mut engine, Some(outer), hovering("inner", 100.0, 40.0));
+    pump(&mut engine);
+    let name = |key: &str| Some(key.to_string());
+    assert_eq!(hover_events(&move_to(&mut engine, 150, 80)), vec![("enter", name("outer"))]);
+    assert_eq!(hover_events(&move_to(&mut engine, 50, 10)), vec![("enter", name("inner"))]);
+    assert_eq!(hover_events(&move_to(&mut engine, 150, 80)), vec![("leave", name("inner"))]);
+    assert_eq!(hover_events(&move_to(&mut engine, 50, 10)), vec![("enter", name("inner"))]);
+    assert_eq!(hover_events(&move_to(&mut engine, 50, 110)), vec![("leave", name("inner")), ("leave", name("outer"))]);
+}
+
+#[test]
+fn a_passive_wheel_handler_never_holds_scrolling() {
+    let mut engine = engine();
+    let list = add(&mut engine, None, Props { style: Style { overflow: Overflow::Scroll, ..sized(200.0, 40.0) }, wheel_events: true, ..Props::default() });
+    add(&mut engine, Some(list), Props { style: sized(200.0, 400.0), ..Props::default() });
+    pump(&mut engine);
+    let events = send(&mut engine, wheel((50.0, 20.0)));
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::Wheel { token: None, .. })));
+    assert!(!engine.defaults.is_held());
+    let tree = &engine.comp.views[0].tree;
+    assert!(tree.scroll_state(list, Axis::Y).unwrap().position > 0.0);
+}
+
+#[test]
+fn a_cancelable_wheel_handler_holds_scrolling_until_it_answers() {
+    let mut engine = engine();
+    let list = add(&mut engine, None, Props { style: Style { overflow: Overflow::Scroll, ..sized(200.0, 40.0) }, ..Props::default() });
+    add(&mut engine, Some(list), Props { style: sized(200.0, 400.0), wheel_events: true, wheel_cancel: true, ..Props::default() });
+    pump(&mut engine);
+    let position = |engine: &Engine| engine.comp.views[0].tree.scroll_state(list, Axis::Y).unwrap().position;
+
+    let token = token_of(&send(&mut engine, wheel((50.0, 20.0)))).expect("the wheel waits for the app");
+    assert_eq!(position(&engine), 0.0);
+    engine.resolve_event(token, true);
+    pump(&mut engine);
+    assert_eq!(position(&engine), 0.0, "a prevented wheel does not scroll");
+
+    let token = token_of(&send(&mut engine, wheel((50.0, 20.0)))).unwrap();
+    engine.resolve_event(token, false);
+    pump(&mut engine);
+    assert!(position(&engine) > 0.0);
+}
+
+#[test]
+fn keys_go_along_the_focus_path_and_a_cancelable_handler_can_keep_them_from_the_input() {
+    let mut engine = engine();
+    let form = add(&mut engine, None, Props { style: sized(200.0, 40.0), key_events: true, key_cancel: true, ..Props::default() });
+    let input = add(&mut engine, Some(form), Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let events = send(&mut engine, typed('a'));
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::NodeKey { path, .. } if *path == vec![form])));
+    engine.resolve_event(token_of(&events).unwrap(), true);
+    pump(&mut engine);
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some(""));
+
+    let token = token_of(&send(&mut engine, typed('b'))).unwrap();
+    engine.resolve_event(token, false);
+    pump(&mut engine);
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("b"));
+}
+
+#[test]
+fn preventing_a_mouse_down_keeps_focus_where_it_was_but_still_clicks() {
+    let mut engine = engine();
+    let input = add(&mut engine, None, Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    let other = add(&mut engine, None, Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    let button = add(&mut engine, None, Props {
+        style: sized(200.0, 20.0),
+        clickable: true,
+        mouse_down_events: true,
+        mouse_down_cancel: true,
+        ..Props::default()
+    });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let token = token_of(&press(&mut engine, MouseKind::Down, 10, 50)).expect("the press waits for the app");
+    engine.resolve_event(token, true);
+    pump(&mut engine);
+    let events = press(&mut engine, MouseKind::Up, 10, 50);
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::Click { path, .. } if *path == vec![button])));
+    assert_eq!(engine.live_focus(), Some((0, input)));
+
+    let token = token_of(&press(&mut engine, MouseKind::Down, 10, 30)).unwrap_or_default();
+    assert_eq!(token, 0, "an input without a mouse down handler does not wait");
+    press(&mut engine, MouseKind::Up, 10, 30);
+    assert_eq!(engine.live_focus(), Some((0, other)));
+}
+
+#[test]
+fn a_pinch_waits_behind_a_key_the_app_has_not_answered_yet() {
+    let mut engine = engine();
+    let form = add(&mut engine, None, Props {
+        style: sized(200.0, 40.0),
+        key_events: true,
+        key_cancel: true,
+        wheel_events: true,
+        wheel_cancel: true,
+        ..Props::default()
+    });
+    let input = add(&mut engine, Some(form), Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    move_to(&mut engine, 10, 10);
+
+    let key = token_of(&send(&mut engine, typed('a'))).unwrap();
+    let events = send(&mut engine, crate::backend::Event::Pinch { at: Some((10.0, 10.0)), magnification: 0.1 });
+    assert!(!events.iter().any(|event| matches!(event, EngineEvent::Wheel { .. })), "the pinch waits for the key");
+    engine.resolve_event(key, false);
+    let events = pump(&mut engine);
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("a"));
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::Wheel { token: Some(_), .. })));
+}
+
+#[test]
+fn keys_typed_while_one_waits_for_the_app_all_land_in_order() {
+    let mut engine = engine();
+    let form = add(&mut engine, None, Props { style: sized(200.0, 40.0), key_events: true, key_cancel: true, ..Props::default() });
+    let input = add(&mut engine, Some(form), Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut tokens = Vec::new();
+    for c in "needle".chars() {
+        tokens.extend(token_of(&send(&mut engine, typed(c))));
+    }
+    while let Some(token) = tokens.pop() {
+        engine.resolve_event(token, false);
+        tokens.extend(token_of(&pump(&mut engine)));
+    }
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("needle"));
+}
+
+#[test]
+fn a_cancelable_key_handler_only_holds_the_keys_it_names() {
+    let mut engine = engine();
+    let form = add(&mut engine, None, Props {
+        style: sized(200.0, 40.0),
+        key_events: true,
+        key_cancel: true,
+        cancel_keys: vec!["enter".into()],
+        ..Props::default()
+    });
+    let input = add(&mut engine, Some(form), Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let events = send(&mut engine, typed('a'));
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::NodeKey { token: None, .. })));
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("a"));
+
+    let enter = crate::backend::Event::Key(KeyEvent::plain(Key::Enter));
+    assert!(token_of(&send(&mut engine, enter)).is_some());
+}
+
+#[test]
+fn keys_typed_inside_a_modal_still_reach_handlers_outside_it() {
+    let mut engine = engine();
+    let app = add(&mut engine, None, Props { style: sized(200.0, 100.0), key_events: true, ..Props::default() });
+    let dialog = add(&mut engine, Some(app), Props { style: sized(200.0, 40.0), modal: true, ..Props::default() });
+    let input = add(&mut engine, Some(dialog), Props { style: sized(200.0, 20.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let events = send(&mut engine, typed('a'));
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::NodeKey { path, .. } if *path == vec![app])));
+}

@@ -62,6 +62,7 @@ export {
   encodeRecording,
   engineLogs,
   useStore,
+  cancelable,
 } from "./react";
 export type { LogRow, LogBuffer, Idle } from "./react";
 export type { TerminalStream } from "./react/native";
@@ -83,6 +84,10 @@ export type {
   DragEvent,
   EventMods,
   MouseMoveEvent,
+  MouseDownEvent,
+  KeyEvent,
+  PointerHandlers,
+  PropagatingEvent,
   ScrollEvent,
   WheelEvent,
   PointerEvent,

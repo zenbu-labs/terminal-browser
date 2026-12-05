@@ -116,6 +116,7 @@ export function DownloadHud({
         padding: { left: rem * 0.8, right: rem * 0.8 },
         background: theme.overlay,
         border: { width: 1, color: theme.fieldBorder },
+        pointerEvents: "none",
       }}
     >
       <Icon icon="download" size={rem * 0.95} color={theme.muted} />
@@ -155,6 +156,7 @@ export function Toast({
         padding: { left: rem * 0.9, right: rem * 0.9, top: rem * 0.5, bottom: rem * 0.5 },
         background: toast.alert ? mix(theme.overlay, theme.red, 0.22) : theme.overlay,
         border: { width: 1, color: toast.alert ? mix(theme.overlay, theme.red, 0.5) : theme.fieldBorder },
+        pointerEvents: "none",
       }}
     >
       <Box style={{ alignItems: "start", gap: rem * 0.5 }}>
@@ -177,6 +179,7 @@ export function Toast({
               justifyContent: "center",
               hoverBackground: theme.hover,
               flexShrink: 0,
+              pointerEvents: "auto",
             }}
             onClick={actions.toastDismiss}
           >
@@ -207,6 +210,7 @@ export function Toast({
             hoverBackground: mix(theme.overlay, theme.fg, 0.24),
             border: { width: 1, color: mix(theme.overlay, theme.fg, 0.3) },
             flexShrink: 0,
+            pointerEvents: "auto",
           }}
           onClick={action.run}
         >
@@ -244,6 +248,7 @@ export function ZoomHud({
         padding: { left: rem * 0.8, right: rem * 0.8 },
         background: theme.overlay,
         border: { width: 1, color: theme.fieldBorder },
+        pointerEvents: "none",
       }}
     >
       <Text style={{ fontSize: rem * 0.9, wrap: false, selectable: false }}>
