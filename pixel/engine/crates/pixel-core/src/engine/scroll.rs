@@ -7,6 +7,7 @@ use crate::tree::{NodeId, Tree};
 
 const PINCH_WHEEL_SCALE: f32 = 100.0;
 const GESTURE_GAP: Duration = Duration::from_millis(150);
+const LATCH_MOVE_PX: f32 = 2.0;
 const RAIL_RATIO: f32 = 2.0;
 const RAIL_DECIDE_PX: f32 = 12.0;
 
@@ -50,6 +51,32 @@ impl Rails {
             Some(Axis::X) => (step.0, 0.0),
             None => step,
         }
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Latch {
+    targets: Vec<(Axis, usize, Option<NodeId>)>,
+    last: Option<(Instant, Option<(f32, f32)>)>,
+}
+
+impl Latch {
+    pub(super) fn target(&mut self, tree: &Tree, view: usize, point: Option<(f32, f32)>, local: (f32, f32), axis: Axis, now: Instant) -> Option<NodeId> {
+        let paused = |at: Instant| now.duration_since(at) > GESTURE_GAP;
+        let moved = |from: Option<(f32, f32)>| match (from, point) {
+            (Some(from), Some(point)) => (point.0 - from.0).abs() > LATCH_MOVE_PX || (point.1 - from.1).abs() > LATCH_MOVE_PX,
+            _ => false,
+        };
+        if self.last.is_none_or(|(at, from)| paused(at) || moved(from)) {
+            self.targets.clear();
+        }
+        self.last = Some((now, point));
+        if let Some(&(_, started, node)) = self.targets.iter().find(|&&(a, _, _)| a == axis) {
+            return node.filter(|&node| started == view && tree.scrolls(node, axis));
+        }
+        let node = tree.scroller_at(local.0, local.1, axis);
+        self.targets.push((axis, view, node));
+        node
     }
 }
 
@@ -324,10 +351,10 @@ impl Engine {
             if deltas.is_empty() {
                 continue;
             }
-            let tree = &mut self.comp.views[view].tree;
-            let Some(node) = tree.scroller_at(local.0, local.1, axis) else {
+            let Some(node) = self.latch.target(&self.comp.views[view].tree, view, None, local, axis, now) else {
                 continue;
             };
+            let tree = &mut self.comp.views[view].tree;
             let max = tree.scroll_max(node, axis);
             let mut moved = false;
             if let Some(started) = &mut self.unconfirmed_scroll
@@ -367,11 +394,11 @@ impl Engine {
         }
     }
 
-    pub(super) fn wheel_tick(&mut self, view: usize, local: (f32, f32), axis: Axis, delta: f32) {
-        let tree = &mut self.comp.views[view].tree;
-        let Some(node) = tree.scroller_at(local.0, local.1, axis) else {
+    pub(super) fn wheel_tick(&mut self, view: usize, point: (f32, f32), local: (f32, f32), axis: Axis, delta: f32) {
+        let Some(node) = self.latch.target(&self.comp.views[view].tree, view, Some(point), local, axis, Instant::now()) else {
             return;
         };
+        let tree = &mut self.comp.views[view].tree;
         let max = tree.scroll_max(node, axis);
         let profile = self.profile.clone();
         if let Some(state) = tree.scroll_state_mut(node, axis) {
@@ -467,7 +494,7 @@ fn set_scroll(tree: &mut Tree, id: NodeId, axis: Axis, offset: f32, smooth: bool
 mod tests {
     use super::*;
     use crate::desc::Desc;
-    use crate::style::{Dimension, Layout, Overflow, Style};
+    use crate::style::{Dimension, Inset, Layout, Overflow, Position, Style};
 
     #[test]
     fn a_smooth_scroll_to_a_far_target_starts_a_viewport_away_from_it() {
@@ -552,6 +579,71 @@ mod tests {
         let later = now + GESTURE_GAP * 2;
         assert_eq!(rails.steer((8.0, 8.0), later), (8.0, 8.0), "a new gesture decides again");
         assert_eq!(rails.steer((1.0, 9.0), later), (1.0, 9.0), "a diagonal gesture moves both ways");
+    }
+
+    #[test]
+    fn a_gesture_keeps_scrolling_what_it_started_over() {
+        let list = |key: &str, overlay: bool| Desc {
+            style: Style {
+                width: Dimension::Px(40.0),
+                height: Dimension::Px(100.0),
+                overflow: Overflow::Scroll,
+                position: if overlay { Position::Absolute } else { Position::Flow },
+                inset: if overlay { Inset::top_left(0.0, 0.0) } else { Inset::default() },
+                ..Style::default()
+            },
+            key: Some(key.into()),
+            children: vec![Desc { style: Style { height: Dimension::Px(400.0), ..Style::default() }, ..Desc::default() }],
+            ..Desc::default()
+        };
+        let page = |children: Vec<Desc>| Desc { children, ..Desc::default() };
+        let mut tree = crate::tree::Tree::new((40.0, 100.0));
+        let mut fonts = crate::fonts::FontRegistry::bundled();
+        tree.reconcile(page(vec![list("transcript", false)]));
+        tree.flush_layout(&mut fonts, 16.0);
+        let transcript = tree.find("transcript").unwrap();
+        let now = Instant::now();
+        let mut latch = Latch::default();
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, now), Some(transcript));
+
+        tree.reconcile(page(vec![list("transcript", false), list("menu", true)]));
+        tree.flush_layout(&mut fonts, 16.0);
+        let menu = tree.find("menu").unwrap();
+        assert_eq!(tree.scroller_at(20.0, 50.0, Axis::Y), Some(menu), "the menu opened under the pointer");
+        let momentum = now + GESTURE_GAP / 2;
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, momentum), Some(transcript), "momentum stays on the transcript");
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, momentum), Some(transcript));
+
+        let next = momentum + GESTURE_GAP * 2;
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, next), Some(menu), "a new gesture scrolls the menu");
+
+        tree.reconcile(page(vec![list("transcript", false)]));
+        tree.flush_layout(&mut fonts, 16.0);
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, next), None, "the menu closed mid-gesture");
+        assert_eq!(latch.target(&tree, 1, None, (20.0, 50.0), Axis::Y, next + GESTURE_GAP * 2), Some(transcript));
+        assert_eq!(latch.target(&tree, 0, None, (20.0, 50.0), Axis::Y, next + GESTURE_GAP * 2), None, "another view mid-gesture");
+    }
+
+    #[test]
+    fn moving_the_pointer_ends_a_wheel_gesture_but_not_trackpad_momentum() {
+        let pane = |key: &str| Desc {
+            style: Style { width: Dimension::Px(50.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, ..Style::default() },
+            key: Some(key.into()),
+            children: vec![Desc { style: Style { height: Dimension::Px(400.0), ..Style::default() }, ..Desc::default() }],
+            ..Desc::default()
+        };
+        let mut tree = crate::tree::Tree::new((100.0, 100.0));
+        tree.reconcile(Desc { style: Style { flex_direction: crate::style::FlexDirection::Row, ..Style::default() }, children: vec![pane("list"), pane("details")], ..Desc::default() });
+        tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+        let (list, details) = (tree.find("list").unwrap(), tree.find("details").unwrap());
+        let now = Instant::now();
+        let mut latch = Latch::default();
+        assert_eq!(latch.target(&tree, 0, Some((25.0, 50.0)), (25.0, 50.0), Axis::Y, now), Some(list));
+        assert_eq!(latch.target(&tree, 0, Some((26.0, 51.0)), (26.0, 51.0), Axis::Y, now), Some(list), "a pointer that barely moves keeps the gesture");
+        assert_eq!(latch.target(&tree, 0, Some((75.0, 50.0)), (75.0, 50.0), Axis::Y, now), Some(details), "the wheel follows the pointer to the other pane");
+        let mut momentum = Latch::default();
+        assert_eq!(momentum.target(&tree, 0, None, (25.0, 50.0), Axis::Y, now), Some(list));
+        assert_eq!(momentum.target(&tree, 0, None, (75.0, 50.0), Axis::Y, now), Some(list), "trackpad momentum stays put until a new swipe begins");
     }
 
     #[test]

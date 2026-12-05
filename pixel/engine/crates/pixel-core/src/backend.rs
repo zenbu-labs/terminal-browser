@@ -63,6 +63,7 @@ pub enum Event {
         steps: Vec<(f32, f32)>,
         mods: Mods,
     },
+    WheelBegan,
     WheelUnconfirmed,
     WheelConfirmed,
     WheelRejected,
