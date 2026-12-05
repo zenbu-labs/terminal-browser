@@ -517,7 +517,12 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
   return here[0];
 }
 
-async function newTabCommand(url: string | undefined, key: string | undefined): Promise<number> {
+function localFileOrUrl(arg: string): string {
+  return fs.existsSync(arg) ? path.resolve(arg) : arg;
+}
+
+async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {
+  const url = typed === undefined ? undefined : localFileOrUrl(typed);
   const check = await currentTerminal();
   const target = chooseBrowser(await browsers(check.terminal), key);
   if (target) {
@@ -530,11 +535,10 @@ async function newTabCommand(url: string | undefined, key: string | undefined): 
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
-  const split = url && fs.existsSync(url) ? [path.resolve(url)] : argv;
-  split.push("--split-dir=right");
+  argv.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
-  if (tty) split.push(`--parent-tty=${tty}`);
-  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", split, null)));
+  if (tty) argv.push(`--parent-tty=${tty}`);
+  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", argv, null)));
   return 0;
 }
 
@@ -677,11 +681,15 @@ function requirePaneAccess(): void {
   if (refusal) fail(refusal);
 }
 
+function withLocalFiles(args: string[]): string[] {
+  return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
-    return openHere(args);
+    return openHere(withLocalFiles(args));
   }
   const split = takeSplitFlag(args);
   const size = takeSizeFlag(args);
@@ -693,13 +701,13 @@ async function openCommand(args: string[]) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
   await requireGraphics(await currentTerminal(), !split && Boolean(interactiveTty()));
+  const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
-    return openHere(args);
+    return openHere(argv);
   }
   const terminal = (await currentTerminal()).terminal;
   const direction = split ?? "right";
   if (!canSplit(terminal)) fail(cannotOpenPanes(terminal));
-  const url = args.find((arg) => !arg.startsWith("-"));
   const own = ownTtyPath();
   const caller = own ? null : callerTty();
   if (caller?.denied) {
@@ -707,7 +715,6 @@ async function openCommand(args: string[]) {
     if (refusal) fail(refusal);
   }
   const tty = own ?? caller?.path ?? null;
-  const argv = args.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
   argv.push(`--split-dir=${direction}`);
   if (tty) argv.push(`--parent-tty=${tty}`);
   reportOpened(recordKey(await launchInSplit(terminal!, direction, argv, size)));
