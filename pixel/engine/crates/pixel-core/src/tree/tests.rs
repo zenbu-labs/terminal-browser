@@ -363,6 +363,65 @@ fn a_block_caret_stays_on_the_line_when_the_input_is_only_as_wide_as_its_text() 
 }
 
 #[test]
+fn styled_runs_leave_room_for_a_mark_and_carry_it() {
+    let fonts = [font()];
+    let text = format!("ab{MARK_CHAR}cd");
+    let after_mark = 2 + MARK_CHAR.len_utf8();
+    let span = |start: usize, end: usize| TextSpan { start, end, color: [1, 2, 3, 255], ..TextSpan::default() };
+    let mut tree = Tree::new((400.0, 100.0));
+    let holder = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(400.0),
+            height: Dimension::Px(100.0),
+            ..Style::default()
+        },
+        ..Props::default()
+    });
+    tree.append(tree.root(), holder);
+    let label = tree.create(Props {
+        text: Some(text.clone()),
+        marks: vec![(7, 2)],
+        spans: vec![span(0, 2), span(2, after_mark), span(after_mark, text.len())],
+        ..Props::default()
+    });
+    tree.append(holder, label);
+    let widget = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(10.0),
+            ..Style::default()
+        },
+        mark: Some(7),
+        ..Props::default()
+    });
+    tree.append(label, widget);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+
+    fn texts(item: &crate::scene::Item, out: &mut Vec<crate::scene::Text>) {
+        for op in item.ops.iter().chain(&item.inner).chain(&item.after) {
+            if let crate::scene::Op::Text(text) = op {
+                out.push(text.clone());
+            }
+        }
+        for child in &item.children {
+            texts(child, out);
+        }
+    }
+    let scene = crate::record::record_scene(&tree, &fonts, None);
+    let mut runs = Vec::new();
+    texts(&scene.root, &mut runs);
+    let run = |wanted: &str| runs.iter().find(|run| run.text == wanted).unwrap_or_else(|| panic!("no run {wanted:?} in {runs:?}"));
+    let ab = run("ab");
+    let marked = run(&MARK_CHAR.to_string());
+    let cd = run("cd");
+    assert_eq!(marked.width, 40.0, "the mark's run is as wide as the widget");
+    assert_eq!(marked.marks, vec![Mark { id: 7, offset: 0, advance: 40.0, data: None }], "the run carries the mark at its own offset");
+    assert!((cd.x - (ab.x + ab.width + 40.0)).abs() < 0.01, "text after the mark starts past the widget: {} vs {}", cd.x, ab.x + ab.width + 40.0);
+    let rect = tree.rect(widget).unwrap();
+    assert!((rect.x - marked.x).abs() < 0.5, "the widget sits where its run starts: {} vs {}", rect.x, marked.x);
+}
+
+#[test]
 fn a_block_caret_on_a_mark_is_as_wide_as_the_mark() {
     let fonts = [font()];
     let marks = [Mark { id: 1, offset: 1, advance: 40.0, data: None }];

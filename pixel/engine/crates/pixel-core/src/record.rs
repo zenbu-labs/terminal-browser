@@ -271,11 +271,11 @@ impl Recorder<'_> {
                     if start >= end {
                         continue;
                     }
-                    let (Some(prefix), Some(segment)) = (text.get(line.start..start), text.get(start..end)) else {
+                    if text.get(line.start..start).is_none() || text.get(start..end).is_none() {
                         continue;
-                    };
-                    let x = origin.0 + measure_text(font, prefix, px);
-                    let w = measure_text(font, segment, px);
+                    }
+                    let x = origin.0 + measure_marked(font, text, line.start..start, px, marks);
+                    let w = measure_marked(font, text, start..end, px, marks);
                     out.push(Op::Rect { rect: rect_of(x, top, w, line_h), radius: [0.0; 4], color: bg });
                 }
             }
@@ -333,19 +333,24 @@ impl Recorder<'_> {
             };
             let mut x = origin.0;
             for (piece, marker) in pieces {
-                let segments = match marker {
+                let segments: Vec<(String, TextSpan, f32, Vec<Mark>)> = match marker {
                     Some(marker) => {
                         let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
                         let span = split_by_spans(at, &node.spans, color).first().map_or(TextSpan { color, ..TextSpan::default() }, |(_, span)| *span);
-                        vec![(marker.to_string(), span)]
+                        vec![(marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
                     }
-                    None => split_by_spans(piece, &node.spans, color).into_iter().filter_map(|(range, span)| Some((text.get(range)?.to_string(), span))).collect(),
+                    None => split_by_spans(piece, &node.spans, color)
+                        .into_iter()
+                        .filter_map(|(range, span)| {
+                            let segment = text.get(range.clone())?.to_string();
+                            Some((segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
+                        })
+                        .collect(),
                 };
-                for (segment, span) in segments {
+                for (segment, span, width, segment_marks) in segments {
                     let face = font.variant(span.bold, span.italic).min(fonts.len() - 1);
-                    let width = measure_text(font, &segment, px);
                     let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
-                    out.push(run(segment, x, top, face, width, span.color, style, Vec::new()));
+                    out.push(run(segment, x, top, face, width, span.color, style, segment_marks));
                     x += width;
                 }
             }
