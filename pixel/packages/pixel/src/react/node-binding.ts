@@ -17,9 +17,9 @@ function loadBinding(): unknown {
   }
 }
 
-if (process.platform === "darwin" && !process.env.NATIVE_SCROLL_HELPER) {
+if (process.platform === "darwin") {
   try {
-    process.env.NATIVE_SCROLL_HELPER = require.resolve(`${NATIVE_PACKAGE}/native-scroll-helper`);
+    process.env.NATIVE_SCROLL_SOCKET_HELPER = require.resolve(`${NATIVE_PACKAGE}/native-scroll-helper`);
   } catch {}
 }
 

@@ -1,6 +1,9 @@
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -16,6 +19,13 @@ pub const PHASE_BEGAN: u32 = 1;
 
 const KEEPALIVE: Duration = Duration::from_secs(2);
 const REARM: Duration = Duration::from_secs(6);
+
+const SOCKET_NAME: &str = "pixel-native-scroll-1.sock";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const CONNECT_RETRY: Duration = Duration::from_millis(20);
+const RESPAWN_AFTER: Duration = Duration::from_millis(300);
+const STABLE_AFTER: Duration = Duration::from_secs(1);
+const MAX_UNSTABLE_CONNECTIONS: u32 = 3;
 
 pub type Point = (f32, f32);
 pub type Rect = (f32, f32, f32, f32);
@@ -56,8 +66,8 @@ impl Msg {
 }
 
 struct SharedHelper {
-    child: Child,
-    stdin: Option<ChildStdin>,
+    id: u64,
+    stream: Option<UnixStream>,
     subscribers: Vec<(Sender<Msg>, Option<Waker>)>,
     scale: f32,
     dead: bool,
@@ -78,66 +88,126 @@ impl SharedHelper {
             return;
         }
         self.armed_at = want.then(Instant::now);
-        let Some(stdin) = self.stdin.as_mut() else {
+        let Some(mut stream) = self.stream.as_ref() else {
             return;
         };
         let line: &[u8] = if want { b"positions 1\n" } else { b"positions 0\n" };
-        if stdin.write_all(line).and_then(|()| stdin.flush()).is_err() {
-            self.stdin = None;
-        }
+        let _ = stream.write_all(line);
     }
 }
 
 static SHARED: Mutex<Option<SharedHelper>> = Mutex::new(None);
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
-fn helper_path() -> Option<String> {
-    std::env::var("NATIVE_SCROLL_HELPER")
-        .ok()
-        .or_else(|| option_env!("NATIVE_SCROLL_HELPER").map(String::from))
+fn with_helper<R>(id: u64, apply: impl FnOnce(&mut SharedHelper) -> R) -> Option<R> {
+    let mut shared = SHARED.lock().unwrap();
+    shared.as_mut().filter(|helper| helper.id == id).map(apply)
 }
 
-fn spawn_helper() -> Option<SharedHelper> {
-    let path = helper_path()?;
-    let mut child = match Command::new(&path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
+fn helper_path() -> Option<String> {
+    std::env::var("NATIVE_SCROLL_SOCKET_HELPER")
+        .ok()
+        .or_else(|| option_env!("NATIVE_SCROLL_SOCKET_HELPER").map(String::from))
+}
+
+fn spawn_helper(path: &str, socket: &Path) {
+    match Command::new(path)
+        .arg(socket)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        Ok(child) => child,
-        Err(error) => {
-            pixel_core::logging::warn(
-                "engine",
-                format!("native scroll helper failed to start ({path}): {error}"),
-            );
-            return None;
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
         }
-    };
-    let stdout = child.stdout.take()?;
-    let stdin = child.stdin.take();
-    std::thread::spawn(move || {
-        read_lines(stdout);
-        let mut shared = SHARED.lock().unwrap();
-        if let Some(helper) = shared.as_mut() {
-            helper.dead = true;
-            helper.subscribers.clear();
+        Err(error) => pixel_core::logging::warn(
+            "engine",
+            format!("native scroll helper failed to start ({path}): {error}"),
+        ),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_by_this_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let (mut uid, mut gid) = (0, 0);
+    // SAFETY: the descriptor is a live socket owned by `stream`, and both out pointers are valid.
+    #[allow(unsafe_code)]
+    let (status, me) = unsafe { (libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid), libc::getuid()) };
+    status == 0 && uid == me
+}
+
+#[cfg(not(target_os = "macos"))]
+fn run_by_this_user(_stream: &UnixStream) -> bool {
+    false
+}
+
+fn connect(path: &str) -> Option<UnixStream> {
+    let socket = std::env::temp_dir().join(SOCKET_NAME);
+    let started = Instant::now();
+    let mut spawned_at: Option<Instant> = None;
+    while started.elapsed() < CONNECT_TIMEOUT {
+        if let Ok(stream) = UnixStream::connect(&socket) {
+            return run_by_this_user(&stream).then_some(stream);
         }
+        if spawned_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER) {
+            spawn_helper(path, &socket);
+            spawned_at = Some(Instant::now());
+        }
+        std::thread::sleep(CONNECT_RETRY);
+    }
+    None
+}
+
+fn serve(id: u64, path: String) {
+    let mut unstable = 0;
+    while unstable < MAX_UNSTABLE_CONNECTIONS {
+        let Some(stream) = connect(&path) else {
+            break;
+        };
+        let connected_at = Instant::now();
+        let attached = with_helper(id, |helper| {
+            helper.stream = stream.try_clone().ok();
+            helper.armed_at = None;
+            helper.sync_arming();
+        });
+        if attached.is_none() {
+            return;
+        }
+        read_lines(id, stream);
+        if with_helper(id, |helper| helper.stream = None).is_none() {
+            return;
+        }
+        if connected_at.elapsed() < STABLE_AFTER {
+            unstable += 1;
+        } else {
+            unstable = 0;
+        }
+    }
+    with_helper(id, |helper| {
+        helper.dead = true;
+        helper.subscribers.clear();
     });
-    Some(SharedHelper {
-        child,
-        stdin,
-        subscribers: Vec::new(),
-        scale: 2.0,
-        dead: false,
-        wanting: 0,
-        armed_at: None,
-    })
 }
 
 fn subscribe(waker: Option<Waker>) -> Option<Receiver<Msg>> {
     let mut shared = SHARED.lock().unwrap();
     if shared.is_none() {
-        *shared = Some(spawn_helper()?);
+        let path = helper_path()?;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        std::thread::spawn(move || serve(id, path));
+        *shared = Some(SharedHelper {
+            id,
+            stream: None,
+            subscribers: Vec::new(),
+            scale: 2.0,
+            dead: false,
+            wanting: 0,
+            armed_at: None,
+        });
     }
     let helper = shared.as_mut().unwrap();
     if helper.dead {
@@ -149,8 +219,8 @@ fn subscribe(waker: Option<Waker>) -> Option<Receiver<Msg>> {
     Some(rx)
 }
 
-fn read_lines(stdout: std::process::ChildStdout) {
-    for line in BufReader::new(stdout).lines() {
+fn read_lines(id: u64, stream: UnixStream) {
+    for line in BufReader::new(stream).lines() {
         let Ok(line) = line else {
             return;
         };
@@ -174,25 +244,26 @@ fn read_lines(stdout: std::process::ChildStdout) {
             continue;
         };
         let wakes = msg.wakes();
-        let mut shared = SHARED.lock().unwrap();
-        let Some(helper) = shared.as_mut() else {
-            return;
-        };
-        if let Msg::Scale(scale) = msg {
-            helper.scale = scale;
-        }
-        helper.subscribers.retain(|(tx, waker)| {
-            let delivered = tx
-                .send(match msg {
-                    Msg::Scale(scale) => Msg::Scale(scale),
-                    Msg::Event(event) => Msg::Event(event),
-                })
-                .is_ok();
-            if delivered && wakes && let Some(waker) = waker {
-                waker();
+        let delivered = with_helper(id, |helper| {
+            if let Msg::Scale(scale) = msg {
+                helper.scale = scale;
             }
-            delivered
+            helper.subscribers.retain(|(tx, waker)| {
+                let delivered = tx
+                    .send(match msg {
+                        Msg::Scale(scale) => Msg::Scale(scale),
+                        Msg::Event(event) => Msg::Event(event),
+                    })
+                    .is_ok();
+                if delivered && wakes && let Some(waker) = waker {
+                    waker();
+                }
+                delivered
+            });
         });
+        if delivered.is_none() {
+            return;
+        }
     }
 }
 
@@ -282,7 +353,8 @@ impl NativeScroll {
         helper.sync_arming();
     }
 
-    /** The helper process exited (crash, EOF) — its events will never come. */
+    // fixme: placeholder copy
+    /** No helper could be reached or started, so its events will never come. */
     pub fn dead(&self) -> bool {
         self.dead
     }
@@ -298,12 +370,12 @@ impl Drop for NativeScroll {
             helper.wanting = helper.wanting.saturating_sub(1);
             helper.sync_arming();
         }
-        // subscribers are pruned lazily on send; kill the child only when the
-        // last engine in the process is gone
         let scale = helper.scale;
         helper.subscribers.retain(|(tx, _)| tx.send(Msg::Scale(scale)).is_ok());
         if helper.subscribers.len() <= 1 {
-            let _ = helper.child.kill();
+            if let Some(stream) = &helper.stream {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
             *shared = None;
         }
     }
