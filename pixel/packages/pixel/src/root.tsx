@@ -21,6 +21,7 @@ import { CellZoomFollower, hostDisplayScale } from "./scale";
 import { detect } from "./terminal";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
+import { SCREEN_SOCKET_ENV, serveScreen } from "./screen";
 import {
   broadcastTheme,
   flushSessions,
@@ -99,6 +100,7 @@ export function createRoot(options: RootOptions = {}): Root {
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
   let stopping = false;
+  let stopServingScreen: (() => void) | null = null;
   const relaunchFd = launched.PIXEL_RELAUNCH_FD ? Number(launched.PIXEL_RELAUNCH_FD) : null;
 
   const shutdown = (code: number) => {
@@ -106,6 +108,7 @@ export function createRoot(options: RootOptions = {}): Root {
     stopping = true;
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
+    stopServingScreen?.();
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
       for (const host of [...registry.hosts()]) {
@@ -259,5 +262,7 @@ export function createRoot(options: RootOptions = {}): Root {
     if (hz > 0) engineRoot.setRender({ maxFps: hz });
   } catch {}
   liveRoots.add(root);
+  const screenSocket = launched[SCREEN_SOCKET_ENV];
+  if (screenSocket) stopServingScreen = serveScreen(screenSocket, () => engineRoot.queryLayout());
   return root;
 }

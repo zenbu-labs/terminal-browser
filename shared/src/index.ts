@@ -5,6 +5,7 @@ export {
   FAVICONS_DIR,
   INSTANCES_DIR,
   AGENT_SOCKETS_DIR,
+  agentBrowserSession,
   DAEMON_SOCKET,
   DB_FILE,
   CONFIG_DIR,

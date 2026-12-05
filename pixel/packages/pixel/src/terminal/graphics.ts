@@ -17,8 +17,8 @@ function passthrough(seq: string): string {
 }
 
 function probeSequence(wrap: boolean): string {
-  const query = `\x1b_Gi=${PROBE_ID},a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\`;
-  return `${wrap ? passthrough(query) : query}\x1b[c`;
+  const probe = `\x1b_Gi=${PROBE_ID},a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[c`;
+  return wrap ? passthrough(probe) : probe;
 }
 
 function graphicsReply(buffer: string): boolean | null {
@@ -80,7 +80,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     stdin.resume();
     stdin.on("data", onData);
 
-    timer = setTimeout(() => finish("unknown"), PROBE_TIMEOUT_MS);
+    timer = setTimeout(() => finish(terminal?.wrapper ? "unsupported" : "unknown"), PROBE_TIMEOUT_MS);
 
     try {
       fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(terminal?.wrapper === "tmux")}`);

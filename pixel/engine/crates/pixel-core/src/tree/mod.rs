@@ -2896,8 +2896,13 @@ impl Tree {
         out
     }
 
-    pub fn doc_select_down(&mut self, point: (f32, f32), fonts: &[crate::fonts::Font]) -> bool {
-        let selected = self.with_doc_unordered(|doc, tree| doc.select_down(tree, point, fonts));
+    pub fn doc_select_down(
+        &mut self,
+        point: (f32, f32),
+        pointer: crate::device::Pointer,
+        fonts: &[crate::fonts::Font],
+    ) -> bool {
+        let selected = self.with_doc_unordered(|doc, tree| doc.select_down(tree, point, pointer, fonts));
         if self.doc.has_selection() {
             self.ensure_order();
         }
@@ -2907,8 +2912,13 @@ impl Tree {
         selected
     }
 
-    pub fn doc_select_down_near(&mut self, point: (f32, f32), fonts: &[crate::fonts::Font]) -> bool {
-        let selected = self.with_doc_unordered(|doc, tree| doc.select_down_near(tree, point, fonts));
+    pub fn doc_select_down_near(
+        &mut self,
+        point: (f32, f32),
+        pointer: crate::device::Pointer,
+        fonts: &[crate::fonts::Font],
+    ) -> bool {
+        let selected = self.with_doc_unordered(|doc, tree| doc.select_down_near(tree, point, pointer, fonts));
         if selected {
             self.needs_paint = true;
         }

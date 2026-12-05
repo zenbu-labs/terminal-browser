@@ -10,6 +10,7 @@ import { PageContextMenu } from "./context-menu";
 import { MarkupCanvas } from "./markup-canvas";
 import { NewTabCard, PaletteCard, UrlCard } from "./modals";
 import { DownloadHud, FindBar, Toast, ZoomHud } from "./overlays";
+import { PageDialog } from "./page-dialog";
 import { PermissionPrompt } from "./permission-prompt";
 import { SettingsCard } from "./settings";
 import {
@@ -28,6 +29,7 @@ import type {
   ChromeActions,
   ChromeLayout,
   ClearDataView,
+  DialogView,
   DownloadView,
   ImportView,
   NewTabView,
@@ -59,6 +61,7 @@ export function Chrome({
   toast,
   pageMenu,
   permissionPrompt,
+  dialog,
   settings,
   clearData,
   browserImport,
@@ -89,6 +92,7 @@ export function Chrome({
   toast: ToastView | null;
   pageMenu: PageMenuView | null;
   permissionPrompt: PermissionPromptView | null;
+  dialog: DialogView | null;
   settings: SettingsView | null;
   clearData: ClearDataView | null;
   browserImport: ImportView | null;
@@ -179,6 +183,9 @@ export function Chrome({
       )}
       {permissionPrompt && !record?.canvas && (
         <PermissionPrompt view={permissionPrompt} actions={actions} layout={layout} theme={theme} />
+      )}
+      {dialog && !record?.canvas && (
+        <PageDialog key={dialog.id} view={dialog} actions={actions} layout={layout} theme={theme} />
       )}
       {zoomHud != null && (
         <ZoomHud factor={zoomHud} layout={layout} theme={theme} findOpen={findOpen} />
@@ -593,6 +600,7 @@ function BrowserTabContents({
           onPointer={(event) => tabActions.pointer(tab.id, event)}
           onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
           onPermissionCheck={(check) => tabActions.permissionCheck(check)}
+          onDialog={(request) => tabActions.dialog(tab.id, request)}
         />
       ))}
     </>

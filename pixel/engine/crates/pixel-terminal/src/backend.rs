@@ -456,6 +456,14 @@ impl Backend for TerminalBackend {
         self.term.set_status(status)
     }
 
+    fn pointer(&self) -> pixel_core::device::Pointer {
+        if self.term.reports_pixel_mouse() {
+            pixel_core::device::Pointer::Precise
+        } else {
+            pixel_core::device::Pointer::Coarse
+        }
+    }
+
     fn set_pointer_shape(&mut self, shape: &str) -> io::Result<()> {
         let drawn = self.presenter.pointer_shape(shape);
         self.term.set_pointer_shape(shape, drawn)

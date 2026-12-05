@@ -141,17 +141,11 @@ impl Engine {
     pub(super) fn handle_key(&mut self, key: KeyEvent, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         crate::profiler::mark("key", self.active_view as u32, || key_label(&key));
         if self.key_passthrough {
-            out.push(EngineEvent::Key {
-                view: self.active_view,
-                event: key,
-            });
+            self.forward_key(self.active_view, key, out);
             return Ok(());
         }
         if key.kind == KeyKind::Release {
-            out.push(EngineEvent::Key {
-                view: self.active_view,
-                event: key,
-            });
+            self.forward_key(self.active_view, key, out);
             return Ok(());
         }
         if key.key == crate::input::Key::Escape {
@@ -165,10 +159,7 @@ impl Engine {
             }
         }
         if self.key_capture.iter().any(|name| capture_matches(name, &key)) {
-            out.push(EngineEvent::Key {
-                view: self.active_view,
-                event: key,
-            });
+            self.forward_key(self.active_view, key, out);
             return Ok(());
         }
         let focused = self.live_focus().and_then(|(view, id)| {
@@ -205,10 +196,7 @@ impl Engine {
 
                 if reply == InputReply::None {
                     if !self.handle_doc_key(&key)? {
-                        out.push(EngineEvent::Key {
-                            view: self.active_view,
-                            event: key,
-                        });
+                        self.forward_key(self.active_view, key, out);
                     }
                 } else {
                     self.clear_doc_selections(None);
@@ -217,10 +205,7 @@ impl Engine {
             }
             None => {
                 if !self.handle_doc_key(&key)? {
-                    out.push(EngineEvent::Key {
-                        view: self.active_view,
-                        event: key,
-                    });
+                    self.forward_key(self.active_view, key, out);
                 }
             }
         }

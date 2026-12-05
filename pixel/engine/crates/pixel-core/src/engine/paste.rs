@@ -1,9 +1,7 @@
-use std::collections::VecDeque;
 use std::io;
 use std::time::{Duration, Instant};
 
 use super::{clipboard, Engine, EngineEvent};
-use crate::backend::Event;
 use crate::text_input::InputReply;
 use crate::tree::NodeId;
 
@@ -20,7 +18,6 @@ struct HeldPaste {
 #[derive(Default)]
 pub(super) struct PasteHold {
     held: Option<HeldPaste>,
-    waiting: VecDeque<Event>,
     next_token: u64,
 }
 
@@ -29,12 +26,8 @@ impl PasteHold {
         self.held.as_ref().map(|held| held.deadline)
     }
 
-    pub fn holds(&self, event: &Event) -> bool {
-        self.held.is_some() && matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_))
-    }
-
-    pub fn wait(&mut self, event: Event) {
-        self.waiting.push_back(event);
+    pub fn is_held(&self) -> bool {
+        self.held.is_some()
     }
 }
 
@@ -83,12 +76,7 @@ impl Engine {
         if !prevented {
             self.insert_paste(held.view, held.node, &held.text, out)?;
         }
-        while self.paste_hold.held.is_none()
-            && let Some(event) = self.paste_hold.waiting.pop_front()
-        {
-            self.handle_event(event, out)?;
-        }
-        Ok(())
+        self.replay_held_input(out)
     }
 
     fn insert_paste(&mut self, view: usize, node: NodeId, text: &str, out: &mut Vec<EngineEvent>) -> io::Result<()> {

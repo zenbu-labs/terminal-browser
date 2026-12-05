@@ -1,0 +1,187 @@
+name: e2e
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            native: pixel/packages/native/linux-x64/pixel.node
+          - os: macos-15
+            native: |
+              pixel/packages/native/darwin-arm64/pixel.node
+              pixel/packages/native/darwin-arm64/native-scroll-helper
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - id: versions
+        run: echo "electron=$(node -p 'require("./pixel/packages/pixel/package.json").config.electron')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: pixel/packages/pixel/electron
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+
+      - id: addon
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.native }}
+          key: pixel-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**', 'pixel/packages/pixel/scripts/build-native.mjs') }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.addon.outputs.cache-hit != 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.addon.outputs.cache-hit != 'true'
+        with:
+          workspaces: pixel/engine
+
+      - run: pnpm install --frozen-lockfile --filter terminal-browser-cli... --filter terminal-browser...
+
+      - run: pnpm --filter @zenbu-labs/pixel build:native -- --release
+        if: steps.addon.outputs.cache-hit != 'true'
+
+      - run: pnpm --filter terminal-browser-cli... --filter terminal-browser... build
+
+      - run: curl -fsSL https://testingterm.com/install | sh
+
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if: runner.os == 'Linux'
+
+      - run: command -v tmux || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tmux; }
+        if: runner.os == 'Linux'
+
+      - run: command -v tmux || HOMEBREW_NO_AUTO_UPDATE=1 brew install tmux
+        if: runner.os == 'macOS'
+
+      - run: |
+          npm install -g "agent-browser@$(scripts/agent-browser.sh --ref | sed 's/^v//')"
+          if [ "$RUNNER_OS" = macOS ]; then binary=agent-browser-darwin-arm64; else binary=agent-browser-linux-x64; fi
+          agent="$(npm root -g)/agent-browser/bin/$binary"
+          chmod +x "$agent"
+          echo "TERMINAL_BROWSER_AGENT=$agent" >> "$GITHUB_ENV"
+
+      - run: >
+          ~/.local/bin/testingterm run
+          pixel/packages/pixel/test/e2e/*.tt.mjs
+          browser/test/e2e/*.tt.mjs
+          --test-timeout 90000 --video retain-on-failure --out e2e-artifacts
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-artifacts-${{ matrix.os }}
+          path: e2e-artifacts
+
+  release-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            native: pixel/packages/native/linux-x64/pixel.node
+          - os: macos-15
+            native: |
+              pixel/packages/native/darwin-arm64/pixel.node
+              pixel/packages/native/darwin-arm64/native-scroll-helper
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - id: versions
+        run: |
+          echo "electron=$(node -p 'require("./pixel/packages/pixel/package.json").config.electron')" >> "$GITHUB_OUTPUT"
+          echo "agent-browser=$(scripts/agent-browser.sh --ref)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: pixel/packages/pixel/electron
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pixel
+          key: pixel-electron-zip-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+
+      - id: addon
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.native }}
+          key: pixel-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**', 'pixel/packages/pixel/scripts/build-native.mjs') }}
+
+      - id: tb-native
+        uses: actions/cache@v4
+        with:
+          path: native/dist/terminal-browser.node
+          key: tb-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/src/**', 'native/Cargo.*', 'native/build.*') }}
+
+      - id: agent-browser
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/terminal-browser/agent-browser
+          key: agent-browser-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.agent-browser }}
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.addon.outputs.cache-hit != 'true' || steps.tb-native.outputs.cache-hit != 'true' || steps.agent-browser.outputs.cache-hit != 'true'
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.addon.outputs.cache-hit != 'true' || steps.tb-native.outputs.cache-hit != 'true'
+        with:
+          workspaces: |
+            pixel/engine
+            native
+
+      - run: pnpm install --frozen-lockfile --filter terminal-browser-cli... --filter terminal-browser...
+
+      - run: pnpm --filter @zenbu-labs/pixel build:native -- --release
+        if: steps.addon.outputs.cache-hit != 'true'
+
+      - run: pnpm --filter terminal-browser-native build -- --release
+        if: steps.tb-native.outputs.cache-hit != 'true'
+
+      - run: pnpm --filter terminal-browser-cli... --filter terminal-browser... build
+
+      - run: scripts/release.sh "ci-${GITHUB_SHA::7}" dev
+        env:
+          TB_NATIVE_PREBUILT: "1"
+
+      - run: curl -fsSL https://testingterm.com/install | sh
+
+      - run: >
+          ~/.local/bin/testingterm run
+          pixel/packages/pixel/test/package/*.tt.mjs
+          browser/test/release/*.tt.mjs
+          --test-timeout 300000 --video retain-on-failure --out release-smoke-artifacts
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: release-smoke-artifacts-${{ matrix.os }}
+          path: release-smoke-artifacts
