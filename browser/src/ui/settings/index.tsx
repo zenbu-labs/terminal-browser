@@ -80,7 +80,6 @@ export function SettingsCard({
           height,
           flexDirection: "row",
           background: theme.overlay,
-          cornerRadius: rem * 0.55,
           border: { width: 1, color: theme.fieldBorder },
           overflow: "hidden",
         }}
@@ -107,9 +106,8 @@ export function SettingsCard({
                     justifyContent: compact ? "center" : "start",
                     gap: rem * 0.6,
                     padding: { left: compact ? 0 : rem * 0.75 },
-                    cornerRadius: rem * 0.4,
                     background: active ? theme.hover : undefined,
-                    hoverBackground: theme.hover,
+                    hoverBackground: active ? undefined : theme.field,
                   }}
                   onClick={() => actions.section(section)}
                 >

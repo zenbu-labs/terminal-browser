@@ -46,7 +46,6 @@ export function ClearDataDialog({
           gap: rem * 0.9,
           padding: { left: rem * 1.2, right: rem * 1.2, top: rem * 1, bottom: rem * 1.1 },
           background: theme.overlay,
-          cornerRadius: rem * 0.8,
           border: { width: 1, color: theme.fieldBorder },
         }}
         onClick={() => {}}
@@ -63,7 +62,6 @@ export function ClearDataDialog({
               height: rem * 1.5,
               alignItems: "center",
               justifyContent: "center",
-              cornerRadius: rem * 0.3,
               hoverBackground: theme.hover,
               flexShrink: 0,
             }}
@@ -120,7 +118,6 @@ function CheckRow({
         alignItems: "center",
         gap: rem * 0.7,
         padding: { left: rem * 0.4, right: rem * 0.4, top: rem * 0.45, bottom: rem * 0.45 },
-        cornerRadius: rem * 0.4,
         hoverBackground: theme.hover,
       }}
       onClick={onToggle}
@@ -131,7 +128,6 @@ function CheckRow({
           height: box,
           alignItems: "center",
           justifyContent: "center",
-          cornerRadius: rem * 0.25,
           background: checked ? theme.accent : theme.field,
           border: { width: 1, color: checked ? theme.accent : theme.fieldBorder },
           flexShrink: 0,
@@ -168,7 +164,6 @@ export function DialogButton({
         height: rem * 1.9,
         alignItems: "center",
         padding: { left: rem * 1.1, right: rem * 1.1 },
-        cornerRadius: rem * 0.35,
         background: tint ? mix(theme.overlay, tint, enabled ? 0.3 : 0.12) : theme.field,
         hoverBackground: enabled ? (tint ? mix(theme.overlay, tint, 0.5) : theme.hoverStrong) : undefined,
         flexShrink: 0,

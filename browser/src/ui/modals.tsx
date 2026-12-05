@@ -29,12 +29,6 @@ export function Backdrop({
 }
 
 
-function lastRowRadius(last: boolean, rem: number, border = 1) {
-  if (!last) return undefined;
-  const radius = Math.max(2, rem * 0.55 - border);
-  return { topLeft: 0, topRight: 0, bottomLeft: radius, bottomRight: radius };
-}
-
 function ModalCard({
   layout,
   theme,
@@ -65,7 +59,6 @@ function ModalCard({
           width: Math.round(width),
           flexDirection: "column",
           background: theme.overlay,
-          cornerRadius: layout.rem * 0.55,
           border: { width: borderWidth, color: theme.fieldBorder },
           overflow: "hidden",
         }}
@@ -137,7 +130,6 @@ export function PaletteCard({
               padding: { left: rem * 0.85, right: rem * 0.85 },
               background: i === view.index ? theme.hover : undefined,
               hoverBackground: theme.hover,
-              cornerRadius: lastRowRadius(i === view.items.length - 1, rem),
             }}
             onClick={() => actions.paletteRun(i)}
           >
@@ -271,7 +263,6 @@ export function NewTabCard({
                   padding: { left: rem * 1.1, right: rem * 1.1 },
                   background: i === view.index ? theme.hover : undefined,
                   hoverBackground: theme.hover,
-                  cornerRadius: lastRowRadius(i === view.suggestions.length - 1, rem, layout.stroke),
                 }}
                 onClick={() => actions.newTabPick(i)}
               >

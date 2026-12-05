@@ -28,7 +28,6 @@ export function PermissionPrompt({
         gap: rem * 0.9,
         padding: { left: rem * 1.2, right: rem * 1.2, top: rem * 1, bottom: rem * 1.1 },
         background: theme.overlay,
-        cornerRadius: rem * 0.8,
         border: { width: 1, color: theme.fieldBorder },
       }}
       onClick={() => {}}
@@ -52,7 +51,6 @@ export function PermissionPrompt({
             height: rem * 1.5,
             alignItems: "center",
             justifyContent: "center",
-            cornerRadius: rem * 0.3,
             hoverBackground: theme.hover,
             flexShrink: 0,
           }}
@@ -109,7 +107,6 @@ function PillButton({
         height,
         alignItems: "center",
         padding: { left: rem * 1.1, right: rem * 1.1 },
-        cornerRadius: rem * 0.35,
         background: tone === "accent" ? mix(theme.overlay, theme.accent, 0.22) : theme.field,
         hoverBackground: tone === "accent" ? mix(theme.overlay, theme.accent, 0.38) : theme.hoverStrong,
         flexShrink: 0,

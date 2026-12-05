@@ -52,7 +52,6 @@ export function PageContextMenu({
           flexDirection: "column",
           padding: menuPad,
           background: theme.overlay,
-          cornerRadius: rem * 0.45,
           border: { width: 1, color: theme.fieldBorder },
           overflow: "hidden",
         }}
@@ -99,7 +98,6 @@ function MenuRow({
         gap: rem * 0.45,
         padding: { left: rem * 0.4, right: rem * 0.6 },
         hoverBackground: item.enabled ? theme.hover : undefined,
-        cornerRadius: rem * 0.3,
         flexShrink: 0,
       }}
       onClick={item.enabled ? () => actions.pageMenuAction(item.id) : undefined}
@@ -165,7 +163,6 @@ function ZoomRow({
         style={{
           height: controlH,
           alignItems: "center",
-          cornerRadius: rem * 0.35,
           border: { width: 1, color: theme.fieldBorder },
           background: theme.field,
           overflow: "hidden",
@@ -204,7 +201,6 @@ function ZoomButton({
         height: size,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.3,
         hoverBackground: theme.hover,
         flexShrink: 0,
       }}

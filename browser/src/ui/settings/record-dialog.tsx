@@ -37,7 +37,6 @@ export function RecordDialog({
           gap: rem * 0.9,
           padding: { left: rem * 1.2, right: rem * 1.2 },
           background: theme.overlay,
-          cornerRadius: rem * 0.55,
           border: { width: 1, color: theme.fieldBorder },
         }}
         onClick={() => {}}
@@ -52,7 +51,6 @@ export function RecordDialog({
             height: rem * 2.2,
             alignItems: "center",
             justifyContent: "center",
-            cornerRadius: rem * 0.3,
             background: theme.field,
             border: { width: 1, color: theme.accent },
           }}

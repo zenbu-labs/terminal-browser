@@ -193,7 +193,6 @@ function Chip({
         flexShrink: 0,
         alignItems: "center",
         padding: { left: rem * 0.45, right: rem * 0.45 },
-        cornerRadius: rem * 0.3,
         background: modified ? withAlpha(theme.yellow, 30) : theme.field,
         hoverBackground: modified ? withAlpha(theme.yellow, 60) : theme.hoverStrong,
         border: { width: 1, color: theme.fieldBorder },

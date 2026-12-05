@@ -71,7 +71,6 @@ export function ImportDialog({
           gap: rem * 0.9,
           padding: { left: rem * 1.2, right: rem * 1.2, top: rem * 1, bottom: rem * 1.1 },
           background: theme.overlay,
-          cornerRadius: rem * 0.8,
           border: { width: 1, color: theme.fieldBorder },
         }}
         onClick={() => {}}
@@ -88,7 +87,6 @@ export function ImportDialog({
               height: rem * 1.5,
               alignItems: "center",
               justifyContent: "center",
-              cornerRadius: rem * 0.3,
               hoverBackground: theme.hover,
               flexShrink: 0,
             }}
@@ -133,7 +131,6 @@ export function ImportDialog({
               flexDirection: "column",
               gap: rem * 0.6,
               padding: { left: rem * 0.8, right: rem * 0.8, top: rem * 0.6, bottom: rem * 0.6 },
-              cornerRadius: rem * 0.4,
               background: mix(theme.overlay, theme.red, 0.14),
             }}
           >

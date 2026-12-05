@@ -21,7 +21,6 @@ export function DismissButton({
         height: rem * 1.2,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.6,
         background: withAlpha(theme.hoverStrong, 245),
         hoverBackground: theme.red,
         border: { width: 1, color: theme.fieldBorder },
@@ -65,7 +64,6 @@ export function PopupMenu({
         padding: rem * 0.2,
         gap: 2,
         background: withAlpha([0, 0, 0, 255], 64),
-        cornerRadius: rem * 0.35,
         border: { width: 1, color: theme.fieldBorder },
       }}
       onClickOutside={onDismiss}
@@ -77,7 +75,6 @@ export function PopupMenu({
             height: rem * 1.4,
             alignItems: "center",
             padding: { left: rem * 0.5, right: rem * 0.5 },
-            cornerRadius: rem * 0.25,
             background: item.danger
               ? withAlpha(theme.red, 77)
               : index === focused

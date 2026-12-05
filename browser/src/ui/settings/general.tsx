@@ -202,7 +202,6 @@ function TemplateField({
         alignItems: "center",
         gap: rem * 0.5,
         padding: { left: rem * 0.7, right: rem * 0.7 },
-        cornerRadius: rem * 0.35,
         background: theme.field,
         border: { width: 1, color: row.modified ? withAlpha(theme.accent, 150) : theme.fieldBorder },
       }}
