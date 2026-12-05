@@ -33,6 +33,7 @@ export interface MarkdownProps {
   onLinkClick?: (href: string) => void;
   linkMark?: (href: string) => ReactNode | null;
   onCopyCode?: (code: string) => void;
+  onImageClick?: (src: string) => void;
   highlight?: { start: number; end: number } | null;
   highlightBg?: Color;
 }
@@ -49,6 +50,7 @@ interface Nav {
   follow: (href: string) => void;
   linkMark: (href: string) => ReactNode | null;
   copy: (code: string) => void;
+  imageClick: MutableRefObject<((src: string) => void) | undefined>;
 }
 
 export function Markdown({
@@ -60,6 +62,7 @@ export function Markdown({
   onLinkClick,
   linkMark,
   onCopyCode,
+  onImageClick,
   highlight,
   highlightBg,
 }: MarkdownProps) {
@@ -71,6 +74,8 @@ export function Markdown({
   external.current = onLinkClick;
   const copyCode = useRef(onCopyCode);
   copyCode.current = onCopyCode;
+  const imageClick = useRef(onImageClick);
+  imageClick.current = onImageClick;
   const mark = useRef(linkMark);
   mark.current = linkMark;
   const nav = useRef<Nav>({
@@ -84,6 +89,7 @@ export function Markdown({
     },
     linkMark: (href) => mark.current?.(href) ?? null,
     copy: (code) => copyCode.current?.(code),
+    imageClick,
   });
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
@@ -346,6 +352,7 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
           <Image
             src={block.src}
             style={{ maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
+            onClick={nav?.imageClick.current ? () => nav.imageClick.current?.(block.src) : undefined}
             placeholder={<Box style={{ background: theme.codeBg }} />}
           />
         </Box>
