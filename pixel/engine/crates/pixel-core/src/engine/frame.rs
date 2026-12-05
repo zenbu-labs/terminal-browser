@@ -133,6 +133,7 @@ impl Engine {
                     .cursor
                     .filter(|&(x, _)| self.comp.view_at(x) == i)
                     .map(|c| self.comp.to_local(i, c));
+                let hover = self.hover.filter(|&(view, _)| view == i).map(|(_, node)| node);
                 let fonts = &mut self.fonts;
                 let base_px = self.base_px;
                 let view = &mut self.comp.views[i];
@@ -143,6 +144,7 @@ impl Engine {
                     surface_parts.retain(|r| !r.is_empty());
                 }
                 view.tree.flush_layout(fonts, base_px);
+                let cursor = cursor.filter(|&(x, y)| hover.is_some() && view.tree.hover_at(x, y) == hover);
                 for surface in view.tree.take_changed_surfaces() {
                     for (abs, visible) in view.tree.surface_rects(surface) {
                         let whole_node = Rect::sized(abs.w.max(0.0) as u32, abs.h.max(0.0) as u32);
