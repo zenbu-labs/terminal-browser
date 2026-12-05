@@ -46,6 +46,7 @@ pub(crate) struct Layer {
     keep_screens: i64,
     hidden_budget_bytes: u64,
     compared: Option<(i64, Rect, Vec<Rect>)>,
+    serial: u64,
 }
 
 #[derive(Debug)]
@@ -110,6 +111,7 @@ impl Layer {
             keep_screens: KEEP_SCREENS,
             hidden_budget_bytes: HIDDEN_STRIPS_BUDGET_BYTES,
             compared: None,
+            serial: 0,
             area,
             stripes: BTreeMap::new(),
             overlays: Vec::new(),
@@ -578,9 +580,21 @@ impl Kitty {
         let image_cost = self.identity.image_cost(self.patch_medium().is_none(), (canvas.width, canvas.height));
         let clear = vec![0u8; row_len];
         let mut consolidated = false;
-        let moved = state.compared.as_ref().is_none_or(|(origin, ..)| *origin != layer.origin_y);
-        let unmoved = layer.under.is_empty() && state.compared.as_ref().is_some_and(|(origin, was, was_holes)| *origin == layer.origin_y && *was == area && was_holes.as_slice() == holes);
-        let damaged: Option<Vec<Rect>> = unmoved.then(|| frame.changed.iter().chain(frame.repainted).chain(frame.ui_over_surfaces).map(|r| intersect(*r, area)).filter(|r| !r.is_empty()).collect());
+        let follows = std::mem::replace(&mut state.serial, layer.serial) + 1 == layer.serial;
+        let same_place = |was: &Rect, was_holes: &Vec<Rect>| *was == area && was_holes.as_slice() == holes;
+        let trusted = layer.moved.as_ref().filter(|m| {
+            follows && state.compared.as_ref().is_some_and(|(origin, was, was_holes)| origin + i64::from(m.dy) == layer.origin_y && same_place(was, was_holes))
+        });
+        let moved = trusted.is_none() && state.compared.as_ref().is_none_or(|(origin, ..)| *origin != layer.origin_y);
+        let unmoved = layer.under.is_empty() && state.compared.as_ref().is_some_and(|(origin, was, was_holes)| *origin == layer.origin_y && same_place(was, was_holes));
+        let changed_rows = |rects: &[Rect]| -> Vec<Rect> { rects.iter().chain(frame.ui_over_surfaces).map(|r| intersect(*r, area)).filter(|r| !r.is_empty()).collect() };
+        let damaged: Option<Vec<Rect>> = match trusted {
+            Some(m) => Some(changed_rows(&m.changed)),
+            None => unmoved.then(|| changed_rows(frame.changed)),
+        };
+        let checking = pixel_core::verify::enabled() && trusted.is_some();
+        let mut compared = 0u64;
+        pixel_core::profiler::count("present.rows_trusted", || u64::from(trusted.is_some()) * u64::from(area.h));
         let holes_changed = state.compared.as_ref().is_none_or(|(_, was, was_holes)| *was != area || was_holes.as_slice() != holes);
         state.compared = Some((layer.origin_y, area, holes.to_vec()));
         let band_of = |k: i64| {
@@ -602,9 +616,11 @@ impl Kitty {
             let mut diff = std::mem::take(&mut entry.pending);
             for r in 0..band.h {
                 let y = screen.y + r;
-                if damaged.as_ref().is_some_and(|d| !d.iter().any(|d| y >= d.y && y < d.y + d.h)) {
+                let skip = damaged.as_ref().is_some_and(|d| !d.iter().any(|d| y >= d.y && y < d.y + d.h));
+                if skip && !checking {
                     continue;
                 }
+                compared += u64::from(!skip);
                 let start = y as usize * stride + area.x as usize * 4;
                 let mut row = &canvas.pixels[start..start + row_len];
                 if unders.iter().any(|u| y >= u.rect.y && y < u.rect.y + u.rect.h) {
@@ -621,6 +637,12 @@ impl Kitty {
                     row = &row_buf;
                 }
                 let at = (band.y + r) as usize * row_len;
+                if skip {
+                    if entry.pixels[at..at + row_len] != *row {
+                        pixel_core::verify::report(&format!("layer MISMATCH content row {} (screen row {y}) changed but the move said it did not", k * stripe + i64::from(band.y + r)), false);
+                    }
+                    continue;
+                }
                 let open = open_spans(area, holes, y);
                 let reopens = clears_holes && (holes_changed || moved);
                 let closed = if reopens { closed_spans(area.w, &open) } else { Vec::new() };
@@ -682,6 +704,7 @@ impl Kitty {
             report.see_through = true;
             return Ok(report);
         }
+        pixel_core::profiler::count("present.rows_compared", || compared);
         let medium = self.patch_medium();
         let budget = if medium.is_some() { JUMP_UPLOAD_BUDGET } else { INLINE_JUMP_UPLOAD_BUDGET };
         let stripe_bytes = row_len * stripe_px as usize;
@@ -888,7 +911,7 @@ mod tests {
 
     fn draw(kitty: &mut Kitty, canvas: &Canvas, layer: &ScrollLayer) -> String {
         let layers = std::slice::from_ref(layer);
-        let frame = Frame { canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
         let mut out = Vec::new();
         kitty.draw_layers(frame, layers, &mut out).unwrap();
         String::from_utf8(out).unwrap()
@@ -915,12 +938,12 @@ mod tests {
         assert!(kitty.patch_medium().is_none());
         let area = Rect::sized(64, 2 * STRIPE_PX);
         kitty.patches.layers = vec![Layer::new(area, STRIPE_PX)];
-        let first = ScrollLayer { unchanged: false, area, origin_y: 0, under: Vec::new(), overlays: Vec::new() };
+        let first = ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         let out = draw(&mut kitty, &content(64, area.h, 0), &first);
         assert_eq!(out.matches("a=t,f=32,o=z,s=64,v=128,t=d,").count(), 2);
         assert_eq!(out.matches("a=p,").count(), 2);
 
-        let scrolled = ScrollLayer { origin_y: -i64::from(STRIPE_PX), ..first };
+        let scrolled = ScrollLayer { origin_y: -i64::from(STRIPE_PX), serial: 1, ..first };
         let out = draw(&mut kitty, &content(64, area.h, scrolled.origin_y), &scrolled);
         assert_eq!(out.matches("a=t,").count(), 1, "only the stripe scrolled into view is uploaded");
         let (first_id, second_id) = (STRIP_IDS.start, STRIP_IDS.start + 1);
@@ -955,7 +978,7 @@ mod tests {
     }
 
     fn draw_stack(kitty: &mut Kitty, canvas: &Canvas, layers: &[ScrollLayer]) -> String {
-        let frame = Frame { canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
         let mut out = Vec::new();
         kitty.draw_layers(frame, layers, &mut out).unwrap();
         String::from_utf8(out).unwrap()
@@ -977,7 +1000,7 @@ mod tests {
         let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
         let (left, right) = (Rect { x: 0, y: 0, w: 64, h: 2 * STRIPE_PX }, Rect { x: 64, y: 0, w: 64, h: 2 * STRIPE_PX });
         kitty.patches.layers = vec![at(Layer::new(left, STRIPE_PX), 0), at(Layer::new(right, STRIPE_PX), 1)];
-        let layer = |area: Rect, origin_y: i64| ScrollLayer { unchanged: false, area, origin_y, under: Vec::new(), overlays: Vec::new() };
+        let layer = |area: Rect, origin_y: i64| ScrollLayer { unchanged: false, area, origin_y, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         let frame = |a: i64, b: i64| (lists(128, left.h, &[List { area: left, origin_y: a, tag: 1 }, List { area: right, origin_y: b, tag: 2 }], None), [layer(left, a), layer(right, b)]);
 
         let (canvas, layers) = frame(0, 0);
@@ -1019,10 +1042,10 @@ mod tests {
             }
         }
         let overlay = pixel_raster::Overlay { pixels: pixel_raster::Pixels { rect: modal, rgba: modal_pixels }, above: false };
-        let big_layer = ScrollLayer { unchanged: false, area: big, origin_y: 0, under: vec![under], overlays: vec![overlay] };
+        let big_layer = ScrollLayer { unchanged: false, area: big, origin_y: 0, serial: 0, moved: None, under: vec![under], overlays: vec![overlay] };
         let frame = |origin_y: i64| {
             let canvas = lists(128, big.h, &[List { area: big, origin_y: 0, tag: 1 }, List { area: small, origin_y, tag: 2 }], Some(modal));
-            (canvas, [big_layer.clone(), ScrollLayer { unchanged: false, area: small, origin_y, under: Vec::new(), overlays: Vec::new() }])
+            (canvas, [big_layer.clone(), ScrollLayer { unchanged: false, area: small, origin_y, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() }])
         };
 
         let (canvas, layers) = frame(i64::from(small.y));
@@ -1056,7 +1079,7 @@ mod tests {
         let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
         let area = Rect::sized(64, STRIPE_PX);
         kitty.patches.layers = vec![at(Layer::new(area, STRIPE_PX), 1)];
-        let layer = ScrollLayer { unchanged: false, area, origin_y: 0, under: Vec::new(), overlays: Vec::new() };
+        let layer = ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         let canvas = content(64, area.h, 0);
         draw_stack(&mut kitty, &canvas, std::slice::from_ref(&layer));
         let layer = ScrollLayer { unchanged: true, ..layer };
@@ -1074,7 +1097,7 @@ mod tests {
         let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
         let area = Rect::sized(64, 2 * STRIPE_PX);
         kitty.patches.layers = vec![at(Layer::new(area, STRIPE_PX), 1)];
-        let layer = |origin_y: i64| ScrollLayer { unchanged: false, area, origin_y, under: Vec::new(), overlays: Vec::new() };
+        let layer = |origin_y: i64| ScrollLayer { unchanged: false, area, origin_y, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         draw_stack(&mut kitty, &content(64, area.h, 0), &[layer(0)]);
         let shown_before = stripe_ids(&kitty.patches.layers[0]);
         assert_eq!(shown_before.len(), 2);
@@ -1100,7 +1123,7 @@ mod tests {
         let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
         let area = Rect::sized(64, 2 * STRIPE_PX);
         kitty.patches.layers = vec![Layer::new(area, STRIPE_PX)];
-        let layer = ScrollLayer { unchanged: false, area, origin_y: 0, under: Vec::new(), overlays: Vec::new() };
+        let layer = ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         let canvas = content(64, area.h, 0);
         let big = Canvas::new(128, area.h + 64);
         kitty.draw_full(&big, &big.pixels, &[], &mut Vec::new()).unwrap();
@@ -1123,7 +1146,7 @@ mod tests {
         let mut layer = Layer::new(area, STRIPE_PX);
         layer.share_hidden_budget(stripe_bytes);
         kitty.patches.layers = vec![layer];
-        let first = ScrollLayer { unchanged: false, area, origin_y: 0, under: Vec::new(), overlays: Vec::new() };
+        let first = ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
         draw(&mut kitty, &content(64, area.h, 0), &first);
         let (first_id, second_id) = (STRIP_IDS.start, STRIP_IDS.start + 1);
         let away = ScrollLayer { origin_y: -4 * i64::from(STRIPE_PX), ..first };

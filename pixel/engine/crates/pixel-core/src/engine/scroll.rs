@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use super::{Engine, EngineEvent};
 use crate::input::Mods;
-use crate::scroll::Axis;
-use crate::tree::{NodeId, Tree};
+use crate::scroll::{Axis, ScrollProfile};
+use crate::tree::{Invalidation, NodeId, Tree};
 
 const PINCH_WHEEL_SCALE: f32 = 100.0;
 const GESTURE_GAP: Duration = Duration::from_millis(150);
@@ -151,7 +151,7 @@ impl Engine {
         {
             state.position = position;
             state.set_target(position);
-            tree.mark_place();
+            tree.invalidate(id, Invalidation::Place);
             tree.touch_bar(id, axis);
         }
     }
@@ -168,9 +168,7 @@ impl Engine {
                     let engaged = self.bar_hover == Some((view, id, axis))
                         || self.bar_drag.map(|(v, d, a, _)| (v, d, a)) == Some((view, id, axis));
                     let tree = &mut self.comp.views[view].tree;
-                    if tree.step_bar(id, axis, engaged, dt, now) {
-                        tree.mark_paint();
-                    }
+                    tree.step_bar(id, axis, engaged, dt, now);
                 }
             }
         }
@@ -347,7 +345,7 @@ impl Engine {
                 }
             }
             if moved {
-                tree.mark_place();
+                tree.invalidate(node, Invalidation::Place);
             }
             tree.touch_bar(node, axis);
         }
@@ -362,7 +360,7 @@ impl Engine {
                 let back = position.clamp(0.0, max);
                 state.position = back;
                 state.set_target(back);
-                tree.mark_place();
+                tree.invalidate(node, Invalidation::Place);
             }
         }
     }
@@ -372,11 +370,8 @@ impl Engine {
         let Some(node) = tree.scroller_at(local.0, local.1, axis) else {
             return;
         };
-        let max = tree.scroll_max(node, axis);
         let profile = self.profile.clone();
-        if let Some(state) = tree.scroll_state_mut(node, axis) {
-            state.tick(profile.as_ref(), delta, max);
-        }
+        tick_scroll(tree, node, axis, profile.as_ref(), delta);
     }
 
     fn pointer_or_center(&self, at: Option<(f32, f32)>) -> (f32, f32) {
@@ -400,7 +395,7 @@ impl Engine {
                         && state.step(profile.as_ref(), dt, max)
                     {
                         let reveal = state.reveal;
-                        tree.mark_place();
+                        tree.invalidate(id, Invalidation::Place);
                         if reveal {
                             tree.touch_bar(id, axis);
                         }
@@ -433,6 +428,17 @@ fn scroll_ancestor_offset(tree: &Tree, id: NodeId, axis: Axis) -> Option<(NodeId
     None
 }
 
+fn tick_scroll(tree: &mut Tree, id: NodeId, axis: Axis, profile: &dyn ScrollProfile, delta: f32) {
+    let max = tree.scroll_max(id, axis);
+    if let Some(state) = tree.scroll_state_mut(id, axis) {
+        let before = state.position;
+        state.tick(profile, delta, max);
+        if state.position != before {
+            tree.invalidate(id, Invalidation::Place);
+        }
+    }
+}
+
 fn scroll_by(tree: &mut Tree, id: NodeId, axis: Axis, delta: f32, reveal: bool) {
     if let Some(position) = tree.scroll_state(id, axis).map(|state| state.position) {
         set_scroll(tree, id, axis, position + delta, false, reveal);
@@ -448,14 +454,14 @@ fn set_scroll(tree: &mut Tree, id: NodeId, axis: Axis, offset: f32, smooth: bool
         if smooth {
             if (offset - state.position).abs() > view {
                 state.position = offset - view.copysign(offset - state.position);
-                tree.mark_place();
+                tree.invalidate(id, Invalidation::Place);
             }
             let Some(state) = tree.scroll_state_mut(id, axis) else { return };
             state.set_target(offset);
         } else {
             state.position = offset;
             state.set_target(offset);
-            tree.mark_place();
+            tree.invalidate(id, Invalidation::Place);
         }
         if reveal && moves {
             tree.touch_bar(id, axis);
@@ -490,6 +496,36 @@ mod tests {
         assert_eq!((state.position, state.target), (1800.0, 1900.0));
         set_scroll(&mut tree, list, Axis::Y, 1850.0, true, false);
         assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 1800.0, "near targets animate the whole way");
+    }
+
+    #[test]
+    fn a_wheel_tick_that_lands_the_running_animation_records_the_new_offset() {
+        let mut tree = crate::tree::Tree::new((40.0, 100.0));
+        let row = |i: usize| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };
+        tree.reconcile(Desc {
+            children: vec![Desc {
+                style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, flex_direction: crate::style::FlexDirection::Column, ..Style::default() },
+                key: Some("box".into()),
+                children: (0..20).map(row).collect(),
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        });
+        let mut fonts = crate::fonts::FontRegistry::bundled();
+        tree.flush_layout(&mut fonts, 16.0);
+        let scroller = tree.find("box").unwrap();
+        let max = tree.scroll_max(scroller, Axis::Y);
+        tree.scroll_state_mut(scroller, Axis::Y).unwrap().set_target(max);
+        tree.touch_bar(scroller, Axis::Y);
+        while tree.step_bar(scroller, Axis::Y, true, 0.05, Instant::now()) {}
+        assert!(tree.bar_opacity(scroller, Axis::Y) > 0.0);
+        let scene = crate::record::record_changes(&mut tree, &fonts, &crate::scene::Scene::default(), true).scene;
+        let notch = crate::scroll::profiles::Notch { rows: 3.0, tau: 0.05 };
+        tick_scroll(&mut tree, scroller, Axis::Y, &notch, 20.0);
+        assert_eq!(tree.scroll_state(scroller, Axis::Y).unwrap().position, max, "the tick lands the running animation at its target");
+        tree.flush_layout(&mut fonts, 16.0);
+        let kept = crate::record::record_changes(&mut tree, &fonts, &scene, false).scene;
+        assert!(kept == crate::record::record_scene(&tree, &fonts), "the landed offset is recorded");
     }
 
     #[test]
