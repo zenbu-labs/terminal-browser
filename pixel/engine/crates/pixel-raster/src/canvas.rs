@@ -696,6 +696,14 @@ impl Canvas {
 
     fn blend_rows(&mut self, x: i32, y: i32, w: usize, h: usize, mask: &[u8], color: [u8; 4]) {
         let (cx1, cy1, cx2, cy2) = self.clip_bounds();
+        let opaque = color[3] == 255;
+        let alpha = u32::from(color[3]);
+        let premultiplied = [
+            ((u32::from(color[0]) * alpha + 127) / 255) as u8,
+            ((u32::from(color[1]) * alpha + 127) / 255) as u8,
+            ((u32::from(color[2]) * alpha + 127) / 255) as u8,
+            color[3],
+        ];
         for row in 0..h {
             let py = y + row as i32;
             if py < cy1 as i32 || py >= cy2 as i32 {
@@ -711,6 +719,10 @@ impl Canvas {
                     continue;
                 }
                 let i = ((py as u32 * self.width + px as u32) * 4) as usize;
+                if !opaque {
+                    blend_covered_pixel(&mut self.pixels[i..i + 4], &premultiplied, coverage);
+                    continue;
+                }
                 for (dst, &src) in self.pixels[i..i + 4].iter_mut().zip(&color) {
                     *dst = ((u32::from(*dst) * (255 - coverage) + u32::from(src) * coverage) / 255)
                         as u8;
@@ -1529,6 +1541,19 @@ mod tests {
         let half = &canvas.pixels[4..8];
         assert_eq!(half[0], (200 * 128 / 255) as u8);
         assert_eq!(half[3], 255);
+    }
+
+    #[test]
+    fn translucent_text_keeps_an_opaque_background_opaque() {
+        let mut canvas = Canvas::new(2, 1);
+        canvas.fill([20, 20, 20, 255]);
+        canvas.blend_mask(0, 0, 2, 1, &[255, 128], [200, 100, 50, 178], 0, 0.0);
+        let full = &canvas.pixels[0..4];
+        assert_eq!(full[3], 255);
+        assert!(full[0].abs_diff((200 * 178 / 255 + 20 * (255 - 178) / 255) as u8) <= 1);
+        let edge = &canvas.pixels[4..8];
+        assert_eq!(edge[3], 255);
+        assert!(edge[0] > 20 && edge[0] < full[0]);
     }
 
     #[test]
