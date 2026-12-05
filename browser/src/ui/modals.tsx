@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Box, Input, Text } from "@zenbu-labs/pixel";
 import type { NodeHandle } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
@@ -85,7 +85,7 @@ export function PaletteCard({
   const cardW = Math.min(rem * 26, layout.width - rem * 4);
   const rowH = rem * 2;
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
   }, []);
   return (
@@ -170,7 +170,7 @@ export function UrlCard({
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
     input.current?.selectAll();
   }, []);
@@ -214,7 +214,7 @@ export function NewTabCard({
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
   const rowH = rem * 2.6;
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
   }, []);
   return (

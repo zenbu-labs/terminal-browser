@@ -280,7 +280,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::Key { view, event } => key_json(*view, event),
+        EngineEvent::Key { view, event, token } => key_json(*view, event, *token),
         EngineEvent::Paste { view, node, key, token, text, path } => json!({
             "type": "paste",
             "view": view,
@@ -454,7 +454,7 @@ fn profile_json(data: &ProfileData) -> serde_json::Value {
     })
 }
 
-fn key_json(view: usize, event: &KeyEvent) -> serde_json::Value {
+fn key_json(view: usize, event: &KeyEvent, token: Option<u64>) -> serde_json::Value {
     let key = match event.key {
         Key::Char(c) => c.to_string(),
         Key::Up => "up".into(),
@@ -485,6 +485,7 @@ fn key_json(view: usize, event: &KeyEvent) -> serde_json::Value {
     json!({
         "type": "key",
         "view": view,
+        "token": token,
         "key": key,
         "text": event.text,
         "kind": match event.kind {
