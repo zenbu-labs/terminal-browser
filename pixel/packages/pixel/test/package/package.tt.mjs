@@ -1,0 +1,82 @@
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test, expect } from "testingterm";
+import { readPng } from "../e2e/png.mjs";
+import { Screen, screenSocketPath } from "../e2e/screen.mjs";
+
+const PACKAGES = path.resolve(import.meta.dirname, "../../..");
+const PLATFORM = `${process.platform}-${process.arch}`;
+const NATIVE = path.join(PACKAGES, "native", PLATFORM);
+
+const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pixel-package-")));
+const packs = path.join(work, "packs");
+const app = path.join(work, "app");
+process.on("exit", () => fs.rmSync(work, { recursive: true, force: true }));
+
+function run(command, args, cwd) {
+  return execFileSync(command, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function pack(dir) {
+  const name = run("npm", ["pack", "--silent", "--pack-destination", packs], dir).trim().split("\n").pop();
+  return path.join(packs, name);
+}
+
+function sha256(file) {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+test("the packed packages install into a fresh create-pixel app", async () => {
+  fs.mkdirSync(packs);
+  const pixel = pack(path.join(PACKAGES, "pixel"));
+  const native = pack(NATIVE);
+  const create = pack(path.join(PACKAGES, "create-pixel"));
+
+  run("npm", ["exec", "--yes", `--package=${create}`, "--", "create-pixel", "app", "--no-install", "--no-interactive"], work);
+  const manifestPath = path.join(app, "package.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.dependencies["@zenbu-labs/pixel"] = `file:${pixel}`;
+  manifest.dependencies[`@zenbu-labs/pixel-native-${PLATFORM}`] = `file:${native}`;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  run("npm", ["install", "--no-audit", "--no-fund"], app);
+
+  const installed = path.join(app, "node_modules/@zenbu-labs");
+  expect(sha256(path.join(installed, `pixel-native-${PLATFORM}/pixel.node`))).toBe(sha256(path.join(NATIVE, "pixel.node")));
+  expect(fs.existsSync(path.join(installed, "pixel/electron/dist/.zenbu-electron-sha256"))).toBe(true);
+}, { timeout: 300000 });
+
+test("the app draws and quits cleanly", async ({ launch }) => {
+  const screenSocket = screenSocketPath();
+  const screen = new Screen(screenSocket);
+  const term = launch(["npm", "start"], {
+    cwd: app,
+    cols: 100,
+    rows: 30,
+    env: { PIXEL_SCREEN_SOCKET: screenSocket },
+    timeout: 15000,
+  });
+  try {
+    await screen.waitForText("ctrl+c to quit", 60000);
+    await screen.waitForText("Docs →");
+
+    const shot = readPng((await term.screenshot({ name: "app" })).path);
+    const background = shot.hex(0.01, 0.01);
+    let drawn = 0;
+    for (let y = 0; y < 60; y++) {
+      for (let x = 0; x < 100; x++) if (shot.hex(x / 99, y / 59) !== background) drawn++;
+    }
+    expect(drawn).toBeGreaterThan(30);
+
+    await term.press("ctrl+c");
+    await expect(term).toHaveExited({ code: 0 });
+    const after = await term.screen();
+    expect(after.altScreen).toBe(false);
+    expect(after.mouseTracking).toBe(false);
+  } finally {
+    screen.close();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+}, { timeout: 120000 });
