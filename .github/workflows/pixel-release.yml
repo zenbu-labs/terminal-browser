@@ -18,6 +18,11 @@ on:
         type: choice
         default: patch
         options: [patch, minor, major]
+      notes:
+        # fixme: placeholder copy
+        description: "Release notes"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -192,6 +197,10 @@ jobs:
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_INPUT: ${{ inputs.notes }}
         run: |
+          printf %s "$NOTES_INPUT" | jq -Rjs 'if startswith("\"") then (try fromjson catch .) else . end' > /tmp/notes.md
+          if grep -q '[^[:space:]]' /tmp/notes.md; then printf '\n\n' >> /tmp/notes.md; else : > /tmp/notes.md; fi
+          echo "pixel ${{ needs.prepare.outputs.version }}, published to npm as @zenbu-labs/pixel" >> /tmp/notes.md
           gh release create "pixel-v${{ needs.prepare.outputs.version }}" -R "$GITHUB_REPOSITORY" \
-            --title "pixel v${{ needs.prepare.outputs.version }}" --notes "pixel ${{ needs.prepare.outputs.version }}, published to npm as @zenbu-labs/pixel"
+            --title "pixel v${{ needs.prepare.outputs.version }}" --notes-file /tmp/notes.md
