@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::{Engine, HighlightArea};
 use crate::logging;
-use crate::scene::{Damage, Frame, Op, ViewFrame};
+use crate::scene::{Damage, Frame, Op, Shift, ViewFrame};
 use crate::surfaces::Rect;
 
 const PAINT_INTERVAL_WITH_INPUT_PENDING: Duration = Duration::from_millis(16);
@@ -118,7 +118,7 @@ impl Engine {
             let interval = self.frame_interval();
             let slot = slot_for(self.frame_slot, interval, start);
             self.backend.schedule_present((!interval.is_zero()).then(|| slot + self.present_after));
-            let mut damage: Vec<(usize, Option<Vec<Rect>>)> = Vec::new();
+            let mut damage: Vec<(usize, Option<Vec<Rect>>, Option<Shift>)> = Vec::new();
             for (i, resized) in work {
                 let size = self.comp.views[i].size;
                 if size.0 == 0 || size.1 == 0 {
@@ -137,8 +137,13 @@ impl Engine {
                     }
                 }
                 let mut everything = resized.then_some("resized");
+                let mut shift = None;
                 if resized || view.tree.dirty() {
-                    let (scene, changed) = crate::record::record_changes(&mut view.tree, fonts, &view.scene, resized);
+                    let crate::record::Recorded { scene, damage: changed, shift: moved } = crate::record::record_changes(&mut view.tree, fonts, &view.scene, resized);
+                    shift = moved.map(|mut shift| {
+                        shift.over = shift.over.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
+                        shift
+                    });
                     if crate::verify::enabled() {
                         let drift = crate::verify::drifted(&crate::record::record_scene(&view.tree, fonts).root, &scene.root);
                         if let Some(drift) = drift {
@@ -163,9 +168,12 @@ impl Engine {
                     if crate::verify::enabled() {
                         crate::verify::report(&format!("view {i} whole: {why} ({area}px in {} rects)", parts.len()), true);
                     }
-                    damage.push((i, None));
+                    damage.push((i, None, None));
                 } else if !parts.is_empty() {
-                    damage.push((i, Some(parts)));
+                    if let Some(shift) = &shift {
+                        crate::profiler::count("shift.px", || shift.rect.area());
+                    }
+                    damage.push((i, Some(parts), shift));
                 }
             }
             self.comp.dirty |= !damage.is_empty();
@@ -179,12 +187,12 @@ impl Engine {
                 .iter()
                 .map(|&i| {
                     let view = &self.comp.views[i];
-                    let damage = match damage.iter().find(|(v, _)| *v == i) {
-                        Some((_, None)) => Damage::Whole,
-                        Some((_, Some(parts))) => Damage::Parts(parts),
-                        None => Damage::None,
+                    let (damage, shift) = match damage.iter().find(|(v, _, _)| *v == i) {
+                        Some((_, None, _)) => (Damage::Whole, None),
+                        Some((_, Some(parts), shift)) => (Damage::Parts(parts), shift.as_ref()),
+                        None => (Damage::None, None),
                     };
-                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: &view.scene, damage }
+                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: &view.scene, damage, shift }
                 })
                 .collect();
             let frame = Frame {

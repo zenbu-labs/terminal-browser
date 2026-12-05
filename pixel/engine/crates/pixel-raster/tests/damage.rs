@@ -1,5 +1,5 @@
 use pixel_core::fonts::FontRegistry;
-use pixel_core::scene::{Damage, Frame, Item, Scene, ViewFrame};
+use pixel_core::scene::{Damage, Frame, Item, Scene, Shift, ViewFrame};
 use pixel_core::surfaces::{Rect, merge_damage};
 use pixel_core::*;
 use pixel_raster::{Raster, RasterOptions};
@@ -22,14 +22,16 @@ struct Screen {
     size: (u32, u32),
     frames: usize,
     painted: u64,
+    shifts: usize,
     label: String,
+    layered: bool,
 }
 
 impl Screen {
     fn new(size: (u32, u32), children: Vec<Desc>) -> Self {
         let mut tree = Tree::new((size.0 as f32, size.1 as f32));
         tree.reconcile(Desc { children, ..Desc::default() });
-        let mut screen = Screen { tree, fonts: fonts(), scene: Scene::default(), drawn: Raster::new(), size, frames: 0, painted: 0, label: String::new() };
+        let mut screen = Screen { tree, fonts: fonts(), scene: Scene::default(), drawn: Raster::new(), size, frames: 0, painted: 0, shifts: 0, label: String::new(), layered: false };
         screen.frame();
         screen
     }
@@ -45,8 +47,14 @@ impl Screen {
             self.tree.catch_up_rows(&self.fonts, until);
             self.tree.flush_layout(&mut self.fonts, 16.0);
         }
-        let (scene, changed) = record_changes(&mut self.tree, &self.fonts, &self.scene, self.frames == 0);
+        let Recorded { scene, damage: changed, shift } = record_changes(&mut self.tree, &self.fonts, &self.scene, self.frames == 0);
+        let size = self.size;
+        let shift = shift.map(|mut shift| {
+            shift.over = shift.over.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
+            shift
+        });
         self.scene = scene;
+        self.shifts += usize::from(shift.is_some());
         self.frames += 1;
         let parts = changed.map(|changed| {
             let rects = changed.iter().map(|r| Rect::covering(r.outset(1.0)).clamped(self.size.0, self.size.1)).collect();
@@ -62,10 +70,12 @@ impl Screen {
         if let Some(drift) = drift(&fresh_scene.root, &self.scene.root) {
             panic!("{}: frame {} kept a stale recording: {drift}", self.label, self.frames);
         }
-        let drawn = render(&mut self.drawn, &self.fonts, &self.scene, self.size, damage).to_vec();
+        let drawn = render(&mut self.drawn, &self.fonts, &self.scene, self.size, damage, shift, self.layered).to_vec();
         let mut fresh = Raster::new();
-        let expected = render(&mut fresh, &self.fonts, &fresh_scene, self.size, Damage::Whole);
-        if drawn != expected {
+        let expected = render(&mut fresh, &self.fonts, &fresh_scene, self.size, Damage::Whole, None, false);
+        // Overlay images go through straight alpha, so their translucent edges may round by a level or two.
+        let off = |a: &[u8], b: &[u8]| if self.layered { a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > 2) } else { a != b };
+        if drawn.chunks_exact(4).zip(expected.chunks_exact(4)).any(|(a, b)| off(a, b)) {
             let wrong = drawn.chunks_exact(4).zip(expected.chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b);
             let (count, bounds) = wrong.fold((0, Rect::default()), |(n, b), (i, _)| {
                 (n + 1, b.union(Rect { x: i as u32 % self.size.0, y: i as u32 / self.size.0, w: 1, h: 1 }))
@@ -99,10 +109,43 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
     walk(root, wrong[0].0 as f32 + 0.5, wrong[0].1 as f32 + 0.5);
 }
 
-fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>) -> Vec<u8> {
-    let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage }];
+// With `layered`, what the terminal would show: the canvas with each scroll layer's content under its overlays put back, then its overlay images over it.
+fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
+    let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
     let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false };
-    raster.render(&frame, RasterOptions::default()).canvas.pixels.clone()
+    let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
+    let shown = raster.render(&frame, options);
+    let mut pixels = shown.canvas.pixels.clone();
+    let stride = size.0 as usize * 4;
+    for layer in shown.layers {
+        let area = layer.area;
+        for y in area.y as usize..(area.y + area.h) as usize {
+            let at = y * stride + area.x as usize * 4;
+            pixels[at..at + area.w as usize * 4].copy_from_slice(&shown.canvas.pixels[at..at + area.w as usize * 4]);
+        }
+        for under in &layer.under {
+            let rect = under.rect;
+            let row = rect.w as usize * 4;
+            for y in 0..rect.h as usize {
+                let at = (rect.y as usize + y) * stride + rect.x as usize * 4;
+                pixels[at..at + row].copy_from_slice(&under.rgba[y * row..(y + 1) * row]);
+            }
+        }
+        let overlays = &layer.overlays;
+        for overlay in overlays.iter().filter(|o| !o.above).chain(overlays.iter().filter(|o| o.above)) {
+            let rect = overlay.pixels.rect;
+            for (i, src) in overlay.pixels.rgba.chunks_exact(4).enumerate() {
+                let (x, y) = (rect.x + i as u32 % rect.w, rect.y + i as u32 / rect.w);
+                let at = y as usize * stride + x as usize * 4;
+                let a = u32::from(src[3]);
+                for c in 0..4 {
+                    let s = if c == 3 { 255 } else { u32::from(src[c]) };
+                    pixels[at + c] = ((s * a + u32::from(pixels[at + c]) * (255 - a) + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+    pixels
 }
 
 fn drift(fresh: &Item, kept: &Item) -> Option<String> {
@@ -554,4 +597,218 @@ fn random_mutations_draw_the_same_pixels_as_a_full_repaint() {
         }
         assert!(total > 0);
     }
+}
+
+fn transcript_row(i: usize, rng: &mut Rng) -> Desc {
+    let key = format!("row{i}");
+    let mut body = text(&format!("{key}-text"), &(0..1 + rng.below(6)).map(|_| rng.words()).collect::<Vec<_>>().join(" "));
+    body.style.wrap = true;
+    let mut style = Style { padding: Edges::all(rng.below(4) as f32 + if rng.chance(20) { 0.5 } else { 0.0 }), flex_shrink: 0.0, ..Style::default() };
+    match rng.below(5) {
+        0 => {
+            style.background = solid(rng.color());
+            style.corner_radius = [rng.below(10) as f32; 4];
+        }
+        1 => style.border = Some(Border { top: Some(BorderSide { width: 1.0, color: rng.color() }), ..Border::default() }),
+        2 => style.hover_background = Some(rng.color()),
+        _ => {}
+    }
+    if rng.chance(12) {
+        style.position = Position::Sticky;
+        style.inset = Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() };
+        style.background = solid([40, 40, 60, 255]);
+    }
+    let mut children = vec![body];
+    if rng.chance(15) {
+        let inner = (0..12).map(|n| text(&format!("{key}-inner{n}"), &rng.words())).collect();
+        children.push(boxed(&format!("{key}-scroller"), Style { height: px(40.0), overflow: Overflow::Scroll, background: solid(rng.color()), flex_shrink: 0.0, ..Style::default() }, inner));
+    }
+    boxed(&key, style, children)
+}
+
+fn transcript(rows: Vec<Desc>, header: f32, list_bg: Option<Paint>) -> Vec<Desc> {
+    vec![
+        boxed("header", Style { height: px(header), background: solid([60, 20, 20, 255]), flex_shrink: 0.0, ..Style::default() }, vec![]),
+        boxed("list", Style { flex_grow: 1.0, flex_shrink: 1.0, flex_basis: px(0.0), overflow: Overflow::Scroll, layout: Layout::List, background: list_bg, ..Style::default() }, rows),
+        boxed(
+            "float",
+            Style {
+                position: Position::Absolute,
+                inset: Inset { right: Some(InsetValue::Px(20.0)), bottom: Some(InsetValue::Px(60.0)), ..Inset::default() },
+                width: px(90.0),
+                height: px(30.0),
+                background: solid([200, 160, 40, 200]),
+                corner_radius: [6.0; 4],
+                ..Style::default()
+            },
+            vec![text("float-label", "floating")],
+        ),
+        boxed("prompt", Style { height: px(40.0), background: solid([25, 25, 25, 255]), flex_shrink: 0.0, ..Style::default() }, vec![text("prompt-text", "> ")]),
+    ]
+}
+
+#[test]
+fn scrolling_a_long_list_paints_only_the_rows_that_came_into_view() {
+    let mut rng = Rng(7);
+    let rows = (0..200).map(|i| text(&format!("row{i}"), &format!("line {i} {}", rng.words()))).collect();
+    let mut screen = Screen::new((400, 300), transcript(rows, 0.0, solid([12, 14, 18, 255])));
+    let list = screen.id("list");
+    let list_area = screen.tree.rect(list).unwrap();
+    screen.tree.scroll_state_mut(list, Axis::Y).unwrap().position = 500.0;
+    screen.tree.invalidate(list, Invalidation::Place);
+    screen.frame();
+    for (step, delta) in [3.0, 3.0, 10.0, -7.0, -1.0, 40.0, -40.0].into_iter().enumerate() {
+        screen.label = format!("step {step} by {delta}");
+        screen.tree.scroll_state_mut(list, Axis::Y).unwrap().position += delta;
+        screen.tree.invalidate(list, Invalidation::Place);
+        let before = screen.shifts;
+        let parts = screen.frame().expect("a small scroll is not a whole repaint");
+        assert_eq!(screen.shifts, before + 1, "step {step} did not move pixels: {parts:?}");
+        let area: u64 = parts.iter().map(|r| r.area()).sum();
+        let budget = (list_area.w * (2.0 * delta.abs() + list_area.h / 2.0)) as u64;
+        assert!(area < budget, "step {step} painted {area}px, more than {budget}: {parts:?}");
+    }
+}
+
+#[test]
+fn random_scrolls_and_changes_in_a_transcript_match_a_full_repaint() {
+    random_transcript(false);
+}
+
+#[test]
+fn random_scrolls_and_changes_in_a_transcript_look_right_through_a_scroll_layer() {
+    random_transcript(true);
+}
+
+fn random_transcript(layered: bool) {
+    let size = (420, 320);
+    let seeds = std::env::var("SCROLL_SEED").ok().and_then(|s| s.parse().ok()).map_or(1..=24u64, |s: u64| s..=s);
+    let steps = std::env::var("SCROLL_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(80);
+    let mut shifts = 0;
+    for seed in seeds {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let header = [0.0, 24.0, 17.5][rng.below(3)];
+        let list_bg = match rng.below(3) {
+            0 => None,
+            1 => solid([12, 14, 18, 255]),
+            _ => Some(Paint::Gradient(LinearGradient { from: (0.0, 0.0), to: (0.0, 1.0), stops: vec![(0.0, [10, 10, 10, 255]), (1.0, [60, 60, 90, 255])] })),
+        };
+        let mut rows: Vec<Desc> = (0..60).map(|i| transcript_row(i, &mut rng)).collect();
+        let mut next_row = rows.len();
+        let mut screen = Screen::new(size, transcript(rows.clone(), header, list_bg.clone()));
+        screen.layered = layered;
+        let list = screen.id("list");
+        for step in 0..steps {
+            let action = match rng.below(12) {
+                0..=4 => {
+                    let delta = [1.0, 2.0, 3.0, 7.0, 33.0, 120.0][rng.below(6)] * if rng.chance(50) { -1.0 } else { 1.0 };
+                    let max = screen.tree.scroll_max(list, Axis::Y);
+                    let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
+                    state.position = (state.position + delta).clamp(0.0, max);
+                    screen.tree.invalidate(list, Invalidation::Place);
+                    format!("scroll by {delta}")
+                }
+                5 => {
+                    let at = rng.below(rows.len());
+                    if let Some(body) = rows[at].children.first_mut() {
+                        let mut words = body.text.take().unwrap_or_default();
+                        words.push(' ');
+                        words.push_str(&rng.words());
+                        body.text = Some(words);
+                    }
+                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    format!("stream into row {at}")
+                }
+                6 => {
+                    rows.push(transcript_row(next_row, &mut rng));
+                    next_row += 1;
+                    if rng.chance(30) && rows.len() > 10 {
+                        rows.remove(rng.below(rows.len()));
+                    }
+                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    "add or remove a row".into()
+                }
+                7 => {
+                    let point = (rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32);
+                    screen.tree.set_cursor(Some(point));
+                    format!("hover {point:?}")
+                }
+                8 => {
+                    let delta = (rng.below(30) as f32) - 15.0;
+                    let max = screen.tree.scroll_max(list, Axis::Y);
+                    let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
+                    state.position = (state.position + delta).clamp(0.0, max);
+                    screen.tree.set_cursor(Some((rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32)));
+                    screen.tree.invalidate(list, Invalidation::Place);
+                    "scroll and hover".into()
+                }
+                9 => {
+                    let at = rng.below(rows.len());
+                    let delta = (rng.below(30) as f32) - 10.0;
+                    if let Some(id) = screen.tree.find(&format!("row{}-scroller", rows[at].key.as_deref().unwrap_or("row").trim_start_matches("row"))) {
+                        let state = screen.tree.scroll_state_mut(id, Axis::Y).unwrap();
+                        state.position = (state.position + delta).max(0.0).round();
+                        screen.tree.invalidate(id, Invalidation::Place);
+                    }
+                    let max = screen.tree.scroll_max(list, Axis::Y);
+                    let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
+                    state.position = (state.position + 5.0).clamp(0.0, max);
+                    screen.tree.invalidate(list, Invalidation::Place);
+                    "scroll an inner scroller and the list".into()
+                }
+                10 => {
+                    let at = rng.below(rows.len());
+                    rows[at].style.background = solid(rng.color());
+                    let delta = [2.0, -2.0, 9.0][rng.below(3)];
+                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    let max = screen.tree.scroll_max(list, Axis::Y);
+                    let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
+                    state.position = (state.position + delta).clamp(0.0, max);
+                    screen.tree.invalidate(list, Invalidation::Place);
+                    format!("recolor row {at} while scrolling")
+                }
+                _ => {
+                    let fonts = fonts();
+                    let from = (rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32);
+                    let to = (rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32);
+                    screen.tree.doc_select_down(from, pixel_core::Pointer::Precise, &fonts);
+                    screen.tree.doc_select_drag(to, &fonts);
+                    screen.tree.doc_select_up();
+                    if rng.chance(50) {
+                        screen.tree.doc_collapse();
+                    }
+                    "select".into()
+                }
+            };
+            screen.label = format!("seed {seed} step {step} ({action})");
+            screen.frame();
+        }
+        shifts += screen.shifts;
+    }
+    assert!(shifts > 0 || std::env::var_os("SCROLL_SEED").is_some(), "no frame moved pixels");
+    eprintln!("{shifts} frames moved pixels");
+}
+
+#[test]
+fn a_box_that_stays_put_over_a_list_scrolled_further_than_its_edges_matches_a_full_repaint() {
+    let mut rng = Rng(11);
+    let rows = (0..120).map(|i| text(&format!("row{i}"), &format!("{i} {} {} {}", rng.words(), rng.words(), rng.words()))).collect();
+    let mut children = transcript(rows, 0.0, solid([12, 14, 18, 255]));
+    let float = &mut children[2].style;
+    float.inset = Inset { left: Some(InsetValue::Px(10.0)), bottom: Some(InsetValue::Px(80.0)), ..Inset::default() };
+    float.width = px(380.0);
+    float.height = px(60.0);
+    let mut screen = Screen::new((420, 320), children);
+    let list = screen.id("list");
+    screen.tree.scroll_state_mut(list, Axis::Y).unwrap().position = 600.0;
+    screen.tree.invalidate(list, Invalidation::Place);
+    screen.frame();
+    let before = screen.shifts;
+    for (step, delta) in [40.0, 62.0, -45.0, 25.0, -62.0].into_iter().enumerate() {
+        screen.label = format!("step {step} by {delta}");
+        screen.tree.scroll_state_mut(list, Axis::Y).unwrap().position += delta;
+        screen.tree.invalidate(list, Invalidation::Place);
+        screen.frame();
+    }
+    assert!(screen.shifts >= before + 3, "most steps should move pixels");
 }

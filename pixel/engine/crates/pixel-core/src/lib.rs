@@ -35,7 +35,7 @@ pub use engine::{
 pub use logging::{LogEntry, LogLevel};
 pub use menu::{CONTEXT_MENU_KEY, MenuEntry, MenuItem, MenuStyle, context_menu};
 mod record;
-pub use record::{record_changes, record_scene};
+pub use record::{Recorded, record_changes, record_scene};
 pub use image_cache::scaled_rgba;
 pub use shape::rounded_rect_path;
 pub use profiler::{CounterRecord, ProfileData, SpanRecord};

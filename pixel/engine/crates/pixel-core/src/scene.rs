@@ -249,6 +249,18 @@ pub struct ViewFrame<'a> {
     pub clear: Color,
     pub scene: &'a Scene,
     pub damage: Damage<'a>,
+    pub shift: Option<&'a Shift>,
+}
+
+// Pixels inside `rect` moved by `dy` rows since the last frame; damage covers only what changed beyond
+// that. `over` is damage caused only by the `overlays` nodes, which a scroll layer draws separately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shift {
+    pub rect: crate::surfaces::Rect,
+    pub dy: i32,
+    pub list: u64,
+    pub overlays: Vec<u64>,
+    pub over: Vec<crate::surfaces::Rect>,
 }
 
 #[derive(Clone, Copy)]
