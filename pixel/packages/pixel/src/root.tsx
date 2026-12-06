@@ -177,6 +177,7 @@ export function createRoot(options: RootOptions = {}): Root {
       options.onPaste?.(event);
       if (!event.defaultPrevented) registry?.handlePaste(event);
     },
+    onCopy: options.onCopy,
     onFocus: (focused) => {
       options.onFocus?.(focused);
       registry?.handleTerminalFocus(focused);

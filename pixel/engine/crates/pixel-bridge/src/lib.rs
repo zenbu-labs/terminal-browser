@@ -4,6 +4,7 @@ pub mod highlight;
 pub mod markdown;
 mod mend;
 pub mod ops;
+pub mod shader;
 
 use pixel_core::{Engine, EngineEvent, HostColors, fontdue};
 use serde_json::json;

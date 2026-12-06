@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 
 import { Box, Image, MarkedText, Text, type NodeHandle } from "./components";
 import {
@@ -12,6 +12,7 @@ import {
 } from "./native";
 import type { Color, FontFamily } from "./styles";
 import type { ClickEvent, ContextMenuEvent, MouseMoveEvent, TextSpan } from "./reconciler-config";
+import type { ShaderUse } from "./shader";
 
 export interface MarkdownTheme {
   fg: Color;
@@ -41,6 +42,21 @@ export interface MarkdownProps {
   renderImage?: (src: string, alt: string) => ReactNode | null;
   highlight?: { start: number; end: number } | null;
   highlightBg?: Color;
+  // fixme: placeholder copy
+  /** Starts the key of every text node this renders, so selection parts name this instance. Defaults to an id unique to it. */
+  id?: string;
+  // fixme: placeholder copy
+  /** Span shaders on ranges of the rendered text, in the same keys and byte ranges selection parts report. */
+  shaders?: MarkdownShader[];
+}
+
+// fixme: placeholder copy
+/** A span shader on bytes `start`..`end` of the text node `key`, as a selection part names them. */
+export interface MarkdownShader {
+  key: string;
+  start: number;
+  end: number;
+  shader: ShaderUse;
 }
 
 const CODE_COPY = { copy: "copy", copied: "copied" };
@@ -79,7 +95,11 @@ export function Markdown({
   renderImage,
   highlight,
   highlightBg,
+  id,
+  shaders,
 }: MarkdownProps) {
+  const ownId = useId();
+  const prefix = id ?? ownId;
   const blocks = useMemo(() => parseMarkdown(text, streaming), [text, streaming]);
   const groups = useMemo(() => groupQuotes(blocks), [blocks]);
   const slugs = useMemo(() => headingSlugs(blocks), [blocks]);
@@ -126,9 +146,11 @@ export function Markdown({
     const hit = highlighted(block);
     const first = hit && !highlightSeen;
     if (hit) highlightSeen = true;
+    const key = textKey(prefix, index);
     return {
       block,
-      index,
+      textKey: key,
+      shaders: shaders?.filter((s) => s.key === key || s.key.startsWith(`${key}:`)),
       slug: slugs.get(index),
       nav,
       theme,
@@ -205,13 +227,14 @@ function headingSlugs(blocks: MarkdownBlock[]): Map<number, string> {
 
 interface BlockProps {
   block: MarkdownBlock;
+  textKey: string;
+  shaders?: MarkdownShader[];
   theme: MarkdownTheme;
   rem: number;
   codeFamily?: FontFamily;
   copyable?: boolean;
   slug?: string;
   nav?: Nav;
-  index?: number;
   highlightBg?: Color;
   highlightRef?: MutableRefObject<NodeHandle | null>;
 }
@@ -219,26 +242,28 @@ interface BlockProps {
 const Block = memo(
   function Block({
     block,
+    textKey,
+    shaders,
     theme,
     rem,
     codeFamily,
     copyable,
     slug,
     nav,
-    index,
     highlightBg,
     highlightRef,
   }: BlockProps) {
     let body = (
       <BlockBody
         block={block}
+        textKey={textKey}
+        shaders={shaders}
         theme={theme}
         rem={rem}
         codeFamily={codeFamily}
         copyable={copyable}
         slug={slug}
         nav={nav}
-        index={index}
       />
     );
     if (highlightBg != null) {
@@ -280,7 +305,8 @@ const Block = memo(
     a.codeFamily === b.codeFamily &&
     a.copyable === b.copyable &&
     a.slug === b.slug &&
-    a.index === b.index &&
+    a.textKey === b.textKey &&
+    shadersEqual(a.shaders, b.shaders) &&
     a.highlightBg === b.highlightBg &&
     a.highlightRef === b.highlightRef &&
     blockEqual(a.block, b.block)
@@ -345,8 +371,9 @@ function spansEqual(a: MarkdownSpan[], b: MarkdownSpan[]): boolean {
   );
 }
 
-function blockId(index: number | undefined): string | undefined {
-  return index != null ? `md:${index}` : undefined;
+function shadersEqual(a: MarkdownShader[] | undefined, b: MarkdownShader[] | undefined): boolean {
+  if (!a?.length || !b?.length) return !a?.length && !b?.length;
+  return a.length === b.length && a.every((s, i) => s.key === b[i].key && s.start === b[i].start && s.end === b[i].end && s.shader === b[i].shader);
 }
 
 function linkRuns(spans: { start: number; end: number; link?: string | null }[]): (number | null)[] {
@@ -380,21 +407,31 @@ function useLinkHover(nav?: Nav) {
   return { handlers, underlined };
 }
 
-function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }: BlockProps) {
+function textKey(prefix: string, index: number): string {
+  return `${prefix}:${index}`;
+}
+
+function shaded(spans: TextSpan[] | undefined, key: string, shaders: MarkdownShader[] | undefined): TextSpan[] | undefined {
+  const own = shaders?.filter((s) => s.key === key);
+  if (!own?.length) return spans;
+  return [...(spans ?? []), ...own.map(({ start, end, shader }) => ({ start, end, shader }))];
+}
+
+function BlockBody({ block, textKey, shaders, theme, rem, codeFamily, copyable, slug, nav }: BlockProps) {
   const hover = useLinkHover(nav);
   switch (block.kind) {
     case "heading": {
       const scale = HEADING_SCALE[block.level - 1] ?? 1;
       return (
         <Text
-          id={blockId(index)}
+          id={textKey}
           ref={(handle) => {
             if (!slug || !nav) return;
             if (handle) nav.anchors.current.set(slug, handle);
             else nav.anchors.current.delete(slug);
           }}
           style={{ fontSize: rem * scale, color: theme.fg }}
-          spans={hover.underlined(styledSpans(block.text, block.spans, theme, { bold: true, cover: true }))}
+          spans={shaded(hover.underlined(styledSpans(block.text, block.spans, theme, { bold: true, cover: true })), textKey, shaders)}
           {...linkHandlers(block.spans, nav)}
           {...hover.handlers(block.spans)}
         >
@@ -404,7 +441,7 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
     }
     case "code":
       return (
-        <CodeBlock block={block} theme={theme} rem={rem} codeFamily={codeFamily} copyable={copyable} nav={nav} index={index} />
+        <CodeBlock block={block} textKey={textKey} shaders={shaders} theme={theme} rem={rem} codeFamily={codeFamily} copyable={copyable} nav={nav} />
       );
     case "rule":
       return <Box style={{ height: theme.separatorWidth ?? 1, background: theme.separator }} />;
@@ -415,9 +452,9 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
         </Box>
       );
     case "table":
-      return <Table block={block} theme={theme} rem={rem} nav={nav} index={index} />;
+      return <Table block={block} textKey={textKey} shaders={shaders} theme={theme} rem={rem} nav={nav} />;
     default:
-      return <Paragraph text={block.text} spans={block.spans} theme={theme} nav={nav} index={index} />;
+      return <Paragraph text={block.text} spans={block.spans} theme={theme} nav={nav} textKey={textKey} shaders={shaders} />;
   }
 }
 
@@ -442,14 +479,16 @@ function Paragraph({
   spans,
   theme,
   nav,
-  index,
+  textKey,
+  shaders,
   opts = {},
 }: {
   text: string;
   spans: MarkdownSpan[];
   theme: MarkdownTheme;
   nav?: Nav;
-  index?: number;
+  textKey: string;
+  shaders?: MarkdownShader[];
   opts?: { bold?: boolean; cover?: boolean };
 }) {
   const hover = useLinkHover(nav);
@@ -457,9 +496,9 @@ function Paragraph({
   if (!marked) {
     return (
       <Text
-        id={blockId(index)}
+        id={textKey}
         style={{ color: theme.fg }}
-        spans={hover.underlined(styledSpans(text, spans, theme, opts))}
+        spans={shaded(hover.underlined(styledSpans(text, spans, theme, opts)), textKey, shaders)}
         {...linkHandlers(spans, nav)}
         {...hover.handlers(spans)}
       >
@@ -472,10 +511,10 @@ function Paragraph({
   );
   return (
     <MarkedText
-      id={blockId(index)}
+      id={textKey}
       text={marked.text}
       marks={marked.marks.map(({ id, offset }) => ({ id, offset }))}
-      spans={hover.underlined(styled)}
+      spans={shaded(hover.underlined(styled), textKey, shaders)}
       style={{ color: theme.fg, wrap: true, selectable: true }}
       renderMark={(id) => {
         const found = marked.marks.find((m) => m.id === id);
@@ -581,7 +620,7 @@ function styledSpans(
 
 const CELL_JUSTIFY = { left: "start", center: "center", right: "end", none: "start" } as const;
 
-function Table({ block, theme, rem, nav, index }: BlockProps) {
+function Table({ block, textKey, shaders, theme, rem, nav }: BlockProps) {
   const columns = block.rows[0]?.cells.length ?? 0;
   const weights = Array.from({ length: columns }, (_, c) =>
     Math.min(
@@ -639,7 +678,8 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                         spans={run.spans}
                         theme={theme}
                         nav={nav}
-                        index={index}
+                        textKey={i === 0 ? `${textKey}:${r}:${c}` : `${textKey}:${r}:${c}:${i}`}
+                        shaders={shaders}
                         opts={{ bold: r === 0, cover: r === 0 }}
                       />
                     )
@@ -679,7 +719,7 @@ function cellRuns(cell: MarkdownCell): CellRun[] {
   return runs;
 }
 
-function CodeBlock({ block, theme, rem, codeFamily, copyable, nav, index }: BlockProps) {
+function CodeBlock({ block, textKey, shaders, theme, rem, codeFamily, copyable, nav }: BlockProps) {
   const spans = useMemo(
     () =>
       highlight(block.text, block.language).map((s) => ({
@@ -709,9 +749,9 @@ function CodeBlock({ block, theme, rem, codeFamily, copyable, nav, index }: Bloc
       onMouseLeave={() => setHovered(false)}
     >
       <Text
-        id={blockId(index)}
+        id={textKey}
         style={{ wrap: true, color: theme.fg, fontFamily: codeFamily ?? "monospace" }}
-        spans={spans}
+        spans={shaded(spans, textKey, shaders)}
       >
         {block.text}
       </Text>

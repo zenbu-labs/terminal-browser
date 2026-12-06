@@ -124,6 +124,8 @@ jobs:
         run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos-target }}" >> "$GITHUB_ENV"
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
+      - run: cargo test -p pixel-shader --release
+        working-directory: pixel/engine
       - if: matrix.macos-target
         run: vtool -show-build pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -qE "minos ${{ matrix.macos-target }}$"
       - if: matrix.container
