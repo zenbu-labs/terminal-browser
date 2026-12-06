@@ -9,9 +9,9 @@ import readline from "node:readline";
 import {
   DAEMON_SOCKET,
   LOGS_DIR,
-  TERMINAL_SOCKET_ENV,
   ensureDataDir,
   socketTerminal,
+  terminalSocket,
 } from "shared";
 import {
   callerTty,
@@ -497,7 +497,7 @@ async function launchInSplit(
 let asked: Promise<TerminalCheck> | null = null;
 
 function currentTerminal(): Promise<TerminalCheck> {
-  const socket = process.env[TERMINAL_SOCKET_ENV];
+  const socket = terminalSocket(process.env);
   asked ??= checkTerminal(socket ? socketTerminal(socket) : detect());
   return asked;
 }

@@ -29,7 +29,7 @@ function installed(program) {
   }
 }
 
-function tmuxShell(box) {
+function tmuxShell(box, extraEnv = {}) {
   const socket = `tb-e2e-${process.pid}-${Math.random().toString(36).slice(2)}`;
   const bin = path.join(box.dir, "bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -37,7 +37,7 @@ function tmuxShell(box) {
   const tmux = (...args) => execFileSync("tmux", ["-L", socket, ...args], { encoding: "utf8" }).trim();
   const shell = {
     command: ["tmux", "-L", socket, "-f", "/dev/null", "new-session", "bash", "--noprofile", "--norc"],
-    env: { PATH: `${bin}:${process.env.PATH}`, PS1: `${SHELL_PROMPT} `, BASH_SILENCE_DEPRECATION_WARNING: "1" },
+    env: { PATH: `${bin}:${process.env.PATH}`, PS1: `${SHELL_PROMPT} `, BASH_SILENCE_DEPRECATION_WARNING: "1", ...extraEnv },
     passthrough: () => tmux("show-options", "-Apv", "allow-passthrough"),
     printed: () => tmux("capture-pane", "-p", "-S", "-"),
     async idle() {
@@ -96,12 +96,14 @@ tmuxTest("a first-time tmux user opens a page by its file name: the passthrough 
   }
 });
 
-tmuxTest("q at the tmux passthrough prompt prints the config line and leaves passthrough off", async ({ launch }) => {
+tmuxTest("bare terminal-browser in a tmux started from a terminal with its own pane socket still asks for passthrough; q prints the config line and leaves passthrough off", async ({ launch }) => {
   const box = sandbox();
-  const shell = tmuxShell(box);
+  const shell = tmuxShell(box, { TERMINAL_BROWSER_TERMINAL_SOCKET: path.join(box.dir, "outer-terminal.sock") });
   const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env });
   try {
-    await openInTmux(term);
+    await expect(term).toHaveText(SHELL_PROMPT);
+    await term.type("terminal-browser");
+    await term.press("Enter");
     await expect(term).toHaveText(PASSTHROUGH_PROMPT);
     await term.press("q");
     expect(await shell.idle()).toBe(RESTORED);

@@ -17,6 +17,14 @@ export const TERMINAL_SOCKET_ENV = "TERMINAL_BROWSER_TERMINAL_SOCKET";
 
 export const TERMINAL_SOCKET_PROTOCOL = 1;
 
+const MULTIPLEXER_ENV = ["TMUX", "HERDR_PANE_ID"];
+
+export function terminalSocket(env: NodeJS.ProcessEnv): string | undefined {
+  // A multiplexer started from a terminal that sets the socket inherits it, but its panes belong to the multiplexer.
+  if (MULTIPLEXER_ENV.some((name) => env[name])) return undefined;
+  return env[TERMINAL_SOCKET_ENV] || undefined;
+}
+
 const REQUEST_TIMEOUT_MS = 8000;
 
 const paneSchema = z.object({ id: z.string(), tab: z.string() });

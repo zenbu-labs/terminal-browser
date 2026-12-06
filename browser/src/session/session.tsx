@@ -31,7 +31,7 @@ import {
   socketTerminal,
   store,
   SUGGESTIONS_OFF,
-  TERMINAL_SOCKET_ENV,
+  terminalSocket,
   upgradeCommand,
 } from "shared";
 import type { CommandId, InstanceRow } from "shared";
@@ -297,7 +297,7 @@ class Session {
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
-    const socket = ctx.env[TERMINAL_SOCKET_ENV];
+    const socket = terminalSocket(ctx.env);
     this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
