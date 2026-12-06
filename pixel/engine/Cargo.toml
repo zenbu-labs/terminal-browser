@@ -46,6 +46,12 @@ opt-level = 2
 [profile.dev.package.pixel-core]
 opt-level = 2
 
+[profile.dev.package.pixel-raster]
+opt-level = 2
+
+[profile.dev.package.pixel-kitty]
+opt-level = 2
+
 [profile.dev.package.pixel-node]
 opt-level = 2
 

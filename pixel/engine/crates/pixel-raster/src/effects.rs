@@ -13,7 +13,7 @@ pub(crate) fn widen_to_backdrops(root: &Item, parts: Vec<Rect>, size: (u32, u32)
 }
 
 pub(crate) fn has_backdrop(item: &Item) -> bool {
-    !item.backdrop.is_empty() || item.children.iter().any(has_backdrop)
+    !item.backdrop.is_empty() || item.children.iter().any(|child| has_backdrop(child))
 }
 
 fn backdrop_boxes(item: &Item, clip: Option<PxRect>, out: &mut Vec<PxRect>) {
@@ -159,7 +159,7 @@ mod tests {
     #[test]
     fn a_repaint_touching_a_blurred_box_repaints_the_whole_view() {
         let blurred = Item { node: 2, bounds: PxRect { x: 10.0, y: 10.0, w: 20.0, h: 20.0 }, backdrop: vec![Filter::Blur(4.0)], ..Item::default() };
-        let root = Item { node: 1, bounds: PxRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, children: vec![blurred], ..Item::default() };
+        let root = Item { node: 1, bounds: PxRect { x: 0.0, y: 0.0, w: 100.0, h: 100.0 }, children: vec![blurred.into()], ..Item::default() };
         let away = vec![Rect { x: 50, y: 50, w: 5, h: 5 }];
         assert_eq!(widen_to_backdrops(&root, away.clone(), (100, 100)), away);
         let under = vec![Rect { x: 15, y: 15, w: 2, h: 2 }];
