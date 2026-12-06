@@ -7,25 +7,15 @@ import type { Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, DialogSource, DialogView } from "./types";
 
 const COPY = {
-  // fixme: placeholder copy
   siteSays: (host: string) => `${host} says`,
-  // fixme: placeholder copy
   pageSays: "This page says",
-  // fixme: placeholder copy
   embeddedSays: (host: string) => `An embedded page at ${host} says`,
-  // fixme: placeholder copy
   leaveTitle: "Leave site?",
-  // fixme: placeholder copy
   reloadTitle: "Reload site?",
-  // fixme: placeholder copy
   unsaved: "Changes you made may not be saved.",
-  // fixme: placeholder copy
   ok: "OK",
-  // fixme: placeholder copy
   cancel: "Cancel",
-  // fixme: placeholder copy
   leave: "Leave",
-  // fixme: placeholder copy
   reload: "Reload",
 };
 
