@@ -382,6 +382,7 @@ impl Engine {
         {
             state.reveal = false;
             state.set_target(target);
+            state.position = state.target;
         }
     }
 }
