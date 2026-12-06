@@ -143,6 +143,9 @@ enum Op {
     SetDefaultMenu {
         on: bool,
     },
+    SetCopyOnSelect {
+        on: bool,
+    },
     Highlight {
         view: usize,
         id: Option<u32>,
@@ -341,6 +344,62 @@ struct PropsDto {
     cancel_keys: Vec<String>,
     mouse_down_cancel: bool,
     spans: Vec<SpanDto>,
+    shaders: Vec<SpanShaderDto>,
+    shader: Option<ShaderDto>,
+}
+
+#[derive(Deserialize)]
+struct ShaderDto {
+    id: String,
+    program: u32,
+    #[serde(default)]
+    params: Vec<serde_json::Value>,
+    #[serde(default)]
+    time: Option<f32>,
+    #[serde(default)]
+    overflow: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    margin: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct SpanShaderDto {
+    start: usize,
+    end: usize,
+    #[serde(flatten)]
+    shader: ShaderDto,
+}
+
+impl ShaderDto {
+    fn into_props(self) -> Option<pixel_core::shader::ShaderProps> {
+        use pixel_core::shader::{ShaderProps, ShaderValue, shader_program};
+        let program = shader_program(self.program)?;
+        let numbers = |v: &serde_json::Value| v.as_array().map(|a| a.iter().map(|n| n.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>());
+        let params = program
+            .0
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(k, param)| {
+                let given = self.params.get(k);
+                match (param.default, given) {
+                    (ShaderValue::Num(_), Some(v)) if v.is_number() => ShaderValue::Num(v.as_f64().unwrap_or(0.0) as f32),
+                    (ShaderValue::Vec2(_), Some(v)) => match numbers(v).as_deref() {
+                        Some(&[x, y]) => ShaderValue::Vec2([x, y]),
+                        _ => param.default,
+                    },
+                    (ShaderValue::Color(_), Some(v)) => match numbers(v).as_deref() {
+                        Some(&[r, g, b, a]) => ShaderValue::Color([r / 255.0, g / 255.0, b / 255.0, a / 255.0]),
+                        _ => param.default,
+                    },
+                    _ => param.default,
+                }
+            })
+            .collect();
+        Some(ShaderProps { id: self.id, program, params, time: self.time, unclipped: self.overflow.as_deref() == Some("visible"), source: if self.source.as_deref() == Some("cells") { pixel_core::shader::ShaderSource::Cells } else { pixel_core::shader::ShaderSource::Ink }, margin: self.margin.filter(|m| m.is_finite()).unwrap_or(0.0) })
+    }
 }
 
 #[derive(Deserialize)]
@@ -975,6 +1034,12 @@ impl PropsDto {
                     strikethrough: s.strikethrough,
                 })
                 .collect(),
+            shaders: self
+                .shaders
+                .into_iter()
+                .filter_map(|s| Some(pixel_core::shader::SpanShader { start: s.start, end: s.end, shader: s.shader.into_props()? }))
+                .collect(),
+            shader: self.shader.and_then(ShaderDto::into_props),
         }
     }
 }
@@ -1115,6 +1180,7 @@ fn apply_op(
             engine.set_inspect_mode(on);
         }
         Op::SetDefaultMenu { on } => engine.set_default_menu(on),
+        Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),
         Op::Highlight {
             view: target_view,
             id,

@@ -7,6 +7,13 @@ use super::tiles::{TILE_Z, Tile, intersect, mark_dirty, mask_outside, tiles_for}
 use pixel_raster::PixelFrame as Frame;
 use pixel_core::surfaces::{OpaqueArea, Rect};
 
+enum Prepared {
+    Unchanged,
+    Empty,
+    Clear,
+    Pixels(Vec<u8>),
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Patched {
     pub(super) live: Vec<Patch>,
@@ -202,31 +209,54 @@ impl Kitty {
         let start = out.len();
         mark_dirty(&mut self.patches.tiles, damage);
         let mut report = TileReport::default();
-        for index in 0..self.patches.tiles.len() {
+        // Comparing a tile with what is on screen and preparing its pixels touch only that tile, so dirty tiles do
+        // that work on several threads; handing them to the terminal stays in order on this one.
+        let patches = &self.patches;
+        let prepared: Vec<(usize, Rect, Prepared)> = {
+            use rayon::prelude::*;
+            let dirty: Vec<usize> = (0..patches.tiles.len()).filter(|&i| patches.tiles[i].dirty).collect();
+            pixel_core::parallel::pool().install(|| dirty
+                .into_par_iter()
+                .map(|index| {
+                    let tile = &patches.tiles[index];
+                    let rect = tile.rect.clamped(size.0, size.1);
+                    let unchanged = tile.sent && patches.changed_within(canvas, rect).is_none();
+                    let work = if unchanged {
+                        Prepared::Unchanged
+                    } else if rect.is_empty() {
+                        Prepared::Empty
+                    } else if super::transparent(canvas, rect) {
+                        Prepared::Clear
+                    } else {
+                        let mut pixels = vec![0u8; rect.area() as usize * 4];
+                        super::copy_rect_into(canvas, rect, frame.premultiplied, &mut pixels);
+                        Prepared::Pixels(pixels)
+                    };
+                    (index, rect, work)
+                })
+                .collect())
+        };
+        for (index, rect, work) in prepared {
             let tile = self.patches.tiles[index].clone();
-            if !tile.dirty {
-                continue;
-            }
             report.dirty += 1;
-            let rect = tile.rect.clamped(size.0, size.1);
             let mut now_sent = tile.sent;
-            let unchanged = tile.sent && self.patches.changed_within(canvas, rect).is_none();
-            if unchanged {
-                report.unchanged += 1;
-            }
-            if !rect.is_empty() && !unchanged {
-                if super::transparent(canvas, rect) {
+            match work {
+                Prepared::Unchanged => report.unchanged += 1,
+                Prepared::Empty => self.patches.remember_exact(canvas, rect),
+                Prepared::Clear => {
                     if tile.sent {
                         out.extend_from_slice(&crate::kitty::kitty_delete_one(tile.id));
                         now_sent = false;
                         report.cleared += 1;
                     }
-                } else {
-                    self.place_image(out, tile.id, rect, TILE_Z, tile.sent, |buf| super::copy_rect_into(canvas, rect, frame.premultiplied, buf))?;
+                    self.patches.remember_exact(canvas, rect);
+                }
+                Prepared::Pixels(pixels) => {
+                    self.place_image(out, tile.id, rect, TILE_Z, tile.sent, |buf| buf.copy_from_slice(&pixels))?;
                     now_sent = true;
                     report.sent.push(rect);
+                    self.patches.remember_exact(canvas, rect);
                 }
-                self.patches.remember_exact(canvas, rect);
             }
             let tile = &mut self.patches.tiles[index];
             tile.dirty = false;

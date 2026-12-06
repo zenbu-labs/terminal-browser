@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+pixel-shader = { workspace = true }
 rayon = "1"
 rustix = { workspace = true }
 libc = { workspace = true }

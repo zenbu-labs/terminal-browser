@@ -11,6 +11,7 @@ mod defaults;
 mod paste;
 mod pointer;
 mod scroll;
+mod shaders;
 #[cfg(test)]
 mod tests;
 
@@ -102,6 +103,7 @@ pub enum EngineEvent {
         marks: Vec<MarkRef>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
     },
     Caret {
@@ -110,12 +112,19 @@ pub enum EngineEvent {
         key: Option<String>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
     },
     Lines {
         view: usize,
         node: NodeId,
         key: Option<String>,
         lines: Vec<std::ops::Range<usize>>,
+    },
+    ShaderEnd {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        shader: String,
     },
     Submit {
         view: usize,
@@ -253,6 +262,12 @@ pub enum EngineEvent {
         rect: PxRect,
         parts: Vec<(String, usize, usize)>,
     },
+    Copy {
+        view: usize,
+        path: Vec<NodeId>,
+        text: String,
+        parts: Vec<CopyPart>,
+    },
     Log(logging::LogEntry),
     Profile(ProfileData),
 }
@@ -287,6 +302,7 @@ pub struct Engine {
     host_visible: bool,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
     default_menu: bool,
+    copy_on_select: bool,
     menu: MenuController,
     inspect_mode: bool,
     inspect_view: usize,
@@ -382,6 +398,7 @@ impl Engine {
             host_visible: true,
             profile: info.device.scroll.clone(),
             default_menu: false,
+            copy_on_select: false,
             menu: MenuController::default(),
             inspect_mode: false,
             inspect_view: 0,
@@ -482,6 +499,10 @@ impl Engine {
         if !enabled {
             self.close_menu();
         }
+    }
+
+    pub fn set_copy_on_select(&mut self, enabled: bool) {
+        self.copy_on_select = enabled;
     }
 
     pub fn set_inspect_mode(&mut self, enabled: bool) {
@@ -616,7 +637,7 @@ impl Engine {
         self.frame()?;
         self.sync_pointer_shape();
         self.emit_input_lines(out);
-        let out_empty = out.is_empty();
+        let out_empty = out.is_empty() && self.pending.is_empty();
         let mut first_wait = if !self.host_visible {
             if out_empty { wait } else { Some(Duration::ZERO) }
         } else if self.frame_deferred && let Some(due) = self.frame_due {
@@ -976,12 +997,40 @@ impl Engine {
         Ok(())
     }
 
+    // Reports the text as written to the clipboard, without inline mark placeholders; parts keep the node's own offsets.
+    fn push_copy(&mut self, view: usize, from: NodeId, text: String, ranges: Vec<(NodeId, std::ops::Range<usize>)>) {
+        let text = text.chars().filter(|&c| c != crate::text_input::MARK_CHAR).collect();
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        self.comp.views[view].tree.flush_layout(fonts, base_px);
+        let tree = &self.comp.views[view].tree;
+        let parts = ranges
+            .into_iter()
+            .filter_map(|(id, range)| {
+                let key = tree.key_of(id)?.to_string();
+                let rects = tree.range_rects(id, range.clone(), &self.fonts);
+                Some(CopyPart { key, start: range.start, end: range.end, rects })
+            })
+            .collect();
+        let path = std::iter::successors(Some(from), |&id| tree.parent(id)).collect();
+        self.pending.push(EngineEvent::Copy { view, path, text, parts });
+    }
+
     pub fn attach_rich_clipboard(&mut self, token: u64, marks: Vec<(usize, String)>) {
         self.clipboard.attach_rich(self.backend.as_mut(), token, marks);
     }
 
 }
 
+
+// A text node's share of a copy: its key, the copied byte range, and one rect per line it covers in view pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyPart {
+    pub key: String,
+    pub start: usize,
+    pub end: usize,
+    pub rects: Vec<PxRect>,
+}
 
 pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
     let probe = font

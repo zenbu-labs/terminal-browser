@@ -1,0 +1,58 @@
+pxs 1
+
+param speed = 2
+param old = 0
+param falling = 0
+
+block = max(1, round(font / 7))
+dur = (if falling > 0 { 480 } else { 760 }) / speed
+
+let u = block / 2
+let ms = t * speed
+let hit = cell(if falling > 0 { n } else { min(old, n - 1) }) / u
+let hop = ms / 480
+let above = 17 + 70 * hop - 87 * hop * hop
+let flight = if ms < 100 { #ffffff } else if ms < 200 { #fff7c2 } else if ms < 320 { #ffd166 } else { #ff9f1c }
+let landed = if ms < 460 { flight } else if ms < 520 { #e9cfa6 } else { #00000000 }
+
+sprite bomb {
+  k = #565668
+  h = #b9b9d0
+  w = #b08968
+  y = if hash(floor(ms / 45)) > 0.5 { #fff1a8 } else { #ff8c1a }
+  ".....y.." "....w..." "..kkkk.." ".kkkkkk." "kkhkkkkk" "kkhkkkkk" ".kkkkkk." "..kkkk.."
+}
+
+sprite flash {
+  w = #ffffff
+  "..w.." "..w.." "wwwww" "..w.."
+}
+
+blocks {
+  let age = ms - rand(1) * 70
+  let away = home / u - hit
+  let life = 200 + min(220, len(away) * 0.9) + rand(2) * 120
+  let k = clamp(age / life, 0, 1)
+  let ease = 1 - (1 - k) * (1 - k) * (1 - k)
+  let arc = sin(pi * k) * ((rand(3) - 0.5) * 26 - 4)
+  let land = clamp((age - life) / 120, 0, 1)
+  let big = src.a > 0.2
+  pos = if falling > 0 || k >= 1 { home } else { snap((hit + away * ease + vec2(0, arc)) * u, block) }
+  tint = if falling > 0 { #00000000 } else if land > 0 { landed } else { flight }
+  solid = if falling > 0 || !big { 0 } else { 1 - land }
+  alpha = if falling > 0 { 1 } else if age < 0 { 0 } else if big { 1 } else { land }
+}
+
+emit 17 {
+  let j = i - 1
+  let s = ms / 1000
+  let life = 220 + hash(j, 3) * 260
+  let angle = hash(j, 1) * 2 * pi
+  let velocity = 60 + hash(j, 2) * 110
+  let fly = vec2(cos(angle) * velocity * s, sin(angle) * velocity * s * 0.8 - 30 * s + 160 * s * s)
+  let step = clamp(ms / life, 0, 1) * 4
+  pos = if i > 0 { snap((hit + fly) * u, block) } else if falling > 0 { snap((hit - vec2(8, above + 8)) * u + block / 2, block) } else { snap((hit - vec2(4, 4)) * u, block) }
+  shape = if i > 0 { 0 } else if falling > 0 { bomb } else { flash }
+  color = if step < 1 { #ffffff } else if step < 2 { #ffd166 } else if step < 3 { #ff8c1a } else { #e03a0c }
+  alpha = if i < 1 { (if falling > 0 || ms < 90 { 1 } else { 0 }) } else if falling > 0 || ms > life { 0 } else { 1 }
+}

@@ -17,7 +17,7 @@ pub fn row_bands<R: Send>(
     }
     let band = rows.div_ceil(workers);
     let results = std::sync::Mutex::new(Vec::new());
-    rayon::in_place_scope(|scope| {
+    pool().in_place_scope(|scope| {
         let mut rest = dst;
         let mut first = 0;
         while first < rows {
@@ -42,6 +42,21 @@ pub fn row_bands<R: Send>(
 }
 
 const MAX_WORKERS: usize = 6;
+
+// The threads that paint alongside the engine thread. They run at the engine's interactive priority, so the system
+// keeps them on the fast cores instead of the efficiency cores background work gets.
+pub fn pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_WORKERS));
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(workers)
+            .thread_name(|i| format!("pixel-paint-{i}"))
+            .start_handler(|_| crate::throttle::prefer_interactive())
+            .build()
+            .unwrap_or_else(|_| rayon::ThreadPoolBuilder::new().num_threads(1).build().expect("a one-thread pool always builds"))
+    })
+}
 
 pub fn move_rows(buf: &mut [u8], stride: usize, bytes: std::ops::Range<usize>, rows: std::ops::Range<usize>, dy: isize, min_bytes: usize) {
     let (x, len) = (bytes.start, bytes.len());

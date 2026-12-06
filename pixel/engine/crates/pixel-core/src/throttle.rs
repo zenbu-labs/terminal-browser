@@ -91,17 +91,115 @@ pub(crate) fn sleep_until(at: std::time::Instant) {
         let Some(left) = at.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) else {
             return;
         };
-        if left > Duration::from_millis(2) {
-            std::thread::sleep(left - Duration::from_millis(2));
-        } else if left > Duration::from_micros(500) {
-            std::thread::sleep(Duration::from_micros(100));
+        if left > Duration::from_micros(500) {
+            exact_timer::sleep(left - Duration::from_micros(200));
         } else {
             std::hint::spin_loop();
         }
     }
 }
 
-pub(crate) fn prefer_current_thread() {
+pub(crate) fn wait_readable<const N: usize>(fds: [std::os::fd::BorrowedFd<'_>; N], timeout: Option<std::time::Duration>) -> std::io::Result<[bool; N]> {
+    exact_timer::wait_readable(fds, timeout)
+}
+
+// macOS stretches the sleeps and poll timeouts of processes started from background launchd jobs by up to 100 ms.
+// A kqueue timer marked critical is exempt, so timed waits go through one.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+mod exact_timer {
+    use std::io;
+    use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
+    use std::time::Duration;
+
+    thread_local! {
+        static QUEUE: Option<OwnedFd> = {
+            let fd = unsafe { libc::kqueue() };
+            (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+        };
+    }
+
+    fn change(queue: &OwnedFd, flags: u16, after: Duration) -> bool {
+        let event = libc::kevent {
+            ident: 1,
+            filter: libc::EVFILT_TIMER,
+            flags,
+            fflags: libc::NOTE_USECONDS | libc::NOTE_CRITICAL,
+            data: after.as_micros().min(isize::MAX as u128) as isize,
+            udata: std::ptr::null_mut(),
+        };
+        unsafe { libc::kevent(queue.as_raw_fd(), &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) == 0 }
+    }
+
+    fn drain(queue: &OwnedFd) {
+        let mut fired = [unsafe { std::mem::zeroed::<libc::kevent>() }; 1];
+        let now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, fired.as_mut_ptr(), 1, &now) };
+    }
+
+    pub(super) fn sleep(duration: Duration) {
+        QUEUE.with(|queue| {
+            let Some(queue) = queue.as_ref().filter(|queue| change(queue, libc::EV_ADD | libc::EV_ONESHOT, duration)) else {
+                return std::thread::sleep(duration);
+            };
+            let mut fired = [unsafe { std::mem::zeroed::<libc::kevent>() }; 1];
+            unsafe { libc::kevent(queue.as_raw_fd(), std::ptr::null(), 0, fired.as_mut_ptr(), 1, std::ptr::null()) };
+        })
+    }
+
+    pub(super) fn wait_readable<const N: usize>(fds: [BorrowedFd<'_>; N], timeout: Option<Duration>) -> io::Result<[bool; N]> {
+        QUEUE.with(|queue| {
+            let timer = match timeout {
+                Some(after) if !after.is_zero() => queue.as_ref().filter(|queue| change(queue, libc::EV_ADD | libc::EV_ONESHOT, after)),
+                _ => None,
+            };
+            let mut polled: Vec<libc::pollfd> = fds.iter().chain(timer.map(|queue| queue.as_fd()).as_ref()).map(|fd| libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+            let wait_ms = match (timer, timeout) {
+                (Some(_), _) | (None, None) => -1,
+                (None, Some(after)) => after.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32,
+            };
+            let result = unsafe { libc::poll(polled.as_mut_ptr(), polled.len() as libc::nfds_t, wait_ms) };
+            if let Some(queue) = timer {
+                change(queue, libc::EV_DELETE, Duration::ZERO);
+                drain(queue);
+            }
+            if result < 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+            Ok(std::array::from_fn(|i| polled[i].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0))
+        })
+    }
+
+}
+
+#[cfg(not(target_os = "macos"))]
+#[allow(unsafe_code)]
+mod exact_timer {
+    use std::io;
+    use std::os::fd::{AsRawFd, BorrowedFd};
+    use std::time::Duration;
+
+    pub(super) fn sleep(duration: Duration) {
+        std::thread::sleep(duration)
+    }
+
+    pub(super) fn wait_readable<const N: usize>(fds: [BorrowedFd<'_>; N], timeout: Option<Duration>) -> io::Result<[bool; N]> {
+        let mut polled = fds.map(|fd| libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 });
+        let wait_ms = timeout.map_or(-1, |after| after.as_micros().div_ceil(1000).min(i32::MAX as u128) as i32);
+        if unsafe { libc::poll(polled.as_mut_ptr(), N as libc::nfds_t, wait_ms) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        Ok(polled.map(|fd| fd.revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0))
+    }
+}
+
+pub(crate) fn prefer_interactive() {
     #[cfg(target_os = "macos")]
     #[allow(unsafe_code)]
     {
@@ -110,6 +208,14 @@ pub(crate) fn prefer_current_thread() {
             fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
         }
         unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
+    }
+}
+
+pub(crate) fn prefer_current_thread() {
+    prefer_interactive();
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    {
         #[repr(C)]
         struct TimeConstraint {
             period: u32,
@@ -212,6 +318,39 @@ mod tests {
         assert_eq!(idle.rate(), 8.0);
         idle.set_rate(99.0);
         assert_eq!(idle.rate(), 50.0);
+    }
+
+    #[test]
+    fn timed_waits_end_close_to_their_deadline() {
+        use std::os::fd::AsFd;
+        let (quiet, _other) = std::os::unix::net::UnixStream::pair().unwrap();
+        let median = |wait: &dyn Fn()| {
+            let mut took: Vec<Duration> = (0..9)
+                .map(|_| {
+                    let start = Instant::now();
+                    wait();
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            took[4]
+        };
+        let polled = median(&|| assert_eq!(wait_readable([quiet.as_fd()], Some(Duration::from_millis(2))).unwrap(), [false]));
+        let slept = median(&|| sleep_until(Instant::now() + Duration::from_millis(2)));
+        assert!(polled >= Duration::from_millis(2) && polled < Duration::from_millis(20), "poll took {polled:?}");
+        assert!(slept >= Duration::from_millis(2) && slept < Duration::from_millis(20), "sleep took {slept:?}");
+    }
+
+    #[test]
+    fn wait_readable_reports_which_inputs_are_ready() {
+        use std::io::Write;
+        use std::os::fd::AsFd;
+        let (quiet, _quiet_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (ready, mut ready_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        ready_peer.write_all(b"x").unwrap();
+        assert_eq!(wait_readable([quiet.as_fd(), ready.as_fd()], None).unwrap(), [false, true]);
+        assert_eq!(wait_readable([quiet.as_fd(), ready.as_fd()], Some(Duration::from_secs(5))).unwrap(), [false, true]);
+        assert_eq!(wait_readable([quiet.as_fd()], Some(Duration::ZERO)).unwrap(), [false]);
     }
 
     #[test]

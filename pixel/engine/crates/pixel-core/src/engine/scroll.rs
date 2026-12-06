@@ -111,6 +111,7 @@ impl Engine {
                 .any(|&id| Axis::BOTH.iter().any(|&axis| scrolling(tree, id, axis)))
         });
         scrolling
+            || self.shaders_running()
             || self.select_scrolling()
             || self.bars_animating()
             || self.backend.animating()

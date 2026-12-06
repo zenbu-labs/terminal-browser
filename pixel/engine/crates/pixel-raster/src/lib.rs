@@ -4,6 +4,7 @@ mod effects;
 mod glyphs;
 mod layer;
 mod opaque;
+mod shader;
 #[cfg(test)]
 mod tree_tests;
 mod verify;
@@ -37,6 +38,7 @@ struct ViewPixels {
     layer_canvases: Option<LayerCanvases>,
     drawn_from: Option<std::sync::Arc<Item>>,
     rendered_for: Vec<layer::ReuseKey>,
+    shaders: shader::Shaders,
 }
 
 struct Painted {
@@ -78,9 +80,6 @@ impl Raster {
                 Damage::Whole => (vec![Rect::sized(view.size.0, view.size.1)], true),
                 Damage::Parts(parts) => (parts.to_vec(), false),
             };
-            if view.size.0 == 0 || view.size.1 == 0 {
-                continue;
-            }
             pixel_core::profiler::set_view(view.view as u32);
             let pixels = &mut self.views[view.view];
             let resized = (pixels.canvas.width, pixels.canvas.height) != view.size;
@@ -88,7 +87,13 @@ impl Raster {
                 pixels.canvas = Canvas::new(view.size.0, view.size.1);
             }
             let (mut parts, whole) = if resized { (vec![Rect::sized(view.size.0, view.size.1)], true) } else { (parts, whole) };
+            let effects = pixels.shaders.prepare(&shader::Pass { root: &view.scene.root, fonts: frame.fonts, host_surfaces: options.host_surfaces, size: view.size, clear: view.clear, changed: (!whole).then_some(&parts[..]) });
             let shift = view.shift.filter(|_| !whole);
+            if !whole {
+                let moved = shift.map_or(0, |s| s.dy);
+                parts.extend(effects.iter().flat_map(|r| [*r, Rect { y: (i64::from(r.y) + moved as i64).max(0) as u32, ..*r }]).map(|r| r.clamped(view.size.0, view.size.1)).filter(|r| !r.is_empty()));
+                drop_covered(&mut parts);
+            }
             if let Some(shift) = shift {
                 pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shift.rect, shift.dy));
                 parts.extend(shift.over.iter().copied());
@@ -98,9 +103,9 @@ impl Raster {
                 parts = effects::widen_to_backdrops(root, parts, view.size);
             }
             pixel_core::profiler::count("paint.px", || parts.iter().map(|p| p.area()).sum());
-            draw::paint_scene(&mut pixels.canvas, root, frame.fonts, options.host_surfaces, &parts, Some(view.clear), None);
+            draw::paint_scene(&mut pixels.canvas, root, frame.fonts, options.host_surfaces, &parts, Some(view.clear), None, Some(&pixels.shaders));
             if verify::enabled() {
-                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift);
+                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift, &pixels.shaders);
             }
             let changed: Vec<Rect> = parts.iter().copied().chain(shift.map(|s| s.rect)).collect();
             let opaque = opaque_areas(root);
@@ -160,7 +165,7 @@ impl Raster {
             self.compose(frame, &painted, overlays || overlaid || frame.relayout, options.direct);
             debug_assert_eq!(self.direct.is_some(), shown_alone.is_some());
             if overlays {
-                let mut painter = draw::Painter { canvas: &mut self.frame, fonts: frame.fonts, host_surfaces: options.host_surfaces, occluders: Vec::new(), only: None };
+                let mut painter = draw::Painter { canvas: &mut self.frame, fonts: frame.fonts, host_surfaces: options.host_surfaces, occluders: Vec::new(), only: None, shaders: None, halt: None, halted: false };
                 for op in frame.overlay {
                     painter.op(op);
                 }
@@ -370,6 +375,19 @@ fn blit(dst: &mut Canvas, src: &Canvas, origin_x: u32, region: Rect, straighten:
         },
         |(), ()| (),
     );
+}
+
+fn drop_covered(parts: &mut Vec<Rect>) {
+    let covers = |a: Rect, b: Rect| a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
+    let mut i = 0;
+    while i < parts.len() {
+        let part = parts[i];
+        if parts.iter().enumerate().any(|(j, &other)| j != i && covers(other, part) && (other != part || j < i)) {
+            parts.remove(i);
+        } else {
+            i += 1;
+        }
+    }
 }
 
 #[cfg(test)]

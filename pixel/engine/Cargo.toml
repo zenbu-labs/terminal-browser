@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pixel-core", "crates/pixel-cells", "crates/pixel-raster", "crates/pixel-kitty", "crates/pixel-terminal", "crates/pixel-bridge", "crates/pixel-node", "crates/pixel-video"]
+members = ["crates/pixel-core", "crates/pixel-shader", "crates/pixel-cells", "crates/pixel-raster", "crates/pixel-kitty", "crates/pixel-terminal", "crates/pixel-bridge", "crates/pixel-node", "crates/pixel-video"]
 exclude = ["vendor"]
 
 [workspace.package]
@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 pixel-core = { path = "crates/pixel-core" }
+pixel-shader = { path = "crates/pixel-shader" }
 pixel-cells = { path = "crates/pixel-cells" }
 pixel-raster = { path = "crates/pixel-raster" }
 pixel-kitty = { path = "crates/pixel-kitty" }
@@ -53,6 +54,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.pixel-node]
+opt-level = 2
+
+[profile.dev.package.pixel-shader]
 opt-level = 2
 
 [profile.dev]

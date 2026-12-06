@@ -1,0 +1,56 @@
+pxs 1
+
+param speed = 2
+param old = 0
+param falling = 0
+
+block = max(1, round(font / 7))
+dur = (if falling > 0 { 480 } else { 1150 }) / speed
+
+let u = block / 2
+let ms = t * speed
+let hit = cell(if falling > 0 { n } else { min(old, n - 1) }) / u
+let hop = ms / 480
+let above = 17 + 70 * hop - 87 * hop * hop
+let twinkle = floor((ms + 480) / 170)
+let area = size / u
+
+sprite tree {
+  y = #ffd166
+  g = #2fbf71
+  r = #ff4d4d
+  b = #60a5fa
+  t = #8b5e34
+  "...y..." "...g..." "..ggg.." "..grg.." ".ggggg." ".gbggg." "ggggrgg" "gyggggg" "...t..."
+}
+
+blocks {
+  let age = ms - rand(1) * 70
+  let away = home / u - hit
+  let life = 200 + min(220, len(away) * 0.9) + rand(2) * 120
+  let k = clamp(age / life, 0, 1)
+  let ease = 1 - (1 - k) * (1 - k) * (1 - k)
+  let arc = sin(pi * k) * ((rand(3) - 0.5) * 26 - 4)
+  let land = clamp((age - life) / 120, 0, 1)
+  let big = src.a > 0.2
+  let bulb = floor(rand(3) * 3)
+  let flight = if bulb < 1 { #ff4d4d } else if bulb < 2 { #3ddc84 } else { #ffd166 }
+  let lit = mod(char + twinkle, 3)
+  let light = if ms >= 1100 { #00000000 } else if lit < 1 { #ff4d4d } else if lit < 2 { #3ddc84 } else { #ffd166 }
+  pos = if falling > 0 || k >= 1 { home } else { snap((hit + away * ease + vec2(0, arc)) * u, block) }
+  tint = if falling > 0 { #00000000 } else if land > 0 { light } else { flight }
+  solid = if falling > 0 || !big { 0 } else { 1 - land }
+  alpha = if falling > 0 { 1 } else if age < 0 { 0 } else if big { 1 } else { land }
+}
+
+emit 31 {
+  let j = i - 1
+  let s = ms / 1000
+  let drift = 28 + hash(j, 2) * 50
+  let flake = vec2(-10 + hash(j, 1) * (area.x + 20) + sin(s * 3 + j) * 4, -46 + hash(j, 3) * 30 + drift * s)
+  let melted = hash(j, 9) < ms / 1150 - 0.25 || flake.y >= area.y + 2
+  pos = if i > 0 { snap(flake * u, block) } else { snap((hit - vec2(7, above + 9)) * u + block / 2, block) }
+  shape = if i > 0 { 0 } else { tree }
+  color = if hash(j, 4) > 0.5 { #ffffff } else { #bcd4ff }
+  alpha = if i < 1 { falling } else if falling > 0 || melted { 0 } else { 1 }
+}

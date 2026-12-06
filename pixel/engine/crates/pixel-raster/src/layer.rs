@@ -79,6 +79,11 @@ struct List<'a> {
 }
 
 pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
+    let mut running = false;
+    root.shader_runs(&mut |run| running |= run.running());
+    if running {
+        return Vec::new();
+    }
     let mut lists = Vec::new();
     find_lists(root, Some(root.bounds), &mut Vec::new(), &mut lists);
     let mut biggest_first: Vec<usize> = (0..lists.len()).collect();
@@ -292,7 +297,7 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
             continue;
         }
         let content = &mut canvases.content;
-        paint_scene(content, root, fonts, host_surfaces, &[rect], Some(clear), Some(&skip));
+        paint_scene(content, root, fonts, host_surfaces, &[rect], Some(clear), Some(&skip), None);
         under.push(content.raw_copy(rect));
     }
     let mut overlays = Vec::new();

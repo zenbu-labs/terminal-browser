@@ -1,0 +1,16 @@
+pxs 1
+
+param speed = 2
+
+block = max(1, round(font / 7))
+dur = (n * 30 + 900) / speed
+
+let ms = t * speed
+let calm = 1 - ms / (n * 30 + 900)
+
+blocks {
+  let bob = sin(ms / 80 + char) * 2 * calm
+  pos = home + vec2(0, round(bob * block / 2))
+  tint = hsl(mod(char * 25 + ms / 3, 360), 0.9, 0.7)
+  alpha = if ms < char * 30 { 0 } else { 1 }
+}

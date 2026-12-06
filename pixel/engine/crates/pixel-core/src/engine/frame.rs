@@ -71,12 +71,13 @@ impl Engine {
             || self.backend.pending_present()
             || self.comp.active_views().iter().any(|&i| {
                 let view = &self.comp.views[i];
-                view.tree.dirty() || !view.damage_parts.is_empty() || view.scene_size != view.size
+                view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
             })
     }
 
     pub(super) fn frame(&mut self) -> io::Result<()> {
         self.apply_scroll_requests();
+        self.tick_shaders();
         if !self.host_visible {
             return self.keep_presenter_tidy_while_hidden();
         }
@@ -105,7 +106,7 @@ impl Engine {
             .filter_map(|&i| {
                 let view = &self.comp.views[i];
                 let resized = view.scene_size != view.size;
-                (resized || view.tree.dirty() || !view.damage_parts.is_empty()).then_some((i, resized))
+                (resized || view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass).then_some((i, resized))
             })
             .collect();
         if self.backend.pending_present() {
@@ -132,6 +133,7 @@ impl Engine {
                 let base_px = self.base_px;
                 let view = &mut self.comp.views[i];
                 let mut parts = std::mem::take(&mut view.damage_parts);
+                let shader_pass = std::mem::take(&mut view.shader_pass);
                 view.tree.flush_layout(fonts, base_px);
                 for surface in view.tree.take_changed_surfaces() {
                     for (abs, visible) in view.tree.surface_rects(surface) {
@@ -155,6 +157,8 @@ impl Engine {
                     }
                     view.scene = scene;
                     view.scene_size = size;
+                    view.shaders = view.scene.root.has_shaders();
+                    view.scene.root.shader_runs(&mut |run| view.shaders_running |= !run.ended && run.program.0.is_animated());
                     match changed {
                         Some(changed) => parts.extend(changed.into_iter().map(|r| Rect::covering(r.outset(1.0)))),
                         None => everything = everything.or(Some("everything was invalidated")),
@@ -172,7 +176,7 @@ impl Engine {
                         crate::verify::report(&format!("view {i} whole: {why} ({area}px in {} rects)", parts.len()), true);
                     }
                     damage.push((i, None, None));
-                } else if !parts.is_empty() {
+                } else if !parts.is_empty() || shader_pass {
                     if let Some(shift) = &shift {
                         crate::profiler::count("shift.px", || shift.rect.area());
                     }

@@ -272,8 +272,19 @@ impl Engine {
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;
+                            if self.copy_on_select
+                                && let Some(input) = self.comp.views[view].tree.input_mut(id).filter(|input| input.selection().is_some())
+                            {
+                                let reply = input.apply(crate::text_input::InputAction::Copy);
+                                self.finish_reply(view, id, reply, super::ChangeSource::Edit, out)?;
+                            }
                         }
-                        DragTarget::Text { .. } => self.comp.views[view].tree.doc_select_up(),
+                        DragTarget::Text { .. } => {
+                            self.comp.views[view].tree.doc_select_up();
+                            if self.copy_on_select && self.comp.views[view].tree.doc_selection().is_some_and(|sel| !sel.is_collapsed()) {
+                                self.copy_doc_selection(view)?;
+                            }
+                        }
                         DragTarget::Node(path) => {
                             let local = self.comp.to_local(view, point);
                             out.push(EngineEvent::Drag {

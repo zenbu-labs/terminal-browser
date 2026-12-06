@@ -712,40 +712,18 @@ impl Terminal {
         if blocking && std::mem::take(&mut self.wake_missed_by_blocking_wait) {
             return Ok(false);
         }
-        let timeout = match wait {
-            Some(w) => Some(
-                rustix::event::Timespec::try_from(w)
-                    .map_err(|_| io::Error::other("timeout out of range"))?,
-            ),
-            None => None,
-        };
-        let poll = |fds: &mut [rustix::event::PollFd<'_>]| match rustix::event::poll(
-            fds,
-            timeout.as_ref(),
-        ) {
-            Ok(n) => Ok(n),
-            Err(rustix::io::Errno::INTR) => Ok(0),
-            Err(e) => Err(io::Error::from(e)),
-        };
-        let stdin_borrow = self.io.read_fd();
-        let stdin_fd = rustix::event::PollFd::new(&stdin_borrow, rustix::event::PollFlags::IN);
+        let stdin = self.io.read_fd();
         match &self.wake_rx {
             None => {
-                let mut fds = [stdin_fd];
-                Ok(poll(&mut fds)? > 0)
+                let [input] = pixel_core::backend::wait_readable([stdin], wait)?;
+                Ok(input)
             }
             Some(wake) => {
-                let mut fds = [
-                    stdin_fd,
-                    rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN),
-                ];
-                poll(&mut fds)?;
-                let woken = fds[1].revents().contains(rustix::event::PollFlags::IN);
+                let [input, woken] = pixel_core::backend::wait_readable([stdin, std::os::fd::AsFd::as_fd(wake)], wait)?;
                 if woken {
                     let mut sink = [0u8; 64];
                     while matches!(rustix::io::read(wake, &mut sink), Ok(n) if n > 0) {}
                 }
-                let input = fds[0].revents().contains(rustix::event::PollFlags::IN);
                 self.wake_missed_by_blocking_wait = woken && !blocking;
                 Ok(input)
             }

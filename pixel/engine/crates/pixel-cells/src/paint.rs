@@ -231,6 +231,11 @@ impl ScenePainter<'_> {
                     self.clips.pop();
                 }
             }
+            Op::Shader(run) => {
+                for op in &run.source {
+                    self.op(op);
+                }
+            }
             Op::Rect { rect, color, .. } => self.fill_rect(*rect, *color, false),
             Op::Selection { rect, color } => self.fill_rect(*rect, *color, true),
             Op::Rule { rect, color } => self.rule(*rect, *color),
