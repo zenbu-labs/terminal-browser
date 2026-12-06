@@ -530,7 +530,7 @@ async function newTabCommand(typed: string | undefined, key: string | undefined)
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  await requireGraphics(check, Boolean(interactiveTty()));
+  await requireGraphics(check);
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
@@ -606,12 +606,11 @@ function unsupportedGraphicsMessage(color: boolean): string {
   ].join("\n");
 }
 
-async function requireGraphics(check: TerminalCheck, here: boolean) {
+async function requireGraphics(check: TerminalCheck) {
   if (!check.passthrough && check.terminal) {
-    if (!here) return;
     if (interactiveTty() && (await askToAllowPassthrough(check.terminal))) {
       asked = checkTerminal(check.terminal);
-      return requireGraphics(await asked, here);
+      return requireGraphics(await asked);
     }
     process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
     process.exit(1);
@@ -699,7 +698,7 @@ async function openCommand(args: string[]) {
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
-  await requireGraphics(await currentTerminal(), !split && Boolean(interactiveTty()));
+  await requireGraphics(await currentTerminal());
   const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
     return openHere(argv);
