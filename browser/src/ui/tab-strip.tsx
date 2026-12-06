@@ -524,7 +524,7 @@ export function TabStrip({
     innerGap +
     (active ? active.title.length + 1 : 0) * charW +
     (active ? indicatorCount(active) * (slotW + innerGap) : 0);
-  const sharedWidth = Math.max(scroll ? minSqueezed : minInactive, avail / Math.max(1, tabs.length));
+  const sharedWidth = Math.max(scroll ? minSqueezed : minInactive, Math.floor(avail / Math.max(1, tabs.length)));
   const activeWidth = tabs.length === 1 ? Math.max(rem * 4, Math.min(intrinsicActive, avail)) : sharedWidth;
   const { entries, unfreeze } = useCompactTabs(
     tabs,
