@@ -15,6 +15,7 @@ const ENABLE_PERMANENTLY = "2. enable permanently (updates ~/.tmux.conf)";
 const SHELL_PROMPT = "pages $";
 const OPEN = "terminal-browser open tmux.html";
 const PAGE = { x: 0.5, y: 0.25 };
+const SPLIT_PAGE = { x: 0.75, y: 0.25 };
 const BUTTON = { col: 50, row: 24 };
 const MAGENTA = "#ff00ff";
 const CYAN = "#00ffff";
@@ -49,6 +50,7 @@ function tmuxShell(box, extraEnv = {}) {
       }
     },
     printed: () => tmux("capture-pane", "-p", "-S", "-"),
+    panes: () => tmux("list-panes", "-F", "#{pane_id}").split("\n"),
     async idle() {
       // fixme: placeholder copy
       await until(() => tmux("display-message", "-p", "#{pane_current_command}") === "bash", "the shell back in the tmux pane", 15000);
@@ -146,6 +148,47 @@ tmuxTest("choosing enable permanently with the arrow keys adds the passthrough l
     expect(shell.config()).toBe(`${PASSTHROUGH_CONFIG_LINE}\n`);
     await term.press("ctrl+q");
     expect(await shell.idle()).toBe(RESTORED);
+  } finally {
+    shell.stop();
+    await box.cleanup();
+  }
+});
+
+tmuxTest("open --split inside tmux with passthrough off asks in the calling pane first, then the page opens in the new pane", async ({ launch }) => {
+  const box = sandbox();
+  const shell = tmuxShell(box);
+  const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env, timeout: 60000 });
+  try {
+    await expect(term).toHaveText(SHELL_PROMPT);
+    await term.type("terminal-browser open --split right tmux.html");
+    await term.press("Enter");
+    await expect(term).toHaveText(PASSTHROUGH_PROMPT);
+    expect(shell.panes().length).toBe(1);
+    await term.press("1");
+    await waitForColor(term, SPLIT_PAGE, MAGENTA, 60000);
+    expect(shell.panes().length).toBe(2);
+    expect(shell.passthrough()).toBe("on");
+  } finally {
+    shell.stop();
+    await box.cleanup();
+  }
+});
+
+tmuxTest("opening a page with no terminal on stdin and stdout, as agents do, inside tmux with passthrough off prints the config line, exits 1 and opens no pane", async ({ launch }) => {
+  const box = sandbox();
+  const shell = tmuxShell(box);
+  const output = path.join(box.dir, "opened.txt");
+  const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env });
+  try {
+    await expect(term).toHaveText(SHELL_PROMPT);
+    await term.type(`${OPEN} </dev/null >${output} 2>&1; echo exited:$?`);
+    await term.press("Enter");
+    await expect(term).toHaveText("exited:1", { timeout: 30000 });
+    const printed = fs.readFileSync(output, "utf8");
+    expect(printed.includes(PASSTHROUGH_HINT)).toBe(true);
+    expect(printed.includes(PASSTHROUGH_CONFIG_LINE)).toBe(true);
+    expect(shell.panes().length).toBe(1);
+    expect(shell.passthrough()).toBe("off");
   } finally {
     shell.stop();
     await box.cleanup();
