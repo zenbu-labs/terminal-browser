@@ -17,7 +17,6 @@ function configPathOf(terminal: Terminal): string {
 }
 
 export function passthroughHint(terminal: Terminal): string {
-  // fixme: placeholder copy
   return `graphics inside tmux need passthrough. To enable manually, add this line to ${shownPath(configPathOf(terminal))}\n\n  ${PASSTHROUGH_CONFIG_LINE}\n`;
 }
 
@@ -44,25 +43,20 @@ function enable(terminal: Terminal, choice: Choice, configPath: string): boolean
 
 function options(shownConfigPath: string): { choice: Choice; label: string }[] {
   return [
-    // fixme: placeholder copy
     { choice: "session", label: "enable for session" },
-    // fixme: placeholder copy
     { choice: "always", label: `enable permanently (updates ${shownConfigPath})` },
-    // fixme: placeholder copy
     { choice: "cancel", label: "cancel" },
   ];
 }
 
 function render(shownConfigPath: string, selected: number): string {
   const lines = [
-    // fixme: placeholder copy
     "To display graphics inside tmux, passthrough needs to be enabled:",
     "",
     ...options(shownConfigPath).map(({ label }, index) =>
       index === selected ? `\x1b[1m❯ ${index + 1}. ${label}\x1b[0m` : `  ${index + 1}. ${label}`,
     ),
     "",
-    // fixme: placeholder copy
     `To enable manually, add this line to ${shownConfigPath}`,
     `  ${PASSTHROUGH_CONFIG_LINE}`,
   ];
