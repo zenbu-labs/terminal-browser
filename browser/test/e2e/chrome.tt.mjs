@@ -31,7 +31,7 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await waitForColor(term, PAGE, MAGENTA);
     // fixme: placeholder copy
-    await screen.until(startOf(FIRST, 20), "the page's path in the address bar");
+    await screen.until(startOf("first"), "the page's title in the tab strip");
 
     await term.press("ctrl+t");
     await waitForColorGone(term, NEW_TAB_CARD, MAGENTA);
@@ -47,7 +47,7 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
     await term.press(CLOSE_TAB_KEY);
     await expect(term).toHaveTitle(/^first$/);
     // fixme: placeholder copy
-    await screen.until((drawn) => !startOf("first")(drawn) && drawn, "only one tab");
+    await screen.until((drawn) => !startOf("second")(drawn) && drawn, "only one tab");
 
     await term.press(PALETTE_KEY);
     await screen.node("Record page");
