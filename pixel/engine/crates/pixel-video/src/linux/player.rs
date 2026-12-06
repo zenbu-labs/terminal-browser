@@ -147,7 +147,7 @@ fn decode(channel: &Channel, mut stream: Stream) {
             } else {
                 unrotated.resize(convert_width * convert_height * 4, 0);
                 convert::to_bgra(&planes, colors, convert_width, convert_height, &mut unrotated);
-                convert::rotate(&unrotated, convert_width, convert_height, rotation, &mut bgra);
+                crate::rotate::rotate(&unrotated, convert_width, convert_height, rotation, &mut bgra);
             }
             produced.push(Decoded { generation, index, width: size.0, height: size.1, bgra });
         });

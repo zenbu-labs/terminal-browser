@@ -22,8 +22,10 @@ use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 
 use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 
+mod frames;
 mod still;
 
+pub use frames::{Frames, frame_times, frames};
 pub use still::still;
 
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
@@ -154,7 +156,7 @@ impl AvPlayer {
     }
 }
 
-fn ns(key: &CFString) -> &NSString {
+pub(crate) fn ns(key: &CFString) -> &NSString {
     unsafe { &*std::ptr::from_ref(key).cast::<NSString>() }
 }
 
