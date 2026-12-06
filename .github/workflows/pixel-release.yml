@@ -86,7 +86,7 @@ jobs:
       - run: cargo check --workspace --all-targets
         working-directory: pixel/engine
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: cargo test -p pixel-video
+      - run: cargo test -p pixel-video -p pixel-node
         working-directory: pixel/engine
 
   native:
