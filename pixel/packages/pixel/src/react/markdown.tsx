@@ -1,6 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 
-import { Box, Image, Text, type NodeHandle } from "./components";
+import { Box, Image, MarkedText, Text, type NodeHandle } from "./components";
 import {
   HIGHLIGHT_CAPTURES,
   highlight,
@@ -31,7 +31,9 @@ export interface MarkdownProps {
   /** The family code blocks draw in. */
   codeFamily?: FontFamily;
   onLinkClick?: (href: string) => void;
+  linkMark?: (href: string) => ReactNode | null;
   onCopyCode?: (code: string) => void;
+  onImageClick?: (src: string) => void;
   highlight?: { start: number; end: number } | null;
   highlightBg?: Color;
 }
@@ -46,7 +48,9 @@ type Anchors = MutableRefObject<Map<string, NodeHandle>>;
 interface Nav {
   anchors: Anchors;
   follow: (href: string) => void;
+  linkMark: (href: string) => ReactNode | null;
   copy: (code: string) => void;
+  imageClick: MutableRefObject<((src: string) => void) | undefined>;
 }
 
 export function Markdown({
@@ -56,7 +60,9 @@ export function Markdown({
   streaming,
   codeFamily,
   onLinkClick,
+  linkMark,
   onCopyCode,
+  onImageClick,
   highlight,
   highlightBg,
 }: MarkdownProps) {
@@ -68,6 +74,10 @@ export function Markdown({
   external.current = onLinkClick;
   const copyCode = useRef(onCopyCode);
   copyCode.current = onCopyCode;
+  const imageClick = useRef(onImageClick);
+  imageClick.current = onImageClick;
+  const mark = useRef(linkMark);
+  mark.current = linkMark;
   const nav = useRef<Nav>({
     anchors,
     follow: (href) => {
@@ -77,7 +87,9 @@ export function Markdown({
         external.current?.(href);
       }
     },
+    linkMark: (href) => mark.current?.(href) ?? null,
     copy: (code) => copyCode.current?.(code),
+    imageClick,
   });
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
@@ -336,26 +348,103 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
       return <Box style={{ height: theme.separatorWidth ?? 1, background: theme.separator }} />;
     case "image":
       return (
-        <Image
-          src={block.src}
-          style={{ height: rem * 8, cornerRadius: rem * 0.4 }}
-          placeholder={<Box style={{ background: theme.codeBg }} />}
-        />
+        <Box style={{ flexDirection: "column", alignItems: "start" }}>
+          <Image
+            src={block.src}
+            style={{ maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
+            onClick={nav?.imageClick.current ? () => nav.imageClick.current?.(block.src) : undefined}
+            placeholder={<Box style={{ background: theme.codeBg }} />}
+          />
+        </Box>
       );
     case "table":
       return <Table block={block} theme={theme} rem={rem} nav={nav} index={index} />;
     default:
-      return (
-        <Text
-          id={blockId(index)}
-          style={{ color: theme.fg }}
-          spans={styledSpans(block.text, block.spans, theme, {})}
-          onClick={linkClick(block.spans, nav)}
-        >
-          {block.text}
-        </Text>
-      );
+      return <Paragraph text={block.text} spans={block.spans} theme={theme} nav={nav} index={index} />;
   }
+}
+
+const MARK_CHAR = "\uFFFC";
+const MARK_BYTES = Buffer.byteLength(MARK_CHAR);
+
+function Paragraph({
+  text,
+  spans,
+  theme,
+  nav,
+  index,
+  opts = {},
+}: {
+  text: string;
+  spans: MarkdownSpan[];
+  theme: MarkdownTheme;
+  nav?: Nav;
+  index?: number;
+  opts?: { bold?: boolean; cover?: boolean };
+}) {
+  const marked = nav && withLinkMarks(text, spans, nav);
+  if (!marked) {
+    return (
+      <Text
+        id={blockId(index)}
+        style={{ color: theme.fg }}
+        spans={styledSpans(text, spans, theme, opts)}
+        onClick={linkClick(spans, nav)}
+      >
+        {text}
+      </Text>
+    );
+  }
+  const styled = styledSpans(marked.text, marked.spans, theme, opts)?.map((span) =>
+    span.link && marked.marked.has(span.link) ? { ...span, underline: false } : span
+  );
+  return (
+    <MarkedText
+      id={blockId(index)}
+      text={marked.text}
+      marks={marked.marks.map(({ id, offset }) => ({ id, offset }))}
+      spans={styled}
+      style={{ color: theme.fg, wrap: true, selectable: true }}
+      renderMark={(id) => {
+        const found = marked.marks.find((m) => m.id === id);
+        return found ? <Box onClick={() => nav.follow(found.href)}>{found.node}</Box> : null;
+      }}
+      onClick={linkClick(marked.spans, nav)}
+    />
+  );
+}
+
+function withLinkMarks(text: string, spans: MarkdownSpan[], nav: Nav) {
+  const inserts: { at: number; href: string; node: ReactNode }[] = [];
+  let run: { href: string; end: number } | null = null;
+  for (const span of spans) {
+    if (!span.link) continue;
+    const continues = run !== null && run.href === span.link && run.end === span.start;
+    run = { href: span.link, end: span.end };
+    if (continues || inserts.some((insert) => insert.at === span.start)) continue;
+    const node = nav.linkMark(span.link);
+    if (node != null) inserts.push({ at: span.start, href: span.link, node });
+  }
+  if (inserts.length === 0) return null;
+  const bytes = Buffer.from(text);
+  let out = "";
+  let from = 0;
+  const marks = inserts.map((insert, i) => {
+    out += bytes.subarray(from, insert.at).toString();
+    from = insert.at;
+    const offset = Buffer.byteLength(out);
+    out += MARK_CHAR;
+    return { id: i + 1, offset, href: insert.href, node: insert.node };
+  });
+  out += bytes.subarray(from).toString();
+  const shift = (offset: number, inclusive: boolean) =>
+    offset + MARK_BYTES * inserts.filter((insert) => (inclusive ? insert.at <= offset : insert.at < offset)).length;
+  return {
+    text: out,
+    spans: spans.map((span) => ({ ...span, start: shift(span.start, true), end: shift(span.end, false) })),
+    marks,
+    marked: new Set(inserts.map((insert) => insert.href)),
+  };
 }
 
 function linkClick(spans: MarkdownSpan[], nav?: Nav) {
@@ -448,17 +537,14 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                 }}
               >
                 {cell && (
-                  <Text
-                    id={blockId(index)}
-                    style={{ color: theme.fg }}
-                    spans={styledSpans(cell.text, cell.spans, theme, {
-                      bold: r === 0,
-                      cover: r === 0,
-                    })}
-                    onClick={linkClick(cell.spans, nav)}
-                  >
-                    {cell.text}
-                  </Text>
+                  <Paragraph
+                    text={cell.text}
+                    spans={cell.spans}
+                    theme={theme}
+                    nav={nav}
+                    index={index}
+                    opts={{ bold: r === 0, cover: r === 0 }}
+                  />
                 )}
               </Box>
             );

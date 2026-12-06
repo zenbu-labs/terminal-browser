@@ -115,7 +115,7 @@ function App() {
 
   useEffect(() => {
     resize.current = () => setTick((t) => t + 1);
-    const sampler = new Sampler(terminal);
+    const sampler = new Sampler(terminal, root.tty);
     sampler.on("sample", (sample: Sample) => {
       setSamples((prev) => [...prev.slice(-KEEP_SAMPLES), sample]);
       if (panelsRef.current.length === 0 && sample.browsers.length > 0) {

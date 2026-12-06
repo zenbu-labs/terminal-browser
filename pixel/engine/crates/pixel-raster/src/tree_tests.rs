@@ -445,7 +445,7 @@ fn unified_selection_bands_cover_the_gap_between_nodes() {
     let mut tree = tree_of((400.0, 200.0), children);
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 3, &fonts), &fonts);
     let blocks = tree.doc_selection_blocks(&fonts);
     let (container, bands, color) = blocks.first().cloned().unwrap();
@@ -534,7 +534,7 @@ fn unified_bands_stay_visible_over_child_backgrounds() {
     let mut tree = tree_of((400.0, 200.0), children);
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 4, &fonts), &fonts);
     assert!(!tree.doc_selection_blocks(&fonts).is_empty());
 

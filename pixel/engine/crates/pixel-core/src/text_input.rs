@@ -76,6 +76,25 @@ impl InputGeometry {
         )
     }
 
+    pub fn char_at(
+        &self,
+        text: &str,
+        marks: &[Mark],
+        point: (f32, f32),
+        fonts: &[crate::fonts::Font],
+    ) -> Range<usize> {
+        let font = &fonts[self.font.min(fonts.len() - 1)];
+        point_to_char(
+            text,
+            point.0 - self.origin.0,
+            point.1 - self.origin.1,
+            font,
+            self.px,
+            self.max_width,
+            marks,
+        )
+    }
+
     pub fn caret_rect(
         &self,
         text: &str,
@@ -977,6 +996,28 @@ pub fn point_to_offset(
     let lines = wrap_lines(text, font, px, wrap, marks);
     let line = ((y / line_height(font, px)).floor().max(0.0) as usize).min(lines.len() - 1);
     nearest_column(text, lines[line].clone(), x, font, px, marks)
+}
+
+pub fn point_to_char(
+    text: &str,
+    x: f32,
+    y: f32,
+    font: &crate::fonts::Font,
+    px: f32,
+    wrap: Option<f32>,
+    marks: &[Mark],
+) -> Range<usize> {
+    let lines = wrap_lines(text, font, px, wrap, marks);
+    let line = ((y / line_height(font, px)).floor().max(0.0) as usize).min(lines.len() - 1);
+    let line = lines[line].clone();
+    let mut pen = 0.0;
+    for (i, c) in text[line.clone()].char_indices() {
+        pen += char_advance(font, c, line.start + i, px, marks);
+        if x < pen {
+            return line.start + i..line.start + i + c.len_utf8();
+        }
+    }
+    line.end..line.end
 }
 
 fn nearest_column(

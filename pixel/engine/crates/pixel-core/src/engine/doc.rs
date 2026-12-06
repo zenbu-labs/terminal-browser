@@ -1,11 +1,19 @@
 use std::io;
+use std::time::Instant;
 
 use super::pointer::DragTarget;
 use super::{Engine, EngineEvent};
 use crate::selection::DocSelection;
 use crate::input::KeyEvent;
+use crate::scroll::Axis;
 use crate::text_input::{Granularity, InputAction};
 use crate::tree::{NodeId, PxRect};
+
+const SELECT_SCROLL_ROWS: f32 = 4.0;
+const SELECT_SCROLL_RAMP: f32 = 6.0;
+const SELECT_SCROLL_MAX_ROWS: f32 = 120.0;
+const SELECT_SCROLL_DOUBLING_SECS: f32 = 0.6;
+const SELECT_SCROLL_MAX_BOOST: f32 = 8.0;
 
 impl Engine {
     pub(super) fn apply_doc_action(&mut self, action: InputAction) -> io::Result<()> {
@@ -193,14 +201,96 @@ impl Engine {
 
     pub(super) fn begin_text_selection(&mut self, view: usize, local: (f32, f32)) {
         self.clear_doc_selections(Some(view));
+        let pointer = self.backend.pointer();
         let fonts = &self.fonts;
-        if self.comp.views[view].tree.doc_select_down(local, fonts) {
+        let scroller = self.selection_scroller(view, local);
+        let target = DragTarget::Text { scroller, moved: false };
+        if self.comp.views[view].tree.doc_select_down(local, pointer, fonts) {
             self.collapse_focused_input();
-            self.drag = Some((view, DragTarget::Text));
-        } else if self.comp.views[view].tree.doc_select_down_near(local, fonts) {
-            self.drag = Some((view, DragTarget::Text));
+            self.drag = Some((view, target));
+        } else if self.comp.views[view].tree.doc_select_down_near(local, pointer, fonts) {
+            self.drag = Some((view, target));
         } else {
             self.comp.views[view].tree.doc_collapse();
         }
+    }
+
+    fn selection_scroller(&self, view: usize, local: (f32, f32)) -> Option<NodeId> {
+        let tree = &self.comp.views[view].tree;
+        tree.scroll_nodes().into_iter().rev().find(|&id| {
+            !tree.inert(id)
+                && tree.scroll_max(id, Axis::Y) > 0.0
+                && tree.scroll_area(id).is_some_and(|area| area.rect.contains(local.0, local.1))
+        })
+    }
+
+    fn select_overshoot(&self, view: usize, scroller: NodeId, y: f32) -> f32 {
+        let tree = &self.comp.views[view].tree;
+        let Some(area) = tree.scroll_area(scroller) else {
+            return 0.0;
+        };
+        let edge = self.cell.1 as f32;
+        let bottom = area.rect.y + area.rect.h;
+        let top = if area.rect.y <= 0.0 { area.rect.y + edge } else { area.rect.y };
+        let bottom = if bottom >= self.comp.views[view].size.1 as f32 { bottom - edge } else { bottom };
+        if y < top && area.offset > 0.0 {
+            y - top
+        } else if y > bottom && area.offset < tree.scroll_max(scroller, Axis::Y) {
+            y - bottom
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) fn select_point(&self, view: usize, scroller: Option<NodeId>, local: (f32, f32)) -> (f32, f32) {
+        let over = scroller.map_or(0.0, |id| self.select_overshoot(view, id, local.1));
+        let y = local.1 - over;
+        if over < 0.0 {
+            (local.0, self.comp.views[view].tree.below_stuck(local.0, y))
+        } else {
+            (local.0, y)
+        }
+    }
+
+    fn select_scroll_target(&self) -> Option<(usize, NodeId, (f32, f32), f32)> {
+        let (view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag? else {
+            return None;
+        };
+        if !self.comp.views[view].tree.doc_selecting() {
+            return None;
+        }
+        let local = self.comp.to_local(view, self.cursor?);
+        let over = self.select_overshoot(view, scroller, local.1);
+        (over != 0.0).then_some((view, scroller, local, over))
+    }
+
+    pub(super) fn select_scrolling(&self) -> bool {
+        self.select_scroll_target().is_some()
+    }
+
+    pub(super) fn step_select_scroll(&mut self, dt: f32) {
+        let Some((view, scroller, local, over)) = self.select_scroll_target() else {
+            self.select_scroll_since = None;
+            return;
+        };
+        let held = self.select_scroll_since.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        let boost = 2f32.powf(held / SELECT_SCROLL_DOUBLING_SECS).min(SELECT_SCROLL_MAX_BOOST);
+        let row = self.cell.1 as f32;
+        let rows_per_second =
+            ((SELECT_SCROLL_ROWS + over.abs() / row * SELECT_SCROLL_RAMP) * boost).min(SELECT_SCROLL_MAX_ROWS);
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        let tree = &mut self.comp.views[view].tree;
+        let max = tree.scroll_max(scroller, Axis::Y);
+        if let Some(state) = tree.scroll_state_mut(scroller, Axis::Y) {
+            let next = (state.position + over.signum() * rows_per_second * row * dt).clamp(0.0, max);
+            state.position = next;
+            state.set_target(next);
+        }
+        tree.mark_place();
+        tree.touch_bar(scroller, Axis::Y);
+        tree.flush_layout(fonts, base_px);
+        let point = self.select_point(view, Some(scroller), local);
+        self.comp.views[view].tree.doc_select_drag(point, &self.fonts);
     }
 }

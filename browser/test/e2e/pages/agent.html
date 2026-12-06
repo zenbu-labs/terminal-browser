@@ -1,0 +1,17 @@
+<!doctype html>
+<title>agent</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #224466; color: white; font: 20px sans-serif; }
+</style>
+<label>Name <input id="name"></label>
+<button id="greet">Greet</button>
+<p id="greeting"></p>
+<script>
+  const name = document.getElementById("name");
+  const greeting = document.getElementById("greeting");
+  name.addEventListener("input", () => (document.title = `name:${name.value}`));
+  document.getElementById("greet").addEventListener("click", () => {
+    greeting.textContent = `hello ${name.value}`;
+    document.title = greeting.textContent;
+  });
+</script>

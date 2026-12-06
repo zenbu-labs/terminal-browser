@@ -85,6 +85,10 @@ export class PopupWindow {
     this.focus();
   }
 
+  get webContents(): Electron.WebContents {
+    return this.window.webContents;
+  }
+
   get state(): PopupState {
     return this.stateValue;
   }

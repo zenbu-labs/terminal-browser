@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use rustix::termios::{self, OptionalActions, Termios};
 
-pub use pixel_core::backend::HostColors;
+pub use pixel_core::backend::{HostColors, ProgramStatus};
 pub use pixel_core::{Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind};
 pub(crate) use pixel_kitty::DEFAULT_CELL;
 use pixel_kitty::{HerdrTarget, Wrapper};
@@ -166,6 +166,7 @@ pub struct Terminal {
     hosted: Option<crate::hosted::HostState>,
     host_target: Option<HerdrTarget>,
     pointer_shape_written: bool,
+    status_written: bool,
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
     mouse_held: Option<(MouseButton, (i32, i32))>,
@@ -176,6 +177,7 @@ pub struct Terminal {
     relay_cell: Option<(u32, u32)>,
     wrapper: Wrapper,
     wake_rx: Option<rustix::fd::OwnedFd>,
+    wake_missed_by_blocking_wait: bool,
     waker: Option<Waker>,
     resize_slot: Option<usize>,
     // if the terminal supports https://sw.kovidgoyal.net/kitty/clipboard/
@@ -416,6 +418,7 @@ impl Terminal {
             hosted: None,
             host_target: None,
             pointer_shape_written: false,
+            status_written: false,
             mouse_pixels: false,
             mouse_pixels_pending: false,
             mouse_held: None,
@@ -426,6 +429,7 @@ impl Terminal {
             relay_cell: None,
             wrapper,
             wake_rx: None,
+            wake_missed_by_blocking_wait: false,
             waker: None,
             resize_slot: None,
             clipboard_data: false,
@@ -701,7 +705,11 @@ impl Terminal {
         Ok(())
     }
 
-    fn wait_for_input(&self, wait: Option<Duration>) -> io::Result<bool> {
+    fn wait_for_input(&mut self, wait: Option<Duration>) -> io::Result<bool> {
+        let blocking = wait != Some(Duration::ZERO);
+        if blocking && std::mem::take(&mut self.wake_missed_by_blocking_wait) {
+            return Ok(false);
+        }
         let timeout = match wait {
             Some(w) => Some(
                 rustix::event::Timespec::try_from(w)
@@ -730,11 +738,14 @@ impl Terminal {
                     rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN),
                 ];
                 poll(&mut fds)?;
-                if fds[1].revents().contains(rustix::event::PollFlags::IN) {
+                let woken = fds[1].revents().contains(rustix::event::PollFlags::IN);
+                if woken {
                     let mut sink = [0u8; 64];
                     while matches!(rustix::io::read(wake, &mut sink), Ok(n) if n > 0) {}
                 }
-                Ok(fds[0].revents().contains(rustix::event::PollFlags::IN))
+                let input = fds[0].revents().contains(rustix::event::PollFlags::IN);
+                self.wake_missed_by_blocking_wait = woken && !blocking;
+                Ok(input)
             }
         }
     }
@@ -825,7 +836,7 @@ impl Terminal {
         if let Some(state) = &self.hosted {
             return Ok(state.cell.or_else(|| state.size.cell_size()));
         }
-        self.io.out().write_all(&self.wrapper.wrap(b"\x1b[16t"))?;
+        self.io.out().write_all(b"\x1b[16t")?;
         self.io.out().flush()?;
         Ok(None)
     }
@@ -839,9 +850,9 @@ impl Terminal {
         self.io.out().flush()?;
 
         let deadline = Instant::now() + Duration::from_millis(300);
-        let mut buf = Vec::new();
+        let start = self.pending.len();
         loop {
-            let replies = buf.windows(4).filter(|w| w == b"rgb:").count();
+            let replies = self.pending[start..].windows(4).filter(|w| w == b"rgb:").count();
             if replies >= 18 {
                 break;
             }
@@ -851,7 +862,7 @@ impl Terminal {
             } else {
                 remaining
             };
-            if wait.is_zero() || buf.len() > 4096 {
+            if wait.is_zero() || self.pending.len() - start > 4096 {
                 break;
             }
             if !self.wait_for_input(Some(wait))? {
@@ -866,18 +877,9 @@ impl Terminal {
             if n == 0 {
                 break;
             }
-            buf.extend_from_slice(&chunk[..n]);
+            self.pending.extend_from_slice(&chunk[..n]);
         }
-
-        let mut colors = HostColors {
-            foreground: parse_osc_color(&buf, "10;"),
-            background: parse_osc_color(&buf, "11;"),
-            ..HostColors::default()
-        };
-        for (i, slot) in colors.palette.iter_mut().enumerate() {
-            *slot = parse_osc_color(&buf, &format!("4;{i};"));
-        }
-        Ok(colors)
+        Ok(take_color_replies(&mut self.pending, start))
     }
 
     fn probe_kitty_keyboard(&mut self) -> io::Result<bool> {
@@ -942,19 +944,6 @@ impl Terminal {
     fn read_report<T>(
         &mut self,
         timeout_ms: u64,
-        mut parse: impl FnMut(&[u8]) -> Option<T>,
-    ) -> io::Result<Option<T>> {
-        let start = self.pending.len();
-        let report = self.read_report_keeping_input(timeout_ms, |buf| {
-            parse(buf).map(|value| (value, 0..buf.len()))
-        })?;
-        self.pending.truncate(start);
-        Ok(report)
-    }
-
-    fn read_report_keeping_input<T>(
-        &mut self,
-        timeout_ms: u64,
         mut find: impl FnMut(&[u8]) -> Option<(T, std::ops::Range<usize>)>,
     ) -> io::Result<Option<T>> {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -981,7 +970,7 @@ impl Terminal {
                 return Ok(None);
             }
             self.pending.extend_from_slice(&chunk[..n]);
-            if self.mouse_pixels_pending && parse_decrqm_1016(&self.pending[start..]) == Some(true) {
+            if self.mouse_pixels_pending && parse_decrqm_1016(&self.pending[start..]).is_some_and(|(on, _)| on) {
                 self.enable_mouse_pixels()?;
             }
         }
@@ -1016,6 +1005,18 @@ impl Terminal {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.io.out()
             .write_all(format!("\x1b]2;{text}\x1b\\").as_bytes())?;
+        self.io.out().flush()
+    }
+
+    pub fn set_status(&mut self, status: &ProgramStatus) -> io::Result<()> {
+        if self.hosted.is_some() {
+            return self.host_send(crate::hosted::status(status));
+        }
+        let Some(report) = program_status_report(status) else {
+            return Ok(());
+        };
+        self.status_written = true;
+        self.io.out().write_all(&self.wrapper.wrap(report.as_bytes()))?;
         self.io.out().flush()
     }
 
@@ -1150,15 +1151,9 @@ impl pixel_kitty::Tty for Terminal {
     fn read_reply(
         &mut self,
         timeout_ms: u64,
-        keep_input: bool,
         find: &mut dyn FnMut(&[u8]) -> Option<std::ops::Range<usize>>,
     ) -> io::Result<bool> {
-        let found = if keep_input {
-            self.read_report_keeping_input(timeout_ms, |buf| find(buf).map(|range| ((), range)))?
-        } else {
-            self.read_report(timeout_ms, |buf| find(buf).map(|_| ()))?
-        };
-        Ok(found.is_some())
+        Ok(self.read_report(timeout_ms, |buf| find(buf).map(|range| ((), range)))?.is_some())
     }
 
     fn host_send(&mut self, message: serde_json::Value) -> io::Result<()> {
@@ -1244,6 +1239,9 @@ impl Drop for Terminal {
             let _ = self.io.out().write_all(b"\x1b[?2031l");
         }
         self.restore_pointer_shape();
+        if self.status_written {
+            let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
+        }
         let _ = self.io.out().write_all(
             b"\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
         );
@@ -1601,7 +1599,7 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
             (None, None) => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
         },
         b'y' if params.starts_with(b"?1016;") => {
-            RawEvent::MousePixels(parse_decrqm_1016(&buf[..end]) == Some(true))
+            RawEvent::MousePixels(parse_decrqm_1016(&buf[..end]).is_some_and(|(on, _)| on))
         }
         // `CSI ? 997 ; 1 n` — the terminal's palette changed under us.
         b'n' if params.starts_with(b"?997") => RawEvent::ColorSchemeChanged,
@@ -1832,35 +1830,90 @@ fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton
     Some((kind, button, mods, x, y))
 }
 
-fn parse_kitty_keyboard(buf: &[u8]) -> Option<bool> {
+type Report<T> = Option<(T, std::ops::Range<usize>)>;
+
+fn parse_kitty_keyboard(buf: &[u8]) -> Report<bool> {
     let mut at = 0;
     while let Some(found) = buf[at..].windows(3).position(|w| w == b"\x1b[?") {
         let digits = at + found + 3;
         let end = digits + buf[digits..].iter().take_while(|b| b.is_ascii_digit()).count();
         if end > digits && buf.get(end) == Some(&b'u') {
-            return Some(true);
+            return Some((true, at + found..end + 1));
         }
         at = digits;
     }
     None
 }
 
-fn parse_decrqm_1016(buf: &[u8]) -> Option<bool> {
-    let start = buf.windows(8).position(|w| w == b"\x1b[?1016;")? + 8;
-    let ps = *buf.get(start)?;
-    Some(ps == b'1' || ps == b'3')
+fn parse_decrqm(buf: &[u8], mode: &[u8; 4]) -> Report<u8> {
+    let opening = [b"\x1b[?".as_slice(), mode, b";"].concat();
+    let start = buf.windows(opening.len()).position(|w| w == opening)?;
+    let ps_at = start + opening.len();
+    let ps = *buf.get(ps_at)?;
+    let end = ps_at + 1 + buf[ps_at + 1..].windows(2).position(|w| w == b"$y")? + 2;
+    Some((ps, start..end))
 }
 
-fn parse_decrqm_5522(buf: &[u8]) -> Option<bool> {
-    let start = buf.windows(8).position(|w| w == b"\x1b[?5522;")? + 8;
-    let ps = *buf.get(start)?;
-    Some(ps == b'1' || ps == b'2' || ps == b'3')
+fn parse_decrqm_1016(buf: &[u8]) -> Report<bool> {
+    parse_decrqm(buf, b"1016").map(|(ps, range)| (ps == b'1' || ps == b'3', range))
 }
 
-fn parse_decrqm_2031(buf: &[u8]) -> Option<bool> {
-    let start = buf.windows(8).position(|w| w == b"\x1b[?2031;")? + 8;
-    let ps = *buf.get(start)?;
-    Some(ps == b'1' || ps == b'2')
+fn parse_decrqm_5522(buf: &[u8]) -> Report<bool> {
+    parse_decrqm(buf, b"5522").map(|(ps, range)| (ps == b'1' || ps == b'2' || ps == b'3', range))
+}
+
+const STATUS_STATES: [&str; 6] = ["idle", "working", "done", "blocked", "error", "clear"];
+const STATUS_KINDS: [&str; 3] = ["permission", "question", "auth"];
+
+fn program_status_report(status: &ProgramStatus) -> Option<String> {
+    use base64::Engine as _;
+    if !STATUS_STATES.contains(&status.state.as_str()) {
+        return None;
+    }
+    let token = |value: &str, max: usize| {
+        value.len() <= max && !value.is_empty() && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    let id_ok = |id: &str| id.split('/').count() <= 8 && id.len() <= 128 && id.split('/').all(|part| token(part, 32));
+    let text = |value: &str, max: usize| {
+        let mut clean: String = value.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        if clean.len() > max {
+            let mut end = max;
+            while !clean.is_char_boundary(end) {
+                end -= 1;
+            }
+            clean.truncate(end);
+        }
+        base64::engine::general_purpose::STANDARD.encode(clean.trim())
+    };
+    if status.id.as_deref().is_some_and(|id| !id_ok(id)) || status.app.as_deref().is_some_and(|app| !token(app, 32)) {
+        return None;
+    }
+    let mut pairs = vec![format!("state={}", status.state)];
+    if let Some(id) = &status.id {
+        pairs.push(format!("id={id}"));
+    }
+    if status.state != "clear" {
+        if let Some(app) = &status.app {
+            pairs.push(format!("app={app}"));
+        }
+        if let Some(kind) = status.kind.as_deref().filter(|kind| status.state == "blocked" && STATUS_KINDS.contains(kind)) {
+            pairs.push(format!("kind={kind}"));
+        }
+        if let Some(progress) = status.progress.filter(|_| status.state == "working" || status.state == "blocked") {
+            pairs.push(format!("progress={}", progress.min(100)));
+        }
+        if let Some(title) = status.title.as_deref().filter(|title| !title.trim().is_empty()) {
+            pairs.push(format!("title={}", text(title, 192)));
+        }
+        if let Some(msg) = status.msg.as_deref().filter(|msg| !msg.trim().is_empty()) {
+            pairs.push(format!("msg={}", text(msg, 2048)));
+        }
+    }
+    Some(format!("\x1b]7501;{}\x1b\\", pairs.join(":")))
+}
+
+fn parse_decrqm_2031(buf: &[u8]) -> Report<bool> {
+    parse_decrqm(buf, b"2031").map(|(ps, range)| (ps == b'1' || ps == b'2', range))
 }
 
 /// `rgb:RRRR/GGGG/BBBB`, with each channel 1-4 hex digits.
@@ -1881,15 +1934,24 @@ fn parse_rgb_spec(spec: &str) -> Option<[u8; 4]> {
     Some([r, g, b, 255])
 }
 
-fn parse_osc_color(buf: &[u8], selector: &str) -> Option<[u8; 4]> {
-    let text = String::from_utf8_lossy(buf);
-    let prefix = format!("\x1b]{selector}rgb:");
-    let start = text.find(&prefix)? + prefix.len();
-    let spec: String = text[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_hexdigit() || *c == '/')
-        .collect();
-    parse_rgb_spec(&spec)
+fn take_color_replies(buf: &mut Vec<u8>, from: usize) -> HostColors {
+    let mut colors = HostColors::default();
+    let mut at = from;
+    while let Some(found) = buf[at..].windows(2).position(|w| w == b"\x1b]") {
+        let begin = at + found;
+        let Some(len) = consume_string_sequence(&buf[begin..]) else {
+            break;
+        };
+        match parse_osc_color_reply(&buf[begin..begin + len]) {
+            Some((slot, rgba)) => {
+                set_color(&mut colors, slot, rgba);
+                buf.drain(begin..begin + len);
+                at = begin;
+            }
+            None => at = begin + len,
+        }
+    }
+    colors
 }
 
 fn parse_osc_color_reply(seq: &[u8]) -> Option<(ColorSlot, [u8; 4])> {
@@ -1917,10 +1979,10 @@ fn parse_osc_color_reply(seq: &[u8]) -> Option<(ColorSlot, [u8; 4])> {
     Some((slot, parse_rgb_spec(&spec)?))
 }
 
-fn parse_cell_size_report(buf: &[u8]) -> Option<(u32, u32)> {
-    let start = buf.windows(4).position(|w| w == b"\x1b[6;")? + 2;
-    let end = start + buf[start..].iter().position(|&b| b == b't')?;
-    parse_cell_report(&buf[start..end])
+fn parse_cell_size_report(buf: &[u8]) -> Report<(u32, u32)> {
+    let start = buf.windows(4).position(|w| w == b"\x1b[6;")?;
+    let end = start + 2 + buf[start + 2..].iter().position(|&b| b == b't')?;
+    Some((parse_cell_report(&buf[start + 2..end])?, start..end + 1))
 }
 
 fn parse_cell_report(params: &[u8]) -> Option<(u32, u32)> {
@@ -1938,6 +2000,26 @@ fn parse_cell_report(params: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn value<T>(report: Report<T>) -> Option<T> {
+        report.map(|(value, _)| value)
+    }
+
+    #[test]
+    fn program_status_reports_encode_text_and_drop_bad_fields() {
+        let status = ProgramStatus {
+            state: "blocked".into(),
+            kind: Some("permission".into()),
+            app: Some("pixelcode".into()),
+            msg: Some("Run\nls?".into()),
+            ..ProgramStatus::default()
+        };
+        assert_eq!(program_status_report(&status).unwrap(), "\x1b]7501;state=blocked:app=pixelcode:kind=permission:msg=UnVuIGxzPw==\x1b\\");
+        let working = ProgramStatus { state: "working".into(), id: Some("job/1".into()), kind: Some("auth".into()), progress: Some(140), ..ProgramStatus::default() };
+        assert_eq!(program_status_report(&working).unwrap(), "\x1b]7501;state=working:id=job/1:progress=100\x1b\\");
+        assert_eq!(program_status_report(&ProgramStatus { state: "idle".into(), id: Some("a:b".into()), ..ProgramStatus::default() }), None);
+        assert_eq!(program_status_report(&ProgramStatus { state: "busy".into(), ..ProgramStatus::default() }), None);
+    }
 
     #[test]
     fn parses_in_band_resize_reports() {
@@ -1978,10 +2060,11 @@ mod tests {
 
     #[test]
     fn parses_cell_size_report_amid_noise() {
-        assert_eq!(parse_cell_size_report(b"\x1b[6;14;7t"), Some((7, 14)));
-        assert_eq!(parse_cell_size_report(b"ab\x1b[6;28;13tcd"), Some((13, 28)));
-        assert_eq!(parse_cell_size_report(b"\x1b[6;14"), None);
-        assert_eq!(parse_cell_size_report(b"\x1b[6;0;0t"), None);
+        assert_eq!(value(parse_cell_size_report(b"\x1b[6;14;7t")), Some((7, 14)));
+        assert_eq!(value(parse_cell_size_report(b"ab\x1b[6;28;13tcd")), Some((13, 28)));
+        assert_eq!(parse_cell_size_report(b"ab\x1b[6;28;13tcd").map(|(_, at)| at), Some(2..12));
+        assert_eq!(value(parse_cell_size_report(b"\x1b[6;14")), None);
+        assert_eq!(value(parse_cell_size_report(b"\x1b[6;0;0t")), None);
     }
 
     #[test]
@@ -2100,17 +2183,72 @@ mod tests {
     #[test]
     fn kitty_keyboard_reply_is_the_whole_answer() {
         // a terminal that speaks the protocol names the flags it is using
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?1u"), Some(true));
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?27u"), Some(true));
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?0u"), Some(true));
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?1u")), Some(true));
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?27u")), Some(true));
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?0u")), Some(true));
         // one that does not stays quiet, and other reports share the opening without
         // being an answer — reading them as "no" would end the wait on the wrong evidence
-        assert_eq!(parse_kitty_keyboard(b""), None);
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?62;22;52c"), None);
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?1016;1$y"), None);
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?u"), None);
+        assert_eq!(value(parse_kitty_keyboard(b"")), None);
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?62;22;52c")), None);
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?1016;1$y")), None);
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?u")), None);
         // and it is still found behind one of them
-        assert_eq!(parse_kitty_keyboard(b"\x1b[?62;22;52c\x1b[?27u"), Some(true));
+        assert_eq!(value(parse_kitty_keyboard(b"\x1b[?62;22;52c\x1b[?27u")), Some(true));
+    }
+
+    #[test]
+    fn keys_typed_while_the_terminal_answers_startup_probes_are_kept() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("pixel-probe-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("terminal.sock");
+        let _ = std::fs::remove_file(&socket);
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let mut colors = b"\x1b]10;rgb:ff/ff/ff\x1b\\h\x1b]11;rgb:00/00/00\x1b\\".to_vec();
+        for slot in 0..16 {
+            colors.extend_from_slice(format!("\x1b]4;{slot};rgb:10/20/30\x07").as_bytes());
+        }
+        colors.push(b'i');
+        let answers: [(&[u8], Vec<u8>); 5] = [
+            (b"\x1b[?u", b"c\x1b[?1ud".to_vec()),
+            (b"\x1b[?1016$p", b"\x1b[?1016;1$ye".to_vec()),
+            (b"\x1b[?5522$p", b"f\x1b[?5522;0$y".to_vec()),
+            (b"\x1b[?2031$p", b"\x1b[?2031;0$yg".to_vec()),
+            (b"\x1b]4;15;?\x1b\\", colors),
+        ];
+        let fake = std::thread::spawn(move || {
+            let (mut terminal, _) = listener.accept().unwrap();
+            terminal.write_all(b"ab").unwrap();
+            let mut heard = Vec::new();
+            let mut answered = 0;
+            while answered < answers.len() {
+                let mut chunk = [0u8; 256];
+                let n = terminal.read(&mut chunk).unwrap();
+                heard.extend_from_slice(&chunk[..n]);
+                while let Some((query, answer)) = answers.get(answered)
+                    && let Some(at) = heard.windows(query.len()).position(|w| w == *query)
+                {
+                    heard.drain(..at + query.len());
+                    terminal.write_all(answer).unwrap();
+                    answered += 1;
+                }
+            }
+            terminal
+        });
+        let size = WindowSize { cols: 40, rows: 10, width_px: 400, height_px: 200 };
+        let mut terminal = Terminal::connect_stream(socket.to_str().unwrap(), size, Wrapper::None, true).unwrap();
+        assert!(terminal.kitty_keyboard);
+        assert!(terminal.mouse_pixels);
+        assert_eq!(terminal.query_colors().unwrap().palette[15], Some([0x10, 0x20, 0x30, 255]));
+        let _fake = fake.join().unwrap();
+        let mut typed = String::new();
+        while let Some(event) = terminal.poll_event(Some(Duration::from_millis(50))).unwrap() {
+            if let Event::Key(KeyEvent { key: Key::Char(c), .. }) = event {
+                typed.push(c);
+            }
+        }
+        assert_eq!(typed, "abcdefghi");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn key(k: Key) -> RawEvent {
@@ -2252,25 +2390,27 @@ mod tests {
 
     #[test]
     fn decrqm_replies_say_whether_a_mode_is_supported() {
-        assert_eq!(parse_decrqm_2031(b"\x1b[?2031;1$y"), Some(true));
-        assert_eq!(parse_decrqm_2031(b"\x1b[?2031;2$y"), Some(true));
-        assert_eq!(parse_decrqm_2031(b"\x1b[?2031;0$y"), Some(false));
-        assert_eq!(parse_decrqm_2031(b""), None, "terminal never answered");
+        assert_eq!(value(parse_decrqm_2031(b"\x1b[?2031;1$y")), Some(true));
+        assert_eq!(value(parse_decrqm_2031(b"\x1b[?2031;2$y")), Some(true));
+        assert_eq!(value(parse_decrqm_2031(b"\x1b[?2031;0$y")), Some(false));
+        assert_eq!(value(parse_decrqm_2031(b"")), None, "terminal never answered");
 
-        assert_eq!(parse_decrqm_5522(b"\x1b[?5522;2$y"), Some(true));
-        assert_eq!(parse_decrqm_5522(b"\x1b[?5522;1$y"), Some(true));
-        assert_eq!(parse_decrqm_5522(b"\x1b[?5522;0$y"), Some(false));
-        assert_eq!(parse_decrqm_5522(b"\x1b[?5522;4$y"), Some(false));
-        assert_eq!(parse_decrqm_5522(b"\x1b[?1016;1$y"), None);
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?5522;2$y")), Some(true));
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?5522;1$y")), Some(true));
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?5522;0$y")), Some(false));
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?5522;4$y")), Some(false));
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?1016;1$y")), None);
+        assert_eq!(value(parse_decrqm_5522(b"\x1b[?5522;2")), None, "the reply has not finished arriving");
+        assert_eq!(parse_decrqm_5522(b"x\x1b[?5522;2$yz").map(|(_, at)| at), Some(1..12));
 
-        assert_eq!(parse_decrqm_1016(b"\x1b[?1016;1$y"), Some(true));
+        assert_eq!(value(parse_decrqm_1016(b"\x1b[?1016;1$y")), Some(true));
         assert_eq!(
-            parse_decrqm_1016(b"\x1b[?1016;2$y"),
+            value(parse_decrqm_1016(b"\x1b[?1016;2$y")),
             Some(false),
             "pixel mouse reports only count when the mode is on, unlike the other modes"
         );
-        assert_eq!(parse_decrqm_1016(b"\x1b[?1016;0$y"), Some(false));
-        assert_eq!(parse_decrqm_1016(b"\x1b[?1015;1$y"), None);
+        assert_eq!(value(parse_decrqm_1016(b"\x1b[?1016;0$y")), Some(false));
+        assert_eq!(value(parse_decrqm_1016(b"\x1b[?1015;1$y")), None);
     }
 
     #[test]
@@ -2448,17 +2588,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_osc_color_replies() {
-        let reply =
-            b"\x1b]11;rgb:1e1e/2a2a/3434\x1b\\\x1b]10;rgb:ff/ee/dd\x07\x1b]4;13;rgb:9f/86/eb\x1b\\";
-        assert_eq!(parse_osc_color(reply, "11;"), Some([0x1e, 0x2a, 0x34, 255]));
-        assert_eq!(parse_osc_color(reply, "10;"), Some([0xff, 0xee, 0xdd, 255]));
-        assert_eq!(
-            parse_osc_color(reply, "4;13;"),
-            Some([0x9f, 0x86, 0xeb, 255])
-        );
-        assert_eq!(parse_osc_color(reply, "4;2;"), None);
-        assert_eq!(parse_osc_color(b"garbage", "11;"), None);
+    fn color_replies_are_taken_out_from_around_typed_keys() {
+        let mut buf =
+            b"typed\x1b]11;rgb:1e1e/2a2a/3434\x1b\\a\x1b]10;rgb:ff/ee/dd\x07b\x1b]4;13;rgb:9f/86/eb\x1b\\c".to_vec();
+        let colors = take_color_replies(&mut buf, 2);
+        assert_eq!(colors.background, Some([0x1e, 0x2a, 0x34, 255]));
+        assert_eq!(colors.foreground, Some([0xff, 0xee, 0xdd, 255]));
+        assert_eq!(colors.palette[13], Some([0x9f, 0x86, 0xeb, 255]));
+        assert_eq!(colors.palette[2], None);
+        assert_eq!(buf, b"typedabc");
+        let mut garbage = b"garbage".to_vec();
+        assert_eq!(take_color_replies(&mut garbage, 0), HostColors::default());
+        assert_eq!(garbage, b"garbage");
     }
 
     #[test]
@@ -2754,6 +2895,20 @@ mod tty_tests {
             matches!(&got, Some(Event::Key(key)) if key.key == Key::Escape),
             "a terminal without kitty keys sends escape as a bare 0x1b: {got:?}"
         );
+    }
+
+    #[test]
+    fn a_wake_seen_by_a_quick_poll_still_ends_the_next_blocking_poll() {
+        let (master, _slave, path) = open_pty();
+        let _terminal = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        let waker = term.waker().unwrap();
+
+        waker.wake();
+        assert!(term.poll_event(Some(Duration::ZERO)).unwrap().is_none());
+        let started = Instant::now();
+        assert!(term.poll_event(Some(Duration::from_secs(5))).unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

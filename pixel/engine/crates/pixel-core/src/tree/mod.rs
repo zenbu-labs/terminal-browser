@@ -1870,6 +1870,11 @@ impl Tree {
         let children = node.children.clone();
         let image = node.image.clone();
         let wrap = node.style.wrap;
+        let px = |d: Dimension| match d {
+            Dimension::Px(v) => Some(v),
+            _ => None,
+        };
+        let image_max = (px(node.style.max_width), px(node.style.max_height));
         let is_input = node.input.is_some();
         let cell_caret = node.cell_caret();
         let marks = node.marks().to_vec();
@@ -1900,6 +1905,7 @@ impl Tree {
                 Some(MeasureCtx::Image {
                     size,
                     src: image.src,
+                    max: image_max,
                 })
             } else {
                 None
@@ -2429,6 +2435,19 @@ impl Tree {
         })
     }
 
+    pub fn below_stuck(&self, x: f32, mut y: f32) -> f32 {
+        while let Some(bottom) = self.nodes_at(x, y).into_iter().find_map(|id| {
+            let node = self.get(id)?;
+            node.stuck.then_some(node.visible.y + node.visible.h)
+        }) {
+            if bottom <= y {
+                break;
+            }
+            y = bottom;
+        }
+        y
+    }
+
     pub fn hit_any(&self, x: f32, y: f32) -> Option<NodeId> {
         self.nodes_at(x, y).into_iter().next()
     }
@@ -2877,8 +2896,13 @@ impl Tree {
         out
     }
 
-    pub fn doc_select_down(&mut self, point: (f32, f32), fonts: &[crate::fonts::Font]) -> bool {
-        let selected = self.with_doc_unordered(|doc, tree| doc.select_down(tree, point, fonts));
+    pub fn doc_select_down(
+        &mut self,
+        point: (f32, f32),
+        pointer: crate::device::Pointer,
+        fonts: &[crate::fonts::Font],
+    ) -> bool {
+        let selected = self.with_doc_unordered(|doc, tree| doc.select_down(tree, point, pointer, fonts));
         if self.doc.has_selection() {
             self.ensure_order();
         }
@@ -2888,8 +2912,13 @@ impl Tree {
         selected
     }
 
-    pub fn doc_select_down_near(&mut self, point: (f32, f32), fonts: &[crate::fonts::Font]) -> bool {
-        let selected = self.with_doc_unordered(|doc, tree| doc.select_down_near(tree, point, fonts));
+    pub fn doc_select_down_near(
+        &mut self,
+        point: (f32, f32),
+        pointer: crate::device::Pointer,
+        fonts: &[crate::fonts::Font],
+    ) -> bool {
+        let selected = self.with_doc_unordered(|doc, tree| doc.select_down_near(tree, point, pointer, fonts));
         if selected {
             self.needs_paint = true;
         }
@@ -2900,6 +2929,10 @@ impl Tree {
         if self.with_doc(|doc, tree| doc.select_drag(tree, point, fonts)) {
             self.needs_paint = true;
         }
+    }
+
+    pub fn doc_selecting(&self) -> bool {
+        self.doc.selecting()
     }
 
     pub fn doc_select_up(&mut self) {

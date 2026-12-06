@@ -10,7 +10,7 @@ use crate::tree::{HitTarget, NodeId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DragTarget {
     Input(NodeId),
-    Text,
+    Text { scroller: Option<NodeId>, moved: bool },
     Node(NodeId),
 }
 
@@ -20,6 +20,7 @@ impl Engine {
         mouse: Mouse,
         out: &mut Vec<EngineEvent>,
     ) -> io::Result<()> {
+        self.flush_active_layouts();
         let point = (mouse.x as f32, mouse.y as f32);
         self.cursor = Some(point);
         let now = Instant::now();
@@ -196,11 +197,11 @@ impl Engine {
                             };
                             self.forward_mouse(view, id, &translated, out)?;
                         }
-                        DragTarget::Text => {
+                        DragTarget::Text { scroller, .. } => {
+                            self.drag = Some((view, DragTarget::Text { scroller, moved: true }));
+                            let point = self.select_point(view, scroller, local);
                             let fonts = &self.fonts;
-                            self.comp.views[view]
-                                .tree
-                                .doc_select_drag((local.0, local.1), fonts);
+                            self.comp.views[view].tree.doc_select_drag(point, fonts);
                         }
                         DragTarget::Node(id) => {
                             out.push(EngineEvent::Drag {
@@ -260,7 +261,7 @@ impl Engine {
                             };
                             self.forward_mouse(view, id, &translated, out)?;
                         }
-                        DragTarget::Text => self.comp.views[view].tree.doc_select_up(),
+                        DragTarget::Text { .. } => self.comp.views[view].tree.doc_select_up(),
                         DragTarget::Node(id) => {
                             let local = self.comp.to_local(view, point);
                             out.push(EngineEvent::Drag {
@@ -292,10 +293,10 @@ impl Engine {
                 }
                 let step = super::scroll::sideways(step, mouse.mods);
                 if step.0 != 0.0 {
-                    self.wheel_tick(view, local, Axis::X, step.0);
+                    self.wheel_tick(view, point, local, Axis::X, step.0);
                 }
                 if step.1 != 0.0 {
-                    self.wheel_tick(view, local, Axis::Y, step.1);
+                    self.wheel_tick(view, point, local, Axis::Y, step.1);
                 }
             }
             _ => {}

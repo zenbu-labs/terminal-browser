@@ -5,6 +5,7 @@ export {
   FAVICONS_DIR,
   INSTANCES_DIR,
   AGENT_SOCKETS_DIR,
+  agentBrowserSession,
   DAEMON_SOCKET,
   DB_FILE,
   CONFIG_DIR,
@@ -28,7 +29,7 @@ export {
   setLastLaunchDay,
   setLastSeenVersion,
 } from "./app-state";
-export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal } from "./terminal-socket";
+export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
 export type { LatestRelease } from "./release";
 export * from "./config/commands";

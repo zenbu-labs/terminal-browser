@@ -147,6 +147,7 @@ struct Video {
     seeking: bool,
     early_seek: Option<(f64, bool)>,
     needs_frame: bool,
+    sized: bool,
     playback: Option<Playback>,
     time_sent: Option<(Instant, f64)>,
     send_time: bool,
@@ -170,6 +171,7 @@ impl Video {
             seeking: false,
             early_seek: None,
             needs_frame: true,
+            sized: false,
             playback: None,
             time_sent: None,
             send_time: true,
@@ -197,10 +199,15 @@ impl Video {
         self.info.map_or(f64::MAX, |info| (info.duration_ms - 500.0 / self.frame_rate()).max(0.0))
     }
 
+    fn within_frames(&self, ms: f64) -> f64 {
+        let (start, end) = self.bounds();
+        ms.clamp(start, end.min(self.last_frame_ms()).max(start))
+    }
+
     fn seek(&mut self, ms: f64, exact: bool) {
         self.seek_started = Some((Instant::now(), exact));
         let (start, end) = self.bounds();
-        let ms = ms.clamp(start, end.min(self.last_frame_ms()).max(start));
+        let ms = self.within_frames(ms);
         self.ended = false;
         self.position_ms = ms;
         self.send_time = true;
@@ -309,7 +316,7 @@ impl Video {
                 self.seek(ms, exact);
             }
         }
-        if !self.seeking && self.early_seek.is_none() {
+        if !self.seeking && self.early_seek.is_none() && !self.ended {
             self.position_ms = status.time_ms;
         }
         if self.wants_playing && self.info.is_some() {
@@ -324,6 +331,7 @@ impl Video {
                     self.seek(end, true);
                 }
                 self.ended = true;
+                self.needs_frame = true;
             }
         }
         let playback = self.playback(&status.playback);
@@ -346,7 +354,7 @@ impl Video {
         if playing {
             let interval = 1000.0 / (self.frame_rate() * self.rate.abs().max(0.25)) / 2.0;
             Some(Duration::from_secs_f64((interval / 1000.0).clamp(0.004, 0.016)))
-        } else if self.seeking || self.needs_frame || matches!(self.playback, Some(Playback::Loading)) {
+        } else if self.seeking || (self.needs_frame && self.sized) || matches!(self.playback, Some(Playback::Loading)) {
             Some(SETTLING_POLL)
         } else {
             None
@@ -354,22 +362,24 @@ impl Video {
     }
 
     fn present(&mut self, engine: &mut dyn Surfaces) {
+        let frame_ms = self.within_frames(self.position_ms);
         let Ok(player) = &mut self.player else { return };
         let surface = self.surface;
         let size = engine.draw_size(surface);
         player.set_frame_size(size);
+        self.sized = size.is_some();
         if size.is_none() {
             return;
         }
         if self.needs_frame && self.info.is_some() && !self.seeking && !self.wants_playing {
-            self.needs_frame = false;
-            player.seek(self.position_ms, Tolerance::Exact);
+            player.seek(frame_ms, Tolerance::Exact);
             self.seeking = true;
         }
         let shown = player.take_frame(&mut |frame: Frame<'_>| {
             engine.write(surface, frame.width, frame.height, frame.bgra, frame.stride);
         });
         if shown {
+            self.needs_frame = false;
             self.stats.frames_shown += 1;
             self.stats.first_frame_ms.get_or_insert_with(|| self.opened.elapsed().as_secs_f64() * 1000.0);
             if let Some((started, exact)) = self.seek_started.take() {
@@ -665,6 +675,64 @@ mod tests {
         surfaces.sizes.insert(10, (160, 90));
         videos.tick_at(&mut surfaces, start, &mut Vec::new());
         assert_eq!(fake.borrow().frame_size, Some((160, 90)));
+    }
+
+    #[test]
+    fn a_clip_that_ends_before_any_frame_is_drawn_still_shows_its_last_frame() {
+        let (mut videos, fake, mut surfaces, start) = setup();
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Play { id: 1 });
+        surfaces.sizes.insert(10, (128, 96));
+        fake.borrow_mut().time_ms = 5_000.0;
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        assert!(surfaces.written.is_empty());
+
+        fake.borrow_mut().time_ms = 10_040.0;
+        let mut out = Vec::new();
+        videos.tick_at(&mut surfaces, start + Duration::from_millis(1_000), &mut out);
+        assert!(out.contains(&Event::State { id: 1, playback: Playback::Ended }));
+        assert_eq!(fake.borrow().seeks.last(), Some(&(9_980.0, true)), "the last frame, not the clock past the end");
+
+        let seeks = fake.borrow().seeks.len();
+        videos.tick_at(&mut surfaces, start + Duration::from_millis(3_100), &mut out);
+        assert!(fake.borrow().seeks.len() > seeks, "a seek that brought no frame is tried again");
+
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start + Duration::from_millis(3_200), &mut out);
+        assert_eq!(surfaces.written, vec![(10, 128, 96)]);
+        let seeks = fake.borrow().seeks.len();
+        assert_eq!(videos.tick_at(&mut surfaces, start + Duration::from_millis(3_300), &mut out), None);
+        assert_eq!(fake.borrow().seeks.len(), seeks, "no more seeks once the frame is drawn");
+        assert_eq!(out.iter().filter(|event| matches!(event, Event::State { .. })).count(), 1, "{out:?}");
+    }
+
+    #[test]
+    fn an_ended_clip_redraws_its_last_frame_without_moving_its_time() {
+        let (mut videos, fake, mut surfaces, start) = setup();
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Play { id: 1 });
+        surfaces.sizes.insert(10, (128, 96));
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        assert_eq!(surfaces.written.len(), 1);
+
+        fake.borrow_mut().time_ms = 10_000.0;
+        let mut out = Vec::new();
+        videos.tick_at(&mut surfaces, start + Duration::from_millis(1_000), &mut out);
+        assert_eq!(fake.borrow().seeks.last(), Some(&(9_980.0, true)));
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start + Duration::from_millis(1_100), &mut out);
+        assert_eq!(surfaces.written.len(), 2);
+        assert!(
+            out.iter().all(|event| !matches!(event, Event::Time { ms, .. } if *ms < 10_000.0)),
+            "the time stays at the end: {out:?}"
+        );
+    }
+
+    #[test]
+    fn a_video_waiting_for_its_first_frame_off_screen_does_not_poll() {
+        let (mut videos, _, mut surfaces, start) = setup();
+        assert_eq!(videos.tick_at(&mut surfaces, start, &mut Vec::new()), None);
+        surfaces.sizes.insert(10, (128, 96));
+        assert_eq!(videos.tick_at(&mut surfaces, start, &mut Vec::new()), Some(SETTLING_POLL));
     }
 
     #[test]

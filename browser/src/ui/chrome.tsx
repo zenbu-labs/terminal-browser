@@ -10,6 +10,7 @@ import { PageContextMenu } from "./context-menu";
 import { MarkupCanvas } from "./markup-canvas";
 import { NewTabCard, PaletteCard, UrlCard } from "./modals";
 import { DownloadHud, FindBar, Toast, ZoomHud } from "./overlays";
+import { PageDialog } from "./page-dialog";
 import { PermissionPrompt } from "./permission-prompt";
 import { SettingsCard } from "./settings";
 import {
@@ -28,6 +29,7 @@ import type {
   ChromeActions,
   ChromeLayout,
   ClearDataView,
+  DialogView,
   DownloadView,
   ImportView,
   NewTabView,
@@ -59,6 +61,7 @@ export function Chrome({
   toast,
   pageMenu,
   permissionPrompt,
+  dialog,
   settings,
   clearData,
   browserImport,
@@ -89,6 +92,7 @@ export function Chrome({
   toast: ToastView | null;
   pageMenu: PageMenuView | null;
   permissionPrompt: PermissionPromptView | null;
+  dialog: DialogView | null;
   settings: SettingsView | null;
   clearData: ClearDataView | null;
   browserImport: ImportView | null;
@@ -180,12 +184,26 @@ export function Chrome({
       {permissionPrompt && !record?.canvas && (
         <PermissionPrompt view={permissionPrompt} actions={actions} layout={layout} theme={theme} />
       )}
+      {dialog && !record?.canvas && (
+        <PageDialog key={dialog.id} view={dialog} actions={actions} layout={layout} theme={theme} />
+      )}
       {zoomHud != null && (
         <ZoomHud factor={zoomHud} layout={layout} theme={theme} findOpen={findOpen} />
       )}
       {download && <DownloadHud download={download} layout={layout} theme={theme} />}
       {toast && <Toast toast={toast} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />}
-      {progress != null && (
+      {progress != null && layout.radius === 0 && (
+        <Box
+          style={{
+            position: "absolute",
+            inset: { top: layout.page.y - layout.frame, left: layout.page.x - layout.frame },
+            width: Math.round(Math.min(1, progress) * (layout.page.width + layout.frame * 2)),
+            height: Math.max(layout.frame, layout.stroke),
+            background: theme.accent,
+          }}
+        />
+      )}
+      {progress != null && layout.radius > 0 && (
         <Box
           style={{
             position: "absolute",
@@ -364,9 +382,10 @@ function Toolbar({
         actions={actions}
         rem={rem}
         width={stripWidth}
-        url={state.url}
         theme={theme}
         scroll={tabScroll}
+        stroke={layout.stroke}
+        frame={layout.frame}
       />
       <ToolbarButton
         icon="select"
@@ -394,7 +413,6 @@ function ProfilingPill({ actions, rem, theme }: { actions: ChromeActions; rem: n
         gap: rem * 0.4,
         padding: { left: rem * 0.7, right: rem * 0.7 },
         margin: { left: rem * 0.3 },
-        cornerRadius: height / 2,
         background: mix(theme.red, theme.bg, 0.12),
         hoverBackground: theme.red,
         border: { width: 1, color: [255, 255, 255, 70] },
@@ -406,7 +424,6 @@ function ProfilingPill({ actions, rem, theme }: { actions: ChromeActions; rem: n
         style={{
           width: rem * 0.55,
           height: rem * 0.55,
-          cornerRadius: rem * 0.3,
           background: [255, 255, 255, 255],
         }}
       />
@@ -582,6 +599,7 @@ function BrowserTabContents({
           onPointer={(event) => tabActions.pointer(tab.id, event)}
           onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
           onPermissionCheck={(check) => tabActions.permissionCheck(check)}
+          onDialog={(request) => tabActions.dialog(tab.id, request)}
         />
       ))}
     </>
@@ -656,7 +674,6 @@ function DevtoolsPane({
           width: divider.width,
           height: divider.height,
           background: dividerEngaged ? [...DIVIDER_ACTIVE] : undefined,
-          cornerRadius: 2,
           pointerShape: horizontal ? "ns-resize" : "ew-resize",
         }}
         onDrag={actions.devtoolsDividerDrag}
@@ -671,7 +688,6 @@ function DevtoolsPane({
               inset: gripAlong(offset),
               width: 2,
               height: 2,
-              cornerRadius: 1,
               background: dividerEngaged ? [235, 238, 245, 255] : [...DIVIDER_GRIP],
             }}
           />
@@ -708,7 +724,6 @@ function ToolbarButton({
         height: rem * 1.5,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.3,
         background: active ? theme.hover : undefined,
         hoverBackground: enabled ? theme.hover : undefined,
         flexShrink: 0,

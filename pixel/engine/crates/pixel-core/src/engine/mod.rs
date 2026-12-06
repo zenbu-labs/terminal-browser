@@ -4,6 +4,7 @@ mod doc;
 mod embed;
 mod frame;
 mod input;
+mod key_ack;
 mod keys;
 mod overlay;
 mod paste;
@@ -17,6 +18,7 @@ use clipboard::ClipboardFlows;
 use compositor::Compositor;
 use pointer::DragTarget;
 
+pub use key_ack::KEY_ACK_TIMEOUT;
 pub use overlay::HighlightArea;
 
 use crate::backend::{Backend, HostColors, Metrics};
@@ -156,6 +158,7 @@ pub enum EngineEvent {
     Key {
         view: usize,
         event: KeyEvent,
+        token: Option<u64>,
     },
     Paste {
         view: usize,
@@ -293,7 +296,9 @@ pub struct Engine {
     )>,
     bar_hover: Option<(usize, NodeId, crate::scroll::Axis)>,
     bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
+    select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
+    latch: scroll::Latch,
     unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
     pub key_capture: Vec<String>,
@@ -303,6 +308,8 @@ pub struct Engine {
     last_scroll_mark: Option<Instant>,
     clipboard: ClipboardFlows,
     paste_hold: paste::PasteHold,
+    key_ack: key_ack::KeyAck,
+    held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
     last_pointer_activity: Option<Instant>,
     last_pointer_click: Option<Instant>,
@@ -380,7 +387,9 @@ impl Engine {
             last_selection: None,
             bar_hover: None,
             bar_drag: None,
+            select_scroll_since: None,
             rails: scroll::Rails::default(),
+            latch: scroll::Latch::default(),
             unconfirmed_scroll: None,
             reveal: false,
             key_capture: Vec::new(),
@@ -390,6 +399,8 @@ impl Engine {
             last_scroll_mark: None,
             clipboard: ClipboardFlows::new(),
             paste_hold: paste::PasteHold::default(),
+            key_ack: key_ack::KeyAck::default(),
+            held_input: std::collections::VecDeque::new(),
             focus_click: None,
             last_pointer_activity: None,
             last_pointer_click: None,
@@ -547,6 +558,12 @@ impl Engine {
         }
     }
 
+    fn flush_active_layouts(&mut self) {
+        for view in self.comp.active_views() {
+            self.flush_view_layout(view);
+        }
+    }
+
     pub fn set_focus(&mut self, view: usize, id: Option<NodeId>) {
         if view >= self.comp.views.len() {
             return;
@@ -601,6 +618,7 @@ impl Engine {
         let deadlines = [
             self.clipboard.typed_paste_deadline(),
             self.paste_hold.deadline(),
+            self.key_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
         ];
@@ -663,6 +681,7 @@ impl Engine {
             event = self.backend.poll(Some(Duration::ZERO))?;
         }
         self.expire_paste(&mut out)?;
+        self.expire_key_ack(&mut out)?;
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {
@@ -685,6 +704,7 @@ impl Engine {
         let dt = now.duration_since(self.last_step).as_secs_f32().min(0.05);
         self.last_step = now;
         self.step_scrolls(dt);
+        self.step_select_scroll(dt);
         self.step_bars(dt);
         if self.reveal {
             self.reveal = false;
@@ -825,8 +845,8 @@ impl Engine {
         if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();
         }
-        if self.paste_hold.holds(&event) {
-            self.paste_hold.wait(event);
+        if self.holds(&event) {
+            self.held_input.push_back(event);
             return Ok(());
         }
         match event {
@@ -837,6 +857,10 @@ impl Engine {
                 self.unconfirmed_scroll.get_or_insert_with(Vec::new);
             }
             Event::WheelConfirmed => self.unconfirmed_scroll = None,
+            Event::WheelBegan => {
+                self.latch = scroll::Latch::default();
+                self.rails = scroll::Rails::default();
+            }
             Event::WheelRejected => self.undo_unconfirmed_scroll(),
             Event::Pinch { at, magnification } => self.pinch(at, magnification, out),
             Event::Resize(metrics) => self.apply_metrics(metrics),
@@ -878,6 +902,21 @@ impl Engine {
         Ok(())
     }
 
+    fn holds(&self, event: &Event) -> bool {
+        (self.paste_hold.is_held() || self.key_ack.is_awaiting())
+            && matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_))
+    }
+
+    fn replay_held_input(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        while !self.paste_hold.is_held()
+            && !self.key_ack.is_awaiting()
+            && let Some(event) = self.held_input.pop_front()
+        {
+            self.handle_event(event, out)?;
+        }
+        Ok(())
+    }
+
     pub fn set_clipboard(&mut self, text: &str) {
         if let Err(error) = self.backend.write_clipboard(text) {
             logging::warn("engine", format!("clipboard write failed: {error}"));
@@ -887,6 +926,12 @@ impl Engine {
     pub fn set_title(&mut self, text: &str) {
         if let Err(error) = self.backend.set_title(text) {
             logging::warn("engine", format!("title write failed: {error}"));
+        }
+    }
+
+    pub fn set_status(&mut self, status: &crate::backend::ProgramStatus) {
+        if let Err(error) = self.backend.set_status(status) {
+            logging::warn("engine", format!("status write failed: {error}"));
         }
     }
 

@@ -2,7 +2,7 @@ import { Box, Text } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import { mix } from "./theme";
 import type { Theme } from "./theme";
-import type { ChromeActions, ChromeLayout, PermissionDecision, PermissionPromptView } from "./types";
+import type { ChromeActions, ChromeLayout, PermissionPromptView } from "./types";
 
 export function PermissionPrompt({
   view,
@@ -28,7 +28,6 @@ export function PermissionPrompt({
         gap: rem * 0.9,
         padding: { left: rem * 1.2, right: rem * 1.2, top: rem * 1, bottom: rem * 1.1 },
         background: theme.overlay,
-        cornerRadius: rem * 0.8,
         border: { width: 1, color: theme.fieldBorder },
       }}
       onClick={() => {}}
@@ -52,7 +51,6 @@ export function PermissionPrompt({
             height: rem * 1.5,
             alignItems: "center",
             justifyContent: "center",
-            cornerRadius: rem * 0.3,
             hoverBackground: theme.hover,
             flexShrink: 0,
           }}
@@ -80,27 +78,25 @@ export function PermissionPrompt({
         ))}
       </Box>
       <Box style={{ justifyContent: "end", gap: rem * 0.6, padding: { top: rem * 0.2 } }}>
-        <PillButton label="Block" decision="block" tone="neutral" rem={rem} theme={theme} actions={actions} />
-        <PillButton label="Allow" decision="allow" tone="accent" rem={rem} theme={theme} actions={actions} />
+        <PillButton label="Block" tone="neutral" rem={rem} theme={theme} onClick={() => actions.permissionDecide("block")} />
+        <PillButton label="Allow" tone="accent" rem={rem} theme={theme} onClick={() => actions.permissionDecide("allow")} />
       </Box>
     </Box>
   );
 }
 
-function PillButton({
+export function PillButton({
   label,
-  decision,
   tone,
   rem,
   theme,
-  actions,
+  onClick,
 }: {
   label: string;
-  decision: PermissionDecision;
   tone: "neutral" | "accent";
   rem: number;
   theme: Theme;
-  actions: ChromeActions;
+  onClick(): void;
 }) {
   const height = rem * 1.9;
   return (
@@ -109,12 +105,11 @@ function PillButton({
         height,
         alignItems: "center",
         padding: { left: rem * 1.1, right: rem * 1.1 },
-        cornerRadius: rem * 0.35,
         background: tone === "accent" ? mix(theme.overlay, theme.accent, 0.22) : theme.field,
         hoverBackground: tone === "accent" ? mix(theme.overlay, theme.accent, 0.38) : theme.hoverStrong,
         flexShrink: 0,
       }}
-      onClick={() => actions.permissionDecide(decision)}
+      onClick={onClick}
     >
       <Text
         style={{

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { AGENT_SOCKETS_DIR } from "shared";
+import { AGENT_SOCKETS_DIR, agentBrowserSession } from "shared";
 import type { Terminal } from "@zenbu-labs/pixel/terminal";
 
 import { control } from "./control";
@@ -56,7 +56,7 @@ export function agentBrowserPath(): string {
 }
 
 function sessionName(browser: Browser): string {
-  return `terminal-browser-${recordKey(browser)}`;
+  return agentBrowserSession(recordKey(browser));
 }
 
 function childEnv(): NodeJS.ProcessEnv {

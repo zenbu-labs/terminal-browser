@@ -24,7 +24,6 @@ export function AgentBriefButton({
         padding: compact
           ? { top: rem * 0.6, bottom: rem * 0.6 }
           : { left: rem * 0.9, right: rem * 0.7, top: rem * 0.6, bottom: rem * 0.6 },
-        cornerRadius: rem * 0.4,
         hoverBackground: theme.hover,
       }}
       onClick={() => {

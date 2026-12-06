@@ -1,5 +1,6 @@
 use super::*;
 use crate::desc::Desc;
+use crate::device::Pointer;
 use crate::text_input::{MARK_CHAR, Mark};
 use crate::style::{Align, Edges, Paint, Position};
 
@@ -360,6 +361,65 @@ fn a_block_caret_stays_on_the_line_when_the_input_is_only_as_wide_as_its_text() 
         let end = geometry.caret_rect(text, &[], text.len(), &fonts);
         assert_eq!(end.y, geometry.origin.1, "caret after {text:?} stays on its line");
     }
+}
+
+#[test]
+fn styled_runs_leave_room_for_a_mark_and_carry_it() {
+    let fonts = [font()];
+    let text = format!("ab{MARK_CHAR}cd");
+    let after_mark = 2 + MARK_CHAR.len_utf8();
+    let span = |start: usize, end: usize| TextSpan { start, end, color: [1, 2, 3, 255], ..TextSpan::default() };
+    let mut tree = Tree::new((400.0, 100.0));
+    let holder = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(400.0),
+            height: Dimension::Px(100.0),
+            ..Style::default()
+        },
+        ..Props::default()
+    });
+    tree.append(tree.root(), holder);
+    let label = tree.create(Props {
+        text: Some(text.clone()),
+        marks: vec![(7, 2)],
+        spans: vec![span(0, 2), span(2, after_mark), span(after_mark, text.len())],
+        ..Props::default()
+    });
+    tree.append(holder, label);
+    let widget = tree.create(Props {
+        style: Style {
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(10.0),
+            ..Style::default()
+        },
+        mark: Some(7),
+        ..Props::default()
+    });
+    tree.append(label, widget);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+
+    fn texts(item: &crate::scene::Item, out: &mut Vec<crate::scene::Text>) {
+        for op in item.ops.iter().chain(&item.inner).chain(&item.after) {
+            if let crate::scene::Op::Text(text) = op {
+                out.push(text.clone());
+            }
+        }
+        for child in &item.children {
+            texts(child, out);
+        }
+    }
+    let scene = crate::record::record_scene(&tree, &fonts, None);
+    let mut runs = Vec::new();
+    texts(&scene.root, &mut runs);
+    let run = |wanted: &str| runs.iter().find(|run| run.text == wanted).unwrap_or_else(|| panic!("no run {wanted:?} in {runs:?}"));
+    let ab = run("ab");
+    let marked = run(&MARK_CHAR.to_string());
+    let cd = run("cd");
+    assert_eq!(marked.width, 40.0, "the mark's run is as wide as the widget");
+    assert_eq!(marked.marks, vec![Mark { id: 7, offset: 0, advance: 40.0, data: None }], "the run carries the mark at its own offset");
+    assert!((cd.x - (ab.x + ab.width + 40.0)).abs() < 0.01, "text after the mark starts past the widget: {} vs {}", cd.x, ab.x + ab.width + 40.0);
+    let rect = tree.rect(widget).unwrap();
+    assert!((rect.x - marked.x).abs() < 0.5, "the widget sits where its run starts: {} vs {}", rect.x, marked.x);
 }
 
 #[test]
@@ -1003,7 +1063,7 @@ fn doc_selection_spans_text_nodes_in_document_order() {
     let mut tree = tree_of((400.0, 200.0), labels("first line", "second line"));
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    assert!(tree.doc_select_down(point_at(&tree, a, 6, &fonts), &fonts));
+    assert!(tree.doc_select_down(point_at(&tree, a, 6, &fonts), Pointer::Precise, &fonts));
     tree.doc_select_drag(point_at(&tree, b, 6, &fonts), &fonts);
     tree.doc_select_up();
     assert_eq!(tree.doc_selection_range(a), Some(6..10));
@@ -1014,7 +1074,7 @@ fn doc_selection_spans_text_nodes_in_document_order() {
         "no bands without a unified ancestor"
     );
 
-    assert!(tree.doc_select_down(point_at(&tree, b, 6, &fonts), &fonts));
+    assert!(tree.doc_select_down(point_at(&tree, b, 6, &fonts), Pointer::Precise, &fonts));
     tree.doc_select_drag(point_at(&tree, a, 6, &fonts), &fonts);
     assert_eq!(tree.doc_selection_range(a), Some(6..10), "backwards drag");
     assert_eq!(tree.doc_selection_range(b), Some(0..6));
@@ -1027,11 +1087,96 @@ fn a_click_on_text_places_the_caret_without_putting_the_whole_tree_in_paint_orde
     let a = tree.find("a").unwrap();
     tree.order_stale = true;
     tree.doc_collapse();
-    assert!(tree.doc_select_down_near((399.0, 199.0), &fonts), "a click below the text starts at its end");
-    assert!(tree.doc_select_down(point_at(&tree, a, 5, &fonts), &fonts));
+    assert!(tree.doc_select_down_near((399.0, 199.0), Pointer::Precise, &fonts), "a click below the text starts at its end");
+    assert!(tree.doc_select_down(point_at(&tree, a, 5, &fonts), Pointer::Precise, &fonts));
     assert!(tree.order_stale);
     tree.doc_select_drag(point_at(&tree, a, 9, &fonts), &fonts);
     assert_eq!(tree.doc_selected_text().as_deref(), Some("ar b"));
+}
+
+fn cell_center(tree: &Tree, id: NodeId, index: usize, fonts: &[crate::fonts::Font]) -> (f32, f32) {
+    let geometry = tree.text_geometry(id).unwrap();
+    let text = tree.text_of(id).unwrap();
+    let left = geometry.caret_rect(text, &[], index, fonts);
+    let right = geometry.caret_rect(text, &[], index + 1, fonts);
+    ((left.x + right.x) / 2.0 + 0.25, left.y + left.h / 2.0)
+}
+
+#[test]
+fn a_cell_drag_forward_includes_the_character_it_started_on() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("select these words", "x"));
+    let a = tree.find("a").unwrap();
+    assert!(tree.doc_select_down(cell_center(&tree, a, 0, &fonts), Pointer::Coarse, &fonts));
+    tree.doc_select_drag(cell_center(&tree, a, 5, &fonts), &fonts);
+    tree.doc_select_up();
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("select"));
+}
+
+#[test]
+fn a_cell_drag_backward_includes_the_character_it_ends_on() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("select these words", "x"));
+    let a = tree.find("a").unwrap();
+    assert!(tree.doc_select_down(cell_center(&tree, a, 5, &fonts), Pointer::Coarse, &fonts));
+    tree.doc_select_drag(cell_center(&tree, a, 0, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("select"));
+    let sel = tree.doc_selection().unwrap();
+    assert_eq!((sel.anchor.offset, sel.focus.offset), (6, 0), "the anchor stays after the pressed character");
+}
+
+#[test]
+fn a_cell_drag_across_text_nodes_includes_both_end_characters() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("first line", "second line"));
+    let a = tree.find("a").unwrap();
+    let b = tree.find("b").unwrap();
+    assert!(tree.doc_select_down(cell_center(&tree, a, 6, &fonts), Pointer::Coarse, &fonts));
+    tree.doc_select_drag(cell_center(&tree, b, 5, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("line\nsecond"));
+    assert!(tree.doc_select_down(cell_center(&tree, b, 5, &fonts), Pointer::Coarse, &fonts));
+    tree.doc_select_drag(cell_center(&tree, a, 6, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("line\nsecond"));
+}
+
+#[test]
+fn a_cell_drag_back_onto_its_first_cell_selects_nothing() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("select these words", "x"));
+    let a = tree.find("a").unwrap();
+    let press = cell_center(&tree, a, 2, &fonts);
+    assert!(tree.doc_select_down(press, Pointer::Coarse, &fonts));
+    tree.doc_select_drag(cell_center(&tree, a, 4, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("lec"));
+    tree.doc_select_drag(press, &fonts);
+    assert_eq!(tree.doc_selected_text(), None);
+}
+
+#[test]
+fn cell_clicks_place_the_caret_and_select_words_as_precise_clicks_do() {
+    let fonts = [font()];
+    for pointer in [Pointer::Precise, Pointer::Coarse] {
+        let mut tree = tree_of((400.0, 200.0), labels("foo bar baz", "x"));
+        let a = tree.find("a").unwrap();
+        let point = cell_center(&tree, a, 5, &fonts);
+        assert!(tree.doc_select_down(point, pointer, &fonts));
+        tree.doc_select_up();
+        let sel = tree.doc_selection().unwrap();
+        assert!(sel.is_collapsed());
+        assert_eq!(sel.focus.offset, 6, "{pointer:?}: a click at a character's middle places the caret after it");
+        tree.doc_select_down(point, pointer, &fonts);
+        assert_eq!(tree.doc_selected_text().as_deref(), Some("bar"), "{pointer:?}");
+    }
+}
+
+#[test]
+fn a_precise_drag_still_starts_at_the_nearest_edge() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("select these words", "x"));
+    let a = tree.find("a").unwrap();
+    assert!(tree.doc_select_down(cell_center(&tree, a, 0, &fonts), Pointer::Precise, &fonts));
+    tree.doc_select_drag(cell_center(&tree, a, 5, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("elect"));
 }
 
 #[test]
@@ -1040,11 +1185,11 @@ fn chained_clicks_on_text_select_word_then_line() {
     let mut tree = tree_of((400.0, 200.0), labels("foo bar baz", "x"));
     let a = tree.find("a").unwrap();
     let point = point_at(&tree, a, 5, &fonts);
-    assert!(tree.doc_select_down(point, &fonts));
+    assert!(tree.doc_select_down(point, Pointer::Precise, &fonts));
     assert_eq!(tree.doc_selection_range(a), None, "single click places");
-    tree.doc_select_down(point, &fonts);
+    tree.doc_select_down(point, Pointer::Precise, &fonts);
     assert_eq!(tree.doc_selected_text().as_deref(), Some("bar"));
-    tree.doc_select_down(point, &fonts);
+    tree.doc_select_down(point, Pointer::Precise, &fonts);
     assert_eq!(tree.doc_selected_text().as_deref(), Some("foo bar baz"));
 }
 
@@ -1089,7 +1234,7 @@ fn clickable_and_optout_subtrees_are_not_selectable() {
         "the clickable ancestor still owns the click"
     );
     assert!(
-        tree.doc_select_down(p, &fonts),
+        tree.doc_select_down(p, Pointer::Precise, &fonts),
         "but its label still takes a selection gesture"
     );
     let p = at(&tree, c);
@@ -1098,7 +1243,7 @@ fn clickable_and_optout_subtrees_are_not_selectable() {
         None,
         "selectable: false opts the subtree out"
     );
-    assert!(!tree.doc_select_down(p, &fonts));
+    assert!(!tree.doc_select_down(p, Pointer::Precise, &fonts));
 }
 
 #[test]
@@ -1107,7 +1252,7 @@ fn structural_changes_drop_the_doc_selection() {
     let mut tree = tree_of((400.0, 200.0), labels("first", "second"));
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 3, &fonts), &fonts);
     assert!(tree.doc_selected_text().is_some());
     tree.remove(b);
@@ -1116,7 +1261,7 @@ fn structural_changes_drop_the_doc_selection() {
     let mut tree = tree_of((400.0, 200.0), labels("first", "second"));
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 3, &fonts), &fonts);
     tree.update(
         a,
@@ -1130,11 +1275,31 @@ fn structural_changes_drop_the_doc_selection() {
 }
 
 #[test]
+fn a_text_change_under_a_cell_drag_ends_the_drag() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("abc", "x"));
+    let a = tree.find("a").unwrap();
+    assert!(tree.doc_select_down(cell_center(&tree, a, 1, &fonts), Pointer::Coarse, &fonts));
+    tree.update(
+        a,
+        Props {
+            key: Some("a".into()),
+            text: Some("ébc".into()),
+            ..Props::default()
+        },
+    );
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    tree.doc_select_drag(cell_center(&tree, a, 3, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text(), None);
+    assert!(!tree.doc_selecting());
+}
+
+#[test]
 fn shift_arrows_extend_the_selection_across_nodes() {
     let fonts = [font()];
     let mut tree = tree_of((400.0, 200.0), labels("ab", "cd"));
     let a = tree.find("a").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 2, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 2, &fonts), Pointer::Precise, &fonts);
     assert!(tree.doc_extend(false, Granularity::Char), "cross into b");
     assert!(tree.doc_extend(false, Granularity::Char));
     assert_eq!(tree.doc_selected_text().as_deref(), Some("c"));
@@ -1154,7 +1319,7 @@ fn vertical_extension_crosses_into_the_next_node() {
     let mut tree = tree_of((400.0, 200.0), labels("one\ntwo", "three"));
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     assert!(
         tree.doc_extend_vertical(false, &fonts),
         "into a's second line"
@@ -1202,7 +1367,7 @@ fn programmatic_focus_keeps_the_doc_selection() {
     children.extend(labels("pick", "me"));
     let mut tree = tree_of((400.0, 200.0), children);
     let a = tree.find("a").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 0, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 0, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, a, 4, &fonts), &fonts);
     assert_eq!(tree.doc_selected_text().as_deref(), Some("pick"));
     // An app refocusing its composer on stray keys must not eat the
@@ -1221,8 +1386,8 @@ fn drags_can_start_in_empty_space() {
     // The x of an outside press must not pick a column: below means
     // the end of the text, above means the beginning.
     let below = (rect.x + 2.0, rect.y + rect.h + 40.0);
-    assert!(!tree.doc_select_down(below, &fonts), "no text under point");
-    assert!(tree.doc_select_down_near(below, &fonts));
+    assert!(!tree.doc_select_down(below, Pointer::Precise, &fonts), "no text under point");
+    assert!(tree.doc_select_down_near(below, Pointer::Precise, &fonts));
     assert_eq!(
         tree.doc_selected_text(),
         None,
@@ -1233,7 +1398,7 @@ fn drags_can_start_in_empty_space() {
 
     let a_rect = tree.rect(a).unwrap();
     let above = (a_rect.x + a_rect.w - 2.0, a_rect.y - 20.0);
-    assert!(tree.doc_select_down_near(above, &fonts));
+    assert!(tree.doc_select_down_near(above, Pointer::Precise, &fonts));
     tree.doc_select_drag(point_at(&tree, a, 2, &fonts), &fonts);
     assert_eq!(tree.doc_selected_text().as_deref(), Some("fi"));
 }
@@ -1243,7 +1408,7 @@ fn an_outside_click_dismisses_the_selection_and_repaints() {
     let fonts = [font()];
     let mut tree = tree_of((400.0, 200.0), labels("first", "second"));
     let a = tree.find("a").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 0, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 0, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, a, 5, &fonts), &fonts);
     tree.doc_select_up();
     assert_eq!(tree.doc_selected_text().as_deref(), Some("first"));
@@ -1251,7 +1416,7 @@ fn an_outside_click_dismisses_the_selection_and_repaints() {
     tree.clear_paint_flag();
 
     let rect = tree.rect(a).unwrap();
-    assert!(tree.doc_select_down_near((rect.x, rect.y + 150.0), &fonts));
+    assert!(tree.doc_select_down_near((rect.x, rect.y + 150.0), Pointer::Precise, &fonts));
     assert_eq!(tree.doc_selected_text(), None);
     assert!(tree.dirty(), "the stale highlight must repaint away");
 }
@@ -1292,7 +1457,7 @@ fn selection_stays_inside_the_scroll_container_it_started_in() {
     );
     let right_a = tree.find("right-a").unwrap();
     let left_a = tree.find("left-a").unwrap();
-    tree.doc_select_down(point_at(&tree, right_a, 2, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, right_a, 2, &fonts), Pointer::Precise, &fonts);
     // drag to a point over the LEFT column; the selection must not follow
     let left_rect = tree.rect(left_a).unwrap();
     tree.doc_select_drag((left_rect.x + 2.0, left_rect.y + left_rect.h + 30.0), &fonts);
@@ -1308,8 +1473,8 @@ fn selection_stays_inside_the_scroll_container_it_started_in() {
     tree.doc_collapse();
     let left_rect = tree.rect(left_a).unwrap();
     let empty = (left_rect.x + left_rect.w + 20.0, left_rect.y + 2.0);
-    if !tree.doc_select_down(empty, &fonts) {
-        tree.doc_select_down_near(empty, &fonts);
+    if !tree.doc_select_down(empty, Pointer::Precise, &fonts) {
+        tree.doc_select_down_near(empty, Pointer::Precise, &fonts);
     }
     tree.doc_select_drag((left_rect.x, left_rect.y + 60.0), &fonts);
     let selected = tree.doc_selected_text().unwrap_or_default();
@@ -1337,7 +1502,7 @@ fn unified_selection_on_one_line_is_a_single_tight_band() {
     );
     let a = tree.find("a").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, a, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 1, &fonts), &fonts);
     let blocks = tree.doc_selection_blocks(&fonts);
     let (_, bands, _) = blocks.first().cloned().unwrap();
@@ -1377,7 +1542,7 @@ fn blocks_render_even_when_the_selection_starts_outside() {
     let mut tree = tree_of((400.0, 200.0), children);
     let head = tree.find("head").unwrap();
     let b = tree.find("b").unwrap();
-    tree.doc_select_down(point_at(&tree, head, 1, &fonts), &fonts);
+    tree.doc_select_down(point_at(&tree, head, 1, &fonts), Pointer::Precise, &fonts);
     tree.doc_select_drag(point_at(&tree, b, 3, &fonts), &fonts);
 
     let blocks = tree.doc_selection_blocks(&fonts);
@@ -2156,6 +2321,37 @@ fn laying_out_images_reads_their_headers_and_decodes_none() {
     std::thread::sleep(std::time::Duration::from_millis(50));
     let drained = crate::image_cache::drain_completed();
     assert!(!drained.landed && !drained.redraw, "layout decoded nothing");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_image_with_max_sizes_keeps_its_shape_and_is_never_drawn_larger_than_it_is() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-contained-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tree = Tree::new((400.0, 400.0));
+    let row = tree.create(Props {
+        style: Style { flex_direction: crate::style::FlexDirection::Row, align_items: Some(Align::Start), ..Style::default() },
+        ..Props::default()
+    });
+    tree.append(tree.root(), row);
+    let mut shown = |name: &str, size: (u32, u32)| {
+        let path = dir.join(format!("{name}.png"));
+        image::RgbaImage::from_pixel(size.0, size.1, image::Rgba([0, 0, 200, 255])).save(&path).unwrap();
+        let image = tree.create(Props {
+            style: Style { max_width: Dimension::Px(300.0), max_height: Dimension::Px(100.0), flex_shrink: 0.0, ..Style::default() },
+            image: Some(ImageProps { src: path.to_string_lossy().to_string(), equal_to: Vec::new(), glyph: None }),
+            ..Props::default()
+        });
+        tree.append(row, image);
+        tree.mark_layout();
+        tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+        let rect = tree.rect(image).unwrap();
+        tree.remove(image);
+        (rect.w, rect.h)
+    };
+    assert_eq!(shown("screenshot", (1800, 1200)), (150.0, 100.0));
+    assert_eq!(shown("banner", (1200, 100)), (300.0, 25.0));
+    assert_eq!(shown("icon", (40, 20)), (40.0, 20.0));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

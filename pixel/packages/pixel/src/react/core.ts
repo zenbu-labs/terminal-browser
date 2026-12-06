@@ -227,6 +227,16 @@ export interface RenderSettings {
   imageRate?: "auto" | number;
 }
 
+export interface ProgramStatus {
+  id?: string;
+  state: "idle" | "working" | "done" | "blocked" | "error" | "clear";
+  kind?: "permission" | "question" | "auth";
+  progress?: number;
+  app?: string;
+  title?: string;
+  msg?: string;
+}
+
 export interface PixelRoot {
   info: EngineInfo;
   sharedTextures: boolean;
@@ -252,6 +262,7 @@ export interface PixelRoot {
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
+  setStatus(status: ProgramStatus): void;
 }
 
 export interface EngineRoot extends PixelRoot {
@@ -594,15 +605,25 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "key": {
-        if (view === DEVTOOLS_VIEW) {
-          if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
-        } else {
-          options.onKey?.({
-            key: event.key!,
-            kind: event.kind as "press" | "repeat" | "release",
-            text: event.text,
-            mods: event.mods!,
+        try {
+          reconciler.flushSync(() => {
+            if (view === DEVTOOLS_VIEW) {
+              if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
+            } else {
+              options.onKey?.({
+                key: event.key!,
+                kind: event.kind as "press" | "repeat" | "release",
+                text: event.text,
+                mods: event.mods!,
+              });
+            }
           });
+        } finally {
+          if (typeof event.token === "number") {
+            bridge.flush();
+            bridge.push(view, { op: "ackKey", token: event.token });
+            bridge.flush();
+          }
         }
         break;
       }
@@ -885,6 +906,11 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     setTitle(text: string) {
       bridge.push(APP_VIEW, { op: "setTitle", text });
+      bridge.flush();
+    },
+    setStatus(status: ProgramStatus) {
+      const progress = status.progress === undefined ? undefined : Math.round(Math.min(100, Math.max(0, status.progress)));
+      bridge.push(APP_VIEW, { op: "setStatus", ...status, progress });
       bridge.flush();
     },
     sendToBackend(message) {

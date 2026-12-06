@@ -37,6 +37,7 @@ export interface TabHost {
   onTabsChanged(): void;
   onTabOpened(opener: Tab, url: string): void;
   tabSwitchAllowed(): boolean;
+  dialogOpen(id: number): boolean;
   requestRender(): void;
 }
 
@@ -297,7 +298,6 @@ export class TabManager {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title: this.label(tab),
-      renamed: tab.customTitle != null,
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
       active: tab.id === this.activeId,
@@ -331,7 +331,7 @@ export class TabManager {
           active: tab.id === this.activeId,
           targetId: tab.targetId,
       key: tab.key,
-          timeOrigin: await this.fingerprint(tab),
+          timeOrigin: this.host.dialogOpen(tab.id) ? null : await this.fingerprint(tab),
           agentControlled: tab.agentControlAt != null,
         };
       }),

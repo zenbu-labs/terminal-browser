@@ -297,7 +297,7 @@ impl Presenter for CellsPresenter {
     }
 
     fn close(&mut self, term: &mut Terminal) {
-        let _ = term.write(b"\x1b[0m\x1b[0 q");
+        let _ = term.write(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {

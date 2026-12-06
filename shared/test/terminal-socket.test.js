@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const { socketTerminal, TERMINAL_SOCKET_PROTOCOL } = require("../dist/index.js");
+const { socketTerminal, terminalSocket, TERMINAL_SOCKET_PROTOCOL } = require("../dist/index.js");
 
 const ALL = ["getCurrentPane", "split", "listPanes", "neighbor", "sendText", "focusPane"];
 
@@ -132,4 +132,12 @@ test("replies that do not follow the protocol are refused", async () => {
 test("nothing listening is reported by socket path and env var", async () => {
   const terminal = socketTerminal(path.join(os.tmpdir(), "tb-term-nobody.sock"));
   await assert.rejects(terminal.prepare(), /nothing is listening at .*tb-term-nobody\.sock \(TERMINAL_BROWSER_TERMINAL_SOCKET\)/);
+});
+
+test("a multiplexer started from a terminal with a pane socket uses its own panes, not the outer terminal's socket", () => {
+  const socket = "/tmp/outer-terminal.sock";
+  assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket }), socket);
+  assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket, TMUX: "/tmp/tmux-501/default,1,0" }), undefined);
+  assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket, HERDR_PANE_ID: "p1" }), undefined);
+  assert.equal(terminalSocket({}), undefined);
 });

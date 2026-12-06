@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -8,9 +9,9 @@ import readline from "node:readline";
 import {
   DAEMON_SOCKET,
   LOGS_DIR,
-  TERMINAL_SOCKET_ENV,
   ensureDataDir,
   socketTerminal,
+  terminalSocket,
 } from "shared";
 import {
   callerTty,
@@ -21,6 +22,7 @@ import {
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
 import { ensureSetup, setupCommand } from "./setup";
@@ -38,7 +40,7 @@ import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
-const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
+const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -96,7 +98,7 @@ function electronBinary(): string {
   return path.join(electronDist, "pixel");
 }
 
-function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string } {
+function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
   let electron: string;
   try {
@@ -124,13 +126,13 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string 
     argv = [...argv, "--ozone-platform=headless", "--screen-info={8192x8192}"];
   }
   ensureDataDir();
-  const logDir = LOGS_DIR;
-  fs.mkdirSync(logDir, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  const log = path.join(LOGS_DIR, "stderr.log");
   const quoted = [electron, main, ...argv]
     .map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`)
     .join(" ");
-  const line = `exec ${quoted} 2>>'${logDir.replaceAll("'", `'\\''`)}/stderr.log'`;
-  return { command: ["/bin/sh", "-c", line], cwd: browserDir };
+  const line = `exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
+  return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
 }
 
 function clientLaunchCommand(argv: string[]): string[] {
@@ -175,30 +177,86 @@ function connectDaemon(): Promise<net.Socket> {
   });
 }
 
-function spawnDaemon() {
-  const { command, cwd } = browserLaunchCommand(["--daemon"]);
+const DAEMON_START_LIMIT_MS = 120_000;
+
+interface StartingDaemon {
+  child: ChildProcess;
+  log: string;
+  logStart: number;
+  exit: string | null;
+}
+
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+function spawnDaemon(): StartingDaemon {
+  const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key)),
   );
   env.NODE_ENV ??= "production";
+  const logStart = fileSize(log);
   const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "ignore", env });
   child.unref();
+  const daemon: StartingDaemon = { child, log, logStart, exit: null };
+  child.once("error", (error) => {
+    // fixme: placeholder copy
+    daemon.exit = `could not be started (${error.message})`;
+  });
+  child.once("exit", (code, signal) => {
+    // fixme: placeholder copy
+    daemon.exit = signal ? `was killed by ${signal}` : `exited with code ${code}`;
+  });
+  return daemon;
+}
+
+function logSince(log: string, start: number): string {
+  try {
+    const written = fs.readFileSync(log).subarray(start).toString("utf8").trim();
+    return written.split("\n").slice(-20).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function startFailure(daemon: StartingDaemon, why: string): Error {
+  const output = logSince(daemon.log, daemon.logStart);
+  const indented = output.replace(/^/gm, "  ");
+  // fixme: placeholder copy
+  const detail = output ? `, and it wrote:\n\n${indented}\n\n` : ". ";
+  // fixme: placeholder copy
+  return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
 async function daemonSocket(): Promise<net.Socket> {
   try {
     return await connectDaemon();
   } catch {}
-  spawnDaemon();
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
+  const daemon = spawnDaemon();
+  const deadline = Date.now() + DAEMON_START_LIMIT_MS;
+  for (;;) {
     try {
       return await connectDaemon();
-    } catch {
-      await sleep(200);
+    } catch {}
+    if (daemon.exit) {
+      try {
+        return await connectDaemon();
+      } catch {}
+      // fixme: placeholder copy
+      throw startFailure(daemon, `${daemon.exit} before it was ready`);
     }
+    if (Date.now() > deadline) {
+      daemon.child.kill("SIGKILL");
+      // fixme: placeholder copy
+      throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
+    }
+    await sleep(200);
   }
-  throw new Error("daemon did not start");
 }
 
 interface DaemonReply {
@@ -365,7 +423,10 @@ async function openHere(argv: string[]): Promise<never> {
   await sshSetup(argv).catch((error) =>
     fail(error instanceof Error ? error.message : String(error)),
   );
-  return attachHere(argv).catch((error) => fail(`could not start the browser: ${String(error)}`));
+  return attachHere(argv).catch((error) =>
+    // fixme: placeholder copy
+    fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}`),
+  );
 }
 
 function flagEq(argv: string[], flag: string): string | undefined {
@@ -442,7 +503,7 @@ async function launchInSplit(
 let asked: Promise<TerminalCheck> | null = null;
 
 function currentTerminal(): Promise<TerminalCheck> {
-  const socket = process.env[TERMINAL_SOCKET_ENV];
+  const socket = terminalSocket(process.env);
   asked ??= checkTerminal(socket ? socketTerminal(socket) : detect());
   return asked;
 }
@@ -462,11 +523,16 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
   return here[0];
 }
 
+function localFileOrUrl(arg: string): string {
+  return fs.existsSync(arg) ? path.resolve(arg) : arg;
+}
+
 async function newTabCommand(
-  url: string | undefined,
+  typed: string | undefined,
   key: string | undefined,
   tabKey: string | undefined,
 ): Promise<number> {
+  const url = typed === undefined ? undefined : localFileOrUrl(typed);
   const check = await currentTerminal();
   const target = chooseBrowser(await browsers(check.terminal), key);
   if (target) {
@@ -479,11 +545,10 @@ async function newTabCommand(
   await requireGraphics(check);
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
-  const split = argv.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
-  split.push("--split-dir=right");
+  argv.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
-  if (tty) split.push(`--parent-tty=${tty}`);
-  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", split, null)));
+  if (tty) argv.push(`--parent-tty=${tty}`);
+  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", argv, null)));
   return 0;
 }
 
@@ -553,6 +618,14 @@ function unsupportedGraphicsMessage(color: boolean): string {
 }
 
 async function requireGraphics(check: TerminalCheck) {
+  if (!check.passthrough && check.terminal) {
+    if (interactiveTty() && (await askToAllowPassthrough(check.terminal))) {
+      asked = checkTerminal(check.terminal);
+      return requireGraphics(await asked);
+    }
+    process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
+    process.exit(1);
+  }
   if (check.graphics !== "unsupported") return;
   process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
   process.exit(1);
@@ -623,7 +696,7 @@ async function openInKeyedTab(url: string | undefined, tabKey: string): Promise<
   for (const browser of here) {
     const tabs = await targets(browser).catch(() => []);
     if (!tabs.some((tab) => tab.key === tabKey)) continue;
-    const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
+    const resolved = url === undefined ? undefined : localFileOrUrl(url);
     const where = resolved ? { cmd: "open-tab", url: resolved, cwd: process.cwd() } : { cmd: "open-tab" };
     const opened = (await control(browser.socket, { ...where, key: tabKey })) as { openedTab?: number };
     reportOpened(recordKey(browser), opened.openedTab);
@@ -632,13 +705,17 @@ async function openInKeyedTab(url: string | undefined, tabKey: string): Promise<
   return false;
 }
 
+function withLocalFiles(args: string[]): string[] {
+  return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
   const tabKey = takeTabKeyFlag(args);
   if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
-    return openHere(args);
+    return openHere(withLocalFiles(args));
   }
   const split = takeSplitFlag(args);
   const size = takeSizeFlag(args);
@@ -655,13 +732,13 @@ async function openCommand(args: string[]) {
     if (await openInKeyedTab(positionals[0], tabKey)) return;
   }
   await requireGraphics(await currentTerminal());
+  const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
-    return openHere(args);
+    return openHere(argv);
   }
   const terminal = (await currentTerminal()).terminal;
   const direction = split ?? "right";
   if (!canSplit(terminal)) fail(cannotOpenPanes(terminal));
-  const url = args.find((arg) => !arg.startsWith("-"));
   const own = ownTtyPath();
   const caller = own ? null : callerTty();
   if (caller?.denied) {
@@ -669,7 +746,6 @@ async function openCommand(args: string[]) {
     if (refusal) fail(refusal);
   }
   const tty = own ?? caller?.path ?? null;
-  const argv = args.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
   argv.push(`--split-dir=${direction}`);
   if (tty) argv.push(`--parent-tty=${tty}`);
   reportOpened(recordKey(await launchInSplit(terminal!, direction, argv, size)));

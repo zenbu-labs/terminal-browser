@@ -1,0 +1,20 @@
+<!doctype html>
+<title>long</title>
+<style>
+  html, body { margin: 0; font: 24px sans-serif; }
+  section { height: 100vh; }
+  input { font-size: 24px; width: 60%; }
+</style>
+<section style="background: #ff00ff"><input autofocus> needle one</section>
+<section style="background: #00ffff">needle two</section>
+<section style="background: #ffff00">needle three</section>
+<script>
+  const loads = Number(sessionStorage.getItem("loads") ?? 0) + 1;
+  sessionStorage.setItem("loads", loads);
+  const show = (what) => (document.title = `${what} loads:${loads} size:${innerWidth}x${innerHeight}`);
+  show("loaded");
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `input:${input.value}`));
+  addEventListener("scroll", () => show(`scroll:${Math.round(scrollY)}`));
+  addEventListener("resize", () => show("resized"));
+</script>

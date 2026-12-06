@@ -28,7 +28,7 @@ pub use text_metrics::{FontMetrics, TextMetrics, measure_text};
 pub use device::{ColorDepth, Device, Pointer};
 pub use desc::Desc;
 pub use engine::{
-    ChangeSource, DragPhase, Engine, EngineConfig, EngineEvent, FrameStats, HighlightArea,
+    ChangeSource, DragPhase, Engine, EngineConfig, EngineEvent, FrameStats, HighlightArea, KEY_ACK_TIMEOUT,
     MarkRef, px_for_cell_height,
 };
 pub use logging::{LogEntry, LogLevel};
@@ -47,7 +47,7 @@ pub use style::{
     Align, Border, BorderSide, Color, Dimension, Edges, FlexDirection, Inset, InsetValue, Justify,
     CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MaskSampler, StopAt, Overflow, Paint, Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
 };
-pub use backend::{Backend, Event, HostColors, Metrics, Waker};
+pub use backend::{Backend, Event, HostColors, Metrics, ProgramStatus, Waker};
 pub use input::{Key, KeyEvent, KeyKind, Mods, Mouse, MouseButton, MouseKind};
 pub use text_input::{
     caret_thickness, mark_advance_at, CaretShape, Granularity, InputAction, InputGeometry, InputReply, MARK_CHAR, Mark, TextInput,

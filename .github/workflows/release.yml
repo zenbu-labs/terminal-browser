@@ -11,6 +11,11 @@ on:
         type: choice
         default: none
         options: [none, patch, minor, major]
+      notes:
+        # fixme: placeholder copy
+        description: "Release notes"
+        type: string
+        default: ""
       deploy_worker:
         description: "Deploy the release worker even for a branch build"
         type: boolean
@@ -224,13 +229,15 @@ jobs:
         if: needs.prepare.outputs.channel == 'stable'
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_INPUT: ${{ inputs.notes }}
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
           if ! gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release create "$VERSION" \
-              --title "$VERSION" \
-              --notes "$(printf 'Install:\n\n```sh\ncurl -fsSL %s | bash\n```\n\nPinned to this version:\n\n```sh\ncurl -fsSL %s | bash\n```\n' \
-                "${{ steps.publish.outputs.latest }}" "${{ steps.publish.outputs.pinned }}")"
+            printf %s "$NOTES_INPUT" | jq -Rjs 'if startswith("\"") then (try fromjson catch .) else . end' > /tmp/notes.md
+            if grep -q '[^[:space:]]' /tmp/notes.md; then printf '\n\n' >> /tmp/notes.md; else : > /tmp/notes.md; fi
+            printf 'Install:\n\n```sh\ncurl -fsSL %s | bash\n```\n\nPinned to this version:\n\n```sh\ncurl -fsSL %s | bash\n```\n' \
+              "${{ steps.publish.outputs.latest }}" "${{ steps.publish.outputs.pinned }}" >> /tmp/notes.md
+            gh release create "$VERSION" --title "$VERSION" --notes-file /tmp/notes.md
           fi
           gh release upload "$VERSION" dist-release/terminal-browser-*.tar.gz --clobber
 
