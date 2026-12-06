@@ -45,6 +45,12 @@ fn glyph_key(font: &pixel_core::fonts::Font, ch: char, px: f32) -> GlyphKey {
 }
 
 fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Glyph {
+    if ch == '\t' {
+        return rasterize_glyph(font, ' ', px);
+    }
+    if ch.is_control() {
+        return Glyph { metrics: fontdue::Metrics::default(), pixels: Vec::new(), color: false };
+    }
     if draws_itself(font, ch) {
         let (metrics, pixels) = font.rasterize(ch, px);
         return Glyph { metrics, pixels, color: false };
@@ -1429,6 +1435,24 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_draws_as_blank_space_and_other_control_characters_draw_nothing() {
+        let font = pixel_core::fonts::Font::single(
+            fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap(),
+        );
+        let px = 16.0;
+        let space = pixel_core::text_metrics::measure_text(&font, " ", px);
+        assert_eq!(pixel_core::text_metrics::measure_text(&font, "a\tb", px), pixel_core::text_metrics::measure_text(&font, "a b", px));
+        assert_eq!(pixel_core::text_metrics::measure_text(&font, "\r\x1b", px), 0.0);
+        assert_eq!(rasterize_glyph(&font, '\t', px).metrics.advance_width, space);
+        for ch in ['\t', '\r', '\x1b'] {
+            let mut canvas = Canvas::new(40, 30);
+            canvas.fill([0, 0, 0, 255]);
+            canvas.draw_text(&font, &ch.to_string(), 4, 20, px, [255, 255, 255, 255]);
+            assert!(canvas.pixels.chunks_exact(4).all(|p| p[0] == 0), "{ch:?} painted pixels");
+        }
+    }
 
     #[test]
     fn large_fills_hanging_off_the_top_end_at_their_own_bottom_edge() {
