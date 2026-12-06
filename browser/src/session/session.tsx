@@ -400,8 +400,9 @@ class Session {
     this.applyRenderSettings();
     this.settings.watch();
     this.recalculateLayout();
-    const url = this.initialUrl();
-    if (url) this.tabs.create(url);
+    const tabKey = flagValue(this.argv, "--tab-key");
+    const url = this.initialUrl() ?? (tabKey ? this.defaultUrl : null);
+    if (url) this.tabs.create(url, true, undefined, tabKey);
     this.registry = new Registry({
       key: this.ctx.key,
       tty: this.ctx.tty ?? null,
@@ -416,8 +417,14 @@ class Session {
       splitDir: splitDirection(flagValue(this.argv, "--split-dir")),
       parentTty: flagValue(this.argv, "--parent-tty"),
       state: () => this.tabs.activeState ?? this.fallbackState,
-      openTab: (url, cwd) =>
-        this.tabs.create(url ? normalizeUrl(url, cwd, this.searchUrl()) : this.defaultUrl).id,
+      openTab: (url, cwd, key) => {
+        const resolved = url ? normalizeUrl(url, cwd, this.searchUrl()) : this.defaultUrl;
+        const keyed = key ? this.tabs.findByKey(key) : null;
+        if (!keyed) return this.tabs.create(resolved, true, undefined, key ?? null).id;
+        if (url) keyed.ref.current?.loadURL(resolved);
+        this.tabs.activate(keyed.id);
+        return keyed.id;
+      },
       activateTab: (id) => {
         if (!this.tabs.has(id) || this.activeRecord()?.reviewing) return false;
         this.tabs.activate(id);

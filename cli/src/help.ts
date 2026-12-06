@@ -23,12 +23,15 @@ Options:
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
+  --tab-key <key>       Reuse the tab opened with this key: load the url there and
+                        bring it to the front. Opens a new tab with the key if none has it
 
 Examples:
   terminal-browser open localhost:3000
   terminal-browser open ./report.html --split right
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
+  terminal-browser open localhost:3000 --split right --tab-key preview
 `,
   },
   ls: {
@@ -74,10 +77,12 @@ terminal-browser ls)
 
 Options:
   --browser <key>     A browser key from terminal-browser ls
+  --tab-key <key>     Reuse the tab opened with this key instead of adding one
 
 Examples:
   terminal-browser new-tab github.com
   terminal-browser new-tab --browser 90107-1 localhost:3000
+  terminal-browser new-tab --tab-key preview localhost:3000
 `,
   },
   "clear-browsing-data": {
@@ -149,12 +154,14 @@ Selectors:
   --tab <id>          A tab id from terminal-browser ls
   --target <id>       A CDP target id
   --follow            Bring the tab to the front before running the command
+  --tab-key <key>     With open or tab new: reuse the tab opened with this key
 
 Examples:
   terminal-browser action -- snapshot
   terminal-browser action -- click @e14
   terminal-browser action -- eval "document.title"
   terminal-browser action --browser 90107-1 --tab 2 -- fill @e3 "hello"
+  terminal-browser action --tab-key preview -- open localhost:3000
   terminal-browser action done
 `,
   },
