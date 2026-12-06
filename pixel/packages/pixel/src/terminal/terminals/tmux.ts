@@ -1,8 +1,13 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 import { adjacentPane, paneById, shellQuote } from "../shared";
 import type { PaneRect } from "../shared";
 import type { Detect, Pane, PaneDetails } from "../terminal";
+
+export const PASSTHROUGH_CONFIG_LINE = "set -g allow-passthrough on";
 
 const SPLIT_FLAG = { right: "-h", left: "-h", down: "-v", up: "-v" } as const;
 
@@ -81,8 +86,9 @@ export const tmux: Detect = (env, run) => {
     name: "tmux",
     wrapper: "tmux",
     passthroughAllowed: () => passthroughSetting(env) !== "off",
+    passthroughConfigPath: () => configPath(env),
     allowPassthrough() {
-      tmuxIn(env, ["set-option", "-p", ...paneTarget(env), "allow-passthrough", "on"]);
+      tmuxIn(env, ["set-option", "-g", "allow-passthrough", "on"]);
       return passthroughSetting(env) !== "off";
     },
     getCurrentPane: () => paneById(panes, env.TMUX_PANE),
@@ -137,3 +143,19 @@ function passthroughSetting(env: NodeJS.ProcessEnv): string | null {
   return tmuxIn(env, ["show-options", "-Apv", ...paneTarget(env), "allow-passthrough"]);
 }
 
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function configPath(env: NodeJS.ProcessEnv): string {
+  const loaded = tmuxIn(env, ["display-message", "-p", "#{config_files}"])?.split(",").find(isFile);
+  if (loaded) return loaded;
+  const home = env.HOME || os.homedir();
+  const dotfile = path.join(home, ".tmux.conf");
+  const xdg = path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "tmux", "tmux.conf");
+  return [dotfile, xdg].find(isFile) ?? dotfile;
+}

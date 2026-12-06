@@ -8,7 +8,7 @@ import path from "node:path";
 import { appExecutable } from "./app-executable";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { PASSTHROUGH_HINT, RENDERER_ENV, askToAllowPassthrough, checkTerminal, detect } from "./terminal";
+import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
 import type { GraphicsSupport } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
 
@@ -100,11 +100,10 @@ async function graphicsSupport(): Promise<GraphicsSupport> {
   const terminal = detect();
   const check = await checkTerminal(terminal);
   if (check.passthrough || !terminal) return check.graphics;
-  if (!(await askToAllowPassthrough(terminal))) {
-    process.stdout.write(`pixel: ${PASSTHROUGH_HINT}`);
-    process.exit(1);
-  }
-  return (await checkTerminal(terminal)).graphics;
+  const configPath = terminal.passthroughConfigPath?.() ?? "~/.tmux.conf";
+  // fixme: placeholder copy
+  process.stdout.write(`pixel: graphics inside tmux need passthrough. To enable it, add this line to ${configPath}\n\n  ${PASSTHROUGH_CONFIG_LINE}\n`);
+  process.exit(1);
 }
 
 async function main(): Promise<number> {

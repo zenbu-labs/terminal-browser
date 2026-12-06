@@ -6,10 +6,12 @@ import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/te
 import { CLI, PAGES, sandbox, until } from "./harness.mjs";
 
 // fixme: placeholder copy
-const PASSTHROUGH_PROMPT = "Graphics inside tmux need passthrough, which is off for this pane.";
+const PASSTHROUGH_PROMPT = "To display graphics inside tmux, passthrough needs to be enabled:";
 // fixme: placeholder copy
 const PASSTHROUGH_HINT = "terminal-browser: graphics inside tmux need passthrough.";
 const PASSTHROUGH_CONFIG_LINE = "set -g allow-passthrough on";
+// fixme: placeholder copy
+const ENABLE_PERMANENTLY = "2. enable permanently (updates ~/.tmux.conf)";
 const SHELL_PROMPT = "pages $";
 const OPEN = "terminal-browser open tmux.html";
 const PAGE = { x: 0.5, y: 0.25 };
@@ -39,6 +41,13 @@ function tmuxShell(box, extraEnv = {}) {
     command: ["tmux", "-L", socket, "-f", "/dev/null", "new-session", "bash", "--noprofile", "--norc"],
     env: { PATH: `${bin}:${process.env.PATH}`, PS1: `${SHELL_PROMPT} `, BASH_SILENCE_DEPRECATION_WARNING: "1", ...extraEnv },
     passthrough: () => tmux("show-options", "-Apv", "allow-passthrough"),
+    config: () => {
+      try {
+        return fs.readFileSync(path.join(tmux("show-environment", "-g", "HOME").slice("HOME=".length), ".tmux.conf"), "utf8");
+      } catch {
+        return null;
+      }
+    },
     printed: () => tmux("capture-pane", "-p", "-S", "-"),
     async idle() {
       // fixme: placeholder copy
@@ -96,7 +105,7 @@ tmuxTest("a first-time tmux user opens a page by its file name: the passthrough 
   }
 });
 
-tmuxTest("bare terminal-browser in a tmux started from a terminal with its own pane socket still asks for passthrough; q prints the config line and leaves passthrough off", async ({ launch }) => {
+tmuxTest("bare terminal-browser in a tmux started from a terminal with its own pane socket still asks for passthrough; 3 cancels, printing the config line and leaving passthrough off", async ({ launch }) => {
   const box = sandbox();
   const shell = tmuxShell(box, { TERMINAL_BROWSER_TERMINAL_SOCKET: path.join(box.dir, "outer-terminal.sock") });
   const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env });
@@ -105,7 +114,7 @@ tmuxTest("bare terminal-browser in a tmux started from a terminal with its own p
     await term.type("terminal-browser");
     await term.press("Enter");
     await expect(term).toHaveText(PASSTHROUGH_PROMPT);
-    await term.press("q");
+    await term.press("3");
     expect(await shell.idle()).toBe(RESTORED);
     await term.type("echo exited:$?");
     await term.press("Enter");
@@ -114,6 +123,29 @@ tmuxTest("bare terminal-browser in a tmux started from a terminal with its own p
     expect(printed.includes(PASSTHROUGH_HINT)).toBe(true);
     expect(printed.includes(PASSTHROUGH_CONFIG_LINE)).toBe(true);
     expect(shell.passthrough()).toBe("off");
+  } finally {
+    shell.stop();
+    await box.cleanup();
+  }
+});
+
+tmuxTest("choosing enable permanently with the arrow keys adds the passthrough line to the tmux config and opens the page", async ({ launch }) => {
+  const box = sandbox();
+  const shell = tmuxShell(box);
+  const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env, timeout: 60000 });
+  try {
+    await openInTmux(term);
+    await expect(term).toHaveText(ENABLE_PERMANENTLY);
+    expect(shell.config()).toBe(null);
+    await term.press("Down");
+    await term.press("Down");
+    await term.press("Up");
+    await term.press("Enter");
+    await waitForColor(term, PAGE, MAGENTA, 60000);
+    expect(shell.passthrough()).toBe("on");
+    expect(shell.config()).toBe(`${PASSTHROUGH_CONFIG_LINE}\n`);
+    await term.press("ctrl+q");
+    expect(await shell.idle()).toBe(RESTORED);
   } finally {
     shell.stop();
     await box.cleanup();

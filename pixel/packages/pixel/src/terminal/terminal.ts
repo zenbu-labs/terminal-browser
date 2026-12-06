@@ -51,6 +51,7 @@ export interface Terminal {
    */
   prepare?(): void | Promise<void>;
   passthroughAllowed?(): boolean;
+  passthroughConfigPath?(): string;
   allowPassthrough?(): boolean;
   /**
    * Allows terminal-browser to know which pane its being called from inside the terminal.

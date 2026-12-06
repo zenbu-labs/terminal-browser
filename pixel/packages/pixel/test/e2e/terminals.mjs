@@ -54,7 +54,6 @@ const NO_TTY = "pixel: tty required";
 // fixme: placeholder copy
 const DUMB_TERMINAL = "pixel: this terminal can't draw full screen apps (TERM=dumb)";
 // fixme: placeholder copy
-const PASSTHROUGH_PROMPT = "Graphics inside tmux need passthrough, which is off for this pane.";
 const PASSTHROUGH_HINT_START = "graphics inside tmux need passthrough.";
 const PASSTHROUGH_CONFIG_LINE = "set -g allow-passthrough on";
 
@@ -72,8 +71,7 @@ export const ENVIRONMENTS = [
   { group: "tmux", name: "inside tmux with its default config, so a status bar and no window titles", tmux: ["allow-passthrough on"], defaultConfig: true, kittyKeyboard: false },
   { group: "tmux", name: "inside tmux, frames sent inline", tmux: ["allow-passthrough on"], env: { TERMINAL_BROWSER_FRAMES: "inline" }, kittyKeyboard: false },
   { group: "tmux", name: "inside tmux, frames sent through a file", tmux: ["allow-passthrough on"], env: { TERMINAL_BROWSER_FRAMES: "file" }, kittyKeyboard: false },
-  { group: "tmux", name: "inside tmux, enter at the passthrough prompt turns it on", tmux: [], prompt: "enter", kittyKeyboard: false },
-  { group: "tmux", name: "inside tmux, quitting at the passthrough prompt", tmux: ["remain-on-exit on"], prompt: "q" },
+  { group: "tmux", name: "inside tmux with passthrough off", tmux: ["remain-on-exit on"], passthroughOff: true },
   { group: "tmux", name: "tmux inside tmux", tmux: ["allow-passthrough on"], nested: true, renderer: "cells", kittyKeyboard: false },
   { group: "tmux", name: "inside tmux with PIXEL_RENDERER=cells and passthrough off", tmux: [], env: { PIXEL_RENDERER: "cells" }, renderer: "cells", kittyKeyboard: false },
   { group: "cells", name: "no kitty graphics", capabilities: { kittyGraphics: false }, renderer: "cells", components: "cells" },
@@ -114,7 +112,7 @@ function command(row, socket, app) {
     const inner = shellWords(["env", "-u", "TMUX", ...inTmux(`${socket}-inner`, row.tmux, ["node", PIXEL, app])]);
     return inTmux(socket, ["allow-passthrough on"], [inner]);
   }
-  if (row.tmux && row.prompt === "q") return inTmux(socket, row.tmux, [`${shellWords(["node", PIXEL, app])}; echo ${EXIT_LINE} $?`]);
+  if (row.passthroughOff) return inTmux(socket, row.tmux, [`${shellWords(["node", PIXEL, app])}; echo ${EXIT_LINE} $?`]);
   if (row.tmux) return inTmux(socket, row.tmux, ["node", PIXEL, app], row.defaultConfig ? "/dev/null" : TMUX_CONF);
   if (row.stdin || row.stdout) {
     const redirects = [row.stdin && `< ${row.stdin}`, row.stdout && `> ${row.stdout}`].filter(Boolean).join(" ");
@@ -149,10 +147,18 @@ function passthroughSetting(tmux) {
 
 const EXIT_LINE = "pixel exited with";
 
+function printedSoFar(tmux) {
+  try {
+    return tmux("capture-pane", "-p", "-S", "-");
+  } catch {
+    return "";
+  }
+}
+
 async function paneExitStatus(tmux, timeout = 10000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const status = tmux("capture-pane", "-p", "-S", "-").match(new RegExp(`${EXIT_LINE} (\\d+)`))?.[1];
+    const status = printedSoFar(tmux).match(new RegExp(`${EXIT_LINE} (\\d+)`))?.[1];
     if (status !== undefined) return status;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -160,24 +166,13 @@ async function paneExitStatus(tmux, timeout = 10000) {
   throw new Error(`the tmux pane was still running after ${timeout}ms`);
 }
 
-async function answerPassthroughPrompt(term, tmux, row) {
-  await expect(term).toHaveText(PASSTHROUGH_PROMPT);
-  await expect(term).toHaveText(PASSTHROUGH_CONFIG_LINE);
-  await term.screenshot({ name: "passthrough-prompt" });
-  expect(passthroughSetting(tmux)).toBe("off");
-  await term.press(row.prompt === "enter" ? "Enter" : row.prompt);
-  if (row.prompt === "enter") {
-    await expect(term).not.toHaveText(PASSTHROUGH_PROMPT);
-    expect(passthroughSetting(tmux)).toBe("on");
-    return true;
-  }
+async function expectPassthroughHint(tmux) {
   expect(await paneExitStatus(tmux)).toBe("1");
   const printed = tmux("capture-pane", "-p", "-S", "-");
   expect(printed.includes(`pixel: ${PASSTHROUGH_HINT_START}`)).toBe(true);
   expect(printed.includes(PASSTHROUGH_CONFIG_LINE)).toBe(true);
   expect(passthroughSetting(tmux)).toBe("off");
   tmux("kill-server");
-  return false;
 }
 
 async function expectRefusal(term, row) {
@@ -279,7 +274,7 @@ export function environments(group) {
   return ENVIRONMENTS.filter((row) => row.group === group).map((row) => {
     const what = row.refuses
       ? "refuses to start"
-      : row.prompt === "q"
+      : row.passthroughOff
         ? "prints the tmux config line and leaves tmux unchanged"
         : `draws with ${row.renderer ?? "kitty graphics"}, takes input, resizes and quits cleanly`;
     // fixme: placeholder copy
@@ -291,7 +286,7 @@ export function environments(group) {
         const { term, tmux, screen } = start(launch, row);
         try {
           if (row.refuses) return await expectRefusal(term, row);
-          if (row.prompt && !(await answerPassthroughPrompt(term, tmux, row))) return;
+          if (row.passthroughOff) return await expectPassthroughHint(tmux);
           await expectApp(term, row, screen);
         } finally {
           screen?.close();

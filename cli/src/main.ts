@@ -17,13 +17,12 @@ import {
   callerTty,
   canSplit,
   cannotOpenPanes,
-  PASSTHROUGH_HINT,
-  askToAllowPassthrough,
   checkTerminal,
   detect,
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
 import { ensureSetup, setupCommand } from "./setup";
@@ -614,7 +613,7 @@ async function requireGraphics(check: TerminalCheck, here: boolean) {
       asked = checkTerminal(check.terminal);
       return requireGraphics(await asked, here);
     }
-    process.stderr.write(`terminal-browser: ${PASSTHROUGH_HINT}`);
+    process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
     process.exit(1);
   }
   if (check.graphics !== "unsupported") return;
