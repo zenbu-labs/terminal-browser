@@ -24,6 +24,7 @@ struct Entry {
     pixels: Option<Arc<tiny_skia::Pixmap>>,
     decoding: Option<Decoding>,
     scaled: HashMap<ScaledKey, Arc<tiny_skia::Pixmap>>,
+    revision: u64,
     drawn_in_frame: u64,
 }
 
@@ -36,6 +37,7 @@ impl Entry {
             decoding: None,
             scaled: HashMap::new(),
             drawn_in_frame: 0,
+            revision: 0,
         }
     }
 }
@@ -95,6 +97,7 @@ struct Cache {
     frame: u64,
     bytes: usize,
     next_seq: u64,
+    revisions: u64,
     jobs: Option<Sender<Job>>,
     results: Option<Receiver<Done>>,
     waker: Arc<Mutex<Option<WakerFn>>>,
@@ -108,6 +111,7 @@ thread_local! {
         frame: 1,
         bytes: 0,
         next_seq: 0,
+        revisions: 0,
         jobs: None,
         results: None,
         waker: Arc::new(Mutex::new(None)),
@@ -497,6 +501,8 @@ fn evict_over_budget(cache: &mut Cache) {
             cache.bytes -= entry_bytes(entry);
             entry.pixels = None;
             entry.scaled.clear();
+            cache.revisions += 1;
+            entry.revision = cache.revisions;
         }
     }
 }
@@ -512,6 +518,13 @@ pub fn status(src: &str, equal_to: &[String]) -> ImageStatus {
     CACHE.with_borrow_mut(|cache| {
         known(cache, src, equal_to);
         cache.entries[src].status
+    })
+}
+
+pub fn revision(src: &str, equal_to: &[String]) -> u64 {
+    CACHE.with_borrow_mut(|cache| {
+        known(cache, src, equal_to);
+        cache.entries[src].revision
     })
 }
 
@@ -652,6 +665,7 @@ pub(crate) fn insert_decoded(src: String, img: &image::RgbaImage) {
                 status: ImageStatus::Ready,
                 pixels: Some(Arc::new(pixmap)),
                 drawn_in_frame: cache.frame,
+                revision: { cache.revisions += 1; cache.revisions },
                 ..Entry::new(Some((img.width(), img.height())))
             },
         );
@@ -709,6 +723,8 @@ pub fn drain_completed() -> Drained {
                             entry.scaled.clear();
                         }
                     }
+                    cache.revisions += 1;
+                    entry.revision = cache.revisions;
                     if entry.status == was {
                         drained.redraw = true;
                     } else {

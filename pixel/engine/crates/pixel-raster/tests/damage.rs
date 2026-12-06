@@ -212,6 +212,24 @@ fn a_spinner_tick_damages_only_the_glyph() {
 }
 
 #[test]
+fn a_plain_input_that_grows_or_shrinks_shows_the_letters_its_new_width_allows() {
+    let field = |width: f32| {
+        vec![Desc {
+            key: Some("in".into()),
+            style: Style { width: px(width), height: px(24.0), overflow: Overflow::Visible, wrap: false, ..Style::default() },
+            input: Some(InputProps { initial: "the quick brown fox jumps over the lazy dog".into(), ..InputProps::default() }),
+            ..Desc::default()
+        }]
+    };
+    let mut screen = Screen::new((300, 60), field(80.0));
+    for width in [120.0, 80.0, 200.0, 40.0] {
+        screen.label = format!("input at {width}px");
+        screen.tree.reconcile(Desc { children: field(width), ..Desc::default() });
+        screen.frame();
+    }
+}
+
+#[test]
 fn typing_at_the_end_of_a_line_damages_the_new_letters_not_the_line() {
     let mut screen = Screen::new(
         (600, 120),
@@ -284,6 +302,44 @@ fn an_image_that_finishes_decoding_repaints_where_it_sits() {
         assert!(std::time::Instant::now() < until, "the image never decoded");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
+}
+
+#[test]
+fn an_image_redecoded_larger_repaints_with_the_sharper_pixels() {
+    let dir = std::env::temp_dir().join("pixel-damage-image-test");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("noise.png");
+    image::RgbaImage::from_fn(200, 400, |x, y| image::Rgba([(x * 37 ^ y * 11) as u8, (x * 5 + y * 3) as u8, (x ^ y) as u8, 255])).save(&path).unwrap();
+    let src = path.to_string_lossy().to_string();
+    let page = |width: f32| {
+        vec![Desc {
+            key: Some("img".into()),
+            style: Style { width: px(width), height: px(width * 2.0), ..Style::default() },
+            image: Some(ImageProps { src: src.clone(), equal_to: Vec::new(), glyph: None }),
+            ..Desc::default()
+        }]
+    };
+    let mut screen = Screen::new((300, 220), page(25.0));
+    let wait = |screen: &mut Screen, until: fn(&pixel_core::image_cache::Drained) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let drained = pixel_core::image_cache::drain_completed();
+            if drained.landed || drained.redraw {
+                screen.tree.invalidate_images(drained.landed);
+            }
+            screen.frame();
+            if until(&drained) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "the decode never landed");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    wait(&mut screen, |d| d.landed);
+    screen.label = "drawn larger than its first decode".into();
+    screen.tree.reconcile(Desc { children: page(100.0), ..Desc::default() });
+    screen.frame();
+    wait(&mut screen, |d| d.redraw);
 }
 
 #[test]

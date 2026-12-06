@@ -114,6 +114,7 @@ pub struct Image {
     pub src: String,
     pub equal_to: Vec<String>,
     pub status: ImageStatus,
+    pub revision: u64,
     pub broken_icon: bool,
     pub px: f32,
     pub color: Color,

@@ -244,6 +244,13 @@ impl Recorder<'_> {
     }
 
     fn compare_ops(&mut self, old: &[Op], new: &[Op], clip: Option<PxRect>) {
+        let clipping = |op: &&Op| matches!(op, Op::Clip(_) | Op::Unclip);
+        if old.iter().filter(clipping).ne(new.iter().filter(clipping)) {
+            for op in old.iter().chain(new) {
+                self.damage(op.reach().unwrap_or_default(), clip);
+            }
+            return;
+        }
         let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
         let end = old[start..].iter().rev().zip(new[start..].iter().rev()).take_while(|(a, b)| a == b).count();
         let (old, new) = (&old[start..old.len() - end], &new[start..new.len() - end]);
@@ -346,6 +353,7 @@ impl Recorder<'_> {
                 } else {
                     crate::image_cache::status(&image.src, &image.equal_to)
                 },
+                revision: crate::image_cache::revision(&image.src, &image.equal_to),
                 broken_icon,
                 px: node.resolved.px,
                 color: node.resolved.color,
