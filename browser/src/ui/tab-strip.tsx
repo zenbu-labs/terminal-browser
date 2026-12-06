@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Box, Image, Input, Text, useRect } from "@zenbu-labs/pixel";
 import type { ContextMenuEvent, DragEvent, NodeHandle, Rect, Rgba, WheelEvent } from "@zenbu-labs/pixel";
-import { displayUrl } from "../url";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { usePulse } from "./pulse";
@@ -459,7 +458,6 @@ export function TabStrip({
   actions,
   rem,
   width,
-  url,
   theme,
   scroll,
   stroke,
@@ -471,7 +469,6 @@ export function TabStrip({
   stroke: number;
   frame: number;
   width: number;
-  url: string;
   theme: Theme;
   scroll: boolean;
 }) {
@@ -481,7 +478,6 @@ export function TabStrip({
   const [anchor, setAnchor] = useState<CloseAnchor | null>(null);
   const dropped = useRef(new Set<number>()).current;
   const dragRef = useRef<TabDrag | null>(null);
-  const activeLabel = displayUrl(url);
   const pointerIn = useRef(false);
   const hoveredPart = useRef<number | "strip" | null>(null);
   const glide = useRef({
@@ -497,7 +493,6 @@ export function TabStrip({
   const stripRect = useRect(strip);
   const tabRects = useRef(new Map<number, Rect>()).current;
   const dotPulse = usePulse(tabs.some((tab) => tab.agentControlled && !tab.active));
-  const label = (tab: TabRow) => (tab.active && !tab.renamed ? activeLabel || tab.title : tab.title);
   const capturing = (tab: TabRow) =>
     tab.capturing.video || tab.capturing.audio || tab.capturing.display;
   const indicatorCount = (tab: TabRow) =>
@@ -527,7 +522,7 @@ export function TabStrip({
     padX * 2 +
     slotW +
     innerGap +
-    (active ? label(active).length + 1 : 0) * charW +
+    (active ? active.title.length + 1 : 0) * charW +
     (active ? indicatorCount(active) * (slotW + innerGap) : 0);
   const sharedWidth = Math.max(scroll ? minSqueezed : minInactive, avail / Math.max(1, tabs.length));
   const activeWidth = tabs.length === 1 ? Math.max(rem * 4, Math.min(intrinsicActive, avail)) : sharedWidth;
@@ -784,7 +779,7 @@ export function TabStrip({
             hovered={
               !dragged && (hovered === tab.id || (tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)))
             }
-            label={label(tab)}
+            label={tab.title}
             capturing={capturing(tab)}
             dotPulse={dotPulse}
             metrics={metrics}
@@ -824,7 +819,7 @@ export function TabStrip({
             floating
             single={false}
             hovered={false}
-            label={label(dragged)}
+            label={dragged.title}
             capturing={capturing(dragged)}
             dotPulse={dotPulse}
             metrics={metrics}

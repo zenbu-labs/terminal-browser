@@ -291,7 +291,6 @@ export class TabManager {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title: this.label(tab),
-      renamed: tab.customTitle != null,
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
       active: tab.id === this.activeId,

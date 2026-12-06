@@ -61,7 +61,6 @@ export interface NewTabView {
 export interface TabRow {
   id: number;
   title: string;
-  renamed: boolean;
   renaming: boolean;
   favicon: string | null;
   active: boolean;

@@ -382,7 +382,6 @@ function Toolbar({
         actions={actions}
         rem={rem}
         width={stripWidth}
-        url={state.url}
         theme={theme}
         scroll={tabScroll}
         stroke={layout.stroke}
