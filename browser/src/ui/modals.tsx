@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Box, Input, Text } from "@zenbu-labs/pixel";
 import type { NodeHandle } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
@@ -9,19 +9,21 @@ import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./typ
 export function Backdrop({
   layout,
   top = 0,
+  area = { x: 0, y: top, width: layout.width, height: layout.height - top },
   onClose,
 }: {
   layout: ChromeLayout;
   top?: number;
+  area?: { x: number; y: number; width: number; height: number };
   onClose(): void;
 }) {
   return (
     <Box
       style={{
         position: "absolute",
-        inset: { top, left: 0 },
-        width: layout.width,
-        height: layout.height - top,
+        inset: { top: area.y, left: area.x },
+        width: area.width,
+        height: area.height,
       }}
       onClick={onClose}
     />
@@ -29,12 +31,13 @@ export function Backdrop({
 }
 
 
-function ModalCard({
+export function ModalCard({
   layout,
   theme,
   width,
   borderWidth = 1,
   backdropTop = 0,
+  backdropArea,
   onClose,
   children,
 }: {
@@ -43,12 +46,13 @@ function ModalCard({
   width: number;
   borderWidth?: number;
   backdropTop?: number;
+  backdropArea?: { x: number; y: number; width: number; height: number };
   onClose(): void;
   children: React.ReactNode;
 }) {
   return (
     <>
-      <Backdrop layout={layout} top={backdropTop} onClose={onClose} />
+      <Backdrop layout={layout} top={backdropTop} area={backdropArea} onClose={onClose} />
       <Box
         style={{
           position: "absolute",
@@ -85,7 +89,7 @@ export function PaletteCard({
   const cardW = Math.min(rem * 26, layout.width - rem * 4);
   const rowH = rem * 2;
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
   }, []);
   return (
@@ -170,7 +174,7 @@ export function UrlCard({
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
     input.current?.selectAll();
   }, []);
@@ -214,7 +218,7 @@ export function NewTabCard({
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
   const rowH = rem * 2.6;
   const input = useRef<NodeHandle | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     input.current?.focus();
   }, []);
   return (

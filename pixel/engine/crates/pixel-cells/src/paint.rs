@@ -49,7 +49,8 @@ fn mix(from: Rgb, to: Rgb, t: f32) -> Rgb {
     [0, 1, 2].map(|c| (f32::from(from[c]) + (f32::from(to[c]) - f32::from(from[c])) * t).round() as u8)
 }
 
-const WEB_VIEW_LABEL: &str = "web view";
+// fixme: placeholder copy
+const LIVE_VIEW_LABEL: &str = "live view";
 const IMAGE_LABEL: &str = "image";
 
 const MONO_HIGHLIGHT_DISTANCE: u32 = 6000;
@@ -254,7 +255,7 @@ impl ScenePainter<'_> {
             },
             Op::Surface(surface) => {
                 let fg = self.palette.foreground;
-                self.placeholder(surface.rect, WEB_VIEW_LABEL, [fg[0], fg[1], fg[2], 160]);
+                self.placeholder(surface.rect, LIVE_VIEW_LABEL, [fg[0], fg[1], fg[2], 160]);
             }
             Op::Scrollbar(bar) => self.scrollbar(bar),
         }

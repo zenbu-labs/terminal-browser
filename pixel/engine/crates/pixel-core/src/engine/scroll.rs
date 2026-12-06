@@ -308,6 +308,7 @@ impl Engine {
     }
 
     pub(super) fn pinch(&mut self, at: Option<(f32, f32)>, magnification: f32, out: &mut Vec<EngineEvent>) {
+        self.flush_active_layouts();
         let point = self.pointer_or_center(at);
         let view = self.comp.view_at(point.0);
         self.mark_scroll(view);
@@ -336,6 +337,7 @@ impl Engine {
         if steps.is_empty() {
             return;
         }
+        self.flush_active_layouts();
         let point = self.pointer_or_center(at);
         let view = self.comp.view_at(point.0);
         self.mark_scroll(view);

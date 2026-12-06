@@ -245,16 +245,13 @@ pub(super) fn over_ssh(env: &dyn Vars) -> bool {
         .any(|key| env.var(key).is_some_and(|value| !value.is_empty()))
 }
 
-pub(super) fn parse_frame_edit_reply(buf: &[u8]) -> Option<bool> {
-    let needle = format!("Gi={FRAME_EDIT_PROBE_ID}");
-    let pos = buf.windows(needle.len()).position(|w| w == needle.as_bytes())?;
-    let rest = &buf[pos + needle.len()..];
-    let semi = rest.iter().position(|&b| b == b';')?;
-    let answer = &rest[semi + 1..];
-    if answer.len() < 2 {
-        return None;
-    }
-    Some(answer.starts_with(b"OK"))
+pub(super) fn find_frame_edit_reply(buf: &[u8]) -> Option<(bool, std::ops::Range<usize>)> {
+    let needle = format!("\x1b_Gi={FRAME_EDIT_PROBE_ID}");
+    let at = buf.windows(needle.len()).position(|w| w == needle.as_bytes())?;
+    let end = at + buf[at..].windows(2).position(|w| w == b"\x1b\\")? + 2;
+    let reply = &buf[at + needle.len()..end - 2];
+    let semi = reply.iter().position(|&b| b == b';')?;
+    Some((reply[semi + 1..].starts_with(b"OK"), at..end))
 }
 
 pub(super) fn find_xtversion(buf: &[u8]) -> Option<(Identity, std::ops::Range<usize>)> {
@@ -311,13 +308,13 @@ impl Kitty {
         self.io.out().write_all(b"\x1b[>0q")?;
         self.io.out().flush()?;
         let wait = if self.relayed_replies { crate::RELAYED_PROBE_TIMEOUT_MS } else { IDENTITY_PROBE_TIMEOUT_MS };
-        Ok(ask(tty, wait, true, find_xtversion)?.unwrap_or(Identity::Unknown))
+        Ok(ask(tty, wait, find_xtversion)?.unwrap_or(Identity::Unknown))
     }
 
     fn probe_frame_edits(&mut self, tty: &mut dyn Tty) -> io::Result<bool> {
         self.io.out().write_all(&self.wrapper.wrap(&crate::kitty::kitty_frame_edit_probe(FRAME_EDIT_PROBE_ID)))?;
         self.io.out().flush()?;
-        let reply = ask(tty, FRAME_EDIT_PROBE_TIMEOUT_MS, false, |buf| parse_frame_edit_reply(buf).map(|ok| (ok, 0..buf.len())))?;
+        let reply = ask(tty, FRAME_EDIT_PROBE_TIMEOUT_MS, find_frame_edit_reply)?;
         self.io.out().write_all(&self.wrapper.wrap(&crate::kitty::kitty_delete_one(FRAME_EDIT_PROBE_ID)))?;
         self.io.out().flush()?;
         Ok(reply.unwrap_or(false))
@@ -511,14 +508,13 @@ mod tests {
 
     #[test]
     fn the_frame_edit_probe_reply_is_read_with_or_without_a_frame_number() {
-        assert_eq!(parse_frame_edit_reply(b"\x1b_Gi=302,r=1;OK\x1b\\"), Some(true));
-        assert_eq!(parse_frame_edit_reply(b"\x1b_Gi=302;OK\x1b\\"), Some(true));
-        assert_eq!(
-            parse_frame_edit_reply(b"\x1b_Gi=302;ERROR: unimplemented action\x1b\\"),
-            Some(false)
-        );
-        assert_eq!(parse_frame_edit_reply(b"\x1b_Gi=302,r=1;O"), None);
-        assert_eq!(parse_frame_edit_reply(b"\x1b_Gi=301;OK\x1b\\"), None);
+        let answer = |buf: &[u8]| find_frame_edit_reply(buf).map(|(ok, _)| ok);
+        assert_eq!(answer(b"\x1b_Gi=302,r=1;OK\x1b\\"), Some(true));
+        assert_eq!(answer(b"\x1b_Gi=302;OK\x1b\\"), Some(true));
+        assert_eq!(answer(b"\x1b_Gi=302;ERROR: unimplemented action\x1b\\"), Some(false));
+        assert_eq!(answer(b"\x1b_Gi=302,r=1;O"), None);
+        assert_eq!(answer(b"\x1b_Gi=301;OK\x1b\\"), None);
+        assert_eq!(find_frame_edit_reply(b"ab\x1b_Gi=302;OK\x1b\\cd").map(|(_, at)| at), Some(2..15));
     }
 
     #[test]

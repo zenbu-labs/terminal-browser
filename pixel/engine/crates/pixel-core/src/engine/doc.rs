@@ -201,13 +201,14 @@ impl Engine {
 
     pub(super) fn begin_text_selection(&mut self, view: usize, local: (f32, f32)) {
         self.clear_doc_selections(Some(view));
+        let pointer = self.backend.pointer();
         let fonts = &self.fonts;
         let scroller = self.selection_scroller(view, local);
         let target = DragTarget::Text { scroller, moved: false };
-        if self.comp.views[view].tree.doc_select_down(local, fonts) {
+        if self.comp.views[view].tree.doc_select_down(local, pointer, fonts) {
             self.collapse_focused_input();
             self.drag = Some((view, target));
-        } else if self.comp.views[view].tree.doc_select_down_near(local, fonts) {
+        } else if self.comp.views[view].tree.doc_select_down_near(local, pointer, fonts) {
             self.drag = Some((view, target));
         } else {
             self.comp.views[view].tree.doc_collapse();

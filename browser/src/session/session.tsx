@@ -2,6 +2,7 @@ import net from "node:net";
 import path from "node:path";
 
 import { app, clipboard, screen, shell, systemPreferences } from "electron";
+import { useLayoutEffect } from "react";
 import { createRoot, initialWebViewState } from "@zenbu-labs/pixel";
 import type {
   DevtoolsDock,
@@ -30,7 +31,7 @@ import {
   socketTerminal,
   store,
   SUGGESTIONS_OFF,
-  TERMINAL_SOCKET_ENV,
+  terminalSocket,
   upgradeCommand,
 } from "shared";
 import type { CommandId, InstanceRow } from "shared";
@@ -70,6 +71,7 @@ import { browserIcon, findSources, ImportError, importProfile } from "../import"
 import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
+import { TabDialogs } from "./dialogs";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
@@ -80,6 +82,11 @@ import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { TabManager } from "./tabs";
+
+function TerminalTitle({ text, show }: { text: string; show: (text: string) => void }) {
+  useLayoutEffect(() => show(text), [text]);
+  return null;
+}
 
 function splitChord(label: string): [string, string] {
   const at = label.lastIndexOf("+", label.length - 2);
@@ -262,6 +269,21 @@ class Session {
     requestRender: () => this.render(),
     deviceAccess: (device) => this.deviceAccess(device),
   });
+  private readonly dialogs = new TabDialogs({
+    requestRender: () => this.render(),
+    opened: (tabId) => {
+      if (tabId !== this.tabs.active?.id) return;
+      this.blurToOverlay();
+      if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
+    },
+    answered: (tabId) => {
+      if (tabId !== this.tabs.active?.id || this.overlayOpen()) return;
+      this.root?.setKeyCapture(this.pageKeyCapture());
+      if (!this.findOpen) this.refocusPage();
+    },
+  });
+  private readonly closing = new Set<number>();
+  private readonly activeBeforeLeaveQuestion = new Map<number, number>();
   private records = new Map<number, RecordSession>();
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
@@ -275,7 +297,7 @@ class Session {
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
-    const socket = ctx.env[TERMINAL_SOCKET_ENV];
+    const socket = terminalSocket(ctx.env);
     this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
@@ -301,15 +323,17 @@ class Session {
       {
         onActivated: () => {
           this.pageMenu = null;
+          if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
+          if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
           this.reconcileRecord();
           this.recalculateLayout();
           this.render();
           this.registry?.update();
-          this.syncTitle();
         },
         onPageMenu: (params) => this.openPageMenu(params),
         onTabOpened: (opener, url) => this.records.get(opener.id)?.linkOpened(url),
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
+        dialogOpen: (id) => this.dialogs.has(id),
         onTabsChanged: () => {
           this.registry?.update();
           if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
@@ -334,7 +358,6 @@ class Session {
           if (zoomed && this.pageMenu?.kind !== "toolbar") this.showZoomHud(state.zoom);
           this.lastZoom = state.zoom;
           this.registry?.update();
-          this.syncTitle();
         },
         requestRender: () => this.render(),
       },
@@ -440,14 +463,19 @@ class Session {
     return searchUrlFor(this.settings.get("search.engine"));
   }
 
-  private closeOrShutdown(id: number) {
+  private async closeOrShutdown(id: number) {
+    const handle = this.tabs.get(id)?.ref.current;
+    if (handle) {
+      this.closing.add(id);
+      const closed = await handle.requestClose();
+      this.closing.delete(id);
+      const previous = this.activeBeforeLeaveQuestion.get(id);
+      this.activeBeforeLeaveQuestion.delete(id);
+      if (!closed) return;
+      if (previous !== undefined && this.tabs.active?.id === id && this.tabs.has(previous)) this.tabs.activate(previous);
+    }
     if (this.tabs.count <= 1) this.shutdown();
     else this.closeTab(id);
-  }
-
-  private syncTitle() {
-    const tab = this.tabs.active;
-    this.root?.setTitle(tab ? this.tabs.label(tab) : "");
   }
 
   shutdown(code = 0) {
@@ -499,10 +527,20 @@ class Session {
     },
     permissionRequest: (id, request) => this.permissions.request(id, request),
     permissionCheck: (check) => this.permissions.check(check),
+    dialog: (id, request) => {
+      const answer = this.dialogs.request(id, request);
+      const active = this.tabs.active;
+      if (request.type === "beforeunload" && this.closing.has(id) && active && id !== active.id) {
+        this.activeBeforeLeaveQuestion.set(id, active.id);
+        this.tabs.activate(id);
+      }
+      return answer;
+    },
   };
 
   private closeTab(id: number) {
     this.permissions.closed(id);
+    this.dialogs.closed(id);
     this.tabs.close(id);
   }
 
@@ -531,64 +569,70 @@ class Session {
   private render() {
     if (!this.root || !this.layout) return;
     if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
-    this.root.render(
-      <Chrome
-        state={this.tabs.activeState ?? this.fallbackState}
-        actions={this.actions}
-        layout={this.layout}
-        colors={this.root.info.colors}
-        findOpen={this.findOpen}
-        agentGlow={this.settings.get("agent.glow") === "on"}
-        tabScroll={this.settings.get("tabs.scroll") === "on"}
-        tabs={
-          this.ctx.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
-            ? this.tabs.view(this.renamingTab).map((tab) => ({ ...tab, agentControlled: false }))
-            : this.tabs.view(this.renamingTab)
-        }
-        newTab={
-          this.newTab
-            ? { suggestions: this.newTab.suggestions, index: this.newTab.index, noTabs: this.tabs.count === 0 }
-            : null
-        }
-        urlEdit={this.urlEditOpen}
-        zoomHud={this.zoomHud}
-        download={this.download}
-        toast={this.toast}
-        palette={
-          this.palette
-            ? {
-              index: Math.min(this.palette.index, Math.max(0, this.filteredPalette().length - 1)),
-              items: this.filteredPalette().map(({ id, label, shortcut }) => ({
-                id,
-                label,
-                shortcut,
-              })),
-            }
-            : null
-        }
-        pageMenu={this.pageMenuView()}
-        permissionPrompt={this.tabs.active ? this.permissions.view(this.tabs.active.id) : null}
-        settings={this.settings.view()}
-        clearData={
-          this.clearData
-            ? {
-              checked: BROWSING_DATA_KINDS.filter((kind) => this.clearData!.checked.has(kind)),
-              clearing: this.clearData.clearing,
-            }
-            : null
-        }
-        browserImport={this.importView()}
-        dividerEngaged={this.dividerHover || this.dividerDragging}
-        record={this.activeRecord()?.view() ?? null}
-        recordSurface={this.activeRecord()?.surface ?? null}
-        tabViews={this.tabViews()}
-        tabActions={this.tabActions}
-        devtools={this.devtoolsView()}
-        profiling={this.profiling}
-        grabActive={this.activeGrab()?.active ?? false}
-        env={this.ctx.env}
-        displayScale={this.root.displayScale}
-      />,
+    const root = this.root;
+    const tab = this.tabs.active;
+    root.render(
+      <>
+        <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
+        <Chrome
+          state={this.tabs.activeState ?? this.fallbackState}
+          actions={this.actions}
+          layout={this.layout}
+          colors={this.root.info.colors}
+          findOpen={this.findOpen}
+          agentGlow={this.settings.get("agent.glow") === "on"}
+          tabScroll={this.settings.get("tabs.scroll") === "on"}
+          tabs={
+            this.ctx.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
+              ? this.tabs.view(this.renamingTab).map((tab) => ({ ...tab, agentControlled: false }))
+              : this.tabs.view(this.renamingTab)
+          }
+          newTab={
+            this.newTab
+              ? { suggestions: this.newTab.suggestions, index: this.newTab.index, noTabs: this.tabs.count === 0 }
+              : null
+          }
+          urlEdit={this.urlEditOpen}
+          zoomHud={this.zoomHud}
+          download={this.download}
+          toast={this.toast}
+          palette={
+            this.palette
+              ? {
+                index: Math.min(this.palette.index, Math.max(0, this.filteredPalette().length - 1)),
+                items: this.filteredPalette().map(({ id, label, shortcut }) => ({
+                  id,
+                  label,
+                  shortcut,
+                })),
+              }
+              : null
+          }
+          pageMenu={this.pageMenuView()}
+          permissionPrompt={this.tabs.active ? this.permissions.view(this.tabs.active.id) : null}
+          dialog={this.tabs.active ? this.dialogs.view(this.tabs.active.id) : null}
+          settings={this.settings.view()}
+          clearData={
+            this.clearData
+              ? {
+                checked: BROWSING_DATA_KINDS.filter((kind) => this.clearData!.checked.has(kind)),
+                clearing: this.clearData.clearing,
+              }
+              : null
+          }
+          browserImport={this.importView()}
+          dividerEngaged={this.dividerHover || this.dividerDragging}
+          record={this.activeRecord()?.view() ?? null}
+          recordSurface={this.activeRecord()?.surface ?? null}
+          tabViews={this.tabViews()}
+          tabActions={this.tabActions}
+          devtools={this.devtoolsView()}
+          profiling={this.profiling}
+          grabActive={this.activeGrab()?.active ?? false}
+          env={this.ctx.env}
+          displayScale={this.root.displayScale}
+        />
+      </>,
     );
   }
 
@@ -607,6 +651,14 @@ class Session {
     permissionDecide: (decision) => {
       const tab = this.tabs.active;
       if (tab) this.permissions.decide(tab.id, decision);
+    },
+    dialogAnswer: (accepted, text) => {
+      const tab = this.tabs.active;
+      if (tab) this.dialogs.answer(tab.id, accepted, text);
+    },
+    dialogText: (text) => {
+      const tab = this.tabs.active;
+      if (tab) this.dialogs.type(tab.id, text);
     },
     toastDismiss: () => {
       this.toast = null;
@@ -651,7 +703,7 @@ class Session {
     profileStop: () => void this.toggleProfile(),
     paletteClose: () => this.closePalette(),
     tabSwitch: (id) => this.tabs.activate(id),
-    tabClose: (id) => this.closeOrShutdown(id),
+    tabClose: (id) => void this.closeOrShutdown(id),
     tabMove: (id, index) => this.tabs.move(id, index),
     tabNew: () => this.openNewTabModal(),
     tabMenu: () => this.toggleToolbarMenu(),
@@ -660,7 +712,6 @@ class Session {
       if (this.renamingTab !== id) return;
       this.tabs.rename(id, title);
       this.closeTabRename();
-      this.syncTitle();
     },
     grab: () => void this.toggleGrab(),
     newTabQuery: (text) => this.newTabQuery(text),
@@ -722,7 +773,7 @@ class Session {
   }
 
   private leaveOverlay() {
-    this.root?.setKeyCapture(this.findOpen ? ["enter"] : []);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
   }
 
@@ -917,6 +968,12 @@ class Session {
       if (event.key === "escape") this.closeTabRename();
       return true;
     }
+    const asking = this.tabs.active;
+    if (asking && this.dialogs.has(asking.id)) {
+      if (event.key === "enter" || event.key === "escape") this.dialogs.answer(asking.id, event.key === "enter");
+      else if (command) this.runCommand(command);
+      return true;
+    }
     const prompted = this.tabs.active;
     if (event.key === "escape" && prompted && this.permissions.hasPending(prompted.id)) {
       this.permissions.decide(prompted.id, "dismiss");
@@ -956,7 +1013,7 @@ class Session {
         return;
       case "tab.close": {
         const tab = this.tabs.active;
-        if (tab && !this.activeRecord()?.reviewing) this.closeOrShutdown(tab.id);
+        if (tab && !this.activeRecord()?.reviewing) void this.closeOrShutdown(tab.id);
         return;
       }
       case "tab.duplicate":
@@ -1167,8 +1224,16 @@ class Session {
     this.tabs.activeHandle?.blur();
   }
 
+  private pageKeyCapture(): string[] {
+    const keys = this.findOpen ? ["enter"] : [];
+    const tab = this.tabs.active;
+    return tab && this.dialogs.has(tab.id) ? [...keys, "escape"] : keys;
+  }
+
   private refocusPage() {
-    this.tabs.activeHandle?.focus();
+    const tab = this.tabs.active;
+    if (tab && this.dialogs.has(tab.id)) return;
+    tab?.ref.current?.focus();
   }
 
   private toggleDevtools() {
@@ -1470,7 +1535,7 @@ class Session {
         this.openTabRename(tabId);
         return;
       case "tab.close":
-        this.closeOrShutdown(tabId);
+        void this.closeOrShutdown(tabId);
         return;
     }
   }
@@ -1719,7 +1784,7 @@ class Session {
     if (!this.newTab) return;
     if (this.newTab.timer) clearTimeout(this.newTab.timer);
     this.newTab = null;
-    this.root?.setKeyCapture(this.findOpen ? ["enter"] : []);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }
@@ -1771,7 +1836,7 @@ class Session {
     if (!this.findOpen) return;
     this.findOpen = false;
     this.tabs.activeHandle?.stopFind();
-    this.root?.setKeyCapture([]);
+    this.root?.setKeyCapture(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }

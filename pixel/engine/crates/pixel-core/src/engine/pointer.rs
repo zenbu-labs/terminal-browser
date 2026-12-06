@@ -20,6 +20,7 @@ impl Engine {
         mouse: Mouse,
         out: &mut Vec<EngineEvent>,
     ) -> io::Result<()> {
+        self.flush_active_layouts();
         let point = (mouse.x as f32, mouse.y as f32);
         self.cursor = Some(point);
         let now = Instant::now();

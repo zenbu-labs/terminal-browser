@@ -163,6 +163,10 @@ pub trait Backend: Any + Send {
         Ok(())
     }
 
+    fn pointer(&self) -> crate::device::Pointer {
+        crate::device::Pointer::Precise
+    }
+
     fn set_pointer_shape(&mut self, _shape: &str) -> io::Result<()> {
         Ok(())
     }

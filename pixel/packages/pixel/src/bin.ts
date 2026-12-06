@@ -8,7 +8,8 @@ import path from "node:path";
 import { appExecutable } from "./app-executable";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { RENDERER_ENV, checkTerminal, detect } from "./terminal";
+import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
+import type { GraphicsSupport } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
 
 function fail(message: string): never {
@@ -91,7 +92,22 @@ function ownTty(): string {
   return fail("could not work out which tty this shell is on");
 }
 
+function openStderrWhileTheTerminalIsUp(): void {
+  void process.stderr;
+}
+
+async function graphicsSupport(): Promise<GraphicsSupport> {
+  const terminal = detect();
+  const check = await checkTerminal(terminal);
+  if (check.passthrough || !terminal) return check.graphics;
+  const configPath = terminal.passthroughConfigPath?.() ?? "~/.tmux.conf";
+  // fixme: placeholder copy
+  process.stdout.write(`pixel: graphics inside tmux need passthrough. To enable it, add this line to ${configPath}\n\n  ${PASSTHROUGH_CONFIG_LINE}\n`);
+  process.exit(1);
+}
+
 async function main(): Promise<number> {
+  openStderrWhileTheTerminalIsUp();
   const args = process.argv.slice(2);
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
@@ -110,14 +126,17 @@ async function main(): Promise<number> {
   const entry = resolveEntry(own[0] ?? ".");
 
   const streamed = isStreamed();
+  const ownsTerminal = !streamed && !process.env.PIXEL_EMBED;
+  if (ownsTerminal && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    fail("tty required");
+  }
+  if (ownsTerminal && process.env.TERM === "dumb") {
+    // fixme: placeholder copy
+    fail("this terminal can't draw full screen apps (TERM=dumb)");
+  }
   const tty = streamed ? "" : process.env.PIXEL_EMBED ? (process.env.PIXEL_TTY ?? ownTty()) : (ownTty() ?? process.env.PIXEL_TTY);
   let renderer = process.env[RENDERER_ENV];
-  if (!streamed && !process.env.PIXEL_EMBED) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      fail("tty required");
-    }
-    if (!renderer && (await checkTerminal(detect())).graphics === "unsupported") renderer = "cells";
-  }
+  if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
@@ -139,7 +158,9 @@ async function main(): Promise<number> {
   const log = logFile(appDir(entry));
 
   let child: ChildProcess | null = null;
+  let terminalClosed = false;
   const forward = (signal: NodeJS.Signals) => () => {
+    if (signal === "SIGHUP") terminalClosed = true;
     const target = child;
     try {
       target?.kill(signal);
@@ -172,6 +193,7 @@ async function main(): Promise<number> {
         resolve(1);
       });
       spawned.on("close", (code, signal) => {
+        if (terminalClosed) return resolve(code ?? 128);
         if (signal && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
         if (code) {
           process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
@@ -184,7 +206,7 @@ async function main(): Promise<number> {
   };
 
   let run = await launch(appArgs, {});
-  while (run.relaunch) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
+  while (run.relaunch && !terminalClosed) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
   return run.code;
 }
 

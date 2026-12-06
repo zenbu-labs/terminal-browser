@@ -229,6 +229,9 @@ enum Op {
         token: u64,
         prevented: bool,
     },
+    AckKey {
+        token: u64,
+    },
     RequestClipboardImage {},
     SetClipboard {
         text: String,
@@ -1162,6 +1165,7 @@ fn apply_op(
             );
         }
         Op::ResolvePaste { token, prevented } => engine.resolve_paste(token, prevented),
+        Op::AckKey { token } => engine.ack_key(token),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
     }
@@ -1544,6 +1548,244 @@ mod paste_tests {
             _ => None,
         });
         assert_eq!(path.as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+}
+
+#[cfg(test)]
+mod key_ack_tests {
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::{
+        Backend, Engine, EngineConfig, EngineEvent, Event, HostColors, KEY_ACK_TIMEOUT, Key, KeyEvent, KeyKind, Mods,
+        Mouse, MouseButton, MouseKind, NodeId, Waker,
+    };
+
+    use super::{IdMap, NoHostOps, apply_ops};
+
+    struct Scripted(Arc<Mutex<VecDeque<Event>>>);
+
+    impl Backend for Scripted {
+        fn start(&mut self) -> io::Result<HostInfo> {
+            Ok(HostInfo { metrics: Metrics { window: (400, 200), cell: (10, 20) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        }
+        fn waker(&mut self) -> io::Result<Waker> {
+            Ok(Waker::new(|| {}))
+        }
+        fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+        fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    struct Page {
+        engine: Engine,
+        ids: Vec<IdMap>,
+        host: Arc<Mutex<VecDeque<Event>>>,
+    }
+
+    impl Page {
+        fn with_unfocused_input() -> Self {
+            let host = Arc::new(Mutex::new(VecDeque::new()));
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone())) }).unwrap();
+            let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
+            let mut page = Self { engine, ids, host };
+            page.ops(r#"{"op":"create","id":1,"props":{"style":{"width":300,"height":20},"input":{}}},{"op":"insertBefore","parent":0,"child":1}"#);
+            page
+        }
+
+        fn ops(&mut self, ops: &str) {
+            let outcome = apply_ops(&mut self.engine, &mut self.ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        }
+
+        fn focus_and_ack(&mut self, token: u64) {
+            self.ops(&format!(r#"{{"op":"focus","id":1}},{{"op":"ackKey","token":{token}}}"#));
+        }
+
+        fn send(&mut self, events: Vec<Event>) -> Vec<EngineEvent> {
+            self.host.lock().unwrap().extend(events);
+            self.pump()
+        }
+
+        fn pump(&mut self) -> Vec<EngineEvent> {
+            let mut out = Vec::new();
+            for _ in 0..4 {
+                out.extend(self.engine.pump(Some(Duration::ZERO)).unwrap());
+            }
+            out
+        }
+
+        fn text(&self) -> String {
+            let node = self.ids[0].node(1).unwrap();
+            self.engine.comp.views[0].tree.text_of(node).unwrap_or_default().to_string()
+        }
+
+        fn unread_input(&self) -> usize {
+            self.host.lock().unwrap().len()
+        }
+    }
+
+    fn typed(c: char) -> Event {
+        Event::Key(KeyEvent::plain(Key::Char(c)))
+    }
+
+    fn ctrl(c: char) -> Event {
+        Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char(c)) })
+    }
+
+    fn released(c: char) -> Event {
+        Event::Key(KeyEvent { kind: KeyKind::Release, ..KeyEvent::plain(Key::Char(c)) })
+    }
+
+    fn forwarded(events: &[EngineEvent]) -> Vec<(char, Option<u64>)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Key { event: KeyEvent { key: Key::Char(c), .. }, token, .. } => Some((*c, *token)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn chars(events: &[EngineEvent]) -> Vec<char> {
+        forwarded(events).into_iter().map(|(c, _)| c).collect()
+    }
+
+    #[test]
+    fn keys_typed_while_the_app_handles_a_key_wait_and_land_in_the_input_it_focuses() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('l'), typed('a'), typed('b')]);
+        let [('l', Some(token))] = forwarded(&events)[..] else {
+            panic!("only ctrl+l reaches the app, with a token to ack: {events:?}");
+        };
+        assert_eq!(page.unread_input(), 0, "held keys are read off the terminal, not left pending");
+        assert_eq!(page.text(), "");
+
+        let events = page.send(vec![typed('c')]);
+        assert!(forwarded(&events).is_empty(), "nothing is forwarded while the ack is pending");
+
+        page.focus_and_ack(token);
+        let events = page.pump();
+        assert!(forwarded(&events).is_empty(), "the held keys go to the newly focused input, not to the app");
+        assert_eq!(page.text(), "abc");
+    }
+
+    #[test]
+    fn pastes_wait_behind_a_pending_key_too() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('l'), Event::Paste("pasted".into()), typed('!')]);
+        let [('l', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+l with a token: {events:?}");
+        };
+        assert!(!events.iter().any(|event| matches!(event, EngineEvent::Paste { .. })), "the paste waits for the ack");
+        page.focus_and_ack(token);
+        page.pump();
+        assert_eq!(page.text(), "pasted!");
+    }
+
+    #[test]
+    fn an_ack_for_another_key_does_not_release_the_hold() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('l'), typed('a')]);
+        let [('l', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+l with a token: {events:?}");
+        };
+        page.focus_and_ack(token + 1);
+        page.pump();
+        assert_eq!(page.text(), "");
+        page.ops(&format!(r#"{{"op":"ackKey","token":{token}}}"#));
+        page.pump();
+        assert_eq!(page.text(), "a");
+    }
+
+    #[test]
+    fn keys_the_engine_handles_itself_and_key_releases_need_no_ack() {
+        let mut page = Page::with_unfocused_input();
+        page.ops(r#"{"op":"focus","id":1}"#);
+        let events = page.send(vec![typed('a'), released('a'), typed('b')]);
+        assert_eq!(forwarded(&events), vec![('a', None)], "only the release reaches the app, without a token");
+        assert_eq!(page.text(), "ab");
+    }
+
+    #[test]
+    fn an_unacked_key_releases_held_input_after_the_timeout() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('l'), typed('a')]);
+        assert_eq!(chars(&events), vec!['l'], "'a' waits for the ack");
+
+        std::thread::sleep(KEY_ACK_TIMEOUT);
+        assert_eq!(chars(&page.pump()), vec!['a']);
+    }
+
+    fn click(kind: MouseKind) -> Event {
+        Event::Mouse(Mouse { kind, button: MouseButton::Left, mods: Mods::default(), x: 200, y: 100 })
+    }
+
+    fn replace_input_with_pointer_view(page: &mut Page, token: u64) -> NodeId {
+        page.ops(&format!(
+            r#"{{"op":"remove","id":1}},{{"op":"create","id":2,"props":{{"style":{{"width":400,"height":200}},"pointerEvents":true}}}},{{"op":"insertBefore","parent":0,"child":2}},{{"op":"ackKey","token":{token}}}"#
+        ));
+        page.ids[0].node(2).unwrap()
+    }
+
+    fn pointed_at(events: &[EngineEvent], target: NodeId) -> Vec<MouseKind> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Pointer { node, kind, .. } if *node == target => Some(*kind),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_click_behind_a_key_the_app_is_slow_to_handle_waits_for_the_view_it_renders() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('w')]);
+        let [('w', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+w with a token: {events:?}");
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up)]);
+        assert!(!events.iter().any(|event| matches!(event, EngineEvent::Pointer { .. })), "{events:?}");
+        let target = replace_input_with_pointer_view(&mut page, token);
+        assert_eq!(pointed_at(&page.pump(), target), vec![MouseKind::Down, MouseKind::Up]);
+    }
+
+    #[test]
+    fn a_click_right_after_a_key_reaches_the_view_the_key_put_under_the_pointer() {
+        let mut page = Page::with_unfocused_input();
+        let events = page.send(vec![ctrl('w')]);
+        let [('w', Some(token))] = forwarded(&events)[..] else {
+            panic!("expected ctrl+w with a token: {events:?}");
+        };
+        let target = replace_input_with_pointer_view(&mut page, token);
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up)]);
+        assert_eq!(pointed_at(&events, target), vec![MouseKind::Down, MouseKind::Up], "{events:?}");
+    }
+
+    #[test]
+    fn after_a_timeout_keys_stop_waiting_until_the_app_acks_again() {
+        let mut page = Page::with_unfocused_input();
+        page.send(vec![ctrl('l')]);
+        std::thread::sleep(KEY_ACK_TIMEOUT + Duration::from_millis(20));
+        page.pump();
+
+        let events = page.send(vec![typed('x'), typed('y')]);
+        assert_eq!(chars(&events), vec!['x', 'y'], "an unresponsive app no longer stalls input");
+
+        let Some((_, Some(late))) = forwarded(&events).last().copied() else {
+            panic!("forwarded keys still carry tokens");
+        };
+        page.ops(&format!(r#"{{"op":"ackKey","token":{late}}}"#));
+        let events = page.send(vec![typed('z'), typed('w')]);
+        assert_eq!(chars(&events), vec!['z'], "once the app acks again, keys wait for it");
     }
 }
 

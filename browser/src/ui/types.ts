@@ -1,5 +1,8 @@
 import type { RefObject } from "react";
 import type {
+  DialogAnswer,
+  DialogRequest,
+  DialogType,
   DownloadProgress,
   DragEvent,
   MediaCapture,
@@ -31,6 +34,17 @@ export type PermissionDecision = "allow" | "block" | "dismiss";
 export interface PermissionPromptView {
   host: string | null;
   items: { icon: IconName; label: string }[];
+}
+
+export type DialogSource = { kind: "page" } | { kind: "site"; host: string } | { kind: "embedded"; host: string };
+
+export interface DialogView {
+  id: number;
+  type: DialogType;
+  source: DialogSource;
+  message: string;
+  text: string;
+  reload: boolean;
 }
 
 export interface PaletteView {
@@ -188,6 +202,8 @@ export interface ChromeActions {
   pageMenuClose(): void;
   pageMenuZoom(direction: ZoomDirection): void;
   permissionDecide(decision: PermissionDecision): void;
+  dialogAnswer(accepted: boolean, text?: string): void;
+  dialogText(text: string): void;
   toastDismiss(): void;
   clearDataToggle(kind: BrowsingDataKind): void;
   clearDataConfirm(): void;
@@ -243,6 +259,7 @@ export interface TabActions {
   pointer(id: number, event: PointerEvent): void;
   permissionRequest(id: number, request: PermissionRequest): Promise<boolean>;
   permissionCheck(check: PermissionCheck): PermissionCheckAnswer;
+  dialog(id: number, request: DialogRequest): Promise<DialogAnswer>;
 }
 
 export interface DevtoolsView {

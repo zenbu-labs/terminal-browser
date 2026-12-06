@@ -6,6 +6,9 @@ export type { RelaunchRequest } from "./relaunch";
 export { WebView } from "./webview";
 export { initialWebViewState } from "./web/types";
 export type {
+  DialogAnswer,
+  DialogRequest,
+  DialogType,
   DownloadProgress,
   OpenWindowDecision,
   OpenWindowPolicy,

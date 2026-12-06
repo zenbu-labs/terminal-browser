@@ -42,6 +42,8 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
 } from "./web/browser-session";
+import { unansweredDialog } from "./web/dialogs";
+import type { DialogAnswer, DialogRequest, DialogType } from "./web/dialogs";
 import { PageHost, decideOpenWindow } from "./web/host";
 import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from "./web/host";
 import { memoryPartition, persistentPartition, type ProxySetting } from "./web/browser-session";
@@ -51,6 +53,9 @@ import type { ZoomDirection } from "./web/zoom";
 
 export type {
   BrowserWindowOptions,
+  DialogAnswer,
+  DialogRequest,
+  DialogType,
   DownloadProgress,
   OpenWindowDecision,
   OpenWindowPolicy,
@@ -82,6 +87,7 @@ export interface WebViewProps {
   onDownload?(progress: DownloadProgress): void;
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
+  onDialog?(request: DialogRequest): Promise<DialogAnswer>;
 }
 
 export interface WebViewHandle {
@@ -103,6 +109,7 @@ export interface WebViewHandle {
   openDevtools(): void;
   closeDevtools(): void;
   closePopup(): void;
+  requestClose(): Promise<boolean>;
   readonly recording: WebViewRecording;
 }
 
@@ -247,6 +254,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     const browserWindowOptions = {
       ...passthrough,
       webPreferences: {
+        zoomFactor: registry.pageZoom,
         ...passthrough.webPreferences,
         ...(initial.partition
           ? { partition: initial.persist === false ? memoryPartition(initial.partition) : persistentPartition(initial.partition) }
@@ -307,6 +315,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         propsRef.current.onPermissionRequest?.(request) ?? Promise.resolve(false),
       check: (check) => propsRef.current.onPermissionCheck?.(check) ?? false,
     };
+    host.onDialog = (request) =>
+      propsRef.current.onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
     host.onQuit = () => registry.quit(entry);
     host.onFrameSubmitted = () => {
       for (const listener of frameListeners.current) listener();
@@ -512,6 +522,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         openDevtools: () => setDevtoolsOpen(true),
         closeDevtools: () => hostRef.current?.closeDevtools(),
         closePopup: () => hostRef.current?.popup?.close(),
+        requestClose: () => hostRef.current?.requestClose() ?? Promise.resolve(true),
         recording: {
           start: (dir) => host().surface.startCapture(dir),
           onFrame: (listener) => {

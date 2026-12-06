@@ -8,3 +8,4 @@ export type { TerminalCheck } from "./detect";
 export { cannotOpenPanes, checkTerminal, detect } from "./detect";
 export type { GraphicsSupport } from "./graphics";
 export { probeGraphics, SKIP_ENV as GRAPHICS_SKIP_ENV, RENDERER_ENV } from "./graphics";
+export { PASSTHROUGH_CONFIG_LINE } from "./terminals/tmux";

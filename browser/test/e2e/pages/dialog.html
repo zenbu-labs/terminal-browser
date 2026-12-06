@@ -1,0 +1,40 @@
+<!doctype html>
+<title>loading</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ff00ff; }
+  input { font-size: 24px; }
+  a { position: fixed; left: 0; right: 0; bottom: 0; height: 25%; background: #00ffff; }
+</style>
+<input autofocus>
+<a href="/other">away</a>
+<form method="post" action="/save" hidden><input name="draft" value="edited text"></form>
+<script>
+  const scenario = location.search.slice(1) || "confirm";
+  requestAnimationFrame(() => requestAnimationFrame(() => (document.title = "dialog")));
+  const asks = {
+    alert: () => `alerted:${alert("Your draft was saved")}`,
+    confirm: () => `confirmed:${confirm("Delete everything?")}`,
+    prompt: () => `prompted:${JSON.stringify(prompt("What is your name?", "anon"))}`,
+  };
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `typed:${input.value}`));
+  let guarded = false;
+  addEventListener("click", () => {
+    if (scenario === "post" && guarded) {
+      document.querySelector("form").submit();
+    } else if (scenario === "leave" || scenario === "post") {
+      addEventListener("beforeunload", (event) => event.preventDefault());
+      guarded = true;
+      document.title = "guarded";
+    } else if (scenario === "later") {
+      document.title = "waiting";
+      setTimeout(() => {
+        document.title = "asking";
+        document.title = `confirmed:${confirm("Asked from the background")}`;
+      }, 1500);
+    } else if (asks[scenario]) {
+      document.title = "asking";
+      document.title = asks[scenario]();
+    }
+  });
+</script>

@@ -6,6 +6,7 @@ use crate::selection::{
     ClickGesture, ClickTracker, DocPos, DocSelection, line_end, line_range_at, line_start,
     next_char, next_word_boundary, prev_char, prev_word_boundary, word_range_at,
 };
+use crate::device::Pointer;
 use crate::style::Color;
 use crate::text_input::{
     Granularity, InputGeometry, MARK_CHAR, Mark, line_height, offset_to_point, point_to_offset,
@@ -35,6 +36,18 @@ pub(crate) trait DocLayout {
     fn selection_color_of(&self, id: NodeId) -> Option<Color>;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Cell {
+    start: DocPos,
+    end: DocPos,
+}
+
+#[derive(Clone, Copy)]
+struct CellPress {
+    at: DocPos,
+    cell: Cell,
+}
+
 #[derive(Default)]
 pub(crate) struct DocSelectionState {
     selection: Option<DocSelection>,
@@ -42,6 +55,7 @@ pub(crate) struct DocSelectionState {
     selecting: bool,
     goal_x: Option<f32>,
     scope: Option<NodeId>,
+    cell_press: Option<CellPress>,
 }
 
 impl DocSelectionState {
@@ -59,7 +73,7 @@ impl DocSelectionState {
 
     pub(crate) fn selection(&self, doc: &impl DocLayout) -> Option<DocSelection> {
         let sel = self.selection?;
-        let valid = |pos: DocPos| doc.text_of(pos.node).is_some_and(|t| pos.offset <= t.len());
+        let valid = |pos: DocPos| doc.text_of(pos.node).is_some_and(|t| t.is_char_boundary(pos.offset));
         (valid(sel.anchor) && valid(sel.focus)).then_some(sel)
     }
 
@@ -142,6 +156,7 @@ impl DocSelectionState {
         &mut self,
         doc: &impl DocLayout,
         point: (f32, f32),
+        pointer: Pointer,
         fonts: &[crate::fonts::Font],
     ) -> bool {
         let scope = doc.scope_at(point);
@@ -172,6 +187,10 @@ impl DocSelectionState {
             None => DocSelection::collapsed(pos),
         });
         self.selecting = gesture == ClickGesture::Place;
+        self.cell_press = (self.selecting && pointer == Pointer::Coarse).then(|| CellPress {
+            at: pos,
+            cell: cell_at(doc, pos.node, point, fonts),
+        });
         self.goal_x = None;
         true
     }
@@ -180,6 +199,7 @@ impl DocSelectionState {
         &mut self,
         doc: &impl DocLayout,
         point: (f32, f32),
+        pointer: Pointer,
         fonts: &[crate::fonts::Font],
     ) -> bool {
         let scope = doc.scope_at(point);
@@ -190,6 +210,10 @@ impl DocSelectionState {
         self.clicks.register(point, Instant::now());
         self.selection = Some(DocSelection::collapsed(pos));
         self.selecting = true;
+        self.cell_press = (pointer == Pointer::Coarse).then_some(CellPress {
+            at: pos,
+            cell: Cell { start: pos, end: pos },
+        });
         self.goal_x = None;
         true
     }
@@ -203,16 +227,28 @@ impl DocSelectionState {
         if !self.selecting {
             return false;
         }
-        let Some(pos) = pos_near(doc, point, fonts, true, self.scope) else {
-            return false;
+        let next = match self.cell_press {
+            Some(press) => {
+                let Some(cell) = cell_near(doc, point, fonts, self.scope) else {
+                    return false;
+                };
+                cell_drag(doc, press, cell)
+            }
+            None => {
+                let Some(pos) = pos_near(doc, point, fonts, true, self.scope) else {
+                    return false;
+                };
+                let Some(sel) = self.selection else {
+                    return false;
+                };
+                DocSelection { anchor: sel.anchor, focus: pos }
+            }
         };
-        if let Some(sel) = &mut self.selection
-            && sel.focus != pos
-        {
-            sel.focus = pos;
-            return true;
+        if self.selection == Some(next) {
+            return false;
         }
-        false
+        self.selection = Some(next);
+        true
     }
 
     pub(crate) fn select_up(&mut self) {
@@ -255,10 +291,16 @@ impl DocSelectionState {
     }
 
     pub(crate) fn invalidate(&mut self, id: NodeId) {
-        if let Some(sel) = self.selection
-            && (sel.anchor.node == id || sel.focus.node == id)
-        {
+        let pressed = self.cell_press.is_some_and(|press| press.at.node == id);
+        let endpoint = self
+            .selection
+            .is_some_and(|sel| sel.anchor.node == id || sel.focus.node == id);
+        if endpoint {
             self.selection = None;
+        }
+        if pressed || endpoint {
+            self.selecting = false;
+            self.cell_press = None;
         }
     }
 
@@ -505,6 +547,41 @@ fn offset_at(doc: &impl DocLayout, id: NodeId, point: (f32, f32), fonts: &[crate
     match (doc.text_geometry(id), doc.text_of(id)) {
         (Some(geometry), Some(text)) => geometry.offset_at(text, doc.marks_of(id), point, fonts),
         _ => 0,
+    }
+}
+
+fn cell_at(doc: &impl DocLayout, id: NodeId, point: (f32, f32), fonts: &[crate::fonts::Font]) -> Cell {
+    let range = match (doc.text_geometry(id), doc.text_of(id)) {
+        (Some(geometry), Some(text)) => geometry.char_at(text, doc.marks_of(id), point, fonts),
+        _ => 0..0,
+    };
+    Cell {
+        start: DocPos { node: id, offset: range.start },
+        end: DocPos { node: id, offset: range.end },
+    }
+}
+
+fn cell_near(
+    doc: &impl DocLayout,
+    point: (f32, f32),
+    fonts: &[crate::fonts::Font],
+    scope: Option<NodeId>,
+) -> Option<Cell> {
+    if let Some(hit) = pos_hit(doc, point, fonts, scope) {
+        return Some(cell_at(doc, hit.node, point, fonts));
+    }
+    let pos = pos_near(doc, point, fonts, true, scope)?;
+    Some(Cell { start: pos, end: pos })
+}
+
+fn cell_drag(doc: &impl DocLayout, press: CellPress, to: Cell) -> DocSelection {
+    let key = |pos: DocPos| (doc.order_of(pos.node).unwrap_or(0), pos.offset);
+    if to == press.cell {
+        DocSelection::collapsed(press.at)
+    } else if key(to.start) >= key(press.cell.end) {
+        DocSelection { anchor: press.cell.start, focus: to.end }
+    } else {
+        DocSelection { anchor: press.cell.end, focus: to.start }
     }
 }
 

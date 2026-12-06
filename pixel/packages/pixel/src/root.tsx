@@ -17,10 +17,12 @@ import { RootContext, ViewRegistry } from "./registry";
 import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
-import { CellZoomFollower, hostDisplayScale } from "./scale";
+import { PageScaler, electronDisplays, hostDisplayScale } from "./scale";
 import { detect } from "./terminal";
+import { terminalWindowBounds } from "./terminal-window";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
+import { SCREEN_SOCKET_ENV, serveScreen } from "./screen";
 import {
   broadcastTheme,
   flushSessions,
@@ -71,6 +73,25 @@ function ownTty(): string | undefined {
 const liveRoots = new Set<{ stop(code: number): void }>();
 let signalsInstalled = false;
 
+function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
+  registry.pageZoom = pageZoom;
+  const zoomed = new Map<Electron.Session, Set<string>>();
+  for (const host of registry.hosts()) {
+    if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
+    if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
+  }
+}
+
+// Chromium shares one zoom level between all pages of a site, so zooming each page would compound
+function firstOnSite(zoomed: Map<Electron.Session, Set<string>>, contents: Electron.WebContents): boolean {
+  const sites = zoomed.get(contents.session) ?? new Set<string>();
+  zoomed.set(contents.session, sites);
+  const site = URL.parse(contents.getURL())?.host ?? "";
+  if (sites.has(site)) return false;
+  sites.add(site);
+  return true;
+}
+
 function installSignals() {
   if (signalsInstalled) return;
   signalsInstalled = true;
@@ -95,10 +116,11 @@ export function createRoot(options: RootOptions = {}): Root {
 
   const embed = stream ? null : (env.PIXEL_EMBED ?? null);
   const name = options.name ?? app.getName();
-  const cellZoom = new CellZoomFollower();
+  let scaler: PageScaler | null = null;
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
   let stopping = false;
+  let stopServingScreen: (() => void) | null = null;
   const relaunchFd = launched.PIXEL_RELAUNCH_FD ? Number(launched.PIXEL_RELAUNCH_FD) : null;
 
   const shutdown = (code: number) => {
@@ -106,6 +128,7 @@ export function createRoot(options: RootOptions = {}): Root {
     stopping = true;
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
+    stopServingScreen?.();
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
       for (const host of [...registry.hosts()]) {
@@ -150,14 +173,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     onVisible: (visible) => options.onVisible?.(visible),
     onResize: (size) => {
-      const ratio = cellZoom.ratio(engineRoot.info);
+      const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {
-        if (ratio != null) {
-          for (const host of registry.hosts()) {
-            host.scaleZoom(ratio);
-            host.popup?.scaleZoom(ratio);
-          }
-        }
+        if (ratio != null) zoomPages(registry, ratio, scaler!.pageZoom);
         for (const listener of registry.resizeListeners) listener();
       }
       options.onResize?.(size);
@@ -181,7 +199,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
-  cellZoom.ratio(engineRoot.info);
+  const displayScale = hostDisplayScale(terminal, env);
+  scaler = new PageScaler(electronDisplays, displayScale);
+  scaler.resized(engineRoot.info);
 
   const quit = (entry: ViewEntry | null) => {
     if (options.onQuit) options.onQuit((entry?.handle as WebViewHandle | null) ?? null);
@@ -190,11 +210,17 @@ export function createRoot(options: RootOptions = {}): Root {
 
   registry = new ViewRegistry(
     engineRoot,
-    hostDisplayScale(terminal, env),
+    displayScale,
     !engineRoot.info.kittyKeyboard,
     { quit: (entry: ViewEntry | null) => quit(entry) },
   );
   const views = registry;
+  if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
+    void terminalWindowBounds().then((bounds) => {
+      const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
+      if (ratio != null) zoomPages(views, ratio, scaler!.pageZoom);
+    });
+  }
 
   embedder = {
     hosts: () => views.hosts(),
@@ -259,5 +285,7 @@ export function createRoot(options: RootOptions = {}): Root {
     if (hz > 0) engineRoot.setRender({ maxFps: hz });
   } catch {}
   liveRoots.add(root);
+  const screenSocket = launched[SCREEN_SOCKET_ENV];
+  if (screenSocket) stopServingScreen = serveScreen(screenSocket, () => engineRoot.queryLayout());
   return root;
 }

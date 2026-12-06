@@ -6,6 +6,7 @@ import { app } from "electron";
 
 // why is this defined in pixel store?
 import { DAEMON_SOCKET } from "shared";
+import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
 import type { SessionHandle } from "./session/session";
 import { servePages } from "./pages/scheme";
@@ -41,6 +42,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   }
   fs.mkdirSync(path.dirname(DAEMON_SOCKET), { recursive: true });
   fs.rmSync(DAEMON_SOCKET, { force: true });
+  await stopAllAgentBrowsers();
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
@@ -61,6 +63,15 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   };
   scheduleIdleExit();
 
+  const forget = (sessionKey: string) => {
+    sessions.delete(sessionKey);
+    void stopAgentBrowser(sessionKey);
+  };
+
+  const exitAfterAgents = (code: number, delay: number) => {
+    void stopAllAgentBrowsers().finally(() => setTimeout(() => app.exit(code), delay));
+  };
+
   const stopEverything = (code: number) => {
     for (const open of [...sessions.values()]) {
       try {
@@ -68,7 +79,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
       } catch {}
     }
     sessions.clear();
-    setTimeout(() => app.exit(code), 200);
+    exitAfterAgents(code, 200);
   };
   process.on("SIGINT", () => stopEverything(130));
   process.on("SIGTERM", () => stopEverything(143));
@@ -120,7 +131,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
               cwd: message.cwd ?? process.cwd(),
               cdpPort,
               onClose: (code) => {
-                sessions.delete(sessionKey);
+                forget(sessionKey);
                 reply({ event: "closed", code });
                 connection.end();
                 scheduleIdleExit();
@@ -141,7 +152,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();
-          setTimeout(() => app.exit(0), 50);
+          exitAfterAgents(0, 50);
         }
       }
     });
@@ -149,7 +160,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     connection.on("close", () => {
       if (key && sessions.has(key)) {
         const orphan = sessions.get(key)!;
-        sessions.delete(key);
+        forget(key);
         orphan.close();
         scheduleIdleExit();
       }
