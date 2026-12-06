@@ -86,7 +86,7 @@ jobs:
       - run: cargo check --workspace --all-targets
         working-directory: pixel/engine
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: cargo test -p pixel-video -p pixel-node
+      - run: cargo test -p pixel-video
         working-directory: pixel/engine
 
   native:
@@ -136,9 +136,25 @@ jobs:
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
           if-no-files-found: error
 
+  node-tests:
+    needs: prepare
+    # pixel-node's test binary needs node's napi symbols left unresolved, which only macOS's dynamic_lookup allows
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel/engine
+      - run: brew install ffmpeg
+      - run: cargo test -p pixel-node
+        working-directory: pixel/engine
+
   publish:
     if: needs.prepare.outputs.release == 'true'
-    needs: [prepare, check, native]
+    needs: [prepare, check, node-tests, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
