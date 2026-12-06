@@ -16,6 +16,12 @@ pub struct FontMetrics;
 
 impl TextMetrics for FontMetrics {
     fn advance(&self, font: &Font, ch: char, px: f32) -> f32 {
+        if ch == '\t' {
+            return self.advance(font, ' ', px);
+        }
+        if ch.is_control() {
+            return 0.0;
+        }
         if draws_itself(font, ch) {
             return font.metrics(ch, px).advance_width;
         }
@@ -36,7 +42,7 @@ pub fn monospace_advance(font: &Font, px: f32) -> Option<f32> {
 }
 
 pub fn draws_itself(font: &Font, ch: char) -> bool {
-    ch.is_control() || font.lookup_glyph_index(ch) != 0 || (ch.is_whitespace() && font.fallback_for(ch).is_none())
+    font.lookup_glyph_index(ch) != 0 || (ch.is_whitespace() && font.fallback_for(ch).is_none())
 }
 
 pub fn columns(ch: char) -> usize {
