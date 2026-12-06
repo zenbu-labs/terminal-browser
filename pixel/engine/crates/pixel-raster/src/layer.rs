@@ -272,15 +272,15 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
     let mut rects = plan.overlay_rects();
     let thumb = bar.and_then(|b| {
         let x = b.thumb.x.floor();
-        let y = b.thumb.y.round();
+        let y = b.thumb.y.floor();
         let rect = Rect {
             x: x.max(0.0) as u32,
             y: y.max(0.0) as u32,
             w: ((b.thumb.x + b.thumb.w).ceil() - x).max(0.0) as u32,
-            h: b.thumb.h.ceil().max(0.0) as u32,
+            h: ((b.thumb.y + b.thumb.h).ceil() - y).max(0.0) as u32,
         };
         let inside = rect.x >= area.x && rect.y >= area.y && rect.x + rect.w <= area.x + area.w && rect.y + rect.h <= area.y + area.h;
-        (!expanded && inside && !rect.is_empty() && !rects.iter().any(|r| r.intersects(rect))).then_some((rect, (x, b.thumb.y)))
+        (!expanded && inside && !rect.is_empty() && !rects.iter().any(|r| r.intersects(rect))).then_some(rect)
     });
     let bar_in_overlays = bar.is_some() && thumb.is_none();
     if bar_in_overlays && let Some(zone) = bar.and_then(|b| outer_pixels(b.zone, area)) {
@@ -289,7 +289,7 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
     }
     let skip = Skip { nodes: &plan.skip, bar_of: plan.list.node };
     let mut under = Vec::new();
-    for rect in rects.iter().copied().chain(thumb.map(|(r, _)| r)) {
+    for rect in rects.iter().copied().chain(thumb) {
         if let Some(kept) = unchanged.under(rect) {
             under.push(kept);
             continue;
@@ -327,18 +327,19 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
         canvas.pop_clip();
         overlays.push(Overlay { pixels: canvas.straight_copy(*rect), above: false });
     }
-    if let Some((rect, (x, y))) = thumb {
-        let mut canvas = Canvas::new(rect.w, rect.h);
+    if let Some(rect) = thumb {
         let color = plan.list.after.iter().find_map(|op| match op {
             Op::Scrollbar(bar) if bar.axis == Axis::Y => Some(bar.thumb),
             _ => None,
         });
+        let canvas = &mut canvases.overlays;
+        canvas.fill_rect(rect.x, rect.y, rect.w, rect.h, [0; 4]);
+        canvas.push_clip(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
         if let Some((r, color)) = color {
-            canvas.fill_rounded_rect(r.x - x, r.y - y, r.w, r.h, [r.w / 2.0; 4], color);
+            canvas.fill_rounded_rect(r.x, r.y, r.w, r.h, [r.w.min(r.h) / 2.0; 4], color);
         }
-        let mut pixels = canvas.straight_copy(Rect::sized(rect.w, rect.h));
-        pixels.rect = rect;
-        overlays.push(Overlay { pixels, above: true });
+        canvas.pop_clip();
+        overlays.push(Overlay { pixels: canvas.straight_copy(rect), above: true });
     }
     ScrollLayer { unchanged: false, area, origin_y: plan.origin_y, serial: 0, moved: None, under, overlays }
 }
