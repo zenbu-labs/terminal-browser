@@ -116,7 +116,6 @@ struct Edit {
     speed: f64,
 }
 
-// Sample times count from the start of the file's media; an edit list says which part of it plays, and when.
 fn on_the_timeline(media_times: &[f64], edits: &[Edit]) -> Vec<f64> {
     let mut times = Vec::new();
     for edit in edits {

@@ -138,7 +138,6 @@ jobs:
 
   node-tests:
     needs: prepare
-    # pixel-node's test binary needs node's napi symbols left unresolved, which only macOS's dynamic_lookup allows
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

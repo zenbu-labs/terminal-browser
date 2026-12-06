@@ -11,7 +11,6 @@ const MAGENTA = "#ff00ff";
 
 const pen = (from, to) => ({ kind: "pen", color: MAGENTA, width: 6, points: [from, to] });
 
-// A pasted image, cropped to its right half with a stroke across the middle: the job pixelcode sends for a marked up image.
 const IMAGE_JOB = {
   sourceFile: path.join(__dirname, "quadrants.png"),
   fontFile: FONT,
@@ -25,7 +24,6 @@ const IMAGE_JOB = {
   stage: "stills",
 };
 
-// A clip that is yellow for 500 ms then cyan, grabbed at 700 ms with a stroke that is only on screen from 600 to 800 ms.
 const VIDEO_JOB = {
   sourceFile: path.join(__dirname, "steps.mp4"),
   fontFile: FONT,

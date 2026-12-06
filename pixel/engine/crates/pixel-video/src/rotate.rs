@@ -40,9 +40,6 @@ mod tests {
         let mut out = Vec::new();
         rotate(&source, 3, 2, 90, &mut out);
         let firsts: Vec<u8> = out.chunks(4).map(|px| px[0]).collect();
-        // 0 1 2      3 0
-        // 3 4 5  ->  4 1
-        //            5 2
         assert_eq!(firsts, vec![3, 0, 4, 1, 5, 2]);
         rotate(&source, 3, 2, 270, &mut out);
         let firsts: Vec<u8> = out.chunks(4).map(|px| px[0]).collect();
