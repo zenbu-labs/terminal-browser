@@ -73,7 +73,6 @@ impl Screen {
         let drawn = render(&mut self.drawn, &self.fonts, &self.scene, self.size, damage, shift, self.layered).to_vec();
         let mut fresh = Raster::new();
         let expected = render(&mut fresh, &self.fonts, &fresh_scene, self.size, Damage::Whole, None, false);
-        // Overlay images go through straight alpha, so their translucent edges may round by a level or two.
         let off = |a: &[u8], b: &[u8]| if self.layered { a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > 2) } else { a != b };
         if drawn.chunks_exact(4).zip(expected.chunks_exact(4)).any(|(a, b)| off(a, b)) {
             let wrong = drawn.chunks_exact(4).zip(expected.chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b);
@@ -109,7 +108,6 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
     walk(root, wrong[0].0 as f32 + 0.5, wrong[0].1 as f32 + 0.5);
 }
 
-// With `layered`, what the terminal would show: the canvas with each scroll layer's content under its overlays put back, then its overlay images over it.
 fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
     let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
     let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false };

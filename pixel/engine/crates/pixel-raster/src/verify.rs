@@ -13,7 +13,6 @@ pub(crate) fn enabled() -> bool {
     pixel_core::verify::enabled()
 }
 
-// Paints the whole scene again from nothing and compares it with what drawing only the damage produced.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check(view: usize, drawn: &Canvas, root: &Item, fonts: &[Font], host_surfaces: bool, clear: Color, damage: &[Rect], shift: Option<&Shift>) {
     let Some(settings) = pixel_core::verify::settings() else { return };
@@ -57,8 +56,6 @@ fn save(dir: &std::path::Path, frame: u64, drawn: &Canvas, fresh: &Canvas) {
     }
 }
 
-// What the terminal shows, layer by layer in stack order: the canvas in the layer's area with the content under its
-// overlays put back, then its overlay images. Overlay edges go through straight alpha, so a level or two of rounding is allowed.
 pub(crate) fn check_layers(view: usize, drawn: &Canvas, layers: &[crate::ScrollLayer], root: &Item, fonts: &[Font], host_surfaces: bool, clear: Color) {
     if layers.is_empty() {
         return;

@@ -43,8 +43,6 @@ pub fn row_bands<R: Send>(
 
 const MAX_WORKERS: usize = 6;
 
-// Each band first copies out the rows it reads from its neighbour, so bands can move in parallel
-// without reading a row another band already overwrote.
 pub fn move_rows(buf: &mut [u8], stride: usize, bytes: std::ops::Range<usize>, rows: std::ops::Range<usize>, dy: isize, min_bytes: usize) {
     let (x, len) = (bytes.start, bytes.len());
     let (top, rows) = (rows.start, rows.len());

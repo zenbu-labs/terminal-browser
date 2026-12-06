@@ -190,7 +190,6 @@ impl Raster {
         }
     }
 
-    // Only a view drawn straight to the screen has its scroll layer reach the presenter.
     fn shown_alone(&self, frame: &Frame<'_>, whole_frame: bool, direct: bool) -> Option<usize> {
         let resized = (self.frame.width, self.frame.height) != frame.window;
         match frame.views {

@@ -198,7 +198,6 @@ impl Text {
 }
 
 impl Op {
-    // Includes room for antialiasing and glyph overhang.
     pub fn reach(&self) -> Option<PxRect> {
         let rect = match self {
             Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => *rect,
@@ -253,8 +252,6 @@ pub struct ViewFrame<'a> {
     pub shift: Option<&'a Shift>,
 }
 
-// Pixels inside `rect` moved by `dy` rows since the last frame; damage covers only what changed beyond
-// that. `over` is damage caused only by the `overlays` nodes, which a scroll layer draws separately.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shift {
     pub rect: crate::surfaces::Rect,

@@ -7,7 +7,6 @@ use crate::scene::{Item, LayerKind, Op, Shift};
 use crate::surfaces::Rect;
 use crate::tree::PxRect;
 
-// How many ops ahead to look for a match when text lines scroll into or out of view.
 const ALIGN: usize = 8;
 
 pub(super) struct Moved {
@@ -47,7 +46,6 @@ pub(super) fn children(fonts: &[Font], view: PxRect, old: &Item, new: &Item, cli
 }
 
 impl Moved {
-    // Copying a pixel costs about a third of painting one, measured while scrolling a long transcript.
     pub(super) fn cheaper_than(&self, plain: &[PxRect]) -> bool {
         let area = |r: &PxRect| f64::from(r.w) * f64::from(r.h);
         let whole = area(&self.area);
@@ -209,7 +207,6 @@ impl Diff<'_> {
         None
     }
 
-    // An op crossing the canvas edge is clamped there, so its moved pixels may not match drawing it in place.
     fn steady(&mut self, op: &Op, clip: Option<PxRect>) {
         let Some(reach) = op.reach().filter(|_| !invisible(op)) else { return };
         let (top, bottom) = (self.view.y, self.view.y + self.view.h);
@@ -292,7 +289,6 @@ pub(super) fn finish(moved: Moved, root: &Item, other: Vec<PxRect>, view: PxRect
     (out, Some(Shift { rect, dy: dy as i32, list: node, overlays, over }))
 }
 
-// Must pick the same items a scroll layer shows as overlays (`collect` in pixel-raster's layer.rs).
 fn drawn_after(item: &Item, list: u64, clip: Option<PxRect>, area: Rect, after: &mut bool, out: &mut Vec<u64>) {
     if *after {
         if reaches(item, clip, area_px(area)) {
@@ -314,7 +310,6 @@ fn area_px(area: Rect) -> PxRect {
     PxRect { x: area.x as f32, y: area.y as f32, w: area.w as f32, h: area.h as f32 }
 }
 
-// A covered sticky can't be shown as an overlay above the content.
 fn covered(item: &Item, clip: Option<PxRect>, later: &[&[Arc<Item>]]) -> bool {
     let reach = clip.map_or(item.extent, |c| item.extent.intersect(c));
     later.iter().flat_map(|items| items.iter()).any(|l| l.extent.intersects(reach))
@@ -397,8 +392,6 @@ fn contains(outer: PxRect, inner: PxRect) -> bool {
     outer.x <= inner.x && outer.y <= inner.y && outer.x + outer.w >= inner.x + inner.w && outer.y + outer.h >= inner.y + inner.h
 }
 
-// A flat fill or border looks the same in every row except near its top and bottom edges. Rows within
-// `dy` of an edge get pixels moved in from beyond it, so the edge bands grow by the move.
 fn varying(op: &Op, reach: PxRect, dy: f32) -> Vec<PxRect> {
     let bands = |rect: PxRect, edge: f32| {
         let outer = rect.outset(2.0);

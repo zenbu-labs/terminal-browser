@@ -419,7 +419,6 @@ impl Canvas {
             .unwrap_or((0, 0, self.width, self.height))
     }
 
-    // The rows the move uncovers keep stale pixels; the caller repaints them.
     pub(crate) fn shift_rows(&mut self, rect: Rect, dy: i32) {
         let rect = rect.clamped(self.width, self.height);
         let stride = self.width as usize * 4;
@@ -1410,8 +1409,6 @@ impl Canvas {
         for row in y1..y2 {
             scratch.extend_from_slice(&self.pixels[at(row, x1)..at(row, x1) + row_bytes]);
         }
-        // Paths are always drawn into a copy of their own area and only the part inside the clip is
-        // kept, so the pixels never depend on the clip: drawing part of a frame matches drawing all of it.
         if let Some(mut pixmap) = tiny_skia::PixmapMut::from_bytes(&mut scratch, w, h) {
             let shift = tiny_skia::Transform::from_translate(-(x1 as f32), -(y1 as f32));
             match stroke {

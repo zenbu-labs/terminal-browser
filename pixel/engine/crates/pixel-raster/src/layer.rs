@@ -219,7 +219,6 @@ fn collect<'a>(item: &'a Item, clip: Option<PxRect>, after: &mut bool, plan: &mu
     }
 }
 
-// A stuck item covered by something the list paints later can't be shown as an overlay above the content.
 fn stuck<'a>(item: &'a Item, clip: Option<PxRect>, later: &mut Vec<&'a [Arc<Item>]>, plan: &mut LayerPlan<'a>) {
     for (i, child) in item.children.iter().enumerate() {
         later.push(&item.children[i + 1..]);
@@ -245,9 +244,7 @@ fn reach(item: &Item, clip: Option<PxRect>) -> Option<PxRect> {
 
 pub struct Unchanged<'a> {
     pub previous: Option<&'a ScrollLayer>,
-    // What changed under the overlays, including anything a scroll moved.
     pub damage: &'a [Rect],
-    // What changed in the overlays themselves; a scroll alone does not change them.
     pub overlay_damage: &'a [Rect],
 }
 

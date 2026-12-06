@@ -41,7 +41,6 @@ pub fn record_scene(tree: &Tree, fonts: &[Font]) -> Scene {
     })
 }
 
-// A `damage` of None means the whole view has to be drawn again.
 pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: bool) -> Recorded {
     assert!(!fonts.is_empty());
     let repaint = tree.take_repaint();
