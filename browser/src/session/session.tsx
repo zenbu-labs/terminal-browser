@@ -300,7 +300,6 @@ class Session {
   private shownRecord: RecordSession | null = null;
   private recordStarting = false;
   private readonly defaultUrl: string;
-  private sessionHidden = false;
   private captureKeys: string[] = [];
 
   constructor(ctx: SessionContext) {
@@ -404,11 +403,6 @@ class Session {
       onColors: () => this.render(),
       onFocus: (focused) => {
         if (focused) this.telemetry.used();
-      },
-      onVisible: (visible) => {
-        if (this.sessionHidden === !visible) return;
-        this.sessionHidden = !visible;
-        this.render();
       },
       onQuit: () => this.shutdown(),
       onExit: (code) => this.ctx.onClose(code),
@@ -579,7 +573,6 @@ class Session {
       url: tab.url,
       ref: tab.ref,
       active: tab.id === active?.id,
-      hidden: this.sessionHidden,
       partition: this.partition,
       proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
       preload: this.browserPreload,

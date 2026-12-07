@@ -33,7 +33,7 @@ import type {
   SurfaceCapture,
   WheelEvent,
 } from "./react";
-import { RootContext, handleEntries, useRegistryColors } from "./registry";
+import { RootContext, handleEntries, useRegistryColors, useTerminalVisible } from "./registry";
 import type { ViewEntry } from "./registry";
 import { makeTheme } from "./theme";
 import type {
@@ -141,6 +141,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     );
   }
   const colors = useRegistryColors(registry);
+  const terminalVisible = useTerminalVisible(registry);
   const theme = useMemo(() => makeTheme(colors), [colors]);
   const hidden = !!props.hidden;
   const rem = registry.root.info.basePx;
@@ -341,6 +342,10 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     hostRef.current?.setVisible(!hidden && !collapsed);
     if ((hidden || collapsed) && registry.focused === entry) registry.blur(entry);
   }, [hidden, collapsed]);
+
+  useEffect(() => {
+    hostRef.current?.setTerminalVisible(terminalVisible);
+  }, [terminalVisible]);
 
   useEffect(() => {
     const host = hostRef.current;

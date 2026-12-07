@@ -406,8 +406,9 @@ impl Terminal {
         terminal.color_scheme_updates = terminal.probe_color_scheme()?;
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
-            terminal.io.out().flush()?;
         }
+        terminal.io.out().write_all(b"\x1b[?2033h")?;
+        terminal.io.out().flush()?;
         Ok(terminal)
     }
 
@@ -550,6 +551,7 @@ impl Terminal {
                         None => continue,
                     },
                     RawEvent::ColorSchemeChanged => Event::ColorSchemeChanged,
+                    RawEvent::Visible(visible) => Event::Visible(visible),
                     RawEvent::Color(slot, rgba) => match self.collect_color(slot, rgba) {
                         Some(colors) => Event::Colors(colors),
                         None => continue,
@@ -1254,7 +1256,7 @@ impl Drop for Terminal {
             let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
         }
         let _ = self.io.out().write_all(
-            b"\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
+            b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
         );
         let _ = self.io.out().flush();
         if let Some(saved) = &self.saved {
@@ -1276,6 +1278,7 @@ enum RawEvent {
     Clip(ClipPacket),
     Color(ColorSlot, [u8; 4]),
     ColorSchemeChanged,
+    Visible(bool),
     MousePixels(bool),
 }
 
@@ -1614,6 +1617,7 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
         }
         // `CSI ? 997 ; 1 n` — the terminal's palette changed under us.
         b'n' if params.starts_with(b"?997") => RawEvent::ColorSchemeChanged,
+        b'n' if params.starts_with(b"?999;") => RawEvent::Visible(&params[5..] != b"2"),
         _ => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
     };
     Some((event, end))
@@ -2414,6 +2418,13 @@ mod tests {
     fn reads_the_color_scheme_notification() {
         assert_eq!(parse_event(b"\x1b[?997;1n"), Some((RawEvent::ColorSchemeChanged, 9)));
         assert_eq!(parse_event(b"\x1b[?997;2n"), Some((RawEvent::ColorSchemeChanged, 9)));
+    }
+
+    #[test]
+    fn visibility_reports_parse_and_unknown_values_count_as_visible() {
+        assert_eq!(parse_event(b"\x1b[?999;1n"), Some((RawEvent::Visible(true), 9)));
+        assert_eq!(parse_event(b"\x1b[?999;2n"), Some((RawEvent::Visible(false), 9)));
+        assert_eq!(parse_event(b"\x1b[?999;7n"), Some((RawEvent::Visible(true), 9)));
     }
 
     #[test]

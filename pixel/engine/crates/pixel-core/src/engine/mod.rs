@@ -284,6 +284,7 @@ pub struct Engine {
     focus_view: usize,
     active_view: usize,
     host_focused: bool,
+    host_visible: bool,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
     default_menu: bool,
     menu: MenuController,
@@ -378,6 +379,7 @@ impl Engine {
             focus_view: 0,
             active_view: 0,
             host_focused: true,
+            host_visible: true,
             profile: info.device.scroll.clone(),
             default_menu: false,
             menu: MenuController::default(),
@@ -615,7 +617,9 @@ impl Engine {
         self.sync_pointer_shape();
         self.emit_input_lines(out);
         let out_empty = out.is_empty();
-        let mut first_wait = if self.frame_deferred && let Some(due) = self.frame_due {
+        let mut first_wait = if !self.host_visible {
+            if out_empty { wait } else { Some(Duration::ZERO) }
+        } else if self.frame_deferred && let Some(due) = self.frame_due {
             Some(due.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
         } else if self.animating() || self.frame_deferred {
             Some(self.until_next_animation_frame())
@@ -901,7 +905,14 @@ impl Engine {
             }
             Event::Colors(colors) => self.apply_colors(colors, out),
             Event::Device(device) => self.apply_device(device),
-            Event::Visible(visible) => out.push(EngineEvent::Visible { visible }),
+            Event::Visible(visible) => {
+                if visible != self.host_visible {
+                    self.host_visible = visible;
+                    logging::info("engine", if visible { "host visible, painting resumed" } else { "host hidden, painting paused" });
+                    crate::profiler::mark("visibility", 0, || if visible { "visible".into() } else { "hidden".into() });
+                }
+                out.push(EngineEvent::Visible { visible });
+            }
         }
         self.emit_selection_change(out);
         Ok(())

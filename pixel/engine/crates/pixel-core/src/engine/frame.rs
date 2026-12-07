@@ -63,7 +63,7 @@ impl Engine {
     }
 
     pub fn idle(&self) -> bool {
-        !self.frame_deferred && !self.draws_something()
+        !self.host_visible || (!self.frame_deferred && !self.draws_something())
     }
 
     pub(super) fn draws_something(&self) -> bool {
@@ -77,6 +77,9 @@ impl Engine {
 
     pub(super) fn frame(&mut self) -> io::Result<()> {
         self.apply_scroll_requests();
+        if !self.host_visible {
+            return self.keep_presenter_tidy_while_hidden();
+        }
         let now = Instant::now();
         if let Some(due) = self.next_frame_at()
             && now < due
@@ -207,6 +210,13 @@ impl Engine {
             self.comp.dirty = false;
             self.finish_frame(start, slot, bytes, cpu)
         })
+    }
+
+    fn keep_presenter_tidy_while_hidden(&mut self) -> io::Result<()> {
+        self.frame_deferred = false;
+        self.frame_due = None;
+        self.backend.before_frame()?;
+        self.backend.idle()
     }
 
     fn finish_frame(&mut self, start: Instant, slot: Instant, bytes: usize, cpu: Option<(u64, u64)>) -> io::Result<()> {

@@ -24,6 +24,7 @@ export class PopupWindow {
   private readonly renderScale: number;
   private stateValue: PopupState;
   private visible = true;
+  private terminalVisible = true;
   private focused = false;
   private cdpAttached = false;
   private destroyed = false;
@@ -107,9 +108,27 @@ export class PopupWindow {
 
   setVisible(visible: boolean) {
     if (this.visible === visible || this.destroyed) return;
+    const streamed = this.streams();
     this.visible = visible;
-    void this.cdp(visible ? "Page.startScreencast" : "Page.stopScreencast", {
-      ...(visible ? this.screencastParams() : {}),
+    this.syncScreencast(streamed);
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.terminalVisible === visible || this.destroyed) return;
+    const streamed = this.streams();
+    this.terminalVisible = visible;
+    this.syncScreencast(streamed);
+  }
+
+  private streams(): boolean {
+    return this.visible && this.terminalVisible;
+  }
+
+  private syncScreencast(streamed: boolean) {
+    const streams = this.streams();
+    if (streams === streamed) return;
+    void this.cdp(streams ? "Page.startScreencast" : "Page.stopScreencast", {
+      ...(streams ? this.screencastParams() : {}),
     }).catch(() => {});
   }
 
@@ -128,7 +147,7 @@ export class PopupWindow {
       if (method !== "Page.screencastFrame") return;
       const frame = params as { data: string; sessionId: number };
       void this.cdp("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(() => {});
-      if (!this.visible || this.destroyed) return;
+      if (!this.streams() || this.destroyed) return;
       const image = nativeImage.createFromBuffer(Buffer.from(frame.data, "base64"));
       if (image.isEmpty()) return;
       const dims = image.getSize();
@@ -141,7 +160,7 @@ export class PopupWindow {
       deviceScaleFactor: renderScale,
       mobile: false,
     });
-    await this.cdp("Page.startScreencast", this.screencastParams());
+    if (this.streams()) await this.cdp("Page.startScreencast", this.screencastParams());
   }
 
   private focus(): Promise<void> | undefined {
