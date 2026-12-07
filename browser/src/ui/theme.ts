@@ -26,7 +26,6 @@ export function withAlpha(color: Rgba, alpha: number): Rgba {
   return [color[0], color[1], color[2], alpha];
 }
 
-// Rex composites translucent images as if opacity a were roughly a^1.5, so faint fills vanish there
 export function veilExponentFor(env: NodeJS.ProcessEnv): number {
   return env.REX_BLOCK || env.TERM_PROGRAM === "rex" ? 2 / 3 : 1;
 }
