@@ -2,7 +2,7 @@
 use std::borrow::Cow;
 use std::io;
 
-use crate::{FrameTransport, Kitty, Tty, Vars, ask};
+use crate::{Kitty, Tty, Vars, ask};
 use pixel_raster::Canvas;
 use pixel_core::surfaces::Rect;
 
@@ -167,10 +167,8 @@ pub(super) fn stripe_px_for(identity: Identity, stripe_px: u32, height: u32) -> 
 pub(super) fn select(
     forced: Option<&str>,
     relayed: bool,
-    transport: FrameTransport,
     identity: Identity,
     frame_edits: bool,
-    ssh: bool,
 ) -> Presenter {
     if relayed {
         return match forced.map(str::trim) {
@@ -182,8 +180,6 @@ pub(super) fn select(
         Some("full") => Presenter::Full,
         Some("animation") if frame_edits && identity.animates_frames() => Presenter::Animation,
         Some("patched") => Presenter::Patched,
-        _ if ssh && identity.takes_patches() => Presenter::Patched,
-        _ if transport == FrameTransport::Inline => Presenter::Full,
         _ if identity.takes_patches() => Presenter::Patched,
         _ => Presenter::Full,
     };
@@ -322,16 +318,15 @@ impl Kitty {
 
     pub(super) fn choose_present(&mut self, tty: &mut dyn Tty, env: &dyn Vars) -> io::Result<Presenter> {
         let forced = env.var("TERMINAL_BROWSER_PRESENT");
-        let ssh = over_ssh(env);
         let wants_animation = forced.as_deref().map(str::trim) == Some("animation");
         let frame_edits = wants_animation && self.probe_frame_edits(tty)?;
         if wants_animation && !frame_edits {
             pixel_core::logging::warn("terminal", "animation was asked for but this terminal does not edit frames, choosing normally");
         }
-        let chosen = select(forced.as_deref(), self.wrapper.relayed(), self.transport, self.identity, frame_edits, ssh);
+        let chosen = select(forced.as_deref(), self.wrapper.relayed(), self.identity, frame_edits);
         pixel_core::logging::info(
             "terminal",
-            format!("presenting frames as {chosen:?} (terminal {:?}, frame edits {frame_edits}, ssh {ssh}, forced {:?})", self.identity, forced),
+            format!("presenting frames as {chosen:?} (terminal {:?}, frame edits {frame_edits}, forced {:?})", self.identity, forced),
         );
         Ok(chosen)
     }
@@ -473,41 +468,32 @@ mod tests {
     }
 
     #[test]
-    fn the_presenter_follows_the_terminal_the_transport_and_ssh() {
+    fn the_presenter_follows_the_terminal() {
         let ghostty = Identity::Ghostty { version: (1, 3, 1) };
         let old_ghostty = Identity::Ghostty { version: (1, 1, 3) };
         let kitty = Identity::Kitty { version: (0, 46, 0) };
-        let local = |forced, transport, identity| select(forced, false, transport, identity, true, false);
-        assert_eq!(local(None, FrameTransport::File, ghostty), Presenter::Patched);
-        assert_eq!(local(None, FrameTransport::Shared, kitty), Presenter::Patched);
-        assert_eq!(local(None, FrameTransport::File, old_ghostty), Presenter::Full);
-        assert_eq!(local(None, FrameTransport::File, Identity::Unknown), Presenter::Full);
-        assert_eq!(local(None, FrameTransport::File, Identity::Rex), Presenter::Patched);
-        assert_eq!(local(None, FrameTransport::Inline, ghostty), Presenter::Full);
-        assert_eq!(local(Some("full"), FrameTransport::File, ghostty), Presenter::Full);
-        assert_eq!(local(Some(" patched "), FrameTransport::File, Identity::Unknown), Presenter::Patched);
-        assert_eq!(local(Some("patched"), FrameTransport::Inline, ghostty), Presenter::Patched);
-        assert_eq!(local(Some("animation"), FrameTransport::Inline, kitty), Presenter::Full, "kitty never animates, even when asked");
-        assert_eq!(local(Some("animation"), FrameTransport::Shared, kitty), Presenter::Patched, "kitty never animates, even when asked");
-        assert_eq!(local(Some("animation"), FrameTransport::Inline, ghostty), Presenter::Animation);
+        let local = |forced, identity| select(forced, false, identity, true);
+        assert_eq!(local(None, ghostty), Presenter::Patched, "inline, file, shared memory and ssh alike");
+        assert_eq!(local(None, kitty), Presenter::Patched);
+        assert_eq!(local(None, old_ghostty), Presenter::Full);
+        assert_eq!(local(None, Identity::Unknown), Presenter::Full);
+        assert_eq!(local(None, Identity::Rex), Presenter::Patched);
+        assert_eq!(local(Some("full"), ghostty), Presenter::Full);
+        assert_eq!(local(Some(" patched "), Identity::Unknown), Presenter::Patched);
+        assert_eq!(local(Some("animation"), kitty), Presenter::Patched, "kitty never animates, even when asked");
+        assert_eq!(local(Some("animation"), ghostty), Presenter::Animation);
         assert_eq!(
-            select(Some("animation"), false, FrameTransport::Inline, ghostty, false, false),
-            Presenter::Full,
+            select(Some("animation"), false, ghostty, false),
+            Presenter::Patched,
             "asking for animation on a terminal that failed the probe falls back"
         );
 
-        let relayed = |forced, frame_edits| select(forced, true, FrameTransport::File, Identity::Unknown, frame_edits, false);
+        let relayed = |forced, frame_edits| select(forced, true, Identity::Unknown, frame_edits);
         assert_eq!(relayed(None, true), Presenter::Full, "through tmux whole frames unless animation is asked for");
         assert_eq!(relayed(Some("animation"), true), Presenter::Animation);
         assert_eq!(relayed(Some("animation"), false), Presenter::Full, "asked for but the probe failed");
         assert_eq!(relayed(Some("patched"), true), Presenter::Full, "patches cannot stack in placeholder cells");
         assert_eq!(relayed(Some("full"), true), Presenter::Full);
-
-        let ssh = |identity| select(None, false, FrameTransport::Inline, identity, true, true);
-        assert_eq!(ssh(ghostty), Presenter::Patched);
-        assert_eq!(ssh(old_ghostty), Presenter::Full);
-        assert_eq!(ssh(kitty), Presenter::Patched);
-        assert_eq!(ssh(Identity::Unknown), Presenter::Full);
     }
 
     #[test]
