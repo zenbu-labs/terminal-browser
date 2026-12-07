@@ -670,13 +670,15 @@ export class PageHost {
     if (file && seq === this.faviconSeq && !this.stopped) this.updateState({ favicon: file });
   }
 
-  private updateNavigation(loading: boolean, url = this.window.webContents.getURL()) {
+  private updateNavigation(loading: boolean, url?: string) {
+    if (this.stopped) return;
+    const contents = this.window.webContents;
     this.updateState({
-      url,
+      url: url ?? contents.getURL(),
       loading,
-      canGoBack: this.window.webContents.navigationHistory.canGoBack(),
-      canGoForward: this.window.webContents.navigationHistory.canGoForward(),
-      zoom: this.window.webContents.getZoomFactor(),
+      canGoBack: contents.navigationHistory.canGoBack(),
+      canGoForward: contents.navigationHistory.canGoForward(),
+      zoom: contents.getZoomFactor(),
     });
   }
 
