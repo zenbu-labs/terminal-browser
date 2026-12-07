@@ -8,7 +8,7 @@ use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
 use crate::tree::{InputProps, NodeId, Props};
 use crate::scene::{Item, Op};
-use crate::style::{Dimension, FlexDirection, Overflow, Style};
+use crate::style::{Dimension, FlexDirection, Inset, InsetValue, Overflow, Position, Style};
 
 struct StillBackend;
 
@@ -396,4 +396,107 @@ fn keys_typed_inside_a_modal_still_reach_handlers_outside_it() {
     engine.set_focus(0, Some(input));
     let events = send(&mut engine, typed('a'));
     assert!(events.iter().any(|event| matches!(event, EngineEvent::NodeKey { path, .. } if *path == vec![app])));
+}
+
+fn clicked(events: &[EngineEvent]) -> Vec<Vec<NodeId>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::Click { path, .. } => Some(path.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_absolute_child_overlapping_a_later_sibling_gets_the_click_hover_and_paints_on_top() {
+    let mut engine = engine();
+    let card = add(&mut engine, None, Props { style: sized(200.0, 40.0), clickable: true, ..Props::default() });
+    let strip = add(&mut engine, Some(card), Props {
+        style: Style {
+            position: Position::Absolute,
+            inset: Inset { top: Some(InsetValue::Px(30.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+            hover_background: Some([255, 0, 0, 255]),
+            ..sized(200.0, 20.0)
+        },
+        key: Some("strip".into()),
+        clickable: true,
+        hover_events: true,
+        ..Props::default()
+    });
+    let next = add(&mut engine, None, Props { style: sized(200.0, 40.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+
+    assert_eq!(hover_events(&move_to(&mut engine, 10, 45)), vec![("enter", Some("strip".into()))]);
+    assert_eq!(hovered(&engine).as_deref(), Some("strip"));
+    assert!(hover_painted(&engine));
+    let order: Vec<u64> = engine.comp.views[0].scene.root.children.iter().map(|item| item.node).collect();
+    assert_eq!(order, vec![card.to_bits(), next.to_bits(), strip.to_bits()]);
+
+    press(&mut engine, MouseKind::Down, 10, 45);
+    assert_eq!(clicked(&press(&mut engine, MouseKind::Up, 10, 45)), vec![vec![strip, card]]);
+    press(&mut engine, MouseKind::Down, 10, 60);
+    assert_eq!(clicked(&press(&mut engine, MouseKind::Up, 10, 60)), vec![vec![next]]);
+}
+
+#[test]
+fn a_normal_flow_child_overflowing_into_a_later_sibling_stays_under_it() {
+    let mut engine = engine();
+    let card = add(&mut engine, None, Props { style: sized(200.0, 40.0), clickable: true, ..Props::default() });
+    add(&mut engine, Some(card), Props {
+        style: Style { hover_background: Some([255, 0, 0, 255]), ..sized(200.0, 60.0) },
+        key: Some("spill".into()),
+        clickable: true,
+        hover_events: true,
+        ..Props::default()
+    });
+    let next = add(&mut engine, None, Props { style: sized(200.0, 40.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+
+    assert!(hover_events(&move_to(&mut engine, 10, 45)).is_empty());
+    assert!(!hover_painted(&engine));
+    press(&mut engine, MouseKind::Down, 10, 45);
+    assert_eq!(clicked(&press(&mut engine, MouseKind::Up, 10, 45)), vec![vec![next]]);
+}
+
+fn raised(top: f32, height: f32) -> Style {
+    Style {
+        position: Position::Absolute,
+        inset: Inset { top: Some(InsetValue::Px(top)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        ..sized(200.0, height)
+    }
+}
+
+#[test]
+fn pressing_a_raised_box_does_not_focus_a_later_input_it_covers() {
+    let mut engine = engine();
+    let card = add(&mut engine, None, Props { style: sized(200.0, 40.0), ..Props::default() });
+    add(&mut engine, Some(card), Props { style: raised(30.0, 20.0), ..Props::default() });
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+
+    press(&mut engine, MouseKind::Down, 10, 45);
+    press(&mut engine, MouseKind::Up, 10, 45);
+    assert_eq!(engine.live_focus(), None);
+
+    press(&mut engine, MouseKind::Down, 10, 65);
+    press(&mut engine, MouseKind::Up, 10, 65);
+    assert_eq!(engine.live_focus(), Some((0, input)));
+}
+
+#[test]
+fn the_wheel_scrolls_a_raised_scroller_over_a_later_one() {
+    let mut engine = engine();
+    let card = add(&mut engine, None, Props { style: sized(200.0, 40.0), ..Props::default() });
+    let upper = add(&mut engine, Some(card), Props { style: Style { overflow: Overflow::Scroll, ..raised(30.0, 40.0) }, ..Props::default() });
+    add(&mut engine, Some(upper), Props { style: sized(200.0, 400.0), ..Props::default() });
+    let lower = add(&mut engine, None, Props { style: Style { overflow: Overflow::Scroll, ..sized(200.0, 60.0) }, ..Props::default() });
+    add(&mut engine, Some(lower), Props { style: sized(200.0, 400.0), ..Props::default() });
+    pump(&mut engine);
+    let position = |engine: &Engine, id| engine.comp.views[0].tree.scroll_state(id, Axis::Y).unwrap().position;
+
+    send(&mut engine, wheel((50.0, 50.0)));
+    pump(&mut engine);
+    assert!(position(&engine, upper) > 0.0);
+    assert_eq!(position(&engine, lower), 0.0);
 }

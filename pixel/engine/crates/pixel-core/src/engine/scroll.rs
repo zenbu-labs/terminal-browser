@@ -131,7 +131,7 @@ impl Engine {
 
     pub(super) fn bar_at(&self, view: usize, point: (f32, f32)) -> Option<(NodeId, Axis)> {
         let tree = &self.comp.views[view].tree;
-        tree.scroll_nodes().into_iter().rev().filter(|&id| !tree.inert(id)).find_map(|id| {
+        tree.scrollers_topmost_first().into_iter().filter(|&id| !tree.inert(id)).find_map(|id| {
             Axis::BOTH.into_iter().find(|&axis| {
                 tree.bar_opacity(id, axis) > 0.1
                     && tree

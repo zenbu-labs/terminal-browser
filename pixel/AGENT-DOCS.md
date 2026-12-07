@@ -199,7 +199,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 
 `Color` = `[r, g, b, a] \| [r, g, b] \| "#rgb" \| "#rgba" \| "#rrggbb" \| "#rrggbbaa"`. There is no `minHeight`.
 
-The engine sets the mouse cursor from whatever is under it. The nearest `pointerShape` on the node or an ancestor wins. Without one, an `Input` or selectable text shows `"text"` (text inside a clickable does not), and everything else shows `"default"`. Anything drawn on top decides, so an overlay above an `Input` needs `pointerShape: "text"`.
+The engine sets the mouse cursor from whatever is under it. The nearest `pointerShape` on the node or an ancestor wins. Without one, an `Input` or selectable text shows `"text"` (text inside a clickable does not), and everything else shows `"default"`. Anything drawn on top decides, so an overlay above an `Input` needs `pointerShape: "text"`, and `pointerEvents: "none"` for a click on it to focus the `Input`.
 
 ### Long lists
 
@@ -247,6 +247,8 @@ PasteEvent       { text, path, image, defaultPrevented, preventDefault() } // :1
 Coordinates are pixels relative to the element.
 
 Pointer events (`onClick`, `onContextMenu`, `onWheel`, `onMouseDown`, `onMouseMove`, `onPointer`, `onDrag`) go to the topmost node under the pointer and every ancestor of it, like the DOM: first the `on…Capture` handlers from the outside in, then the `on…` handlers from the target out. Every event has `stopPropagation()` and `preventDefault()`. Nodes drawn over a node block it unless they are its ancestors; `style.pointerEvents: "none"` lets the pointer through a node and its children.
+
+Stacking follows CSS without z-index: `position: "absolute"` and `"sticky"` nodes paint and hit-test above normal-flow nodes, even later siblings of their parent, up to the nearest positioned, clipping (`overflow`), masked, backdrop-filtered, surface or modal ancestor. Normal-flow content that overflows its box stays under later siblings.
 
 `onMouseEnter` / `onMouseLeave` follow the whole path under the pointer and do not bubble: a box stays hovered while the pointer is over its children. Hover only starts when the pointer moves; a layout change under a still pointer can end hover but never start it. `hoverBackground` / `hoverColor` paint from the same state.
 

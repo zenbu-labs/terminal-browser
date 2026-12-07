@@ -2,7 +2,7 @@ use super::*;
 use crate::desc::Desc;
 use crate::device::Pointer;
 use crate::text_input::{MARK_CHAR, Mark};
-use crate::style::{Align, Edges, Paint, Position};
+use crate::style::{Align, Edges, Inset, Paint, Position};
 
 static FONT_BYTES: &[u8] =
     include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf");
@@ -200,6 +200,50 @@ fn a_node_drawn_over_another_takes_its_place_on_the_hit_path() {
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     assert_eq!(tree.hit_path(10.0, 10.0), vec![canvas, tree.root()]);
     assert_eq!(tree.hit_path(100.0, 50.0), vec![page, tree.root()]);
+}
+
+fn overlapped_by_a_later_sibling(spill: Style) -> (Tree, NodeId, NodeId) {
+    let mut tree = Tree::new((200.0, 100.0));
+    let block = |height| Style { width: Dimension::Px(200.0), height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() };
+    let card = tree.create(Props { style: block(40.0), ..Props::default() });
+    let spill = tree.create(Props { style: spill, clickable: true, ..Props::default() });
+    let next = tree.create(Props { style: block(40.0), clickable: true, ..Props::default() });
+    tree.append(tree.root(), card);
+    tree.append(card, spill);
+    tree.append(tree.root(), next);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    (tree, spill, next)
+}
+
+#[test]
+fn an_absolute_child_stacks_above_a_later_normal_flow_sibling_of_its_parent() {
+    let (tree, strip, next) = overlapped_by_a_later_sibling(Style {
+        position: Position::Absolute,
+        inset: Inset { top: Some(InsetValue::Px(30.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        width: Dimension::Px(200.0),
+        height: Dimension::Px(20.0),
+        ..Style::default()
+    });
+    let card = tree.parent(strip).unwrap();
+    assert_eq!(tree.hit_path(10.0, 45.0), vec![strip, card, tree.root()]);
+    assert_eq!(tree.hit_path(10.0, 60.0), vec![next, tree.root()]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![card, next, strip]);
+    assert!(tree.drawn_after(strip, next));
+}
+
+#[test]
+fn a_normal_flow_child_that_overflows_its_parent_stays_under_a_later_sibling() {
+    let (tree, spill, next) = overlapped_by_a_later_sibling(Style {
+        width: Dimension::Px(200.0),
+        height: Dimension::Px(60.0),
+        flex_shrink: 0.0,
+        ..Style::default()
+    });
+    let card = tree.parent(spill).unwrap();
+    assert_eq!(tree.hit_path(10.0, 45.0), vec![next, tree.root()]);
+    assert_eq!(tree.hit_path(10.0, 20.0), vec![spill, card, tree.root()]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![card, next]);
+    assert!(!tree.drawn_after(spill, next));
 }
 
 #[test]

@@ -31,7 +31,7 @@ pub(crate) trait DocLayout {
     fn unified_ancestor(&self, id: NodeId) -> Option<NodeId>;
     fn selection_scope(&self, id: NodeId) -> Option<NodeId>;
     fn scope_at(&self, point: (f32, f32)) -> Option<NodeId>;
-    fn nodes_at(&self, point: (f32, f32)) -> Vec<NodeId>;
+    fn hit_path(&self, point: (f32, f32)) -> Vec<NodeId>;
     fn text_leaves_on_screen(&self) -> Vec<NodeId>;
     fn selection_color_of(&self, id: NodeId) -> Option<Color>;
 }
@@ -591,7 +591,7 @@ fn pos_hit(
     fonts: &[crate::fonts::Font],
     scope: Option<NodeId>,
 ) -> Option<DocPos> {
-    let id = doc.nodes_at(point).into_iter().find(|&id| {
+    let id = doc.hit_path(point).into_iter().find(|&id| {
         doc.is_text_leaf(id) && (scope.is_none() || doc.selection_scope(id) == scope)
     })?;
     Some(DocPos {
