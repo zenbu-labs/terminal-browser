@@ -315,22 +315,22 @@ impl Kitty {
             prelude.extend_from_slice(&crate::kitty::kitty_delete_one(patch.id));
         }
         let size = (canvas.width, canvas.height);
-        if self.patches.opaque_shape_changed || self.patches.tiles.is_empty() || self.patches.base != Some(size) {
+        let relayout = self.patches.opaque_shape_changed || self.patches.tiles.is_empty() || self.patches.base != Some(size);
+        if relayout {
             for tile in self.patches.tiles.iter().filter(|t| t.sent) {
                 prelude.extend_from_slice(&crate::kitty::kitty_delete_one(tile.id));
             }
             self.patches.tiles = tiles_for(size, &self.patches.tile_holes(), super::tile_px_for(self.identity, size));
             self.patches.opaque_shape_changed = false;
+            self.patches.reset_screen(canvas);
         } else {
-            for tile in &mut self.patches.tiles {
-                tile.dirty = true;
-                tile.sent = false;
+            for rect in self.patches.opaque_rects() {
+                self.patches.remember_exact(canvas, rect);
             }
         }
         self.patches.next_z = FIRST_PATCH_Z;
         self.patches.base = Some(size);
         self.patches.last_flatten = Some(std::time::Instant::now());
-        self.patches.reset_screen(canvas);
         let mut pixels = super::straight_pixels(canvas, frame.premultiplied).into_owned();
         mask_outside(&mut pixels, canvas.width, canvas.height, &self.patches.opaque_rects());
         self.draw_full(canvas, &pixels, &prelude, out)
@@ -372,5 +372,93 @@ impl Kitty {
             self.patches.last_draw = Some(std::time::Instant::now());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen_model::ScreenModel;
+    use pixel_raster::Canvas;
+
+    const SIZE: (u32, u32) = (512, 384);
+    const MODAL: Rect = Rect { x: 128, y: 96, w: 256, h: 192 };
+
+    fn kitty() -> Kitty {
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
+        kitty.present = super::super::Presenter::Patched;
+        kitty
+    }
+
+    fn painted(behind: [u8; 4], modal: Option<[u8; 4]>) -> Canvas {
+        let mut canvas = Canvas::new(SIZE.0, SIZE.1);
+        for (i, px) in canvas.pixels.chunks_exact_mut(4).enumerate() {
+            let (x, y) = (i as u32 % SIZE.0, i as u32 / SIZE.0);
+            let inside = MODAL.intersects(Rect { x, y, w: 1, h: 1 });
+            px.copy_from_slice(&modal.filter(|_| inside).unwrap_or(behind));
+        }
+        canvas
+    }
+
+    fn draw(kitty: &mut Kitty, model: &mut ScreenModel, canvas: &Canvas, opaque: &[OpaqueArea]) -> Vec<u8> {
+        let frame = Frame { canvas, premultiplied: false, changed: &[Rect::sized(SIZE.0, SIZE.1)], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
+        let mut out = Vec::new();
+        kitty.draw_patched(frame, &mut out).unwrap();
+        model.feed(&out, kitty.cell());
+        out
+    }
+
+    fn idle_flatten(kitty: &mut Kitty, model: &mut ScreenModel, canvas: &Canvas, opaque: &[OpaqueArea]) {
+        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
+        let mut out = Vec::new();
+        kitty.flatten(frame, Flatten::Idle, &mut out).unwrap();
+        model.feed(&out, kitty.cell());
+    }
+
+    #[test]
+    fn closing_a_modal_right_after_an_idle_flatten_deletes_the_tiles_around_it() {
+        let (mut kitty, mut model) = (kitty(), ScreenModel::default());
+        let modal = [OpaqueArea { surface: None, rect: MODAL }];
+        let open = painted([40, 40, 40, 160], Some([20, 20, 20, 255]));
+        draw(&mut kitty, &mut model, &open, &modal);
+        assert_eq!(model.mismatch(&open, false), None);
+        idle_flatten(&mut kitty, &mut model, &open, &modal);
+        assert_eq!(model.mismatch(&open, false), None);
+
+        let closed = painted([0, 0, 0, 0], None);
+        draw(&mut kitty, &mut model, &closed, &[]);
+        assert_eq!(model.mismatch(&closed, false), None, "the dimmed tiles from while the modal was open stay on screen");
+    }
+
+    #[test]
+    fn a_tile_that_goes_blank_after_an_idle_flatten_is_deleted() {
+        let (mut kitty, mut model) = (kitty(), ScreenModel::default());
+        let modal = [OpaqueArea { surface: None, rect: MODAL }];
+        let open = painted([40, 40, 40, 160], Some([20, 20, 20, 255]));
+        draw(&mut kitty, &mut model, &open, &modal);
+        idle_flatten(&mut kitty, &mut model, &open, &modal);
+
+        let blank = painted([0, 0, 0, 0], Some([20, 20, 20, 255]));
+        draw(&mut kitty, &mut model, &blank, &modal);
+        assert_eq!(model.mismatch(&blank, false), None, "a tile that turned transparent keeps showing what it last drew");
+    }
+
+    #[test]
+    fn an_idle_flatten_leaves_tiles_that_still_show_the_canvas_alone() {
+        let (mut kitty, mut model) = (kitty(), ScreenModel::default());
+        let modal = [OpaqueArea { surface: None, rect: MODAL }];
+        let open = painted([40, 40, 40, 160], Some([20, 20, 20, 255]));
+        draw(&mut kitty, &mut model, &open, &modal);
+        idle_flatten(&mut kitty, &mut model, &open, &modal);
+
+        let out = draw(&mut kitty, &mut model, &open, &modal);
+        let tiles_sent = String::from_utf8_lossy(&out)
+            .split("\x1b_G")
+            .filter(|command| command.starts_with("a=T"))
+            .filter_map(|command| command.split(',').find_map(|kv| kv.strip_prefix("i=")).and_then(|id| id.parse::<u32>().ok()))
+            .filter(|id| *id >= super::super::tiles::FIRST_TILE_ID)
+            .count();
+        assert_eq!(tiles_sent, 0, "unchanged tiles were sent again");
+        assert_eq!(model.mismatch(&open, false), None);
     }
 }

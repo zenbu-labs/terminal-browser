@@ -9,6 +9,7 @@ mod kitty;
 pub mod native;
 mod payload;
 mod present;
+mod screen_model;
 mod shm_pool;
 #[cfg(test)]
 mod transport_tests;
@@ -106,6 +107,7 @@ pub struct Kitty {
     terminal_id: u64,
     native: native::NativeInput,
     payload_bytes: usize,
+    screen_model: Option<Box<screen_model::ScreenModel>>,
     image_rate_override: Option<f32>,
     forced_image_rate: Option<ForcedImageRate>,
 }
@@ -204,6 +206,7 @@ impl Kitty {
             terminal_id: NEXT_TERMINAL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             native: native::NativeInput::default(),
             payload_bytes: 0,
+            screen_model: pixel_core::verify::enabled().then(Default::default),
             image_rate_override: None,
             forced_image_rate: None,
         }
@@ -410,7 +413,16 @@ impl Kitty {
         self.frame_seq += 1;
         let file = &mut self.frame_files[index];
         file.write(data);
-        Ok(file.path.to_string_lossy().into_owned())
+        let name = file.path.to_string_lossy().into_owned();
+        if let Some(model) = self.watched_screen() {
+            model.remember_payload(&name, data);
+        }
+        Ok(name)
+    }
+
+    fn watched_screen(&mut self) -> Option<&mut screen_model::ScreenModel> {
+        let patched = self.present == Presenter::Patched && !self.hosted;
+        self.screen_model.as_deref_mut().filter(|_| patched)
     }
 
     fn connect_herdr(&mut self) {
@@ -525,6 +537,12 @@ impl Kitty {
             Presenter::Animation => self.draw_animation(frame, &mut out),
         };
         self.write_synchronized(&out)?;
+        if self.present == Presenter::Patched && !self.patches.holds_a_frame() && let Some(model) = &self.screen_model {
+            match model.mismatch(canvas, frame.premultiplied) {
+                Some(wrong) => pixel_core::verify::report(&format!("screen MISMATCH {wrong}"), false),
+                None => pixel_core::verify::report("screen ok", true),
+            }
+        }
         if frame_log_enabled() {
             let count = |needle: &[u8]| out.windows(needle.len()).filter(|w| *w == needle).count();
             frame_log(format_args!(
