@@ -46,6 +46,9 @@ process.on("unhandledRejection", (reason) => {
   process.stderr.write(`pixel: unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}\n`);
 });
 
+const keepRunningWithoutWindows = () => {};
+app.on("window-all-closed", keepRunningWithoutWindows);
+
 app.setName(appName());
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
