@@ -159,6 +159,7 @@ function FilterField({
               inset: { left: 0, top: 0, bottom: 0, right: 0 },
               alignItems: "center",
               pointerShape: "text",
+              pointerEvents: "none",
             }}
           >
             <Label size={0.78} color={theme.disabled} grow>

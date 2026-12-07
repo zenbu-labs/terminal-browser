@@ -217,7 +217,7 @@ impl Engine {
 
     fn selection_scroller(&self, view: usize, local: (f32, f32)) -> Option<NodeId> {
         let tree = &self.comp.views[view].tree;
-        tree.scroll_nodes().into_iter().rev().find(|&id| {
+        tree.scrollers_topmost_first().into_iter().find(|&id| {
             !tree.inert(id)
                 && tree.scroll_max(id, Axis::Y) > 0.0
                 && tree.scroll_area(id).is_some_and(|area| area.rect.contains(local.0, local.1))

@@ -29,7 +29,7 @@ pub struct TextLine {
 
 impl Tree {
     pub fn text_document_at(&self, point: (f32, f32)) -> Option<NodeId> {
-        self.nodes_at(point.0, point.1).into_iter().find(|&id| self.node(id).selection_events)
+        self.hit_path(point.0, point.1).into_iter().find(|&id| self.node(id).selection_events)
     }
 
     pub fn text_layout(&mut self, scope: NodeId, fonts: &[crate::fonts::Font]) -> Option<TextLayout> {

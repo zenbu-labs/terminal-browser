@@ -426,6 +426,20 @@ impl RNode {
         self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible
     }
 
+    pub(crate) fn positioned(&self) -> bool {
+        matches!(self.style.position, Position::Absolute | Position::Sticky)
+    }
+
+    pub(crate) fn stacks(&self) -> bool {
+        self.parent.is_none()
+            || self.positioned()
+            || self.modal
+            || self.clips()
+            || self.surface.is_some()
+            || self.style.mask.is_some()
+            || !self.style.backdrop_filter.is_empty()
+    }
+
     pub(crate) fn scroll_on(&self, axis: Axis) -> &ScrollState {
         match axis {
             Axis::Y => &self.scroll,
@@ -1565,8 +1579,40 @@ impl Tree {
 
     pub(crate) fn paint_children(&self, id: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
         let children = self.get(id).map_or(&[][..], RNode::placed_children);
-        let sticky = |child: &NodeId| self.get(*child).is_some_and(|n| n.style.position == Position::Sticky);
-        children.iter().filter(move |c| !sticky(c)).chain(children.iter().filter(move |c| sticky(c))).copied()
+        let mut raised = Vec::new();
+        if self.get(id).is_some_and(RNode::stacks) {
+            self.raised_within(id, &mut raised);
+        }
+        children
+            .iter()
+            .copied()
+            .filter(move |&c| !self.get(c).is_some_and(RNode::positioned))
+            .chain(raised)
+    }
+
+    fn raised_within(&self, id: NodeId, out: &mut Vec<NodeId>) {
+        for &child in self.node(id).placed_children() {
+            let Some(node) = self.get(child) else {
+                continue;
+            };
+            if node.hidden || node.offscreen || (node.mark.is_some() && !node.mark_visible) || (node.slot.is_some() && !node.slot_visible) {
+                continue;
+            }
+            if node.positioned() {
+                out.push(child);
+            } else if !node.stacks() {
+                self.raised_within(child, out);
+            }
+        }
+    }
+
+    fn paint_parent(&self, id: NodeId) -> Option<NodeId> {
+        let node = self.get(id)?;
+        let mut parent = node.parent?;
+        while node.positioned() && !self.get(parent)?.stacks() {
+            parent = self.get(parent)?.parent?;
+        }
+        Some(parent)
     }
 
     fn collect_at(&self, id: NodeId, x: f32, y: f32, found: &mut Vec<NodeId>) {
@@ -2597,7 +2643,19 @@ impl Tree {
     }
 
     pub fn drawn_after(&self, a: NodeId, b: NodeId) -> bool {
-        self.path_from_root(a) > self.path_from_root(b)
+        self.paint_path(a) > self.paint_path(b)
+    }
+
+    fn paint_path(&self, id: NodeId) -> Option<Vec<usize>> {
+        let mut path = Vec::new();
+        let mut current = id;
+        while current != self.root {
+            let parent = self.paint_parent(current)?;
+            path.push(self.paint_children(parent).position(|c| c == current)?);
+            current = parent;
+        }
+        path.reverse();
+        Some(path)
     }
 
     pub fn box_metrics(&self, id: NodeId) -> Option<BoxMetrics> {
@@ -2678,7 +2736,7 @@ impl Tree {
     }
 
     pub fn hit_target(&self, x: f32, y: f32) -> Option<HitTarget> {
-        for id in self.nodes_at(x, y) {
+        for id in self.hit_path(x, y) {
             let node = self.node(id);
             if node.input.is_some() {
                 return Some(HitTarget::Input(id));
@@ -2701,7 +2759,7 @@ impl Tree {
     }
 
     pub fn surface_at(&self, x: f32, y: f32) -> bool {
-        self.nodes_at(x, y).into_iter().any(|id| self.node(id).surface.is_some())
+        self.hit_path(x, y).into_iter().any(|id| self.node(id).surface.is_some())
     }
 
     pub fn selectable_text_leaf(&self, id: NodeId) -> bool {
@@ -2757,7 +2815,7 @@ impl Tree {
     }
 
     pub fn scroller_at(&self, x: f32, y: f32, axis: Axis) -> Option<NodeId> {
-        self.scroll_nodes().into_iter().rev().find(|&id| {
+        self.scrollers_topmost_first().into_iter().find(|&id| {
             !self.inert(id) && self.get(id).is_some_and(|node| node.scrolls(axis) && node.visible.contains(x, y))
         })
     }
@@ -2783,6 +2841,13 @@ impl Tree {
         let mut nodes: Vec<(Vec<usize>, NodeId)> =
             self.scrollables.iter().filter_map(|&id| Some((self.path_from_root(id)?, id))).collect();
         nodes.sort_by(|a, b| a.0.cmp(&b.0));
+        nodes.into_iter().map(|(_, id)| id).collect()
+    }
+
+    pub(crate) fn scrollers_topmost_first(&self) -> Vec<NodeId> {
+        let mut nodes: Vec<(Vec<usize>, NodeId)> =
+            self.scrollables.iter().filter_map(|&id| Some((self.paint_path(id)?, id))).collect();
+        nodes.sort_by(|a, b| b.0.cmp(&a.0));
         nodes.into_iter().map(|(_, id)| id).collect()
     }
 
@@ -3226,14 +3291,14 @@ impl DocLayout for Tree {
     }
 
     fn scope_at(&self, point: (f32, f32)) -> Option<NodeId> {
-        self.nodes_at(point.0, point.1)
+        self.hit_path(point.0, point.1)
             .into_iter()
             .find(|&id| self.node(id).style.overflow == Overflow::Scroll)
             .or_else(|| Some(self.root()))
     }
 
-    fn nodes_at(&self, point: (f32, f32)) -> Vec<NodeId> {
-        Tree::nodes_at(self, point.0, point.1)
+    fn hit_path(&self, point: (f32, f32)) -> Vec<NodeId> {
+        Tree::hit_path(self, point.0, point.1)
     }
 
     fn text_leaves_on_screen(&self) -> Vec<NodeId> {
