@@ -80,6 +80,8 @@ jobs:
           chmod +x "$agent"
           echo "TERMINAL_BROWSER_AGENT=$agent" >> "$GITHUB_ENV"
 
+      - run: for i in $(seq 1 25); do ~/.local/bin/testingterm run pixel/packages/pixel/test/e2e/webview-close.tt.mjs --test-timeout 90000 --out e2e-artifacts/loop-$i || exit 1; done
+
       - run: >
           ~/.local/bin/testingterm run
           pixel/packages/pixel/test/e2e/*.tt.mjs
