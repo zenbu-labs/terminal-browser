@@ -80,6 +80,8 @@ jobs:
           chmod +x "$agent"
           echo "TERMINAL_BROWSER_AGENT=$agent" >> "$GITHUB_ENV"
 
+      - run: ~/.local/bin/testingterm run pixel/packages/pixel/test/e2e/wvc-loop.tmp.mjs --workers 1 --test-timeout 90000 --out e2e-artifacts/loop || { for f in $(find e2e-artifacts/homes -name "*.log" -size +0); do echo "==== $f"; grep -E "trace|pixel" "$f" | grep -v "ui/gl" | tail -40; done; exit 1; }
+
       - run: >
           ~/.local/bin/testingterm run
           pixel/packages/pixel/test/e2e/*.tt.mjs
