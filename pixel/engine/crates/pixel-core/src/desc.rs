@@ -1,7 +1,7 @@
 use crate::style::Style;
 use crate::tree::{ImageProps, InputProps, NodeId, Props, SlotKind, TextSpan, Tree};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Desc {
     pub style: Style,
     pub text: Option<String>,
@@ -46,6 +46,12 @@ impl Desc {
             drag_events: false,
             selection_events: false,
             move_events: false,
+            key_events: false,
+            mouse_down_events: false,
+            wheel_cancel: false,
+            key_cancel: false,
+            cancel_keys: Vec::new(),
+            mouse_down_cancel: false,
             spans: self.spans.clone(),
             links: Vec::new(),
         }

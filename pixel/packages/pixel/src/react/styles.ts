@@ -122,6 +122,7 @@ export interface Style {
   wrap?: boolean;
   ellipsis?: boolean | Ellipsis;
   selectable?: boolean;
+  pointerEvents?: "auto" | "none";
   selectionColor?: Color;
   /**
    * bespoke property so that we can get selection that feels more like a terminal
@@ -210,6 +211,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     wrap: style.wrap,
     ellipsis: style.ellipsis,
     selectable: style.selectable,
+    pointerEvents: style.pointerEvents,
     opaque: style.opaque,
     selectionColor: parseColor(style.selectionColor),
     selectionMode: style.selectionMode,

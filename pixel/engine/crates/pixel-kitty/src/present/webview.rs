@@ -327,7 +327,7 @@ impl WebLayers {
             placed.insert(key, Placed { rect, origin: Some(i64::from(self.area.y) + i64::from(y)), depth });
         }
         let full: HashMap<u64, Rect> = placed.iter().map(|(id, p)| (*id, p.rect)).collect();
-        let damage: Vec<Rect> = frame.changed.iter().chain(frame.repainted).copied().collect();
+        let damage: Vec<Rect> = frame.changed.to_vec();
         self.see_through.retain(|id, _| full.contains_key(id));
         for (id, (from, rows)) in self.see_through.iter_mut() {
             let Some(at) = placed.get_mut(id) else { continue };
@@ -491,7 +491,7 @@ impl Kitty {
         if order.iter().filter(|(steady, ..)| !steady).count() > 1 {
             for (_, _, id, origin, area, holes) in order.iter().filter(|(steady, ..)| !steady) {
                 let node = web.nodes.get_mut(id).expect("listed above");
-                let layer = ScrollLayer { unchanged: false, area: *area, origin_y: *origin, under: Vec::new(), overlays: Vec::new() };
+                let layer = ScrollLayer { unchanged: false, area: *area, origin_y: *origin, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
                 let report = self.draw_node(frame, &layer, &mut node.layer, holes, false, out);
                 node.origin = Some(*origin);
                 staged.push(*id);
@@ -520,7 +520,7 @@ impl Kitty {
                 }
                 continue;
             }
-            let layer = ScrollLayer { unchanged: false, area, origin_y: origin, under: Vec::new(), overlays: Vec::new() };
+            let layer = ScrollLayer { unchanged: false, area, origin_y: origin, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
             match self.draw_node(frame, &layer, &mut node.layer, &holes, true, out) {
                 Ok(report) => {
                     node.origin = Some(origin);
@@ -616,7 +616,7 @@ mod tests {
         let canvas = page(painted);
         let tree = Arc::new(ScrollTree { nodes: vec![node(5, 2, 1, SURFACE, 0.0, true), node(7, 3, 2, CHILD, scroll as f32, false)], drawn_layers: Vec::new() });
         let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-        let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+        let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
         let mut out = Vec::new();
         if kitty.plan_web(frame, &mut out).is_some() {
             kitty.draw_web(frame, &mut out).unwrap();
@@ -656,7 +656,7 @@ mod tests {
     fn draw_canvas(kitty: &mut Kitty, canvas: &Canvas, scroll: u32) {
         let tree = Arc::new(ScrollTree { nodes: vec![node(5, 2, 1, SURFACE, 0.0, true), node(7, 3, 2, CHILD, scroll as f32, false)], drawn_layers: Vec::new() });
         let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-        let frame = Frame { canvas, premultiplied: false, changed: &[CHILD], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+        let frame = Frame { canvas, premultiplied: false, changed: &[CHILD], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
         let mut out = Vec::new();
         if kitty.plan_web(frame, &mut out).is_some() {
             kitty.draw_web(frame, &mut out).unwrap();
@@ -753,7 +753,7 @@ mod tests {
             root.to_screen = translate(0.0, -(scroll as f32));
             let tree = Arc::new(ScrollTree { nodes: vec![root], drawn_layers: vec![layer((0, 0, 320, 300), 2), layer((0, 0, 320, 48), -1)] });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             let mut out = Vec::new();
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();
@@ -780,7 +780,7 @@ mod tests {
             }
             let tree = Arc::new(ScrollTree { nodes: vec![node(5, 2, 1, SURFACE, 0.0, true)], drawn_layers: drawn });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();
         }
@@ -817,7 +817,7 @@ mod tests {
             let sidebar = (SIDEBAR.x as i32, SIDEBAR.y as i32, SIDEBAR.w, SIDEBAR.h);
             let tree = Arc::new(ScrollTree { nodes: vec![root], drawn_layers: vec![layer((0, 0, 320, 300), 2), layer(sidebar, -1)] });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             let mut out = Vec::new();
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();
@@ -840,7 +840,7 @@ mod tests {
         root.to_screen = translate(0.0, -(scroll as f32));
         let tree = Arc::new(ScrollTree { nodes: vec![root], drawn_layers: vec![layer((0, 0, 320, 300), 2), layer(pinned, -1)] });
         let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-        let frame = Frame { canvas, premultiplied: false, changed: &[SURFACE], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+        let frame = Frame { canvas, premultiplied: false, changed: &[SURFACE], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
         let mut out = Vec::new();
         kitty.plan_web(frame, &mut out)?;
         let first = if probe { kitty.draw_web_pass(frame, &mut out).unwrap() } else { None };
@@ -911,7 +911,7 @@ mod tests {
             };
             let tree = Arc::new(ScrollTree { nodes: vec![root], drawn_layers: vec![layer((0, 0, 320, 300), 2), editor] });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             let mut out = Vec::new();
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();
@@ -945,7 +945,7 @@ mod tests {
             };
             let tree = Arc::new(ScrollTree { nodes: vec![root], drawn_layers: vec![layer((0, 0, 320, 300), 2), block] });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             let mut out = Vec::new();
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();
@@ -963,7 +963,7 @@ mod tests {
             empty.is_composited = true;
             let tree = Arc::new(ScrollTree { nodes: vec![node(5, 2, 1, SURFACE, 0.0, true), empty], drawn_layers: vec![layer((0, 0, 320, 300), 2)] });
             let layout = SurfaceLayout { placements: vec![SurfacePlacement { surface: 1, rect: [0.0, 0.0, 320.0, 300.0], visible: [0.0, 0.0, 320.0, 300.0], size: (320, 300), scroll_tree: Some(tree) }], covers: Vec::new() };
-            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], repainted: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: Some(&layout) };
             let mut out = Vec::new();
             assert!(kitty.plan_web(frame, &mut out).is_some());
             kitty.draw_web(frame, &mut out).unwrap();

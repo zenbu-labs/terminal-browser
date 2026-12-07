@@ -16,6 +16,7 @@ use crate::{Info, Player, Still, fit_inside};
 
 mod container;
 mod convert;
+mod frames;
 mod player;
 mod sps;
 mod stream;
@@ -23,6 +24,8 @@ mod stream;
 use container::Movie;
 use convert::Colors;
 use stream::{Step, Stream};
+
+pub use frames::{Frames, frame_times, frames};
 
 pub(crate) const SUPPORTED: &str = "on Linux, pixel plays 8-bit 4:2:0 progressive H.264 video in MP4, MOV or M4V files";
 
@@ -99,6 +102,6 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
     }
     let bgra = converted.ok_or_else(|| "no frame could be decoded at that time".to_string())?;
     let mut turned = Vec::new();
-    convert::rotate(&bgra, convert_width as usize, convert_height as usize, rotation, &mut turned);
+    crate::rotate::rotate(&bgra, convert_width as usize, convert_height as usize, rotation, &mut turned);
     Ok(Still { width, height, bgra: turned })
 }

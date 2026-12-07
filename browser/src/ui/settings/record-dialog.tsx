@@ -1,4 +1,5 @@
-import { Box, Text } from "@zenbu-labs/pixel";
+import { Box, Text, cancelable } from "@zenbu-labs/pixel";
+import type { WheelEvent } from "@zenbu-labs/pixel";
 import { Backdrop } from "../modals";
 import type { Theme } from "../theme";
 import type { ChromeLayout } from "../types";
@@ -40,7 +41,7 @@ export function RecordDialog({
           border: { width: 1, color: theme.fieldBorder },
         }}
         onClick={() => {}}
-        onWheel={() => {}}
+        onWheel={cancelable((event: WheelEvent) => event.preventDefault())}
       >
         <Text style={{ fontSize: rem * 0.92, wrap: false, selectable: false }}>
           {copy.recordPrompt}

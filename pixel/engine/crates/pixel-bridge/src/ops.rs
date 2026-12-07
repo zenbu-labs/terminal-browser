@@ -61,6 +61,10 @@ impl IdMap {
     pub fn ext(&self, node: NodeId) -> Option<u32> {
         self.to_ext.get(&node).copied()
     }
+
+    pub fn exts(&self, path: &[NodeId]) -> Vec<u32> {
+        path.iter().filter_map(|&node| self.ext(node)).collect()
+    }
 }
 
 #[derive(Deserialize)]
@@ -178,11 +182,11 @@ enum Op {
         #[serde(default)]
         italic: bool,
     },
-    SetKeyCapture {
-        keys: Vec<String>,
-    },
     SetTitle {
         text: String,
+    },
+    ReportResume {
+        body: String,
     },
     SetStatus {
         #[serde(default)]
@@ -225,7 +229,7 @@ enum Op {
         token: u64,
         marks: Vec<RichClipMarkDto>,
     },
-    ResolvePaste {
+    ResolveEvent {
         token: u64,
         prevented: bool,
     },
@@ -330,6 +334,12 @@ struct PropsDto {
     drag_events: bool,
     selection_events: bool,
     move_events: bool,
+    key_events: bool,
+    mouse_down_events: bool,
+    wheel_cancel: bool,
+    key_cancel: bool,
+    cancel_keys: Vec<String>,
+    mouse_down_cancel: bool,
     spans: Vec<SpanDto>,
 }
 
@@ -422,6 +432,7 @@ struct InputDto {
     submit: bool,
     lines: bool,
     pastes: bool,
+    paste_cancel: bool,
     gutter: Option<GutterDto>,
     active_line: Option<Color>,
 }
@@ -725,6 +736,7 @@ struct StyleDto {
     selection_color: Option<Color>,
     selection_mode: Option<String>,
     pointer_shape: Option<String>,
+    pointer_events: Option<String>,
 }
 
 fn dimension(dto: Option<DimensionDto>) -> Dimension {
@@ -874,6 +886,7 @@ impl StyleDto {
                 _ => SelectionMode::Text,
             },
             pointer_shape: self.pointer_shape,
+            hit_testable: self.pointer_events.map(|value| value != "none"),
         }
     }
 }
@@ -904,6 +917,7 @@ impl PropsDto {
                     submit: i.submit,
                     lines: i.lines,
                     pastes: i.pastes,
+                    paste_cancel: i.paste_cancel,
                     gutter: i.gutter.map(|g| Gutter {
                         color: g.color,
                         active_color: g.active_color,
@@ -936,6 +950,12 @@ impl PropsDto {
             drag_events: self.drag_events,
             selection_events: self.selection_events,
             move_events: self.move_events,
+            key_events: self.key_events,
+            mouse_down_events: self.mouse_down_events,
+            wheel_cancel: self.wheel_cancel,
+            key_cancel: self.key_cancel,
+            cancel_keys: self.cancel_keys,
+            mouse_down_cancel: self.mouse_down_cancel,
             links: self
                 .spans
                 .iter()
@@ -1127,8 +1147,8 @@ fn apply_op(
         }
         Op::RegisterFont { .. } => unreachable!("handled before the per-view bindings"),
         Op::RequestIdle { .. } => unreachable!("collected while applying the batch"),
-        Op::SetKeyCapture { keys } => engine.key_capture = keys,
         Op::SetTitle { text } => engine.set_title(&text),
+        Op::ReportResume { body } => engine.report_resume(&body),
         Op::SetStatus { id, state, kind, progress, app, title, msg } => {
             engine.set_status(&pixel_core::ProgramStatus { id, state, kind, progress, app, title, msg })
         }
@@ -1164,7 +1184,7 @@ fn apply_op(
                 marks.into_iter().map(|m| (m.index, m.data)).collect(),
             );
         }
-        Op::ResolvePaste { token, prevented } => engine.resolve_paste(token, prevented),
+        Op::ResolveEvent { token, prevented } => engine.resolve_event(token, prevented),
         Op::AckKey { token } => engine.ack_key(token),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
@@ -1445,7 +1465,7 @@ mod paste_tests {
             let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone())) }).unwrap();
             let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
             let mut prompt = Self { engine, ids, host };
-            prompt.ops(&format!(r#"{{"op":"create","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"pastes":{handles_pastes}}}}}}},{{"op":"insertBefore","parent":0,"child":1}},{{"op":"focus","id":1}}"#));
+            prompt.ops(&format!(r#"{{"op":"create","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"pastes":{handles_pastes},"pasteCancel":{handles_pastes}}}}}}},{{"op":"insertBefore","parent":0,"child":1}},{{"op":"focus","id":1}}"#));
             prompt
         }
 
@@ -1499,7 +1519,7 @@ mod paste_tests {
         let events = prompt.send(vec![Event::Paste("hello".into()), typed('!')]);
         let token = paste_token(&events).expect("the app is asked about the paste");
         assert_eq!(prompt.text(), "", "nothing lands until the app answers");
-        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
         prompt.pump();
         assert_eq!(prompt.text(), "hello!");
     }
@@ -1509,7 +1529,7 @@ mod paste_tests {
         let mut prompt = Prompt::new(true);
         let events = prompt.send(vec![Event::Paste("/not/inserted.mp4".into()), typed('x')]);
         let token = paste_token(&events).unwrap();
-        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":true}}"#));
+        prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":true}}"#));
         prompt.pump();
         assert_eq!(prompt.text(), "x");
     }
@@ -1518,12 +1538,12 @@ mod paste_tests {
     fn a_stale_answer_is_ignored() {
         let mut prompt = Prompt::new(true);
         let token = paste_token(&prompt.send(vec![Event::Paste("one".into())])).unwrap();
-        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
         let second = paste_token(&prompt.send(vec![Event::Paste(" two".into())])).unwrap();
-        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{token},"prevented":false}}"#));
+        prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
         prompt.pump();
         assert_eq!(prompt.text(), "one");
-        prompt.ops(&format!(r#"{{"op":"resolvePaste","token":{second},"prevented":true}}"#));
+        prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{second},"prevented":true}}"#));
         prompt.pump();
         assert_eq!(prompt.text(), "one");
     }
@@ -1738,7 +1758,7 @@ mod key_ack_tests {
         events
             .iter()
             .filter_map(|event| match event {
-                EngineEvent::Pointer { node, kind, .. } if *node == target => Some(*kind),
+                EngineEvent::Pointer { path, kind, .. } if path.first() == Some(&target) => Some(*kind),
                 _ => None,
             })
             .collect()
@@ -1813,5 +1833,59 @@ mod effect_style_tests {
             ellipsis(r#"{"ellipsis":{"marker":"...","range":[5,40],"at":"middle"}}"#),
             Some(Ellipsis { marker: Some("...".into()), range: Some(5..40), at: CutAt::Middle })
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_damage_tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::scene::Damage;
+    use pixel_core::{Backend, Engine, EngineConfig, Event, HostColors, Waker};
+
+    use super::{IdMap, NoHostOps, apply_ops};
+
+    struct Recording(Arc<Mutex<Vec<Option<u64>>>>);
+
+    impl Backend for Recording {
+        fn start(&mut self) -> io::Result<HostInfo> {
+            Ok(HostInfo { metrics: Metrics { window: (400, 200), cell: (10, 20) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        }
+        fn waker(&mut self) -> io::Result<Waker> {
+            Ok(Waker::new(|| {}))
+        }
+        fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
+            Ok(None)
+        }
+        fn present(&mut self, frame: Frame<'_>) -> io::Result<usize> {
+            let painted = match frame.views[0].damage {
+                Damage::None => Some(0),
+                Damage::Whole => None,
+                Damage::Parts(parts) => Some(parts.iter().map(|r| r.area()).sum()),
+            };
+            self.0.lock().unwrap().push(painted);
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn a_small_change_after_the_first_frame_damages_only_what_changed() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let backend = Box::new(Recording(frames.clone()));
+        let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
+        let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
+        let mut run = |engine: &mut Engine, ops: &str| {
+            let outcome = apply_ops(engine, &mut ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            engine.pump(Some(Duration::ZERO)).unwrap();
+        };
+        run(&mut engine, r#"{"op":"create","id":1,"props":{"text":"hello","style":{"width":100,"height":20}}},{"op":"insertBefore","parent":0,"child":1}"#);
+        assert_eq!(frames.lock().unwrap().last(), Some(&None), "the first frame is drawn whole");
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"help!","style":{"width":100,"height":20}}}"#);
+        let painted = frames.lock().unwrap().last().copied().flatten().expect("a text change is not a whole repaint");
+        assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
     }
 }

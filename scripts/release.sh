@@ -107,6 +107,10 @@ grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
 
 cat > "$STAGE/bin/terminal-browser" <<EOF
 #!/bin/sh
+case "\$0" in
+  /*) export TERMINAL_BROWSER_LAUNCHER="\$0" ;;
+  */*) export TERMINAL_BROWSER_LAUNCHER="\$PWD/\$0" ;;
+esac
 SELF="\$0"
 while [ -L "\$SELF" ]; do
   LINK="\$(readlink "\$SELF")"

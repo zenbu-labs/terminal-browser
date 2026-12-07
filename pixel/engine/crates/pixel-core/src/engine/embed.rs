@@ -44,6 +44,7 @@ impl Engine {
         });
         crate::profiler::count("surface.damage_px", || incoming);
         let cpu = crate::profiler::cpu_us();
+        let first = crate::surfaces::with(surface, |_| ()).is_none();
         let changed = crate::profiler::span("surface.convert", || {
             crate::surfaces::write(surface, width, height, damage, bgra, stride)
         });
@@ -55,6 +56,11 @@ impl Engine {
         }
         crate::profiler::count("surface.rows", || changed.iter().map(|r| u64::from(r.h)).sum());
         crate::profiler::count("surface.changed_px", || changed.iter().map(|r| r.area()).sum());
+        if first {
+            for view in &mut self.comp.views {
+                view.tree.invalidate_surface(surface);
+            }
+        }
         self.damage_surface_views(surface, &changed);
         Ok(row_bytes * height as usize)
     }
@@ -72,11 +78,8 @@ impl Engine {
 
     pub fn delete_surface(&mut self, surface: u32) -> io::Result<()> {
         crate::surfaces::remove(surface);
-        for view in self.comp.active_views() {
-            let tree = &mut self.comp.views[view].tree;
-            if tree.uses_surface(surface) {
-                tree.mark_paint();
-            }
+        for view in &mut self.comp.views {
+            view.tree.invalidate_surface(surface);
         }
         Ok(())
     }
@@ -106,7 +109,7 @@ impl Engine {
             let view = &mut self.comp.views[view];
             if whole_node {
                 view.tree.mark_surface_changed(surface);
-                view.tree.mark_paint();
+                view.tree.invalidate_surface(surface);
             }
             for rect in mapped {
                 view.add_damage(rect);
@@ -127,63 +130,60 @@ impl Engine {
             MouseKind::Cancel => (Mouse { kind: MouseKind::Up, x: -1, y: -1, ..mouse }, (-1.0, -1.0)),
             _ => (mouse, point),
         };
-        let target = match mouse.kind {
+        let pointer_path = |engine: &Self, view: usize| {
+            let local = engine.comp.to_local(view, point);
+            let tree = &engine.comp.views[view].tree;
+            tree.path_where(&tree.hit_path(local.0, local.1), |n| n.pointer_events)
+        };
+        let (view, path) = match mouse.kind {
             MouseKind::Down => {
                 let view = self.comp.view_at(point.0);
-                let local = self.comp.to_local(view, point);
-                let Some(node) = self.comp.views[view].tree.hit_pointer(local.0, local.1) else {
+                let path = pointer_path(self, view);
+                if path.is_empty() {
                     return false;
-                };
+                }
                 self.active_view = view;
                 self.set_focus(view, None);
                 self.key_passthrough = true;
-                self.pointer_capture = Some((view, node));
-                (view, node)
+                self.pointer_capture = Some((view, path.clone()));
+                (view, path)
             }
-            MouseKind::Move => match self.pointer_capture {
+            MouseKind::Move => match self.pointer_capture.clone() {
                 Some(target) => target,
                 None => {
                     let view = self.comp.view_at(point.0);
                     let local = self.comp.to_local(view, point);
                     self.track_bar_hover(view, local);
-                    self.track_hover(view, local);
-                    self.update_hover_target(view, local, out);
-                    let Some(node) = self.comp.views[view].tree.hit_pointer(local.0, local.1)
-                    else {
+                    self.update_hover(view, local, out);
+                    let path = pointer_path(self, view);
+                    if path.is_empty() {
                         return false;
-                    };
-                    (view, node)
+                    }
+                    (view, path)
                 }
             },
             MouseKind::Up => match self.pointer_capture.take() {
                 Some(target) => target,
                 None => {
                     let view = self.comp.view_at(point.0);
-                    let local = self.comp.to_local(view, point);
-                    let Some(node) = self.comp.views[view].tree.hit_pointer(local.0, local.1)
-                    else {
+                    let path = pointer_path(self, view);
+                    if path.is_empty() {
                         return false;
-                    };
-                    (view, node)
+                    }
+                    (view, path)
                 }
             },
             _ => return false,
         };
-        let (view, node) = target;
         let local = self.comp.to_local(view, point);
-        let rect = self.comp.views[view]
-            .tree
-            .rect(node)
-            .unwrap_or(PxRect::ZERO);
         out.push(EngineEvent::Pointer {
             view,
-            node,
-            key: self.comp.views[view].tree.key_of(node).map(str::to_string),
+            path,
             kind: mouse.kind,
             button: mouse.button,
             mods: mouse.mods,
-            x: local.0 - rect.x,
-            y: local.1 - rect.y,
+            x: local.0,
+            y: local.1,
         });
         true
     }

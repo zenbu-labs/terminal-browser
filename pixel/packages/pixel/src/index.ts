@@ -3,6 +3,7 @@ export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
 export type { RelaunchRequest } from "./relaunch";
+export type { ResumeLauncher, ResumeResult } from "./resume";
 export { WebView } from "./webview";
 export { initialWebViewState } from "./web/types";
 export type {
@@ -62,6 +63,7 @@ export {
   encodeRecording,
   engineLogs,
   useStore,
+  cancelable,
 } from "./react";
 export type { LogRow, LogBuffer, Idle } from "./react";
 export type { TerminalStream } from "./react/native";
@@ -83,6 +85,10 @@ export type {
   DragEvent,
   EventMods,
   MouseMoveEvent,
+  MouseDownEvent,
+  KeyEvent,
+  PointerHandlers,
+  PropagatingEvent,
   ScrollEvent,
   WheelEvent,
   PointerEvent,

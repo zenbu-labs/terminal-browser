@@ -53,7 +53,6 @@ export function PopupCard({
         onPointer={(event) => {
           if (event.kind === "down") onClose();
         }}
-        onWheel={() => {}}
       />
       <Box
         style={{
@@ -66,8 +65,6 @@ export function PopupCard({
           border: { width: 1, color: theme.fieldBorder },
           overflow: "hidden",
         }}
-        onPointer={() => {}}
-        onWheel={() => {}}
       >
         <Box
           style={{

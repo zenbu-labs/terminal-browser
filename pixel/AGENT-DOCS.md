@@ -124,7 +124,6 @@ function createRoot(options?: RootOptions): Root
 
 `packages/pixel/src/root.tsx:61`, engine methods at `packages/pixel/src/react/index.ts:199`
 
-<!-- fixme: placeholder copy (the `setStatus` row) -->
 
 | member | what it does |
 | --- | --- |
@@ -140,7 +139,6 @@ function createRoot(options?: RootOptions): Root
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
-| `setKeyCapture(keys: string[])` | listed keys go to `onKey` even while an `Input` is focused; a bare name (`"enter"`, `"a"`) matches only the unmodified key, a chord (`"shift+v"`, `"ctrl+r"`, `"shift+enter"`) matches exactly those modifiers, and a bare character (`"V"`, `":"`) also matches the shifted key that types it |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
 | `createSurface(): Surface` | creates a pixel surface for `<Box surface>` |
 | `setRender({ maxFps?, highlightTransmits?, frameEvents?, tiles? })` | frame rate cap and render debug options; `tiles` (`"auto"`, `"on"`, `"off"`) sends image updates as non overlapping tiles instead of overlaid patches; `"auto"` tiles in rex |
@@ -197,6 +195,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `scrollbar` | `ScrollbarStyle` |
 | `selectionMode` | `"text" \| "unified"` |
 | `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...) |
+| `pointerEvents` | `"auto" \| "none"`, inherited. `"none"` lets the pointer pass through the node and its children; a child can set `"auto"` to take it again |
 
 `Color` = `[r, g, b, a] \| [r, g, b] \| "#rgb" \| "#rgba" \| "#rrggbb" \| "#rrggbbaa"`. There is no `minHeight`.
 
@@ -214,12 +213,12 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 | component | props (file:line) |
 | --- | --- |
-| `Box` | `BoxProps` `:87`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; the nearest box with the handler gets it, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (also fire when layout moves a box under or away from a pointer that is not moving), `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
-| `Text` | `TextProps` `:142`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:193`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (called before pasted text is inserted; `event.preventDefault()` keeps it out, and must be called synchronously. The engine waits for the handler, and keys typed meanwhile land after the paste; an input without `onPaste` inserts immediately), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
-| `Image` | `ImageProps` `:228`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
-| `Path` | `PathProps` `:116`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
-| `MarkedText` | `MarkedTextProps` `:214`. `text`, `marks`, `renderMark`, `serializeMark` |
+| `Box` | `BoxProps` `:123`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; it bubbles like other pointer events, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it; pointer events stop bubbling at it, but key events from a focused input inside it still reach `onKey`/`onKeyCapture` on its ancestors), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (a layout change under a still pointer fires leave, never enter), `onMouseDown(MouseDownEvent)`, `onKey(KeyEvent)`, the `on…Capture` variants, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
+| `Text` | `TextProps` `:166`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
+| `Input` | `InputProps` `:233`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (passive by default: it sees the paste after it lands. Wrapped in `cancelable(...)` it runs before pasted text is inserted and `event.preventDefault()` keeps it out; it must be called synchronously. The engine waits for a cancelable handler, and keys typed meanwhile land after the paste), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Image` | `ImageProps` `:270`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
+| `Path` | `PathProps` `:144`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
+| `MarkedText` | `MarkedTextProps` `:255`. `text`, `marks`, `renderMark`, `serializeMark` |
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
 | `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `onImageClick(src)` (a click on an image block, given the path or url as written), `highlight`, `highlightBg` |
 | `WebView` | see WebView |
@@ -228,19 +227,30 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 ### Events
 
-`packages/pixel/src/react/reconciler-config.ts`
+`packages/pixel/src/react/events.ts`, `packages/pixel/src/react/reconciler-config.ts`
 
 ```ts
-ClickEvent   { x, y, offset? }                                           // :11
-ScrollEvent  { offset, max, offsetX, maxX }                              // :22
-WheelEvent   { x, y, deltaX, deltaY, precise, mods }                     // :38
-PointerEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :47
-DragEvent    { phase: "start" | "move" | "end", x, y, mods }             // :60
-PastedImage  { path, width, height, source: "clipboard" | "osc" | "file" } // :164
-PasteEvent   { text, path, image, defaultPrevented, preventDefault() }  // :171. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text
+PropagatingEvent { defaultPrevented, stopPropagation(), preventDefault() } // events.ts:19
+ClickEvent       extends PropagatingEvent { x, y, offset? }              // :12
+ContextMenuEvent extends PropagatingEvent { x, y }                       // :18
+ScrollEvent      { offset, max, offsetX, maxX }                          // :23
+WheelEvent       extends PropagatingEvent { x, y, deltaX, deltaY, precise, mods } // :39
+PointerEvent     extends PropagatingEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :48
+DragEvent        extends PropagatingEvent { phase: "start" | "move" | "end", x, y, mods } // :61
+MouseMoveEvent   extends PropagatingEvent { x, y }                       // :68
+MouseDownEvent   extends PropagatingEvent { button: "left" | "middle" | "right" | "none", mods, x, y } // :73
+KeyEvent         extends PropagatingEvent { key, kind: "press" | "repeat" | "release", text?, mods } // :80
+PastedImage      { path, width, height, source: "clipboard" | "osc" | "file" } // :185
+PasteEvent       { text, path, image, defaultPrevented, preventDefault() } // :192. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text
 ```
 
 Coordinates are pixels relative to the element.
+
+Pointer events (`onClick`, `onContextMenu`, `onWheel`, `onMouseDown`, `onMouseMove`, `onPointer`, `onDrag`) go to the topmost node under the pointer and every ancestor of it, like the DOM: first the `on…Capture` handlers from the outside in, then the `on…` handlers from the target out. Every event has `stopPropagation()` and `preventDefault()`. Nodes drawn over a node block it unless they are its ancestors; `style.pointerEvents: "none"` lets the pointer through a node and its children.
+
+`onMouseEnter` / `onMouseLeave` follow the whole path under the pointer and do not bubble: a box stays hovered while the pointer is over its children. Hover only starts when the pointer moves; a layout change under a still pointer can end hover but never start it. `hoverBackground` / `hoverColor` paint from the same state.
+
+Handlers are passive: the engine runs its built-in action (wheel scrolling, focus and text selection on mouse down, inserting a paste, a focused input's key handling) without waiting. Wrap a handler in `cancelable(handler)` to make the engine wait for it, and call `event.preventDefault()` to cancel the built-in action. Only use it where you need to cancel, since the engine holds input until the handler answers.
 
 ### Keys
 
@@ -252,8 +262,8 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 ```
 
 - Key names are lowercase: `"c"`, `"enter"`, `"escape"`, `"backspace"`, `"tab"`, `"up"`, `"f12"`.
-- Keys go to `RootOptions.onKey` first, then the focused `Input` or `WebView`.
-- There is no per-component key handler.
+- `onKeyCapture` / `onKey` on a focused `Input` or any of its ancestors get presses and repeats first (`KeyEvent`, with `stopPropagation()` and `preventDefault()`). A `cancelable` handler that calls `preventDefault()` keeps the key from the input. Pass the keys to wait for, `cancelable(handler, ["enter", "shift+v"])`, so typing is not held up by the app: a bare name matches only the unmodified key, a chord matches exactly those modifiers, and a bare character also matches the shifted key that types it. Other keys still reach the handler, without waiting.
+- Keys the input does not use, and keys while nothing is focused, then go to `RootOptions.onKey`.
 
 ### Surface
 
@@ -403,11 +413,20 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `diff(old, new, contextLines?): DiffRow[]` | `react/native.ts:211` | line diff with word emphasis |
 | `parseMarkdown(source, streaming?): MarkdownBlock[]` | `react/native.ts:238` | markdown blocks |
 | `captureFilmstrip(dir, frames, tileWidth, width, height)` | `react/native.ts:228` | image strip from recorded frames |
-| `encodeRecording(jobJson, onProgress?)` | `react/native.ts:215` | encodes recorded frames to video |
+| `encodeRecording(jobJson, onProgress?)` | `react/native.ts:197` | encodes recorded frames or a media file to video ([job](#encoderecording-job)) |
 | `useVideoTime(ref)`, `useVideoState(ref)`, `useVideoInfo(ref)` | `video.tsx` | the time (a few updates a second), state and info of the `<Video>` holding `ref` |
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
 | `QUIT_URL` | `web/host.ts:20` | `"pixel://quit"` |
+
+### encodeRecording job
+
+The job names its frames with exactly one of:
+
+- `captureDir`: a folder of frames pixel recorded.
+- `sourceFile`: an image (png, jpg, gif's first frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v), read at its full size, turned upright, at the times its frames show.
+
+`crops[]` and `shots[]` take an optional `frame`, an index into the source's frames; without it the frame on screen at `tMs` is used. Everything else (`markup`, `region`, `trim`, `pointer`, `clicks`, `links`, `stage: "stills" | "video"`) works the same for both.
 
 ## @zenbu-labs/pixel/ssh
 
@@ -579,7 +598,6 @@ Terminals without kitty graphics get the cell backend (`engine/crates/pixel-cell
 
 - **Device:** `cell_device(cell, tier)` (`device.rs`): cell text metrics, the cell lattice, `Step` scrolling of three rows per wheel tick, the color tier, a coarse pointer.
 - **Grid:** parallel arrays; a cell's character is a tagged u32 (character, pooled grapheme, the covered half of a wide one, or unknown after a scroll); colors are terminal default, palette index or RGB (`grid.rs`).
-<!-- fixme: placeholder copy (the Painter line) -->
 - **Painter:** scene to grid with alpha blending (a translucent fill keeps the glyph under it and tints it), clips, box-drawing for `Border`, line glyphs for `Rule`, an `Icon`'s glyph, `■` for dots, `▐` for scrollbars, half blocks for images, a box labelled "live view" for web views and videos; the `Caret` becomes the hardware cursor (`paint.rs`).
 - **Scroll regions:** the presenter follows each scroll layer's offset. When one moved by whole rows, it sets `DECSTBM` over the layer's rows, scrolls them with `SU`/`SD` and resets the region, if that leaves fewer cells to write than repainting (whatever beside the layer shares its rows moves too and counts against it). Then it diffs as usual (`lib.rs`, `encode.rs`, `CellGrid::stale_cells`).
 - **Encoder:** diffs against the last grid (one compare skips an unchanged row), resends SGR and cursor moves only when they change, handles wide and variation-selector glyphs, wraps frames in `CSI ?2026h/l`, places the hardware cursor last with `DECSCUSR` for the caret shape, and writes nothing for an unchanged frame (`encode.rs`).

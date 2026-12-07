@@ -5,6 +5,8 @@ import path from "node:path";
 import { app } from "electron";
 
 import { debug } from "./debug";
+import { takeLaunchEnv } from "./launch";
+import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV } from "./resume";
 
 
 
@@ -39,12 +41,15 @@ function freePort(): Promise<number | null> {
 }
 
 process.on("uncaughtException", (error) => {
-  process.stderr.write(`pixel: uncaught exception: ${error instanceof Error ? error.stack : String(error)}\n`);
+  fs.writeSync(2, `pixel: uncaught exception: ${error instanceof Error ? error.stack : String(error)}\n`);
   app.exit(1);
 });
 process.on("unhandledRejection", (reason) => {
-  process.stderr.write(`pixel: unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}\n`);
+  fs.writeSync(2, `pixel: unhandled rejection: ${reason instanceof Error ? reason.stack : String(reason)}\n`);
 });
+
+const keepRunningWithoutWindows = () => {};
+app.on("window-all-closed", keepRunningWithoutWindows);
 
 app.setName(appName());
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
@@ -68,8 +73,9 @@ void (async () => {
   if (process.platform === "darwin") app.dock?.hide();
   const chromiumSwitch = (arg: string) => arg.startsWith("--ozone-platform=") || arg.startsWith("--screen-info=");
   process.argv = [process.argv[0], path.resolve(entry), ...process.argv.slice(3).filter((arg) => !chromiumSwitch(arg))];
+  takeLaunchEnv([RESUME_TOKEN_ENV, RESUME_LAUNCHER_ENV]);
   require(path.resolve(entry));
 })().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+  fs.writeSync(2, `${error instanceof Error ? error.stack : String(error)}\n`);
   app.exit(1);
 });

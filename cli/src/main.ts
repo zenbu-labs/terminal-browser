@@ -142,6 +142,11 @@ function clientLaunchCommand(argv: string[]): string[] {
   return [...runner, "open", ...argv];
 }
 
+function resumeCommand(): string[] {
+  const launcher = process.env.TERMINAL_BROWSER_LAUNCHER;
+  return launcher && path.isAbsolute(launcher) ? [launcher, "open"] : clientLaunchCommand([]);
+}
+
 function ownTtyPath(): string | null {
   try {
     const out = execFileSync("tty", {
@@ -197,9 +202,10 @@ function fileSize(file: string): number {
 function spawnDaemon(): StartingDaemon {
   const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key)),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
   env.NODE_ENV ??= "production";
+  delete env.OSC7577_TOKEN;
   const logStart = fileSize(log);
   const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "ignore", env });
   child.unref();
@@ -292,6 +298,7 @@ async function openSession(argv: string[], tty: string): Promise<{ socket: net.S
     argv,
     env: process.env,
     cwd: process.cwd(),
+    launcher: { pid: process.pid, command: resumeCommand(), cwd: process.cwd() },
   };
   const ask = (socket: net.Socket, build: string | null) =>
     new Promise<DaemonReply>((resolve, reject) => {
@@ -407,7 +414,7 @@ async function attachHere(argv: string[]): Promise<never> {
   });
   const requestClose = () => {
     try {
-      socket.write('{"cmd":"close"}\n');
+      socket.write('{"cmd":"close","terminalClosed":true}\n');
     } catch {
       process.exit(0);
     }
@@ -638,6 +645,7 @@ const BROWSER_FLAGS = [
   "--split-dir=",
   "--parent-tty=",
   "--tab-key=",
+  "--restore=",
 ];
 
 const APP_MODE_FLAGS = [

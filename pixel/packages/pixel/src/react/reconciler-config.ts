@@ -4,17 +4,18 @@ import { DefaultEventPriority } from "react-reconciler/constants";
 import { createNativeEngine, HostOptions, NativeEngine } from "./native";
 import { Color, parseColor, serializeStyle, Style } from "./styles";
 import { Surface, surfaceId } from "./surface";
+import { cancelKeys, isCancelable, PropagatingEvent } from "./events";
 
 export const APP_VIEW = 0;
 export const DEVTOOLS_VIEW = 1;
 
-export interface ClickEvent {
+export interface ClickEvent extends PropagatingEvent {
   x: number;
   y: number;
   offset?: number;
 }
 
-export interface ContextMenuEvent {
+export interface ContextMenuEvent extends PropagatingEvent {
   x: number;
   y: number;
 }
@@ -35,7 +36,7 @@ export interface EventMods {
   super: boolean;
 }
 
-export interface WheelEvent {
+export interface WheelEvent extends PropagatingEvent {
   x: number;
   y: number;
   deltaX: number;
@@ -44,7 +45,7 @@ export interface WheelEvent {
   mods: EventMods;
 }
 
-export interface PointerEvent {
+export interface PointerEvent extends PropagatingEvent {
   kind: "down" | "up" | "move";
   button: "left" | "middle" | "right" | "none";
   mods: {
@@ -57,16 +58,30 @@ export interface PointerEvent {
   y: number;
 }
 
-export interface DragEvent {
+export interface DragEvent extends PropagatingEvent {
   phase: "start" | "move" | "end";
   x: number;
   y: number;
   mods: EventMods;
 }
 
-export interface MouseMoveEvent {
+export interface MouseMoveEvent extends PropagatingEvent {
   x: number;
   y: number;
+}
+
+export interface MouseDownEvent extends PropagatingEvent {
+  button: "left" | "middle" | "right" | "none";
+  mods: EventMods;
+  x: number;
+  y: number;
+}
+
+export interface KeyEvent extends PropagatingEvent {
+  key: string;
+  kind: "press" | "repeat" | "release";
+  text?: string;
+  mods: EventMods;
 }
 
 export interface SelectionPart {
@@ -84,22 +99,35 @@ export interface ContainerSelection {
   parts: SelectionPart[];
 }
 
-export interface BoxProps {
-  style?: Style;
-  id?: string;
-  hidden?: boolean;
+export interface PointerHandlers {
   onClick?: (event: ClickEvent) => void;
-  onClickOutside?: (event: ClickEvent) => void;
+  onClickCapture?: (event: ClickEvent) => void;
   onContextMenu?: (event: ContextMenuEvent) => void;
-  modal?: boolean;
-  onScroll?: (event: ScrollEvent) => void;
-  onStick?: (stuck: boolean) => void;
+  onContextMenuCapture?: (event: ContextMenuEvent) => void;
   onWheel?: (event: WheelEvent) => void;
+  onWheelCapture?: (event: WheelEvent) => void;
   onPointer?: (event: PointerEvent) => void;
+  onPointerCapture?: (event: PointerEvent) => void;
+  onMouseDown?: (event: MouseDownEvent) => void;
+  onMouseDownCapture?: (event: MouseDownEvent) => void;
   onMouseEnter?: () => void;
   onMouseLeave?: () => void;
   onMouseMove?: (event: MouseMoveEvent) => void;
+  onMouseMoveCapture?: (event: MouseMoveEvent) => void;
   onDrag?: (event: DragEvent) => void;
+  onDragCapture?: (event: DragEvent) => void;
+  onKey?: (event: KeyEvent) => void;
+  onKeyCapture?: (event: KeyEvent) => void;
+}
+
+export interface BoxProps extends PointerHandlers {
+  style?: Style;
+  id?: string;
+  hidden?: boolean;
+  onClickOutside?: (event: ClickEvent) => void;
+  modal?: boolean;
+  onScroll?: (event: ScrollEvent) => void;
+  onStick?: (stuck: boolean) => void;
   onSelection?: (selection: ContainerSelection) => void;
   contentHeight?: number;
   surface?: Surface;
@@ -113,7 +141,7 @@ export interface ShapeStroke {
   join?: "miter" | "round" | "bevel";
 }
 
-export interface PathProps {
+export interface PathProps extends PointerHandlers {
   style?: Style;
   id?: string;
   hidden?: boolean;
@@ -121,10 +149,6 @@ export interface PathProps {
   stroke: ShapeStroke;
   viewBox?: number;
   glyph?: string;
-  onClick?: (event: ClickEvent) => void;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
-  onDrag?: (event: DragEvent) => void;
 }
 
 export interface TextSpan {
@@ -139,12 +163,9 @@ export interface TextSpan {
   link?: string;
 }
 
-export interface TextProps {
+export interface TextProps extends PointerHandlers {
   style?: Style;
   id?: string;
-  onClick?: (event: ClickEvent) => void;
-  onMouseEnter?: () => void;
-  onMouseLeave?: () => void;
   spans?: TextSpan[];
   children?: React.ReactNode;
 }
@@ -209,7 +230,7 @@ export interface InputGutter {
   activeColor: Color;
 }
 
-export interface InputProps {
+export interface InputProps extends PointerHandlers {
   style?: Style;
   id?: string;
   defaultValue?: string;
@@ -364,6 +385,23 @@ function textOf(children: React.ReactNode): string {
   throw new Error("<Text> children must be strings or numbers");
 }
 
+function listens(props: AnyProps, name: string): boolean {
+  const handlers = props as Record<string, unknown>;
+  return typeof handlers[name] === "function" || typeof handlers[`${name}Capture`] === "function";
+}
+
+function cancels(props: AnyProps, name: string): boolean {
+  const handlers = props as Record<string, unknown>;
+  return isCancelable(handlers[name]) || isCancelable(handlers[`${name}Capture`]);
+}
+
+function keysToWaitFor(props: AnyProps): string[] {
+  const handlers = [props.onKey, props.onKeyCapture].filter(isCancelable);
+  const lists = handlers.map(cancelKeys);
+  if (lists.some((keys) => keys === null)) return [];
+  return [...new Set(lists.flatMap((keys) => keys ?? []))];
+}
+
 function serializeProps(
   type: string,
   props: AnyProps,
@@ -373,20 +411,26 @@ function serializeProps(
   const base: Record<string, unknown> = {
     style: serializeStyle(props.style ?? {}),
     key: props.id,
-    clickable: !!props.onClick,
+    clickable: listens(props, "onClick"),
     hidden: hidden || !!props.hidden,
     contentHeight: props.contentHeight,
     scrollEvents: !!props.onScroll,
     stickEvents: !!props.onStick,
-    wheelEvents: !!props.onWheel,
-    pointerEvents: !!props.onPointer,
+    wheelEvents: listens(props, "onWheel"),
+    wheelCancel: cancels(props, "onWheel"),
+    pointerEvents: listens(props, "onPointer"),
     hoverEvents: !!(props.onMouseEnter || props.onMouseLeave),
     outsideClickEvents: !!props.onClickOutside,
-    contextMenuEvents: !!props.onContextMenu,
+    contextMenuEvents: listens(props, "onContextMenu"),
     modal: !!props.modal,
-    dragEvents: !!props.onDrag,
+    dragEvents: listens(props, "onDrag"),
     selectionEvents: !!props.onSelection,
-    moveEvents: !!props.onMouseMove,
+    moveEvents: listens(props, "onMouseMove"),
+    mouseDownEvents: listens(props, "onMouseDown"),
+    mouseDownCancel: cancels(props, "onMouseDown"),
+    keyEvents: listens(props, "onKey"),
+    keyCancel: cancels(props, "onKey"),
+    cancelKeys: keysToWaitFor(props),
     slot: props.slot,
     mark: props.mark,
     surface: props.surface ? surfaceId(props.surface) : undefined,
@@ -441,6 +485,7 @@ function serializeProps(
       submit: !!props.onSubmit,
       lines: !!props.onLines,
       pastes: !!props.onPaste,
+      pasteCancel: isCancelable(props.onPaste),
       gutter: props.gutter && {
         color: parseColor(props.gutter.color),
         activeColor: parseColor(props.gutter.activeColor),

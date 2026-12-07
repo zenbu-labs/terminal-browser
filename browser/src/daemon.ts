@@ -3,11 +3,13 @@ import net from "node:net";
 import path from "node:path";
 
 import { app } from "electron";
+import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
 import { DAEMON_SOCKET } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
+import { pruneSessions } from "./session/resume";
 import type { SessionHandle } from "./session/session";
 import { servePages } from "./pages/scheme";
 
@@ -21,6 +23,7 @@ interface OpenRequest {
   argv?: string[];
   env?: Record<string, string | undefined>;
   cwd?: string;
+  launcher?: ResumeLauncher;
   build?: string;
 }
 
@@ -58,7 +61,9 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const scheduleIdleExit = () => {
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (sessions.size === 0) app.exit(0);
+      if (sessions.size > 0) return;
+      pruneSessions();
+      app.exit(0);
     }, IDLE_EXIT_MS);
   };
   scheduleIdleExit();
@@ -69,13 +74,14 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   };
 
   const exitAfterAgents = (code: number, delay: number) => {
+    if (sessions.size === 0) pruneSessions();
     void stopAllAgentBrowsers().finally(() => setTimeout(() => app.exit(code), delay));
   };
 
   const stopEverything = (code: number) => {
     for (const open of [...sessions.values()]) {
       try {
-        open.close();
+        open.close(0, { terminalClosed: true });
       } catch {}
     }
     sessions.clear();
@@ -101,7 +107,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
-        let message: Omit<OpenRequest, "cmd"> & { cmd: string };
+        let message: Omit<OpenRequest, "cmd"> & { cmd: string; terminalClosed?: boolean };
         try {
           message = JSON.parse(line);
         } catch {
@@ -122,14 +128,17 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           if (idleTimer) clearTimeout(idleTimer);
           key = `${process.pid}-${++seq}`;
           const sessionKey = key;
+          const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
           try {
             session = createSession({
               tty: message.tty,
               key: sessionKey,
               argv: message.argv ?? [],
-              env: message.env ?? {},
+              env,
               cwd: message.cwd ?? process.cwd(),
               cdpPort,
+              launcher: message.launcher ?? null,
+              resumeToken,
               onClose: (code) => {
                 forget(sessionKey);
                 reply({ event: "closed", code });
@@ -148,7 +157,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         } else if (message.cmd === "resize") {
           session?.nudgeResize();
         } else if (message.cmd === "close") {
-          session?.close();
+          session?.close(0, { terminalClosed: message.terminalClosed === true });
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();
@@ -161,7 +170,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
       if (key && sessions.has(key)) {
         const orphan = sessions.get(key)!;
         forget(key);
-        orphan.close();
+        orphan.close(0, { terminalClosed: true });
         scheduleIdleExit();
       }
     });

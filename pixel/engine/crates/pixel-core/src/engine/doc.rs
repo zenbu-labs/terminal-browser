@@ -7,7 +7,7 @@ use crate::selection::DocSelection;
 use crate::input::KeyEvent;
 use crate::scroll::Axis;
 use crate::text_input::{Granularity, InputAction};
-use crate::tree::{NodeId, PxRect};
+use crate::tree::{Invalidation, NodeId, PxRect};
 
 const SELECT_SCROLL_ROWS: f32 = 4.0;
 const SELECT_SCROLL_RAMP: f32 = 6.0;
@@ -195,7 +195,7 @@ impl Engine {
             && let Some(input) = self.comp.views[focus_view].tree.input_mut(focus)
             && input.collapse()
         {
-            self.comp.views[focus_view].tree.mark_paint();
+            self.comp.views[focus_view].tree.invalidate(focus, crate::tree::Invalidation::Paint);
         }
     }
 
@@ -253,7 +253,7 @@ impl Engine {
     }
 
     fn select_scroll_target(&self) -> Option<(usize, NodeId, (f32, f32), f32)> {
-        let (view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag? else {
+        let &(view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag.as_ref()? else {
             return None;
         };
         if !self.comp.views[view].tree.doc_selecting() {
@@ -287,7 +287,7 @@ impl Engine {
             state.position = next;
             state.set_target(next);
         }
-        tree.mark_place();
+        tree.invalidate(scroller, Invalidation::Place);
         tree.touch_bar(scroller, Axis::Y);
         tree.flush_layout(fonts, base_px);
         let point = self.select_point(view, Some(scroller), local);

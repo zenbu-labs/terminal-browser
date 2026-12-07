@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Box, Text } from "@zenbu-labs/pixel";
+import { Box, Text, cancelable } from "@zenbu-labs/pixel";
 
 import { completionSizes, dividerAfter } from "./sizes";
 import type { BarColors } from "./sizes";
@@ -37,7 +37,7 @@ export function CompletionPopup(props: CompletionPopupProps) {
           <Text style={{ color: colors.muted, fontSize: size.font, selectable: false }}>{props.empty}</Text>
         </Box>
       ) : (
-        <Box style={{ flexDirection: "column" }} onWheel={(event) => props.onWheel(Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / size.row)))}>
+        <Box style={{ flexDirection: "column" }} onWheel={cancelable((event) => { event.preventDefault(); props.onWheel(Math.sign(event.deltaY) * Math.max(1, Math.round(Math.abs(event.deltaY) / size.row))); })}>
           {shown.map((item, i) => {
             const at = props.top + i;
             const selected = at === props.selected;

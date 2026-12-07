@@ -7,9 +7,12 @@ mod input;
 mod key_ack;
 mod keys;
 mod overlay;
+mod defaults;
 mod paste;
 mod pointer;
 mod scroll;
+#[cfg(test)]
+mod tests;
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -73,8 +76,7 @@ pub enum EngineEvent {
     },
     Click {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         x: f32,
         y: f32,
         offset: Option<usize>,
@@ -88,8 +90,7 @@ pub enum EngineEvent {
     },
     RightClick {
         view: usize,
-        node: Option<NodeId>,
-        key: Option<String>,
+        path: Vec<NodeId>,
         x: f32,
         y: f32,
     },
@@ -160,6 +161,12 @@ pub enum EngineEvent {
         event: KeyEvent,
         token: Option<u64>,
     },
+    NodeKey {
+        view: usize,
+        path: Vec<NodeId>,
+        event: KeyEvent,
+        token: Option<u64>,
+    },
     Paste {
         view: usize,
         node: Option<NodeId>,
@@ -187,8 +194,8 @@ pub enum EngineEvent {
     },
     Wheel {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
+        token: Option<u64>,
         x: f32,
         y: f32,
         delta_x: f32,
@@ -198,15 +205,22 @@ pub enum EngineEvent {
     },
     MouseMove {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
+        x: f32,
+        y: f32,
+    },
+    MouseDown {
+        view: usize,
+        path: Vec<NodeId>,
+        token: Option<u64>,
+        button: MouseButton,
+        mods: Mods,
         x: f32,
         y: f32,
     },
     Pointer {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         kind: MouseKind,
         button: MouseButton,
         mods: crate::input::Mods,
@@ -225,8 +239,7 @@ pub enum EngineEvent {
     },
     Drag {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         phase: DragPhase,
         x: f32,
         y: f32,
@@ -267,7 +280,7 @@ pub struct Engine {
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
-    hover: Option<(usize, NodeId)>,
+    hover: Option<(usize, Vec<NodeId>)>,
     focus_view: usize,
     active_view: usize,
     host_focused: bool,
@@ -278,14 +291,13 @@ pub struct Engine {
     inspect_view: usize,
     inspect_hover: Option<NodeId>,
     highlight: Option<(usize, NodeId, HighlightArea)>,
-    hover_target: Option<(usize, NodeId)>,
     hover_checked_at: Option<(usize, u64)>,
     pointer_shape: Option<String>,
     emit_logs: bool,
     log_cursor: u64,
     drag: Option<(usize, DragTarget)>,
     pending_click: Option<(usize, NodeId)>,
-    pointer_capture: Option<(usize, NodeId)>,
+    pointer_capture: Option<(usize, Vec<NodeId>)>,
     key_passthrough: bool,
     last_selection: Option<(
         usize,
@@ -301,13 +313,12 @@ pub struct Engine {
     latch: scroll::Latch,
     unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
-    pub key_capture: Vec<String>,
     pub cpu_throttle: CpuThrottle,
     throttle_registered: bool,
     scroll_burst: u32,
     last_scroll_mark: Option<Instant>,
     clipboard: ClipboardFlows,
-    paste_hold: paste::PasteHold,
+    defaults: defaults::Defaults,
     key_ack: key_ack::KeyAck,
     held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
@@ -364,7 +375,6 @@ impl Engine {
             colors,
             device: info.device.clone(),
             cursor: None,
-            hover: None,
             focus_view: 0,
             active_view: 0,
             host_focused: true,
@@ -373,9 +383,9 @@ impl Engine {
             menu: MenuController::default(),
             inspect_mode: false,
             inspect_view: 0,
+            hover: None,
             inspect_hover: None,
             highlight: None,
-            hover_target: None,
             hover_checked_at: None,
             pointer_shape: None,
             emit_logs: false,
@@ -392,13 +402,12 @@ impl Engine {
             latch: scroll::Latch::default(),
             unconfirmed_scroll: None,
             reveal: false,
-            key_capture: Vec::new(),
             cpu_throttle: CpuThrottle::new(),
             throttle_registered: false,
             scroll_burst: 0,
             last_scroll_mark: None,
             clipboard: ClipboardFlows::new(),
-            paste_hold: paste::PasteHold::default(),
+            defaults: defaults::Defaults::default(),
             key_ack: key_ack::KeyAck::default(),
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
@@ -462,7 +471,7 @@ impl Engine {
         };
         if v.clear_color != color {
             v.clear_color = color;
-            v.tree.mark_paint();
+            v.tree.invalidate_all();
         }
     }
 
@@ -617,7 +626,7 @@ impl Engine {
         };
         let deadlines = [
             self.clipboard.typed_paste_deadline(),
-            self.paste_hold.deadline(),
+            self.defaults.deadline(),
             self.key_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
@@ -680,7 +689,7 @@ impl Engine {
             self.handle_event(current, &mut out)?;
             event = self.backend.poll(Some(Duration::ZERO))?;
         }
-        self.expire_paste(&mut out)?;
+        self.expire_default(&mut out)?;
         self.expire_key_ack(&mut out)?;
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
@@ -729,13 +738,9 @@ impl Engine {
 
     fn drain_images(&mut self) {
         let drained = crate::image_cache::drain_completed();
-        if drained.landed {
+        if drained.landed || drained.redraw {
             for view in &mut self.comp.views {
-                view.tree.mark_layout();
-            }
-        } else if drained.redraw {
-            for view in &mut self.comp.views {
-                view.tree.mark_paint();
+                view.tree.invalidate_images(drained.landed);
             }
         }
         for (view, node, image) in self
@@ -778,7 +783,7 @@ impl Engine {
             format!("colors changed, background {:?}", colors.background),
         );
         for view in &mut self.comp.views {
-            view.tree.mark_paint();
+            view.tree.invalidate_all();
         }
         self.comp.dirty = true;
         out.push(EngineEvent::Colors { colors });
@@ -903,12 +908,13 @@ impl Engine {
     }
 
     fn holds(&self, event: &Event) -> bool {
-        (self.paste_hold.is_held() || self.key_ack.is_awaiting())
-            && matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_))
+        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_));
+        let wheel = matches!(event, Event::Wheel { .. } | Event::Pinch { .. });
+        (self.key_ack.is_awaiting() && input) || (self.defaults.is_held() && (input || wheel))
     }
 
     fn replay_held_input(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        while !self.paste_hold.is_held()
+        while !self.defaults.is_held()
             && !self.key_ack.is_awaiting()
             && let Some(event) = self.held_input.pop_front()
         {
@@ -926,6 +932,12 @@ impl Engine {
     pub fn set_title(&mut self, text: &str) {
         if let Err(error) = self.backend.set_title(text) {
             logging::warn("engine", format!("title write failed: {error}"));
+        }
+    }
+
+    pub fn report_resume(&mut self, body: &str) {
+        if let Err(error) = self.backend.report_resume(body) {
+            logging::warn("engine", format!("resume report write failed: {error}"));
         }
     }
 

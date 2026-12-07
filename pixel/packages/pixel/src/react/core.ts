@@ -12,6 +12,7 @@ import {
   MarkRef,
   reconciler,
 } from "./reconciler-config";
+import { isCancelable, propagate, propagatingEvent } from "./events";
 import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
@@ -63,6 +64,8 @@ export {
   Path,
 } from "./components";
 export { PasteEvent };
+export { cancelable } from "./events";
+export type { PropagatingEvent } from "./events";
 export type { NodeHandle } from "./components";
 export { appLog };
 export { layoutStore, profilerStore, engineLogs } from "./devtools/stores";
@@ -92,6 +95,9 @@ export type {
   DragEvent,
   EventMods,
   MouseMoveEvent,
+  MouseDownEvent,
+  KeyEvent,
+  PointerHandlers,
   ScrollAxis,
   ScrollEvent,
   SelectionPart,
@@ -133,18 +139,6 @@ export type {
 export { Markdown } from "./markdown";
 export type { MarkdownProps, MarkdownTheme } from "./markdown";
 export { openDevtools, closeDevtools, toggleDevtools, requestLayout, engineOp };
-
-/**
- * 
- * i think this api exists to support capturing a click to focus the input, 
- * this is dumb we can abstract this with a more cannonical capture/bubble phase
- */
-export function setKeyCapture(keys: string[]): void {
-  const bridge = getBridge();
-  bridge.push(APP_VIEW, { op: "setKeyCapture", keys });
-  bridge.flush();
-}
-
 
 export function requestClipboardImage(): void {
   const bridge = getBridge();
@@ -258,7 +252,6 @@ export interface PixelRoot {
   nudgeResize(): void;
   queryLayout(ids?: number[]): void;
   setClearColor(color: Rgba): void;
-  setKeyCapture(keys: string[]): void;
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
@@ -267,6 +260,7 @@ export interface PixelRoot {
 
 export interface EngineRoot extends PixelRoot {
   sendToBackend(message: BackendMessage): void;
+  reportResume(body: string): void;
 }
 
 
@@ -282,6 +276,8 @@ export interface SurfaceStats {
  */
 interface EngineEventJson {
   type: string;
+  targets?: number[];
+  origins?: [number, number][];
   atMs?: number;
   view?: number;
   node?: number;
@@ -441,17 +437,31 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   let nextVideoId = 1;
   let nextSurfaceId = 1;
 
+  const propsOf = (view: number) => bridge.propsById[view] as Map<number, Record<string, unknown>> | undefined;
+  const answer = (view: number, token: number | undefined, run: () => { defaultPrevented: boolean }) => {
+    let prevented = false;
+    try {
+      prevented = run().defaultPrevented;
+    } finally {
+      if (typeof token === "number") {
+        bridge.flush();
+        bridge.push(view, { op: "resolveEvent", token, prevented });
+        bridge.flush();
+      }
+    }
+  };
+
   const dispatch = (event: EngineEventJson) => {
     const view = event.view ?? APP_VIEW;
     switch (event.type) {
       case "click": {
-        const props = bridge.propsById[view]?.get(event.node!);
-        props?.onClick?.({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
+        const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
+        propagate(propsOf(view), event.targets ?? [], "onClick", click);
         break;
       }
       case "clickOutside": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onClickOutside?.({ x: event.x!, y: event.y! });
+        props?.onClickOutside?.(propagatingEvent({ x: event.x!, y: event.y! }));
         break;
       }
       case "change": {
@@ -533,13 +543,13 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "drag": {
-        const props = bridge.propsById[view]?.get(event.node!);
-        props?.onDrag?.({
+        const drag = propagatingEvent({
           phase: event.phase as "start" | "move" | "end",
           x: event.x!,
           y: event.y!,
           mods: event.mods ?? { shift: false, alt: false, ctrl: false, super: false },
         });
+        propagate(propsOf(view), event.targets ?? [], "onDrag", drag);
         break;
       }
       case "hoverEnter": {
@@ -553,8 +563,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "wheel": {
-        const props = bridge.propsById[view]?.get(event.node!);
-        props?.onWheel?.({
+        const wheel = propagatingEvent({
           x: event.x!,
           y: event.y!,
           deltaX: event.deltaX ?? 0,
@@ -562,22 +571,43 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           precise: !!event.precise,
           mods: event.mods ?? { shift: false, alt: false, ctrl: false, super: false },
         });
+        answer(view, event.token, () =>
+          propagate(propsOf(view), event.targets ?? [], "onWheel", wheel, (index) => {
+            const [x, y] = event.origins?.[index] ?? [0, 0];
+            wheel.x = event.x! - x;
+            wheel.y = event.y! - y;
+          }),
+        );
+        break;
+      }
+      case "mouseDown": {
+        const down = propagatingEvent({
+          button: event.button as "left" | "middle" | "right" | "none",
+          mods: event.mods ?? { shift: false, alt: false, ctrl: false, super: false },
+          x: event.x!,
+          y: event.y!,
+        });
+        answer(view, event.token, () => propagate(propsOf(view), event.targets ?? [], "onMouseDown", down));
         break;
       }
       case "pointer": {
-        const props = bridge.propsById[view]?.get(event.node!);
-        props?.onPointer?.({
+        const pointer = propagatingEvent({
           kind: event.kind as "down" | "up" | "move",
           button: event.button as "left" | "middle" | "right" | "none",
           mods: event.mods!,
           x: event.x!,
           y: event.y!,
         });
+        propagate(propsOf(view), event.targets ?? [], "onPointer", pointer, (index) => {
+          const [x, y] = event.origins?.[index] ?? [0, 0];
+          pointer.x = event.x! - x;
+          pointer.y = event.y! - y;
+        });
         break;
       }
       case "mouseMove": {
-        const props = bridge.propsById[view]?.get(event.node!);
-        props?.onMouseMove?.({ x: event.x!, y: event.y! });
+        const move = propagatingEvent({ x: event.x!, y: event.y! });
+        propagate(propsOf(view), event.targets ?? [], "onMouseMove", move);
         break;
       }
       case "colors": {
@@ -627,24 +657,33 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         }
         break;
       }
+      case "nodeKey": {
+        const key = propagatingEvent({
+          key: event.key!,
+          kind: event.kind as "press" | "repeat" | "release",
+          text: event.text,
+          mods: event.mods!,
+        });
+        answer(view, event.token, () => reconciler.flushSync(() => propagate(propsOf(view), event.targets ?? [], "onKey", key)));
+        break;
+      }
       case "rightClick": {
-        const props = event.node == null ? undefined : bridge.propsById[view]?.get(event.node);
-        if (props?.onContextMenu) props.onContextMenu({ x: event.x!, y: event.y! });
+        const nodes = event.targets ?? [];
+        if (nodes.length > 0) propagate(propsOf(view), nodes, "onContextMenu", propagatingEvent({ x: event.x!, y: event.y! }));
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
       case "paste": {
         const paste = new PasteEvent(event.text ?? "", (event.path as string | null | undefined) ?? null, null);
-        if (typeof event.token !== "number") {
+        if (event.node == null) {
           if (view === APP_VIEW) options.onPaste?.(paste);
           break;
         }
-        try {
-          bridge.propsById[view]?.get(event.node!)?.onPaste?.(paste);
-        } finally {
-          bridge.push(view, { op: "resolvePaste", token: event.token, prevented: paste.defaultPrevented });
-          bridge.flush();
-        }
+        const handler = bridge.propsById[view]?.get(event.node)?.onPaste;
+        answer(view, event.token, () => {
+          handler?.(paste);
+          return { defaultPrevented: paste.defaultPrevented && isCancelable(handler) };
+        });
         break;
       }
       case "focus":
@@ -892,10 +931,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       bridge.push(APP_VIEW, { op: "setClearColor", color });
       bridge.flush();
     },
-    setKeyCapture(keys: string[]) {
-      bridge.push(APP_VIEW, { op: "setKeyCapture", keys });
-      bridge.flush();
-    },
     requestClipboardImage() {
       bridge.push(APP_VIEW, { op: "requestClipboardImage" });
       bridge.flush();
@@ -915,6 +950,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     sendToBackend(message) {
       bridge.push(APP_VIEW, { op: "backendMessage", message });
+      bridge.flush();
+    },
+    reportResume(body) {
+      bridge.push(APP_VIEW, { op: "reportResume", body });
       bridge.flush();
     },
   };

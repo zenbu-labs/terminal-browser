@@ -128,11 +128,12 @@ function BoxValue(props: { value: string; rem: number }) {
 function BoxRing(props: {
   id: number;
   area: HighlightArea;
+  outer?: HighlightArea;
   edges: BoxEdges;
   rem: number;
   children: React.ReactNode;
 }) {
-  const { id, area, edges, rem, children } = props;
+  const { id, area, outer, edges, rem, children } = props;
   const colors = BOX_COLORS[area];
   const edge = (v: number) => (v === 0 ? "-" : formatPx(v));
   return (
@@ -145,7 +146,7 @@ function BoxRing(props: {
         padding: { left: rem * 0.45, right: rem * 0.45, top: rem * 0.1, bottom: rem * 0.1 },
       }}
       onMouseEnter={() => setHighlight(id, area)}
-      onMouseLeave={() => setHighlight(null)}
+      onMouseLeave={() => (outer ? setHighlight(id, outer) : setHighlight(null))}
     >
       <Box style={{ position: "absolute", inset: { left: rem * 0.25, top: rem * 0.12 } }}>
         <Text style={{ color: BOX_TEXT, fontSize: rem * 0.56, fontFamily: MONO, wrap: false }}>
@@ -173,8 +174,8 @@ function BoxModel(props: { id: number; rect: LayoutRect; rem: number }) {
   return (
     <Box style={{ flexDirection: "column", alignItems: "center", padding: rem * 0.4 }}>
       <BoxRing id={id} area="margin" edges={margin} rem={rem}>
-        <BoxRing id={id} area="border" edges={border} rem={rem}>
-          <BoxRing id={id} area="padding" edges={padding} rem={rem}>
+        <BoxRing id={id} area="border" outer="margin" edges={border} rem={rem}>
+          <BoxRing id={id} area="padding" outer="border" edges={padding} rem={rem}>
             <Box
               style={{
                 background: BOX_COLORS.content.bg,
@@ -182,7 +183,7 @@ function BoxModel(props: { id: number; rect: LayoutRect; rem: number }) {
                 padding: { left: rem * 0.7, right: rem * 0.7, top: rem * 0.18, bottom: rem * 0.18 },
               }}
               onMouseEnter={() => setHighlight(id, "content")}
-              onMouseLeave={() => setHighlight(null)}
+              onMouseLeave={() => setHighlight(id, "padding")}
             >
               <BoxValue rem={rem} value={`${formatPx(contentW)} × ${formatPx(contentH)}`} />
             </Box>

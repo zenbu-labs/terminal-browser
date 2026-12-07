@@ -1,8 +1,8 @@
 import os from "node:os";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
-import { Box, Input, createRoot, makeTheme, useTerminalColors } from "@zenbu-labs/pixel";
-import type { EngineKeyEvent, NodeHandle } from "@zenbu-labs/pixel";
+import { Box, Input, cancelable, createRoot, makeTheme, useTerminalColors } from "@zenbu-labs/pixel";
+import type { EngineKeyEvent, KeyEvent, NodeHandle } from "@zenbu-labs/pixel";
 
 import { CoreBars, HISTORY_LENGTH, LineChart, StatCard } from "./charts";
 import { ConfirmEnd } from "./confirm";
@@ -37,8 +37,13 @@ const root = createRoot({
   },
 });
 
-// The filter field would otherwise swallow these keys while it has focus, and submitting it clears its text.
-root.setKeyCapture(["up", "down", "pageup", "pagedown", "escape", "enter"]);
+const FILTER_KEYS = ["up", "down", "pageup", "pagedown", "escape", "enter"];
+const takeFilterKeys = cancelable((event: KeyEvent) => {
+  const plain = !event.mods.shift && !event.mods.ctrl && !event.mods.alt && !event.mods.super;
+  if (!plain || !FILTER_KEYS.includes(event.key)) return;
+  event.preventDefault();
+  for (const handler of keyHandlers) if (handler(event)) return;
+}, FILTER_KEYS);
 root.setTitle(COPY.title);
 
 function subscribeResize(listener: () => void) {
@@ -145,6 +150,7 @@ function FilterField({
           selectionColor={theme.selection}
           style={{ flexGrow: 1, flexBasis: 0, fontSize: rem * 0.78, color: theme.fg, wrap: false }}
           onChange={onChange}
+          onKeyCapture={takeFilterKeys}
         />
         {!value && (
           <Box

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 
 import { Box, Input, Text } from "../components";
+import { cancelable } from "../events";
 import {
   clearRecording,
   setCpuThrottle,
@@ -575,7 +576,10 @@ export function ProfilerPanel(props: { rem: number }) {
             overflow: "hidden",
             padding: { left: rem * 0.5, right: rem * 0.5 },
           }}
-          onWheel={onChartWheel}
+          onWheel={cancelable((event) => {
+            event.preventDefault();
+            onChartWheel(event);
+          })}
         >
           <Overview session={session} width={chartWidth} viewport={viewport} rem={rem} />
           <Divider />
