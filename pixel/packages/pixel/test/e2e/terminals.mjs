@@ -65,6 +65,7 @@ export const ENVIRONMENTS = [
   { group: "graphics", name: "16 colors still shows images in full color", capabilities: { colors: 16 }, components: "graphics" },
   { group: "identity", name: "ghostty 1.3 patches frames in place", env: { TERM_PROGRAM: "ghostty", TERM_PROGRAM_VERSION: "1.3.0" } },
   { group: "identity", name: "ghostty 1.1 redraws whole frames", env: { TERM_PROGRAM: "ghostty", TERM_PROGRAM_VERSION: "1.1.0" } },
+  { group: "identity", name: "an app built on libghostty patches frames in place", capabilities: { xtversion: "libghostty" } },
   { group: "identity", name: "apple terminal with 256 colors", capabilities: "apple-terminal", env: { TERM_PROGRAM: "Apple_Terminal" }, renderer: "cells", kittyKeyboard: false },
   { group: "identity", name: "tmux-like terminal without passthrough", capabilities: "tmux", renderer: "cells", kittyKeyboard: false },
   { group: "tmux", name: "inside tmux with passthrough on", tmux: ["allow-passthrough on"], kittyKeyboard: false, components: "tmux" },
