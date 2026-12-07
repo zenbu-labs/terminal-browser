@@ -181,7 +181,10 @@ export function createRoot(options: RootOptions = {}): Root {
       options.onFocus?.(focused);
       registry?.handleTerminalFocus(focused);
     },
-    onVisible: (visible) => options.onVisible?.(visible),
+    onVisible: (visible) => {
+      registry?.terminalVisible.set(visible);
+      options.onVisible?.(visible);
+    },
     onResize: (size) => {
       const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {

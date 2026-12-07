@@ -22,6 +22,7 @@ export class DevtoolsWindow {
   private dock: DevtoolsDock;
   private colorScheme: ColorScheme;
   private visible = true;
+  private terminalVisible = true;
   private focused = false;
   private wholeSurfaceNext = true;
   private readonly bitmaps: BitmapPresenter;
@@ -32,7 +33,7 @@ export class DevtoolsWindow {
   onCursorChange: ((shape: string) => void) | null = null;
   private readonly onDisplayChange = () => {
     if (this.destroyed) return;
-    this.window.webContents.setFrameRate(this.visible ? frameRate() : 4);
+    this.applyFrameRate();
   };
 
   constructor(
@@ -201,14 +202,22 @@ export class DevtoolsWindow {
   setVisible(visible: boolean) {
     if (this.visible === visible || this.destroyed) return;
     this.visible = visible;
+    this.applyFrameRate();
     if (visible) {
       // one surface across every tab's inspector, so its pixels belong to whichever one drew last
       this.wholeSurfaceNext = true;
-      this.window.webContents.setFrameRate(frameRate());
       this.window.webContents.invalidate();
-    } else {
-      this.window.webContents.setFrameRate(4);
     }
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.terminalVisible === visible || this.destroyed) return;
+    this.terminalVisible = visible;
+    this.applyFrameRate();
+  }
+
+  private applyFrameRate() {
+    this.window.webContents.setFrameRate(this.visible && this.terminalVisible ? frameRate() : 4);
   }
 
   focus() {

@@ -119,6 +119,7 @@ export class PageHost {
     this.applyFrameRate();
   };
   private visible = true;
+  private terminalVisible = true;
   private framePinned = false;
   private wholeSurfaceNext = true;
   private readonly bitmaps: BitmapPresenter;
@@ -471,7 +472,16 @@ export class PageHost {
   }
 
   private applyFrameRate() {
-    this.window.webContents.setFrameRate(this.visible || this.framePinned ? frameRate() : 4);
+    const seen = this.visible && this.terminalVisible;
+    this.window.webContents.setFrameRate(seen || this.framePinned ? frameRate() : 4);
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.stopped || this.terminalVisible === visible) return;
+    this.terminalVisible = visible;
+    this.applyFrameRate();
+    for (const popup of this.popups) popup.setTerminalVisible(visible);
+    this.devtools?.setTerminalVisible(visible);
   }
 
   pinFrameRate(pinned: boolean) {
@@ -532,6 +542,7 @@ export class PageHost {
       },
     );
     devtools.onCursorChange = () => this.onCursorChange?.(devtools.cursorShape);
+    devtools.setTerminalVisible(this.terminalVisible);
     devtools.setVisible(this.visible);
     this.devtools = devtools;
     this.onDevtoolsChange?.();
@@ -751,6 +762,7 @@ export class PageHost {
       },
       (details) => this.handleWindowOpen(details, child.webContents),
     );
+    popup.setTerminalVisible(this.terminalVisible);
     popup.onCursorChange = () => {
       if (this.popup === popup) this.onCursorChange?.(popup.cursorShape);
     };

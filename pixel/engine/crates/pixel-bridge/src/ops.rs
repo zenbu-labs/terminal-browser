@@ -1838,6 +1838,7 @@ mod effect_style_tests {
 
 #[cfg(test)]
 mod frame_damage_tests {
+    use std::collections::VecDeque;
     use std::io;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1848,7 +1849,7 @@ mod frame_damage_tests {
 
     use super::{IdMap, NoHostOps, apply_ops};
 
-    struct Recording(Arc<Mutex<Vec<Option<u64>>>>);
+    struct Recording(Arc<Mutex<Vec<Option<u64>>>>, Arc<Mutex<VecDeque<Event>>>);
 
     impl Backend for Recording {
         fn start(&mut self) -> io::Result<HostInfo> {
@@ -1858,7 +1859,7 @@ mod frame_damage_tests {
             Ok(Waker::new(|| {}))
         }
         fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
-            Ok(None)
+            Ok(self.1.lock().unwrap().pop_front())
         }
         fn present(&mut self, frame: Frame<'_>) -> io::Result<usize> {
             let painted = match frame.views[0].damage {
@@ -1874,7 +1875,7 @@ mod frame_damage_tests {
     #[test]
     fn a_small_change_after_the_first_frame_damages_only_what_changed() {
         let frames = Arc::new(Mutex::new(Vec::new()));
-        let backend = Box::new(Recording(frames.clone()));
+        let backend = Box::new(Recording(frames.clone(), Default::default()));
         let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
         let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
         let mut run = |engine: &mut Engine, ops: &str| {
@@ -1886,6 +1887,37 @@ mod frame_damage_tests {
         assert_eq!(frames.lock().unwrap().last(), Some(&None), "the first frame is drawn whole");
         run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"help!","style":{"width":100,"height":20}}}"#);
         let painted = frames.lock().unwrap().last().copied().flatten().expect("a text change is not a whole repaint");
+        assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
+    }
+
+    #[test]
+    fn changes_made_while_hidden_reach_the_terminal_as_one_partial_frame_on_return() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let backend = Box::new(Recording(frames.clone(), events.clone()));
+        let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
+        let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
+        let mut run = |engine: &mut Engine, ops: &str| {
+            let outcome = apply_ops(engine, &mut ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            engine.pump(Some(Duration::ZERO)).unwrap();
+        };
+        run(&mut engine, r#"{"op":"create","id":1,"props":{"text":"hello","style":{"width":100,"height":20}}},{"op":"insertBefore","parent":0,"child":1}"#);
+        let shown = frames.lock().unwrap().len();
+
+        events.lock().unwrap().push_back(Event::Visible(false));
+        run(&mut engine, "");
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"help!","style":{"width":100,"height":20}}}"#);
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"howdy","style":{"width":100,"height":20}}}"#);
+        assert_eq!(frames.lock().unwrap().len(), shown, "nothing is presented while hidden");
+        assert!(engine.idle(), "a hidden engine has nothing it is about to paint");
+
+        events.lock().unwrap().push_back(Event::Visible(true));
+        run(&mut engine, "");
+        run(&mut engine, "");
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), shown + 1, "the return is a single frame");
+        let painted = frames.last().copied().flatten().expect("returning is not a whole repaint");
         assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
     }
 }
