@@ -20,7 +20,7 @@ import {
   ReviewToolbar,
 } from "./record-bar";
 import { TabStrip } from "./tab-strip";
-import { makeTheme, mix, withAlpha } from "./theme";
+import { makeTheme, mix, veilExponentFor, withAlpha } from "./theme";
 import type { Theme } from "./theme";
 import { usePulse } from "./pulse";
 import { REX_ZOOM_BUTTONS_POINTS, useInsideRexZoom } from "./rex-zoom";
@@ -109,7 +109,7 @@ export function Chrome({
   displayScale: number;
   onKeyCapture?: (event: KeyEvent) => void;
 }) {
-  const theme = useMemo(() => makeTheme(colors), [colors]);
+  const theme = useMemo(() => makeTheme(colors, veilExponentFor(env)), [colors, env]);
   const progress = useProgress(state.loading);
   const agentActive = tabs.some((tab) => tab.active && tab.agentControlled);
   const glowPulse = usePulse(agentActive);
