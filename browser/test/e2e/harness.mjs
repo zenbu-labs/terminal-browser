@@ -12,7 +12,7 @@ export function page(name) {
   return path.join(PAGES, name);
 }
 
-export function sandbox(extra = {}) {
+export function sandbox(extra = {}, options = {}) {
   const dir = fs.mkdtempSync("/tmp/tb-");
   const hostTerminal = Object.fromEntries(
     Object.keys(process.env)
@@ -25,7 +25,7 @@ export function sandbox(extra = {}) {
     TERMINAL_BROWSER_APPDATA: path.join(dir, "appdata"),
     ...extra,
   };
-  let home = null;
+  let home = options.home ?? null;
   const homeEnv = () => ({
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),

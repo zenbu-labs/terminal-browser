@@ -163,6 +163,10 @@ pub trait Backend: Any + Send {
         Ok(())
     }
 
+    fn report_resume(&mut self, _body: &str) -> io::Result<()> {
+        Ok(())
+    }
+
     fn pointer(&self) -> crate::device::Pointer {
         crate::device::Pointer::Precise
     }

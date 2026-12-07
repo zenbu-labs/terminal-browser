@@ -923,6 +923,12 @@ impl Engine {
         }
     }
 
+    pub fn report_resume(&mut self, body: &str) {
+        if let Err(error) = self.backend.report_resume(body) {
+            logging::warn("engine", format!("resume report write failed: {error}"));
+        }
+    }
+
     pub fn set_status(&mut self, status: &crate::backend::ProgramStatus) {
         if let Err(error) = self.backend.set_status(status) {
             logging::warn("engine", format!("status write failed: {error}"));

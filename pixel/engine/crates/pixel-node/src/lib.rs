@@ -717,9 +717,7 @@ impl PixelEngine {
                     applying = std::time::Duration::ZERO;
                 }
                 autoprofile.tick(&mut engine);
-                if stop.load(Ordering::Relaxed) {
-                    break None;
-                }
+                let stopping = stop.load(Ordering::Relaxed);
                 while let Ok(cmd) = rx.try_recv() {
                     let started = std::time::Instant::now();
                     let mut outcome = apply_ops(&mut engine, &mut ids, &cmd, &mut terminal_ops::TerminalOps);
@@ -737,6 +735,9 @@ impl PixelEngine {
                     for reply in outcome.replies {
                         dispatch_to_node.call(Ok(reply), ThreadsafeFunctionCallMode::NonBlocking);
                     }
+                }
+                if stopping {
+                    break None;
                 }
                 for event in &events {
                     if let Some(json) = event_json(event, &engine, &ids) {

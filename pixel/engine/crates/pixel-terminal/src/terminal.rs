@@ -1020,6 +1020,17 @@ impl Terminal {
         self.io.out().flush()
     }
 
+    pub fn report_resume(&mut self, body: &str) -> io::Result<()> {
+        if self.hosted.is_some() {
+            return Ok(());
+        }
+        let Some(report) = program_resume_report(body) else {
+            return Ok(());
+        };
+        self.io.out().write_all(report.as_bytes())?;
+        self.io.out().flush()
+    }
+
     pub fn set_clipboard(&mut self, text: &str) -> io::Result<()> {
         if self.hosted.is_some() {
             return self.host_send(crate::hosted::clipboard(text));
@@ -1912,6 +1923,11 @@ fn program_status_report(status: &ProgramStatus) -> Option<String> {
     Some(format!("\x1b]7501;{}\x1b\\", pairs.join(":")))
 }
 
+fn program_resume_report(body: &str) -> Option<String> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "_.,+/=:-".contains(c);
+    (!body.is_empty() && body.chars().all(allowed)).then(|| format!("\x1b]7577;{body}\x1b\\"))
+}
+
 fn parse_decrqm_2031(buf: &[u8]) -> Report<bool> {
     parse_decrqm(buf, b"2031").map(|(ps, range)| (ps == b'1' || ps == b'2', range))
 }
@@ -2003,6 +2019,18 @@ mod tests {
 
     fn value<T>(report: Report<T>) -> Option<T> {
         report.map(|(value, _)| value)
+    }
+
+    #[test]
+    fn program_resume_reports_refuse_bytes_that_could_end_the_sequence() {
+        assert_eq!(
+            program_resume_report("pid=1:time=2:clear=1:mac=ab").unwrap(),
+            "\x1b]7577;pid=1:time=2:clear=1:mac=ab\x1b\\"
+        );
+        assert_eq!(program_resume_report("pid=1\x1b\\\x1b]2;x"), None);
+        assert_eq!(program_resume_report("pid=1;time=2"), None);
+        assert_eq!(program_resume_report("pid=1\x07"), None);
+        assert_eq!(program_resume_report(""), None);
     }
 
     #[test]
