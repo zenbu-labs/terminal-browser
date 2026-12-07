@@ -514,7 +514,7 @@ class Session {
 
   private restoreTabs(saved: SavedSession) {
     const created = saved.tabs.map((entry) => {
-      const tab = this.tabs.create(entry.url, false);
+      const tab = this.tabs.create(entry.url, false, undefined, entry.key);
       tab.customTitle = entry.customTitle;
       tab.state = { ...tab.state, title: entry.title };
       return tab;
@@ -541,7 +541,7 @@ class Session {
     const all = this.tabs.all();
     if (all.length === 0) return;
     const session: SavedSession = {
-      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle })),
+      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle, key: tab.key })),
       active: Math.max(0, all.findIndex((tab) => tab.id === this.tabs.active?.id)),
     };
     const json = JSON.stringify(session);
