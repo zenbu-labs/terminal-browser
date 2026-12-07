@@ -51,6 +51,7 @@ const _: () = assert!(MIN_IMAGE_COST_BYTES <= IMAGE_HEADER_BYTES + REX_IMAGE_OVE
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Identity {
     Ghostty { version: (u32, u32, u32) },
+    LibGhostty,
     Kitty { version: (u32, u32, u32) },
     Rex,
     Unknown,
@@ -66,7 +67,7 @@ impl Identity {
     fn takes_patches(self) -> bool {
         match self {
             Identity::Ghostty { version } => version >= (1, 2, 0),
-            Identity::Kitty { .. } | Identity::Rex => true,
+            Identity::LibGhostty | Identity::Kitty { .. } | Identity::Rex => true,
             Identity::Unknown => false,
         }
     }
@@ -99,7 +100,7 @@ impl Identity {
     }
 
     pub(super) fn deletes_before_replace(self) -> bool {
-        matches!(self, Identity::Ghostty { .. })
+        matches!(self, Identity::Ghostty { .. } | Identity::LibGhostty)
     }
 
     pub(super) fn transient_images(self) -> bool {
@@ -269,6 +270,7 @@ pub(super) fn parse_xtversion(buf: &[u8]) -> Option<Identity> {
     let version = parse_version(&text[name.len()..]);
     Some(match name.as_str() {
         "ghostty" => Identity::Ghostty { version },
+        "libghostty" => Identity::LibGhostty,
         "kitty" => Identity::Kitty { version },
         "rex" => Identity::Rex,
         _ => Identity::Unknown,
@@ -460,6 +462,7 @@ mod tests {
             parse_xtversion(b"\x1bP>|rex 0.0.1793377904-ge6592f\x1b\\"),
             Some(Identity::Rex)
         );
+        assert_eq!(parse_xtversion(b"\x1bP>|libghostty\x1b\\"), Some(Identity::LibGhostty));
         assert_eq!(
             parse_xtversion(b"\x1bP>|WezTerm 20240203\x1b\\"),
             Some(Identity::Unknown)
@@ -476,6 +479,9 @@ mod tests {
         assert_eq!(local(None, ghostty), Presenter::Patched, "inline, file, shared memory and ssh alike");
         assert_eq!(local(None, kitty), Presenter::Patched);
         assert_eq!(local(None, old_ghostty), Presenter::Full);
+        assert_eq!(local(None, Identity::LibGhostty), Presenter::Patched);
+        assert!(Identity::LibGhostty.deletes_before_replace());
+        assert!(!Identity::LibGhostty.is_ghostty());
         assert_eq!(local(None, Identity::Unknown), Presenter::Full);
         assert_eq!(local(None, Identity::Rex), Presenter::Patched);
         assert_eq!(local(Some("full"), ghostty), Presenter::Full);
