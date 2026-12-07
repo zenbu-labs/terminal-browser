@@ -40,20 +40,46 @@ fn nearest_ext(engine: &Engine, ids: &IdMap, view: usize, node: NodeId) -> Optio
     None
 }
 
+fn button_name(button: &MouseButton) -> &'static str {
+    match button {
+        MouseButton::Left => "left",
+        MouseButton::Middle => "middle",
+        MouseButton::Right => "right",
+        MouseButton::None => "none",
+    }
+}
+
+fn nodes_json(ids: &IdMap, path: &[NodeId]) -> Option<serde_json::Value> {
+    let exts = ids.exts(path);
+    (!exts.is_empty()).then(|| json!(exts))
+}
+
+fn held_nodes_json(ids: &IdMap, path: &[NodeId], token: Option<u64>) -> Option<serde_json::Value> {
+    match token {
+        Some(_) => Some(json!(ids.exts(path))),
+        None => nodes_json(ids, path),
+    }
+}
+
+fn origins_json(engine: &Engine, ids: &IdMap, view: usize, path: &[NodeId]) -> serde_json::Value {
+    let tree = engine.comp.views.get(view).map(|v| &v.tree);
+    json!(
+        path.iter()
+            .filter(|&&node| ids.ext(node).is_some())
+            .map(|&node| {
+                let rect = tree.and_then(|tree| tree.rect(node)).unwrap_or(PxRect::ZERO);
+                [rect.x, rect.y]
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option<String> {
     let value = match event {
-        EngineEvent::Click {
-            view,
-            node,
-            key,
-            x,
-            y,
-            offset,
-        } => json!({
+        EngineEvent::Click { view, path, x, y, offset } => json!({
             "type": "click",
             "view": view,
-            "node": ids.get(*view)?.ext(*node)?,
-            "key": key,
+            "targets": nodes_json(ids.get(*view)?, path)?,
             "x": x,
             "y": y,
             "offset": offset,
@@ -72,14 +98,10 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::RightClick { view, node, key, x, y } => json!({
+        EngineEvent::RightClick { view, path, x, y } => json!({
             "type": "rightClick",
             "view": view,
-            "node": match node {
-                Some(node) => Some(ids.get(*view)?.ext(*node)?),
-                None => None,
-            },
-            "key": key,
+            "targets": ids.get(*view)?.exts(path),
             "x": x,
             "y": y,
         }),
@@ -209,21 +231,12 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::Wheel {
-            view,
-            node,
-            key,
-            x,
-            y,
-            delta_x,
-            delta_y,
-            precise,
-            mods,
-        } => json!({
+        EngineEvent::Wheel { view, path, token, x, y, delta_x, delta_y, precise, mods } => json!({
             "type": "wheel",
             "view": view,
-            "node": ids.get(*view)?.ext(*node)?,
-            "key": key,
+            "targets": held_nodes_json(ids.get(*view)?, path, *token)?,
+            "origins": origins_json(engine, ids.get(*view)?, *view, path),
+            "token": token,
             "x": x,
             "y": y,
             "deltaX": delta_x,
@@ -231,56 +244,46 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "precise": precise,
             "mods": mods_json(mods),
         }),
-        EngineEvent::MouseMove {
-            view,
-            node,
-            key,
-            x,
-            y,
-        } => json!({
+        EngineEvent::MouseMove { view, path, x, y } => json!({
             "type": "mouseMove",
             "view": view,
-            "node": ids.get(*view)?.ext(*node)?,
-            "key": key,
+            "targets": nodes_json(ids.get(*view)?, path)?,
             "x": x,
             "y": y,
         }),
-        EngineEvent::Pointer {
-            view,
-            node,
-            key,
-            kind,
-            button,
-            mods,
-            x,
-            y,
-        } => json!({
+        EngineEvent::MouseDown { view, path, token, button, mods, x, y } => json!({
+            "type": "mouseDown",
+            "view": view,
+            "targets": held_nodes_json(ids.get(*view)?, path, *token)?,
+            "token": token,
+            "button": button_name(button),
+            "mods": mods_json(mods),
+            "x": x,
+            "y": y,
+        }),
+        EngineEvent::Pointer { view, path, kind, button, mods, x, y } => json!({
             "type": "pointer",
             "view": view,
-            "node": ids.get(*view)?.ext(*node)?,
-            "key": key,
+            "targets": nodes_json(ids.get(*view)?, path)?,
+            "origins": origins_json(engine, ids.get(*view)?, *view, path),
             "kind": match kind {
                 MouseKind::Down => "down",
                 MouseKind::Up => "up",
                 MouseKind::Move => "move",
                 _ => return None,
             },
-            "button": match button {
-                MouseButton::Left => "left",
-                MouseButton::Middle => "middle",
-                MouseButton::Right => "right",
-                MouseButton::None => "none",
-            },
-            "mods": {
-                "shift": mods.shift,
-                "alt": mods.alt,
-                "ctrl": mods.ctrl,
-                "super": mods.sup,
-            },
+            "button": button_name(button),
+            "mods": mods_json(mods),
             "x": x,
             "y": y,
         }),
         EngineEvent::Key { view, event, token } => key_json(*view, event, *token),
+        EngineEvent::NodeKey { view, path, event, token } => {
+            let mut value = key_json(*view, event, *token);
+            value["type"] = json!("nodeKey");
+            value["targets"] = held_nodes_json(ids.get(*view)?, path, *token)?;
+            value
+        }
         EngineEvent::Paste { view, node, key, token, text, path } => json!({
             "type": "paste",
             "view": view,
@@ -331,19 +334,10 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "node": ids.get(*view)?.ext(*node)?,
             "key": key,
         }),
-        EngineEvent::Drag {
-            view,
-            node,
-            key,
-            phase,
-            x,
-            y,
-            mods,
-        } => json!({
+        EngineEvent::Drag { view, path, phase, x, y, mods } => json!({
             "type": "drag",
             "view": view,
-            "node": ids.get(*view)?.ext(*node)?,
-            "key": key,
+            "targets": nodes_json(ids.get(*view)?, path)?,
             "phase": match phase {
                 pixel_core::DragPhase::Start => "start",
                 pixel_core::DragPhase::Move => "move",

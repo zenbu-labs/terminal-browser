@@ -82,7 +82,8 @@ export function PopupMenu({
                 : undefined,
             hoverBackground: item.danger ? theme.red : theme.hover,
           }}
-          onClick={() => {
+          onClick={(event) => {
+            event.stopPropagation();
             onPick();
             item.run();
           }}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Box, DevTools, Text, WebView } from "@zenbu-labs/pixel";
-import type { EngineInfo, Rgba, Surface } from "@zenbu-labs/pixel";
+import type { EngineInfo, KeyEvent, Rgba, Surface } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
@@ -75,6 +75,7 @@ export function Chrome({
   grabActive,
   env,
   displayScale,
+  onKeyCapture,
 }: {
   state: WebViewState;
   actions: ChromeActions;
@@ -106,6 +107,7 @@ export function Chrome({
   grabActive: boolean;
   env: NodeJS.ProcessEnv;
   displayScale: number;
+  onKeyCapture?: (event: KeyEvent) => void;
 }) {
   const theme = useMemo(() => makeTheme(colors), [colors]);
   const progress = useProgress(state.loading);
@@ -115,6 +117,7 @@ export function Chrome({
   const pageSafeRight = layout.toolbarHeight > 0 ? 0 : safeRight;
   return (
     <Box
+      onKeyCapture={onKeyCapture}
       style={{
         width: layout.width,
         height: layout.height,
@@ -200,6 +203,7 @@ export function Chrome({
             width: Math.round(Math.min(1, progress) * (layout.page.width + layout.frame * 2)),
             height: Math.max(layout.frame, layout.stroke),
             background: theme.accent,
+            pointerEvents: "none",
           }}
         />
       )}
@@ -211,6 +215,7 @@ export function Chrome({
             width: Math.round(Math.min(1, progress) * (layout.page.width + layout.frame * 2)),
             height: Math.max(2, Math.round(layout.rem * 0.12)),
             overflow: "hidden",
+            pointerEvents: "none",
           }}
         >
           <Box
@@ -498,6 +503,7 @@ function AgentGlow({
         height,
         cornerRadius,
         background: fade(axis[0], axis[1]),
+        pointerEvents: "none",
       }}
     />
   );

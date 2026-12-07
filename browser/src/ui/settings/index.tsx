@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Box, Text } from "@zenbu-labs/pixel";
+import { Box, Text, cancelable } from "@zenbu-labs/pixel";
+import type { WheelEvent } from "@zenbu-labs/pixel";
 import { Backdrop } from "../modals";
 import { Icon } from "../icons";
 import type { IconName } from "../icons";
@@ -84,7 +85,7 @@ export function SettingsCard({
           overflow: "hidden",
         }}
         onClick={() => {}}
-        onWheel={() => {}}
+        onWheel={cancelable((event: WheelEvent) => event.preventDefault())}
       >
         <Box
           style={{

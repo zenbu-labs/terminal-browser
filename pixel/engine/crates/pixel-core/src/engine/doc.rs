@@ -253,7 +253,7 @@ impl Engine {
     }
 
     fn select_scroll_target(&self) -> Option<(usize, NodeId, (f32, f32), f32)> {
-        let (view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag? else {
+        let &(view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag.as_ref()? else {
             return None;
         };
         if !self.comp.views[view].tree.doc_selecting() {

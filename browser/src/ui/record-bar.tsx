@@ -66,6 +66,7 @@ function TrackTip({
         justifyContent: "center",
         background: theme.field,
         border: { width: 1, color: border },
+        pointerEvents: "none",
       }}
     >
       <Text style={{ fontSize: rem * 0.62, color: theme.fg, wrap: false, selectable: false }}>
@@ -475,7 +476,10 @@ function TrimHandle({
         alignItems: "center",
         justifyContent: "center",
       }}
-      onDrag={onDrag}
+      onDrag={(event) => {
+        event.stopPropagation();
+        onDrag(event);
+      }}
     >
       <Box
         style={{
@@ -703,7 +707,6 @@ function Track({
           alignItems: "center",
           justifyContent: "center",
         }}
-        onDrag={actions.record.trackDrag}
         onMouseEnter={() => setThumbHover(true)}
         onMouseLeave={() => setThumbHover(false)}
       >

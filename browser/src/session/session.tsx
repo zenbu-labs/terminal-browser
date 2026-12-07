@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { app, clipboard, screen, shell, systemPreferences } from "electron";
 import { useLayoutEffect } from "react";
-import { createRoot, initialWebViewState } from "@zenbu-labs/pixel";
+import { cancelable, createRoot, initialWebViewState, type KeyEvent } from "@zenbu-labs/pixel";
 import type {
   DevtoolsDock,
   DownloadProgress,
@@ -274,11 +274,11 @@ class Session {
     opened: (tabId) => {
       if (tabId !== this.tabs.active?.id) return;
       this.blurToOverlay();
-      if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
+      if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
     },
     answered: (tabId) => {
       if (tabId !== this.tabs.active?.id || this.overlayOpen()) return;
-      this.root?.setKeyCapture(this.pageKeyCapture());
+      this.setCaptureKeys(this.pageKeyCapture());
       if (!this.findOpen) this.refocusPage();
     },
   });
@@ -293,6 +293,7 @@ class Session {
   private recordStarting = false;
   private readonly defaultUrl: string;
   private sessionHidden = false;
+  private captureKeys: string[] = [];
 
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
@@ -324,7 +325,7 @@ class Session {
         onActivated: () => {
           this.pageMenu = null;
           if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
-          if (!this.overlayOpen()) this.root?.setKeyCapture(this.pageKeyCapture());
+          if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
           this.reconcileRecord();
           this.recalculateLayout();
           this.render();
@@ -631,6 +632,7 @@ class Session {
           grabActive={this.activeGrab()?.active ?? false}
           env={this.ctx.env}
           displayScale={this.root.displayScale}
+          onKeyCapture={this.captureKeys.length > 0 ? this.captureKey : undefined}
         />
       </>,
     );
@@ -769,11 +771,11 @@ class Session {
 
   private enterOverlay(captureKeys: string[]) {
     this.blurToOverlay();
-    this.root?.setKeyCapture(captureKeys);
+    this.setCaptureKeys(captureKeys);
   }
 
   private leaveOverlay() {
-    this.root?.setKeyCapture(this.pageKeyCapture());
+    this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();
   }
 
@@ -854,8 +856,8 @@ class Session {
           blurToOverlay: whenActive(() => this.blurToOverlay()),
           reviewStarted: whenActive(() => this.syncRecordLayout()),
           refocusPage: whenActive(() => this.refocusPage()),
-          setKeyCapture: (keys) => {
-            if (keys.length === 0 || this.tabs.active?.id === tab.id) root.setKeyCapture(keys);
+          setCaptureKeys: (keys) => {
+            if (keys.length === 0 || this.tabs.active?.id === tab.id) this.setCaptureKeys(keys);
           },
           setClipboard: (text) => root.setClipboard(text),
           toast: (name, state, detail) => this.showToast(name, state, detail),
@@ -1222,6 +1224,22 @@ class Session {
 
   private blurToOverlay() {
     this.tabs.activeHandle?.blur();
+  }
+
+  private setCaptureKeys(keys: string[]) {
+    if (keys.length === this.captureKeys.length && keys.every((key, i) => key === this.captureKeys[i])) return;
+    this.captureKeys = keys;
+    this.captureKey = cancelable((event: KeyEvent) => this.takeCapturedKey(event), keys);
+    this.render();
+  }
+
+  private captureKey = cancelable((event: KeyEvent) => this.takeCapturedKey(event), []);
+
+  private takeCapturedKey(event: KeyEvent) {
+    const plain = !event.mods.shift && !event.mods.ctrl && !event.mods.alt && !event.mods.super;
+    if (!plain || !this.captureKeys.includes(event.key)) return;
+    event.preventDefault();
+    this.handleKey(event);
   }
 
   private pageKeyCapture(): string[] {
@@ -1771,7 +1789,7 @@ class Session {
       openedWithoutTabs: this.tabs.count === 0,
     };
     this.blurToOverlay();
-    this.root?.setKeyCapture(["enter", "up", "down"]);
+    this.setCaptureKeys(["enter", "up", "down"]);
     this.render();
   }
 
@@ -1784,7 +1802,7 @@ class Session {
     if (!this.newTab) return;
     if (this.newTab.timer) clearTimeout(this.newTab.timer);
     this.newTab = null;
-    this.root?.setKeyCapture(this.pageKeyCapture());
+    this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }
@@ -1828,7 +1846,7 @@ class Session {
     if (this.findOpen) return;
     this.findOpen = true;
     this.blurToOverlay();
-    this.root?.setKeyCapture(["enter"]);
+    this.setCaptureKeys(["enter"]);
     this.render();
   }
 
@@ -1836,7 +1854,7 @@ class Session {
     if (!this.findOpen) return;
     this.findOpen = false;
     this.tabs.activeHandle?.stopFind();
-    this.root?.setKeyCapture(this.pageKeyCapture());
+    this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }

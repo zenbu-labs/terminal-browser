@@ -18,7 +18,7 @@ type Blocks = Vec<(NodeId, Vec<PxRect>, Color)>;
 struct Recorder<'a> {
     tree: &'a Tree,
     fonts: &'a [Font],
-    cursor: Option<(f32, f32)>,
+    hovered: &'a [NodeId],
     blocks: &'a Blocks,
     redo: Option<HashSet<NodeId>>,
     damage: Vec<PxRect>,
@@ -36,7 +36,7 @@ pub fn record_scene(tree: &Tree, fonts: &[Font]) -> Scene {
     assert!(!fonts.is_empty());
     crate::profiler::span("tree.scene", || {
         let blocks = tree.doc_selection_blocks(fonts);
-        let mut recorder = Recorder { tree, fonts, cursor: tree.cursor(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None };
+        let mut recorder = Recorder { tree, fonts, hovered: tree.hovered(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None };
         Scene { root: recorder.item(tree.root(), None, None, None, None).unwrap_or_default() }
     })
 }
@@ -70,7 +70,7 @@ pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: 
         let mut recorder = Recorder {
             tree,
             fonts,
-            cursor: tree.cursor(),
+            hovered: tree.hovered(),
             blocks: &now.blocks,
             redo: Some(with_ancestors(tree, dirty)),
             damage: Vec::new(),
@@ -281,7 +281,7 @@ impl Recorder<'_> {
         }
         let rect = node.abs;
         let visible = node.visible;
-        let hovered = self.cursor.is_some_and(|(x, y)| visible.contains(x, y));
+        let hovered = self.hovered.contains(&id);
         let mut item = Item {
             node: id.to_bits(),
             bounds: rect,

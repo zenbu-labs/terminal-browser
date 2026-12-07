@@ -1,35 +1,8 @@
 use std::io;
-use std::time::{Duration, Instant};
 
 use super::{clipboard, Engine, EngineEvent};
 use crate::text_input::InputReply;
 use crate::tree::NodeId;
-
-const ANSWER_DEADLINE: Duration = Duration::from_secs(1);
-
-struct HeldPaste {
-    token: u64,
-    view: usize,
-    node: NodeId,
-    text: String,
-    deadline: Instant,
-}
-
-#[derive(Default)]
-pub(super) struct PasteHold {
-    held: Option<HeldPaste>,
-    next_token: u64,
-}
-
-impl PasteHold {
-    pub fn deadline(&self) -> Option<Instant> {
-        self.held.as_ref().map(|held| held.deadline)
-    }
-
-    pub fn is_held(&self) -> bool {
-        self.held.is_some()
-    }
-}
 
 impl Engine {
     pub(super) fn paste(&mut self, text: String, out: &mut Vec<EngineEvent>) -> io::Result<()> {
@@ -38,45 +11,24 @@ impl Engine {
             out.push(EngineEvent::Paste { view: self.active_view, node: None, key: None, token: None, text, path });
             return Ok(());
         };
-        if !self.comp.views[view].tree.takes_pastes(focus) {
+        match self.defaults.replaying() {
+            Some(true) => return Ok(()),
+            Some(false) => return self.insert_paste(view, focus, &text, out),
+            None => {}
+        }
+        let tree = &self.comp.views[view].tree;
+        if !tree.takes_pastes(focus) {
             return self.insert_paste(view, focus, &text, out);
         }
-        let hold = &mut self.paste_hold;
-        hold.next_token += 1;
-        let token = hold.next_token;
-        hold.held = Some(HeldPaste { token, view, node: focus, text: text.clone(), deadline: Instant::now() + ANSWER_DEADLINE });
-        let key = self.comp.views[view].tree.key_of(focus).map(str::to_string);
+        let key = tree.key_of(focus).map(str::to_string);
+        if !tree.cancels_pastes(focus) {
+            self.insert_paste(view, focus, &text, out)?;
+            out.push(EngineEvent::Paste { view, node: Some(focus), key, token: None, text, path });
+            return Ok(());
+        }
+        let token = self.hold_default(crate::backend::Event::Paste(text.clone()));
         out.push(EngineEvent::Paste { view, node: Some(focus), key, token: Some(token), text, path });
         Ok(())
-    }
-
-    pub fn resolve_paste(&mut self, token: u64, prevented: bool) {
-        if self.paste_hold.held.as_ref().is_none_or(|held| held.token != token) {
-            return;
-        }
-        let mut out = std::mem::take(&mut self.pending);
-        if let Err(error) = self.release_paste(prevented, &mut out) {
-            crate::logging::warn("engine", format!("paste failed: {error}"));
-        }
-        self.pending = out;
-    }
-
-    pub(super) fn expire_paste(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        if self.paste_hold.deadline().is_some_and(|deadline| Instant::now() >= deadline) {
-            crate::logging::warn("engine", "paste was not answered in time, inserting it");
-            self.release_paste(false, out)?;
-        }
-        Ok(())
-    }
-
-    fn release_paste(&mut self, prevented: bool, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        let Some(held) = self.paste_hold.held.take() else {
-            return Ok(());
-        };
-        if !prevented {
-            self.insert_paste(held.view, held.node, &held.text, out)?;
-        }
-        self.replay_held_input(out)
     }
 
     fn insert_paste(&mut self, view: usize, node: NodeId, text: &str, out: &mut Vec<EngineEvent>) -> io::Result<()> {

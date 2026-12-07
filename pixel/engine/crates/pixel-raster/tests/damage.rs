@@ -255,13 +255,13 @@ fn hover_repaints_only_the_nodes_the_pointer_crossed() {
     let row = |key: &str| boxed(key, Style { height: px(20.0), background: solid([30, 30, 30, 255]), hover_background: Some([90, 30, 30, 255]), ..Style::default() }, vec![text(&format!("{key}-label"), key)]);
     let mut screen = Screen::new((300, 200), (0..8).map(|i| row(&format!("row{i}"))).collect());
     for y in [5.0, 25.0, 45.0, 45.5, 150.0, 199.0] {
-        screen.tree.set_cursor(Some((10.0, y)));
+        hover(&mut screen.tree, Some((10.0, y)));
         if let Some(parts) = screen.frame() {
             let area: u64 = parts.iter().map(|r| r.area()).sum();
             assert!(area <= 300 * 50, "moving to {y} painted {area}px: {parts:?}");
         }
     }
-    screen.tree.set_cursor(None);
+    hover(&mut screen.tree, None);
     screen.frame();
 }
 
@@ -599,7 +599,7 @@ fn random_mutations_draw_the_same_pixels_as_a_full_repaint() {
                 }
                 4 => {
                     let point = (model.rng.below(size.0 as usize) as f32, model.rng.below(size.1 as usize) as f32);
-                    screen.tree.set_cursor(if model.rng.chance(85) { Some(point) } else { None });
+                    hover(&mut screen.tree, if model.rng.chance(85) { Some(point) } else { None });
                     format!("hover {point:?}")
                 }
                 5 => {
@@ -784,7 +784,7 @@ fn random_transcript(layered: bool) {
                 }
                 7 => {
                     let point = (rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32);
-                    screen.tree.set_cursor(Some(point));
+                    hover(&mut screen.tree, Some(point));
                     format!("hover {point:?}")
                 }
                 8 => {
@@ -792,7 +792,7 @@ fn random_transcript(layered: bool) {
                     let max = screen.tree.scroll_max(list, Axis::Y);
                     let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
                     state.position = (state.position + delta).clamp(0.0, max);
-                    screen.tree.set_cursor(Some((rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32)));
+                    hover(&mut screen.tree, Some((rng.below(size.0 as usize) as f32, rng.below(size.1 as usize) as f32)));
                     screen.tree.invalidate(list, Invalidation::Place);
                     "scroll and hover".into()
                 }
@@ -865,4 +865,9 @@ fn a_box_that_stays_put_over_a_list_scrolled_further_than_its_edges_matches_a_fu
         screen.frame();
     }
     assert!(screen.shifts >= before + 3, "most steps should move pixels");
+}
+
+fn hover(tree: &mut Tree, at: Option<(f32, f32)>) {
+    let path = at.map_or_else(Vec::new, |(x, y)| tree.hit_path(x, y));
+    tree.set_hovered(path);
 }

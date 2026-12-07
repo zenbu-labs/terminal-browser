@@ -56,7 +56,7 @@ export interface RecordHost {
   blurToOverlay(): void;
   refocusPage(): void;
   reviewStarted(): void;
-  setKeyCapture(keys: string[]): void;
+  setCaptureKeys(keys: string[]): void;
   setClipboard(text: string): void;
   toast(name: string, state: "done" | "failed", detail?: string): void;
   finished(): void;
@@ -1007,7 +1007,7 @@ export class RecordSession {
   private finish() {
     const wasReviewing = this.scrub != null;
     this.dispose();
-    this.host.setKeyCapture([]);
+    this.host.setCaptureKeys([]);
     if (wasReviewing) this.host.refocusPage();
     this.host.finished();
   }
@@ -1370,7 +1370,7 @@ export class RecordSession {
     this.markup.replace(frame, [...this.markup.objects(frame), object]);
     this.selection = [object.id];
     this.editing = { id: object.id, draft: "" };
-    this.host.setKeyCapture(["enter"]);
+    this.host.setCaptureKeys(["enter"]);
   }
 
   private startEditing(object: Extract<MarkupObject, { kind: "text" }>) {
@@ -1378,7 +1378,7 @@ export class RecordSession {
     this.markup.begin(this.stateKey());
     this.selection = [object.id];
     this.editing = { id: object.id, draft: object.text };
-    this.host.setKeyCapture(["enter"]);
+    this.host.setCaptureKeys(["enter"]);
     this.host.requestRender();
   }
 
@@ -1401,7 +1401,7 @@ export class RecordSession {
     if (this.scrub == null || !this.editing) return;
     const { id, draft } = this.editing;
     this.editing = null;
-    this.host.setKeyCapture([]);
+    this.host.setCaptureKeys([]);
     this.tool = "select";
     const object = this.currentObject(id);
     if (object?.kind !== "text") return;
