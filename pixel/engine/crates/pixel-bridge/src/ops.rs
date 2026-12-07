@@ -185,6 +185,9 @@ enum Op {
     SetTitle {
         text: String,
     },
+    ReportResume {
+        body: String,
+    },
     SetStatus {
         #[serde(default)]
         id: Option<String>,
@@ -1145,6 +1148,7 @@ fn apply_op(
         Op::RegisterFont { .. } => unreachable!("handled before the per-view bindings"),
         Op::RequestIdle { .. } => unreachable!("collected while applying the batch"),
         Op::SetTitle { text } => engine.set_title(&text),
+        Op::ReportResume { body } => engine.report_resume(&body),
         Op::SetStatus { id, state, kind, progress, app, title, msg } => {
             engine.set_status(&pixel_core::ProgramStatus { id, state, kind, progress, app, title, msg })
         }

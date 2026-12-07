@@ -8,6 +8,7 @@ import type {
   DevtoolsDock,
   DownloadProgress,
   EngineKeyEvent,
+  ResumeLauncher,
   Root,
   WebViewHandle,
   WebViewState,
@@ -82,6 +83,8 @@ import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { TabManager } from "./tabs";
+import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
+import type { SavedSession } from "./resume";
 
 function TerminalTitle({ text, show }: { text: string; show: (text: string) => void }) {
   useLayoutEffect(() => show(text), [text]);
@@ -118,12 +121,14 @@ export interface SessionContext {
   env: NodeJS.ProcessEnv;
   cwd: string;
   cdpPort: number | null;
+  launcher: ResumeLauncher | null;
+  resumeToken: string | undefined;
   onClose(code: number): void;
 }
 
 export interface SessionHandle {
   ready: Promise<void>;
-  close(code?: number): void;
+  close(code?: number, options?: { terminalClosed?: boolean }): void;
   nudgeResize(): void;
   pageContext(): PageContext;
   showsStartPage(): boolean;
@@ -137,7 +142,7 @@ export function createSession(ctx: SessionContext): SessionHandle {
   });
   return {
     ready,
-    close: (code = 0) => session.shutdown(code),
+    close: (code = 0, options = {}) => session.shutdown(code, options.terminalClosed ?? false),
     nudgeResize: () => session.nudgeResize(),
     pageContext: () => session.pageContext(),
     showsStartPage: () => session.showsStartPage(),
@@ -230,6 +235,9 @@ class Session {
   private surfaceLayout: SurfaceLayout | null = null;
 
   private shuttingDown = false;
+  private resumeId = "";
+  private resumeSave: ReturnType<typeof setTimeout> | null = null;
+  private resumeSaved = "";
   private devtoolsDockSide: DevtoolsDock = "bottom";
   private devtoolsFraction = 0.4;
   private devtoolsPanel: string | null = null;
@@ -360,7 +368,10 @@ class Session {
           this.lastZoom = state.zoom;
           this.registry?.update();
         },
-        requestRender: () => this.render(),
+        requestRender: () => {
+          this.render();
+          this.scheduleResumeSave();
+        },
       },
       this.defaultUrl,
     );
@@ -377,8 +388,13 @@ class Session {
     this.root = createRoot({
       name: "terminal-browser",
       tty: this.ctx.tty,
-      sessionEnv: { ...this.ctx.env, ...renderEnv((key) => this.settings.get(key)) },
+      sessionEnv: {
+        ...this.ctx.env,
+        ...renderEnv((key) => this.settings.get(key)),
+        OSC7577_TOKEN: this.ctx.resumeToken,
+      },
       cwd: this.ctx.cwd,
+      launcher: this.ctx.launcher ?? undefined,
       onKey: (event) => this.handleKey(event),
       onResize: () => {
         // really?
@@ -401,8 +417,18 @@ class Session {
     this.applyRenderSettings();
     this.settings.watch();
     this.recalculateLayout();
-    const url = this.initialUrl();
-    if (url) this.tabs.create(url);
+    const restoreId = flagValue(this.argv, "--restore");
+    const saved = restoreId ? loadSession(restoreId) : null;
+    if (saved) this.restoreTabs(saved);
+    else {
+      const url = this.initialUrl();
+      if (url) this.tabs.create(url);
+    }
+    this.resumeId = restoreId ?? newResumeId();
+    if (this.root.resumeSupported) {
+      this.saveResume();
+      this.root.setResume(this.resumeArgs());
+    }
     this.registry = new Registry({
       key: this.ctx.key,
       tty: this.ctx.tty ?? null,
@@ -479,8 +505,57 @@ class Session {
     else this.closeTab(id);
   }
 
-  shutdown(code = 0) {
+  private restoreTabs(saved: SavedSession) {
+    const created = saved.tabs.map((entry) => {
+      const tab = this.tabs.create(entry.url, false);
+      tab.customTitle = entry.customTitle;
+      tab.state = { ...tab.state, title: entry.title };
+      return tab;
+    });
+    this.tabs.activate(created[saved.active]!.id);
+  }
+
+  private resumeArgs(): string[] {
+    const kept = this.argv.filter(
+      (arg) => arg === "--transparent" || arg === "--allow-clipboard-read" || arg.startsWith("--ssh="),
+    );
+    return [...kept, `--restore=${this.resumeId}`];
+  }
+
+  private scheduleResumeSave() {
+    if (this.resumeSave || this.shuttingDown || !this.root?.resumeSupported) return;
+    this.resumeSave = setTimeout(() => {
+      this.resumeSave = null;
+      this.saveResume();
+    }, 300);
+  }
+
+  private saveResume(force = false) {
+    const all = this.tabs.all();
+    if (all.length === 0) return;
+    const session: SavedSession = {
+      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle })),
+      active: Math.max(0, all.findIndex((tab) => tab.id === this.tabs.active?.id)),
+    };
+    const json = JSON.stringify(session);
+    if (json === this.resumeSaved && !force) return;
+    try {
+      saveSession(this.resumeId, session);
+      this.resumeSaved = json;
+    } catch (error) {
+      // fixme: placeholder copy
+      process.stderr.write(`terminal-browser: could not save tabs for resume: ${error}\n`);
+    }
+  }
+
+  shutdown(code = 0, terminalClosed = false) {
     if (this.shuttingDown) return;
+    if (this.resumeSave) clearTimeout(this.resumeSave);
+    this.resumeSave = null;
+    if (this.root?.resumeSupported) {
+      if (terminalClosed) this.saveResume(true);
+      else removeSession(this.resumeId);
+    }
     this.shuttingDown = true;
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
@@ -489,7 +564,7 @@ class Session {
     this.registry = null;
     this.settings.dispose();
     this.tabs.stopAll();
-    if (this.root) this.root.stop(code);
+    if (this.root) this.root.stop(code, { terminalClosed });
     else this.ctx.onClose(code);
   }
 

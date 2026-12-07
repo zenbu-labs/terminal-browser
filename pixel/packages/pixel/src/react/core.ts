@@ -260,6 +260,7 @@ export interface PixelRoot {
 
 export interface EngineRoot extends PixelRoot {
   sendToBackend(message: BackendMessage): void;
+  reportResume(body: string): void;
 }
 
 
@@ -949,6 +950,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     sendToBackend(message) {
       bridge.push(APP_VIEW, { op: "backendMessage", message });
+      bridge.flush();
+    },
+    reportResume(body) {
+      bridge.push(APP_VIEW, { op: "reportResume", body });
       bridge.flush();
     },
   };

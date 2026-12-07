@@ -7,6 +7,7 @@ import path from "node:path";
 
 import { appExecutable } from "./app-executable";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
+import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
 import type { GraphicsSupport } from "./terminal";
@@ -154,6 +155,11 @@ async function main(): Promise<number> {
     }
   }
 
+  const launcher: ResumeLauncher = {
+    pid: process.pid,
+    command: [process.execPath, path.resolve(process.argv[1]!), entry, "--"],
+    cwd: process.cwd(),
+  };
   const bootstrap = path.join(__dirname, "bootstrap.js");
   const log = logFile(appDir(entry));
 
@@ -178,6 +184,8 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
+    else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;
     const stderr = fs.openSync(log, "a");
     const spawned = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs], {

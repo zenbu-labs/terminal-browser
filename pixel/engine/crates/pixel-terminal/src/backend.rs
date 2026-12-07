@@ -456,6 +456,10 @@ impl Backend for TerminalBackend {
         self.term.set_status(status)
     }
 
+    fn report_resume(&mut self, body: &str) -> io::Result<()> {
+        self.term.report_resume(body)
+    }
+
     fn pointer(&self) -> pixel_core::device::Pointer {
         if self.term.reports_pixel_mouse() {
             pixel_core::device::Pointer::Precise

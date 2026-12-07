@@ -11,6 +11,8 @@ import { app, screen } from "electron";
 import { debug } from "./debug";
 import { takeLaunchEnv } from "./launch";
 import type { RelaunchRequest } from "./relaunch";
+import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, createResumeReporter, parseResumeLauncher } from "./resume";
+import type { ResumeLauncher, ResumeResult } from "./resume";
 import { createRoot as createEngineRoot } from "./react";
 import type { EngineKeyEvent, PixelRoot, RootOptions as EngineRootOptions } from "./react";
 import { RootContext, ViewRegistry } from "./registry";
@@ -43,6 +45,7 @@ export interface RootOptions
     | "onHostClosed"
   > {
   name?: string;
+  launcher?: ResumeLauncher;
   onKey?: (event: EngineKeyEvent) => boolean | void;
   onQuit?: (view: WebViewHandle | null) => void;
   onExit?: (code: number) => void;
@@ -57,8 +60,10 @@ export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   render(element: ReactNode): void;
   loadURL(url: string, options?: LoadOptions): WebViewHandle;
   loadFile(file: string, options?: LoadOptions): WebViewHandle;
-  stop(code?: number): void;
+  stop(code?: number, options?: { terminalClosed?: boolean }): void;
   relaunch: ((request: RelaunchRequest) => void) | null;
+  readonly resumeSupported: boolean;
+  setResume(args: string[] | null): ResumeResult;
 }
 
 function ownTty(): string | undefined {
@@ -70,7 +75,7 @@ function ownTty(): string | undefined {
   }
 }
 
-const liveRoots = new Set<{ stop(code: number): void }>();
+const liveRoots = new Set<{ stop(code: number, options: { terminalClosed: boolean }): void }>();
 let signalsInstalled = false;
 
 function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
@@ -96,7 +101,7 @@ function installSignals() {
   if (signalsInstalled) return;
   signalsInstalled = true;
   const stopAll = (code: number) => () => {
-    for (const root of [...liveRoots]) root.stop(code);
+    for (const root of [...liveRoots]) root.stop(code, { terminalClosed: true });
   };
   process.on("SIGTERM", stopAll(143));
   process.on("SIGHUP", stopAll(129));
@@ -122,10 +127,15 @@ export function createRoot(options: RootOptions = {}): Root {
   let stopping = false;
   let stopServingScreen: (() => void) | null = null;
   const relaunchFd = launched.PIXEL_RELAUNCH_FD ? Number(launched.PIXEL_RELAUNCH_FD) : null;
+  const resumeToken = options.sessionEnv ? options.sessionEnv[RESUME_TOKEN_ENV] : launched[RESUME_TOKEN_ENV];
+  const launcher = options.launcher ?? (options.sessionEnv ? null : parseResumeLauncher(launched[RESUME_LAUNCHER_ENV]));
+  const ownsTerminal = tty != null && !embed && !stream;
+  const resume = createResumeReporter(ownsTerminal ? resumeToken : undefined, launcher, (body) => engineRoot.reportResume(body));
 
-  const shutdown = (code: number) => {
+  const shutdown = (code: number, keepResume = false) => {
     if (stopping) return;
     stopping = true;
+    if (!keepResume) resume.clear();
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
     stopServingScreen?.();
@@ -195,7 +205,7 @@ export function createRoot(options: RootOptions = {}): Root {
     onHostClosed: () => shutdown(0),
     onEngineExit: (error) => {
       if (error) process.stderr.write(`pixel engine: ${error}\n`);
-      shutdown(error ? 1 : 0);
+      shutdown(error ? 1 : 0, error != null);
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
@@ -269,15 +279,17 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     loadURL,
     loadFile: (file, options) => loadURL(pathToFileURL(path.resolve(file)).href, options),
-    stop(code = 0) {
-      shutdown(code);
+    stop(code = 0, stopOptions = {}) {
+      shutdown(code, stopOptions.terminalClosed ?? false);
     },
     relaunch: relaunchFd != null
       ? (request) => {
           fs.writeSync(relaunchFd, JSON.stringify(request));
-          shutdown(0);
+          shutdown(0, true);
         }
       : null,
+    resumeSupported: resume.supported,
+    setResume: (args) => resume.report(args),
   };
 
   try {

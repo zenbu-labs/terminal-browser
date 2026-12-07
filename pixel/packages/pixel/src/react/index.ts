@@ -2,7 +2,7 @@ import "./node-binding";
 
 import { requestFrameRate } from "../web/frame-rate";
 import { createEngineRoot } from "./core";
-import type { PixelRoot, RootOptions, RootPlatform } from "./core";
+import type { EngineRoot, RootOptions, RootPlatform } from "./core";
 import { installConsoleCapture } from "./devtools/console-capture";
 import { exportProfile, setProfileDirectory } from "./devtools/export-profile";
 
@@ -29,6 +29,6 @@ const nodePlatform: RootPlatform = {
   },
 };
 
-export function createRoot(options: RootOptions = {}): PixelRoot {
+export function createRoot(options: RootOptions = {}): EngineRoot {
   return createEngineRoot(options, nodePlatform);
 }
