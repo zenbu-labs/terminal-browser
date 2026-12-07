@@ -199,7 +199,7 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
-  const displayScale = hostDisplayScale(terminal, env);
+  const displayScale = hostDisplayScale(terminal, env, electronDisplays, tty && !embed ? terminalWindowBounds : undefined);
   scaler = new PageScaler(electronDisplays, displayScale);
   scaler.resized(engineRoot.info);
 
@@ -215,12 +215,6 @@ export function createRoot(options: RootOptions = {}): Root {
     { quit: (entry: ViewEntry | null) => quit(entry) },
   );
   const views = registry;
-  if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
-    void terminalWindowBounds().then((bounds) => {
-      const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
-      if (ratio != null) zoomPages(views, ratio, scaler!.pageZoom);
-    });
-  }
 
   embedder = {
     hosts: () => views.hosts(),
