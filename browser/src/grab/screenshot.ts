@@ -85,9 +85,22 @@ async function captureRegion(view: WebViewHandle, region: GrabRegion): Promise<N
   }
 }
 
+function ensurePrivateDir(dir: string): void {
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const stat = fs.lstatSync(dir);
+  const uid = process.getuid?.();
+  if (!stat.isDirectory() || (uid != null && stat.uid !== uid)) {
+    throw new Error(`refusing to use unsafe screenshot directory: ${dir}`);
+  }
+}
+
 export function saveScreenshot(png: Buffer, pageUrl: string, root = screenshotRoot()): string {
-  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-  fs.chmodSync(root, 0o700);
+  ensurePrivateDir(path.dirname(root));
+  ensurePrivateDir(root);
   const base = path.join(root, stampedName(pageUrl));
   for (let i = 0; ; i++) {
     const file = i === 0 ? `${base}.png` : `${base}-${i + 1}.png`;
