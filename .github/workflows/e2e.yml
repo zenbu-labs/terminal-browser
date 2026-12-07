@@ -91,6 +91,7 @@ jobs:
         with:
           name: e2e-artifacts-${{ matrix.os }}
           path: e2e-artifacts
+          include-hidden-files: true
 
   release-smoke:
     strategy:
@@ -185,3 +186,4 @@ jobs:
         with:
           name: release-smoke-artifacts-${{ matrix.os }}
           path: release-smoke-artifacts
+          include-hidden-files: true
