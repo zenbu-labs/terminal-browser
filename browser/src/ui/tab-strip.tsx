@@ -4,7 +4,7 @@ import type { ContextMenuEvent, DragEvent, NodeHandle, Rect, Rgba, WheelEvent } 
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { usePulse } from "./pulse";
-import { mix, withAlpha } from "./theme";
+import { mix, veil, withAlpha } from "./theme";
 import type { Theme } from "./theme";
 import type { ChromeActions, TabRow } from "./types";
 
@@ -254,7 +254,7 @@ function TabFace({
   const raised = floating || (!single && tab.active && visible);
   const raisedFill = floating
     ? mix(theme.overlay, theme.fg, ACTIVE_TAB_ALPHA)
-    : withAlpha(theme.fg, Math.round(255 * ACTIVE_TAB_ALPHA));
+    : veil(theme, theme.fg, ACTIVE_TAB_ALPHA);
   return (
     <Box
       ref={node}
@@ -279,7 +279,7 @@ function TabFace({
           ? undefined
           : single
             ? theme.hover
-            : withAlpha(theme.fg, Math.round(255 * HOVER_TAB_ALPHA)),
+            : veil(theme, theme.fg, HOVER_TAB_ALPHA),
         flexShrink: !ghost && !floating && !scrolling ? 1 : 0,
         overflow: "hidden",
       }}
