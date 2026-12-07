@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ClipboardItem, clipboard } from "electron";
 import type { NativeImage, Rectangle, WebContents } from "electron";
@@ -7,8 +8,12 @@ import { stampedName } from "../record/paths";
 import type { GrabRegion } from "./grab";
 import type { Screenshot } from "./target";
 
-const OUTPUT_ROOT = "/tmp/terminal-browser/screenshots";
 const CAPTION_MAX_LINES = 24;
+
+function screenshotRoot(): string {
+  const uid = process.getuid?.();
+  return path.join(os.tmpdir(), uid == null ? "terminal-browser" : `terminal-browser-${uid}`, "screenshots");
+}
 
 const OVERLAY = `document.querySelector("[data-react-grab]")`;
 const HIDE_OVERLAY = `(() => {
@@ -80,14 +85,19 @@ async function captureRegion(view: WebViewHandle, region: GrabRegion): Promise<N
   }
 }
 
-function saveScreenshot(png: Buffer, pageUrl: string): string {
-  fs.mkdirSync(OUTPUT_ROOT, { recursive: true });
-  const base = path.join(OUTPUT_ROOT, stampedName(pageUrl));
+export function saveScreenshot(png: Buffer, pageUrl: string, root = screenshotRoot()): string {
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  fs.chmodSync(root, 0o700);
+  const base = path.join(root, stampedName(pageUrl));
   for (let i = 0; ; i++) {
     const file = i === 0 ? `${base}.png` : `${base}-${i + 1}.png`;
-    if (fs.existsSync(file)) continue;
-    fs.writeFileSync(file, png);
-    return file;
+    try {
+      fs.writeFileSync(file, png, { flag: "wx", mode: 0o600 });
+      return file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
   }
 }
 
