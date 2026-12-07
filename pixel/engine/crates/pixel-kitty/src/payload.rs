@@ -87,6 +87,9 @@ impl Kitty {
         if let Some(mut region) = pool.take(len) {
             fill(&mut region.bytes()[..len]);
             let name = region.name.clone();
+            if let Some(model) = self.watched_screen() {
+                model.remember_payload(&name, &region.bytes()[..len]);
+            }
             self.payloads.track(Payload::Shm(name.clone()));
             return Ok(name);
         }
@@ -99,7 +102,13 @@ impl Kitty {
             }
             other => other?,
         };
-        fill_shm(&fd, len, fill)?;
+        let model = self.watched_screen();
+        fill_shm(&fd, len, |out| {
+            fill(out);
+            if let Some(model) = model {
+                model.remember_payload(&name, out);
+            }
+        })?;
         self.payloads.track(Payload::Shm(name.clone()));
         Ok(name)
     }
@@ -114,7 +123,11 @@ impl Kitty {
         self.payload_bytes += data.len();
         std::fs::write(&path, data)?;
         self.payloads.track(Payload::File(path.clone()));
-        Ok(path.to_string_lossy().into_owned())
+        let name = path.to_string_lossy().into_owned();
+        if let Some(model) = self.watched_screen() {
+            model.remember_payload(&name, data);
+        }
+        Ok(name)
     }
 
     pub(crate) fn patch_medium(&self) -> Option<crate::kitty::Medium> {

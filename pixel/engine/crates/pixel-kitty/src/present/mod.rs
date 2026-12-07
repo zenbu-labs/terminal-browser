@@ -349,6 +349,10 @@ impl Kitty {
         if body.is_empty() {
             return Ok(0);
         }
+        let cell = self.cell();
+        if let Some(model) = self.watched_screen() {
+            model.feed(body, cell);
+        }
         let mut out = Vec::with_capacity(body.len() + 16);
         out.extend_from_slice(b"\x1b[?2026h");
         out.extend_from_slice(body);
