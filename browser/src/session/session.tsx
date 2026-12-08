@@ -647,6 +647,7 @@ class Session {
     if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
     const root = this.root;
     const tab = this.tabs.active;
+    const tabRows = this.tabs.view(this.renamingTab, this.settings.get("tabs.fullUrl") === "on");
     root.render(
       <>
         <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
@@ -660,8 +661,8 @@ class Session {
           tabScroll={this.settings.get("tabs.scroll") === "on"}
           tabs={
             this.ctx.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
-              ? this.tabs.view(this.renamingTab).map((tab) => ({ ...tab, agentControlled: false }))
-              : this.tabs.view(this.renamingTab)
+              ? tabRows.map((tab) => ({ ...tab, agentControlled: false }))
+              : tabRows
           }
           newTab={
             this.newTab
