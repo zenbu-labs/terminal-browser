@@ -101,7 +101,7 @@ impl Identity {
     }
 
     pub(super) fn deletes_before_replace(self) -> bool {
-        matches!(self, Identity::Ghostty { .. } | Identity::LibGhostty)
+        matches!(self, Identity::Ghostty { .. } | Identity::LibGhostty | Identity::Monstar)
     }
 
     pub(super) fn transient_images(self) -> bool {
