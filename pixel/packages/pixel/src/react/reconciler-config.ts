@@ -3,6 +3,7 @@ import { DefaultEventPriority } from "react-reconciler/constants";
 
 import { createNativeEngine, HostOptions, NativeEngine } from "./native";
 import { Color, parseColor, serializeStyle, Style } from "./styles";
+import { serializeShader, type ShaderUse } from "./shader";
 import { Surface, surfaceId } from "./surface";
 import { cancelKeys, isCancelable, PropagatingEvent } from "./events";
 
@@ -90,6 +91,15 @@ export interface SelectionPart {
   end: number;
 }
 
+export interface CopyPart extends SelectionPart {
+  rects: { x: number; y: number; w: number; h: number }[];
+}
+
+export interface CopyEvent extends PropagatingEvent {
+  text: string;
+  parts: CopyPart[];
+}
+
 export interface ContainerSelection {
   text: string;
   x: number;
@@ -124,11 +134,14 @@ export interface BoxProps extends PointerHandlers {
   style?: Style;
   id?: string;
   hidden?: boolean;
+  shader?: ShaderUse;
+  onShaderEnd?: (id: string) => void;
   onClickOutside?: (event: ClickEvent) => void;
   modal?: boolean;
   onScroll?: (event: ScrollEvent) => void;
   onStick?: (stuck: boolean) => void;
   onSelection?: (selection: ContainerSelection) => void;
+  onCopy?: (event: CopyEvent) => void;
   contentHeight?: number;
   surface?: Surface;
   children?: React.ReactNode;
@@ -154,18 +167,20 @@ export interface PathProps extends PointerHandlers {
 export interface TextSpan {
   start: number;
   end: number;
-  color: Color;
+  color?: Color;
   background?: Color;
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
   link?: string;
+  shader?: ShaderUse;
 }
 
 export interface TextProps extends PointerHandlers {
   style?: Style;
   id?: string;
+  onShaderEnd?: (id: string) => void;
   spans?: TextSpan[];
   children?: React.ReactNode;
 }
@@ -209,6 +224,7 @@ export interface CaretInfo {
   y: number;
   w: number;
   h: number;
+  selection: { start: number; end: number } | null;
 }
 
 export interface InputLine {
@@ -233,6 +249,7 @@ export interface InputGutter {
 export interface InputProps extends PointerHandlers {
   style?: Style;
   id?: string;
+  onShaderEnd?: (id: string) => void;
   defaultValue?: string;
   value?: string;
   defaultMarks?: MarkRef[];
@@ -436,10 +453,10 @@ function serializeProps(
     surface: props.surface ? surfaceId(props.surface) : undefined,
   };
   if ((type === "text" || type === "input" || type === "marked-text") && props.spans?.length) {
-    base.spans = props.spans.map((s) => ({
+    base.spans = props.spans.filter((s) => s.color != null).map((s) => ({
       start: s.start,
       end: s.end,
-      color: parseColor(s.color),
+      color: parseColor(s.color!),
       background: s.background && parseColor(s.background),
       bold: s.bold,
       italic: s.italic,
@@ -447,7 +464,10 @@ function serializeProps(
       strikethrough: s.strikethrough,
       link: s.link,
     }));
+    const shaded = props.spans.filter((s) => s.shader);
+    if (shaded.length) base.shaders = shaded.map((s) => ({ start: s.start, end: s.end, ...serializeShader(s.shader!) }));
   }
+  if (type === "box" && props.shader) base.shader = serializeShader(props.shader);
   if (type === "shape-path" && props.stroke) {
     base.shape = {
       d: props.d ?? "",

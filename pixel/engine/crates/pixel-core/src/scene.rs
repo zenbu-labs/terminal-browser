@@ -29,6 +29,46 @@ pub struct Item {
     pub inner: Vec<Op>,
     pub children: Vec<Arc<Item>>,
     pub after: Vec<Op>,
+    pub shader: Option<Box<ShaderRun>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ShaderRun {
+    pub key: u64,
+    pub node: u64,
+    pub id: String,
+    pub program: crate::shader::ShaderProgram,
+    pub params: Vec<crate::shader::ShaderValue>,
+    pub region: PxRect,
+    pub cells: Vec<crate::shader::ShaderCell>,
+    // The slot after each line break the span covers, where the selection highlight extends past the line's text.
+    pub breaks: Vec<crate::shader::ShaderCell>,
+    pub font: f32,
+    pub t: f32,
+    pub start: Option<std::time::Instant>,
+    pub ended: bool,
+    pub unclipped: bool,
+    pub reads: crate::shader::ShaderSource,
+    pub source: Vec<Op>,
+}
+
+impl ShaderRun {
+    pub fn frame(&self) -> pixel_shader::Frame<'_> {
+        self.frame_over(None, [0.0; 2])
+    }
+
+    // The region's top-left pixel in the view, as the host draws it: block outputs land at this plus their `pos`.
+    pub fn origin(&self) -> [f32; 2] {
+        [self.region.x.floor(), self.region.y.floor()]
+    }
+
+    pub fn frame_over<'a>(&'a self, pixels: Option<pixel_shader::Pixels<'a>>, view: [f32; 2]) -> pixel_shader::Frame<'a> {
+        self.program.0.frame(&pixel_shader::Source { t: self.t, size: [self.region.w, self.region.h], font: self.font, origin: self.origin(), view, cells: &self.cells, params: &self.params, pixels })
+    }
+
+    pub fn running(&self) -> bool {
+        !self.ended && !self.frame().ended()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -81,6 +121,7 @@ pub enum Op {
     Scrollbar(Scrollbar),
     Clip(PxRect),
     Unclip,
+    Shader(Box<ShaderRun>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +224,43 @@ impl Item {
         self.children.iter().find_map(|child| child.find(node))
     }
 
+    pub fn has_shaders(&self) -> bool {
+        let mut found = false;
+        self.shader_runs(&mut |_| found = true);
+        found
+    }
+
+    // Copies only the shared items on the way to a shader, so the rest stay shared.
+    pub fn shader_runs_mut(&mut self, each: &mut impl FnMut(&mut ShaderRun)) {
+        if let Some(run) = &mut self.shader {
+            each(run);
+        }
+        for op in self.ops.iter_mut().chain(self.inner.iter_mut()).chain(self.after.iter_mut()) {
+            if let Op::Shader(run) = op {
+                each(run);
+            }
+        }
+        for child in &mut self.children {
+            if child.has_shaders() {
+                Arc::make_mut(child).shader_runs_mut(each);
+            }
+        }
+    }
+
+    pub fn shader_runs<'a>(&'a self, each: &mut impl FnMut(&'a ShaderRun)) {
+        if let Some(run) = &self.shader {
+            each(run);
+        }
+        for op in self.ops.iter().chain(self.inner.iter()).chain(self.after.iter()) {
+            if let Op::Shader(run) = op {
+                each(run);
+            }
+        }
+        for child in &self.children {
+            child.shader_runs(each);
+        }
+    }
+
     pub fn scroll(&self) -> Option<&Scroll> {
         match &self.layer {
             Some(LayerKind::Scroll(scroll)) => Some(scroll),
@@ -221,6 +299,7 @@ impl Op {
             Op::Caret(caret) => caret.rect.outset(caret.px * 0.5),
             Op::Scrollbar(bar) => bar.track.map_or(bar.thumb.0, |(track, _)| track.union(bar.thumb.0)),
             Op::Clip(_) | Op::Unclip => return None,
+            Op::Shader(run) => run.source.iter().filter_map(Op::reach).fold(run.region, PxRect::union),
         };
         let rect = rect.outset(2.0);
         (!rect.is_empty()).then_some(rect)

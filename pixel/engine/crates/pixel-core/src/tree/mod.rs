@@ -272,6 +272,8 @@ pub struct Props {
     pub mouse_down_cancel: bool,
     pub spans: Vec<TextSpan>,
     pub links: Vec<TextLink>,
+    pub shaders: Vec<crate::shader::SpanShader>,
+    pub shader: Option<crate::shader::ShaderProps>,
 }
 
 pub(crate) struct InputState {
@@ -354,6 +356,9 @@ pub(crate) struct RNode {
     pub mouse_down_cancel: bool,
     pub spans: Vec<TextSpan>,
     pub links: Vec<TextLink>,
+    pub shaders: Vec<crate::shader::SpanShader>,
+    pub shader: Option<crate::shader::ShaderProps>,
+    pub clocks: HashMap<String, crate::shader::ShaderClock>,
     pub last_scroll_emit: (f32, f32),
     pub bar: BarState,
     pub bar_x: BarState,
@@ -692,6 +697,20 @@ impl Tree {
         self.get_mut(id).expect("node id is live")
     }
 
+    pub fn shader_ended(&self, id: NodeId, shader: &str) -> bool {
+        self.get(id).and_then(|n| n.clocks.get(shader)).is_some_and(|c| c.ended)
+    }
+
+    pub(crate) fn end_shader(&mut self, id: NodeId, shader: &str) -> bool {
+        match self.get_mut(id).and_then(|n| n.clocks.get_mut(shader)) {
+            Some(clock) if !clock.ended => {
+                clock.ended = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn create(&mut self, props: Props) -> NodeId {
         let modal = props.modal;
         let single_line = !props.style.wrap;
@@ -769,6 +788,13 @@ impl Tree {
             mouse_down_cancel: props.mouse_down_cancel,
             spans: props.spans,
             links: props.links,
+            clocks: {
+                let mut clocks = HashMap::new();
+                crate::shader::sync_clocks(&mut clocks, shader_ids(&props.shaders, &props.shader), Instant::now());
+                clocks
+            },
+            shaders: props.shaders,
+            shader: props.shader,
             last_scroll_emit: (0.0, 0.0),
             bar: BarState::default(),
             bar_x: BarState::default(),
@@ -992,6 +1018,12 @@ impl Tree {
         }
         if node.spans != props.spans {
             node.spans = props.spans;
+            changed = true;
+        }
+        if node.shaders != props.shaders || node.shader != props.shader {
+            crate::shader::sync_clocks(&mut node.clocks, shader_ids(&props.shaders, &props.shader), Instant::now());
+            node.shaders = props.shaders;
+            node.shader = props.shader;
             changed = true;
         }
         node.links = props.links;
@@ -3074,22 +3106,19 @@ impl Tree {
                 }
             })
         };
-        let mut parts = Vec::new();
         let mut rect: Option<PxRect> = None;
         for &id in &self.paint_order {
-            let Some(range) = self.doc_selection_range(id) else {
+            if self.doc_selection_range(id).is_none() {
                 continue;
-            };
+            }
             if let Some(v) = self.visible_rect(id)
                 && v.w > 0.0
                 && v.h > 0.0
             {
                 rect = union(rect, v);
             }
-            if let Some(key) = self.key_of(id) {
-                parts.push((key.to_string(), range));
-            }
         }
+        let parts = self.doc_selection_parts().into_iter().map(|(key, start, end)| (key, start..end)).collect();
         let mut bands: Option<PxRect> = None;
         for (_, group, _) in self.doc_selection_blocks(fonts) {
             for band in group {
@@ -3112,8 +3141,46 @@ impl Tree {
         self.doc.selected_text(self)
     }
 
+    pub(crate) fn doc_selection_parts(&self) -> Vec<(String, usize, usize)> {
+        self.paint_order
+            .iter()
+            .filter_map(|&id| {
+                let range = self.doc_selection_range(id)?;
+                Some((self.key_of(id)?.to_string(), range.start, range.end))
+            })
+            .collect()
+    }
+
     pub(crate) fn doc_selected_rich(&self) -> Option<crate::selection::RichSelection> {
         self.doc.selected_rich(self)
+    }
+
+    // One rect per wrapped line the byte range covers, in view pixels, as the selection highlight draws it.
+    pub(crate) fn range_rects(&self, id: NodeId, range: std::ops::Range<usize>, fonts: &[crate::fonts::Font]) -> Vec<PxRect> {
+        let (Some(geometry), Some(text)) = (self.input_geometry(id).or_else(|| self.text_geometry(id)), self.text_of(id)) else {
+            return Vec::new();
+        };
+        if fonts.is_empty() {
+            return Vec::new();
+        }
+        let marks = self.get(id).map_or(&[][..], |node| node.marks());
+        let font = &fonts[geometry.font.min(fonts.len() - 1)];
+        let px = geometry.px;
+        let line_h = crate::text_input::line_height(font, px);
+        let lines = crate::wrap::wrap_lines(text, font, px, geometry.max_width, marks);
+        lines
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let (from, to) = (range.start.max(line.start), range.end.min(line.end));
+                if from >= to || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+                    return None;
+                }
+                let x1 = crate::text_metrics::measure_marked(font, text, line.start..from, px, marks);
+                let x2 = crate::text_metrics::measure_marked(font, text, line.start..to, px, marks);
+                Some(PxRect { x: geometry.origin.0 + x1, y: geometry.origin.1 + line_h * i as f32, w: x2 - x1, h: line_h })
+            })
+            .collect()
     }
 
     pub(crate) fn doc_selection_ranges(&self) -> Vec<(NodeId, std::ops::Range<usize>)> {
@@ -3324,3 +3391,7 @@ impl DocLayout for Tree {
 }
 #[cfg(test)]
 mod tests;
+
+fn shader_ids(shaders: &[crate::shader::SpanShader], shader: &Option<crate::shader::ShaderProps>) -> impl Iterator<Item = String> {
+    shaders.iter().map(|s| s.shader.id.clone()).chain(shader.iter().map(|s| s.id.clone())).collect::<Vec<_>>().into_iter()
+}

@@ -27,7 +27,7 @@ fn painted(tree: &mut Tree, window: (u32, u32), cursor: Option<(f32, f32)>) -> C
     let hovered = cursor.map_or_else(Vec::new, |(x, y)| tree.hit_path(x, y));
     tree.set_hovered(hovered);
     let scene = record_scene(tree, &[font()]);
-    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None);
+    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None, None);
     canvas
 }
 
@@ -686,7 +686,7 @@ fn static_text_marks_place_widgets_like_inputs() {
 fn paint_now(tree: &Tree, window: (u32, u32)) -> Canvas {
     let mut canvas = Canvas::new(window.0, window.1);
     let scene = record_scene(tree, &[font()]);
-    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None);
+    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None, None);
     canvas
 }
 
@@ -1186,4 +1186,53 @@ fn every_list_on_screen_gets_a_layer_however_many_there_are() {
     let tree = tree_of((240.0, 100.0), vec![row]);
     let layers = rendered_layers(&tree, (240, 100));
     assert_eq!(layers.iter().map(|l| l.area).collect::<Vec<_>>(), (0..6).map(|i| px(i * 40, 0, 40, 100)).collect::<Vec<_>>());
+}
+
+fn line_of(text: &str, spans: Vec<TextSpan>) -> Desc {
+    Desc {
+        style: Style {
+            padding: Edges { left: 3.4, right: 0.0, top: 1.6, bottom: 0.0 },
+            color: Some([255, 255, 255, 255]),
+            ..Style::default()
+        },
+        text: Some(text.into()),
+        spans,
+        ..Desc::default()
+    }
+}
+
+#[test]
+fn spans_draw_every_glyph_where_the_same_text_without_spans_draws_it() {
+    let text = "git add --all and the rest";
+    let span = |start: usize, end: usize| TextSpan { start, end, color: [255, 255, 255, 255], ..TextSpan::default() };
+    let plain = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, Vec::new())]), (400, 40), None);
+    for spans in [vec![span(0, 26)], vec![span(4, 7)], (0..26).map(|i| span(i, i + 1)).collect()] {
+        let spanned = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, spans)]), (400, 40), None);
+        assert!(plain.pixels == spanned.pixels, "a span moved or changed the glyphs");
+    }
+}
+
+#[test]
+fn a_list_keeps_no_scroll_layer_while_a_shader_runs_in_it() {
+    let program = pixel_core::shader::ShaderProgram(std::sync::Arc::new(pixel_core::shader::Program::compile("pxs 1\nblocks { tint = #ff0000 }").unwrap()));
+    let rows = |shader: Option<f32>| {
+        let mut tree = tree_of((200.0, 200.0), vec![Desc {
+            style: Style { width: Dimension::Px(200.0), height: Dimension::Px(200.0), overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+            children: (0..20)
+                .map(|i| Desc {
+                    style: Style { height: Dimension::Px(20.0), ..Style::default() },
+                    text: Some(format!("row {i}")),
+                    spans: vec![TextSpan { start: 0, end: 3, color: [255, 255, 255, 255], ..TextSpan::default() }],
+                    shaders: shader.filter(|_| i == 2).map(|t| pixel_core::shader::SpanShader { start: 0, end: 3, shader: pixel_core::shader::ShaderProps::new("s", program.clone()).at(t) }).into_iter().collect(),
+                    ..Desc::default()
+                })
+                .collect(),
+            ..Desc::default()
+        }]);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+        let scene = record_scene(&tree, &[font()]);
+        crate::scroll_layers(&scene.root).len()
+    };
+    assert_eq!(rows(None), 1);
+    assert_eq!(rows(Some(0.0)), 0);
 }

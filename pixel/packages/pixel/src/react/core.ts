@@ -13,7 +13,7 @@ import {
   reconciler,
 } from "./reconciler-config";
 import { isCancelable, propagate, propagatingEvent } from "./events";
-import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
+import { PasteEvent, type CopyEvent, type CopyPart, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
@@ -92,6 +92,8 @@ export type {
   ClickEvent,
   ContextMenuEvent,
   ContainerSelection,
+  CopyEvent,
+  CopyPart,
   DragEvent,
   EventMods,
   MouseMoveEvent,
@@ -123,6 +125,8 @@ export type {
   TerminalColors,
   TerminalStream,
 } from "./native";
+export { shader, ShaderError } from "./shader";
+export type { Shader, ShaderParam, ShaderParamType, ShaderUse } from "./shader";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
@@ -137,7 +141,7 @@ export type {
   CaptureIndex,
 } from "./surface";
 export { Markdown } from "./markdown";
-export type { MarkdownProps, MarkdownTheme } from "./markdown";
+export type { MarkdownProps, MarkdownShader, MarkdownTheme } from "./markdown";
 export { openDevtools, closeDevtools, toggleDevtools, requestLayout, engineOp };
 
 export function requestClipboardImage(): void {
@@ -189,6 +193,8 @@ export interface RootOptions {
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
   onPaste?: (event: PasteEvent) => void;
+  onCopy?: (event: CopyEvent) => void;
+  copyOnSelect?: boolean;
   onFocus?: (focused: boolean) => void;
   onVisible?: (visible: boolean) => void;
   onEngineExit?: (error: string | null) => void;
@@ -252,6 +258,7 @@ export interface PixelRoot {
   nudgeResize(): void;
   queryLayout(ids?: number[]): void;
   setClearColor(color: Rgba): void;
+  setCopyOnSelect(on: boolean): void;
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
@@ -307,6 +314,8 @@ interface EngineEventJson {
   lines?: InputLine[];
   source?: string;
   request?: number;
+  selection?: { start: number; end: number } | null;
+  shader?: string;
   applyMs?: number;
   seq?: number;
   token?: number;
@@ -469,6 +478,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         props?.onChange?.(event.text!, {
           cursor: event.cursor ?? 0,
           ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+          selection: event.selection ?? null,
           source: (event.source as ChangeSource) ?? "edit",
           marks: (event.marks as MarkRef[] | undefined) ?? [],
         });
@@ -479,7 +489,13 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         props?.onCaret?.({
           cursor: event.cursor ?? 0,
           ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+          selection: event.selection ?? null,
         });
+        break;
+      }
+      case "shaderEnd": {
+        const props = bridge.propsById[view]?.get(event.node!);
+        props?.onShaderEnd?.(event.shader!);
         break;
       }
       case "lines": {
@@ -540,6 +556,11 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           h: event.h ?? 0,
           parts: (event.parts ?? []) as SelectionPart[],
         });
+        break;
+      }
+      case "copy": {
+        const copy = propagate(propsOf(view), event.targets ?? [], "onCopy", propagatingEvent({ text: event.text ?? "", parts: (event.parts ?? []) as CopyPart[] }));
+        if (!copy.propagationStopped && view === APP_VIEW) options.onCopy?.(copy);
         break;
       }
       case "drag": {
@@ -795,6 +816,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     bridge.push(APP_VIEW, { op: "setDefaultMenu", on: false });
     bridge.flush();
   }
+  if (options.copyOnSelect) {
+    bridge.push(APP_VIEW, { op: "setCopyOnSelect", on: true });
+    bridge.flush();
+  }
 
   /**
    * 
@@ -929,6 +954,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     queryLayout,
     setClearColor(color: Rgba) {
       bridge.push(APP_VIEW, { op: "setClearColor", color });
+      bridge.flush();
+    },
+    setCopyOnSelect(on: boolean) {
+      bridge.push(APP_VIEW, { op: "setCopyOnSelect", on });
       bridge.flush();
     },
     requestClipboardImage() {

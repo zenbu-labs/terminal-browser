@@ -212,3 +212,7 @@ pub fn sleep_until(deadline: Instant) {
     crate::throttle::sleep_until(deadline)
 }
 
+pub fn wait_readable<const N: usize>(fds: [std::os::fd::BorrowedFd<'_>; N], timeout: Option<Duration>) -> io::Result<[bool; N]> {
+    crate::throttle::wait_readable(fds, timeout)
+}
+

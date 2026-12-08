@@ -1,15 +1,17 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
 mod moved;
 
 use crate::fonts::Font;
-use crate::scene::{BarState, Caret, Fills, Icon, Image, Item, LayerKind, Op, Scene, Scroll, Scrollbar, Shift, Surface, Text, TextStyle};
+use crate::scene::{BarState, Caret, Fills, Icon, Image, Item, LayerKind, Op, Scene, Scroll, Scrollbar, ShaderRun, Shift, Surface, Text, TextStyle};
 use crate::scroll::Axis;
 use crate::style::{Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
-use crate::text_metrics::{measure_marked, measure_text};
+use crate::shader::{ShaderCell, ShaderClock, ShaderProps, ShaderSource, SpanShader};
+use crate::text_metrics::{char_advance, measure_marked, measure_text};
 use crate::tree::{NodeId, PaintedSelection, PxRect, SlotKind, TextSpan, Tree};
 use crate::wrap::wrap_lines;
 
@@ -231,6 +233,10 @@ impl Recorder<'_> {
             }
             return;
         }
+        if old.shader != new.shader {
+            self.damage(old.extent.union(old.bounds), old_clip);
+            self.damage(new.extent.union(new.bounds), clip);
+        }
         if old.mask != new.mask || old.backdrop != new.backdrop {
             self.damage(old.extent, old_clip);
             self.damage(new.extent, clip);
@@ -373,6 +379,11 @@ impl Recorder<'_> {
         }
         let enclosing = block.or(enclosing);
         self.text(id, hovered, enclosing.is_some(), &mut item.inner);
+        if let Some(shader) = &node.shader {
+            let (x0, y0) = (rect.x.floor(), rect.y.floor());
+            let region = rect_of(x0, y0, (rect.x + rect.w).ceil() - x0, (rect.y + rect.h).ceil() - y0);
+            item.shader = Some(Box::new(shader_run(id, &node.clocks, shader, region, Vec::new(), node.resolved.px, Vec::new())));
+        }
 
         Some((item, enclosing))
     }
@@ -490,6 +501,15 @@ impl Recorder<'_> {
                 marks,
             })
         };
+        let runs = TextRuns::of(tree, id, fonts, origin.0, color);
+        let shaders: Vec<(&SpanShader, Range<usize>)> = node
+            .shaders
+            .iter()
+            .map(|s| (s, s.start.min(text.len())..s.end.min(text.len())))
+            .filter(|(_, range)| text.is_char_boundary(range.start) && text.is_char_boundary(range.end))
+            .collect();
+        let owner = |at: usize| shaders.iter().position(|(_, range)| range.contains(&at));
+        let mut sources: Vec<Vec<Op>> = vec![Vec::new(); shaders.len()];
         for (i, line) in lines.iter().enumerate() {
             let top = origin.1 + line_h * i as f32;
             if top + 2.0 * line_h < visible.y {
@@ -498,47 +518,22 @@ impl Recorder<'_> {
             if top - line_h > visible.y + visible.h {
                 break;
             }
-            let cut = node
-                .style
-                .ellipsis
-                .as_ref()
-                .filter(|_| !node.style.wrap && marks.is_empty() && node.input.is_none())
-                .and_then(|ellipsis| crate::wrap::cut_line(text, line.clone(), ellipsis, font, px, (rect.w - padding.0 - padding.2).max(0.0)));
-            if node.spans.is_empty() {
-                let (shown_text, shown_marks) = match &cut {
-                    Some(cut) => (format!("{}{}{}", &text[line.start..cut.from], cut.marker, &text[cut.to..line.end]), Vec::new()),
-                    None => (text[line.clone()].to_string(), rebased(marks, line.clone())),
-                };
-                let width = measure_marked(font, &shown_text, 0..shown_text.len(), px, &shown_marks);
-                out.push(run(shown_text, origin.0, top, font_index, width, color, TextStyle::Run, shown_marks));
-                continue;
-            }
-            let pieces: Vec<(Range<usize>, Option<&str>)> = match &cut {
-                Some(cut) => vec![(line.start..cut.from, None), (cut.from..cut.from, Some(cut.marker.as_str())), (cut.to..line.end, None)],
-                None => vec![(line.clone(), None)],
-            };
-            let mut x = origin.0;
-            for (piece, marker) in pieces {
-                let segments: Vec<(String, TextSpan, f32, Vec<Mark>)> = match marker {
-                    Some(marker) => {
-                        let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
-                        let span = split_by_spans(at, &node.spans, color).first().map_or(TextSpan { color, ..TextSpan::default() }, |(_, span)| *span);
-                        vec![(marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
-                    }
-                    None => split_by_spans(piece, &node.spans, color)
-                        .into_iter()
-                        .filter_map(|(range, span)| {
-                            let segment = text.get(range.clone())?.to_string();
-                            Some((segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
-                        })
-                        .collect(),
-                };
-                for (segment, span, width, segment_marks) in segments {
-                    let face = font.variant(span.bold, span.italic).min(fonts.len() - 1);
-                    let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
-                    out.push(run(segment, x, top, face, width, span.color, style, segment_marks));
-                    x += width;
+            for run in runs.iter().flat_map(|runs| runs.line(line.clone(), top)) {
+                match run.source.and_then(owner) {
+                    Some(k) => sources[k].push(Op::Text(run.text)),
+                    None => out.push(Op::Text(run.text)),
                 }
+            }
+        }
+        if let Some(runs) = &runs {
+            for ((shader, range), source) in shaders.iter().zip(sources) {
+                let (cells, breaks) = shader_cells(runs, &lines, range.clone(), origin.1, line_h, font, px);
+                let ink = if shader.shader.source == ShaderSource::Cells { 0.0 } else { (px * 0.25).ceil() };
+                let margin = ink + shader.shader.margin.max(0.0).ceil();
+                let region = cell_region(cells.iter().chain(&breaks), margin).unwrap_or(rect_of(origin.0.floor(), origin.1.floor(), 0.0, 0.0));
+                let local = |cells: Vec<ShaderCell>| cells.iter().map(|c| ShaderCell { x: c.x - region.x, y: c.y - region.y, w: c.w, h: c.h }).collect();
+                let run = ShaderRun { breaks: local(breaks), ..shader_run(id, &node.clocks, &shader.shader, region, local(cells), px, source) };
+                out.push(Op::Shader(Box::new(run)));
             }
         }
         if let Some(state) = &node.input
@@ -618,6 +613,197 @@ fn layer(tree: &Tree, id: NodeId) -> Option<LayerKind> {
     } else {
         None
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LineRun {
+    pub(crate) source: Option<usize>,
+    pub(crate) text: Text,
+}
+
+pub(crate) struct TextRuns<'a> {
+    text: &'a str,
+    fonts: &'a [Font],
+    font_index: usize,
+    px: f32,
+    ascent: f32,
+    marks: &'a [Mark],
+    spans: &'a [TextSpan],
+    ellipsis: Option<(&'a crate::style::Ellipsis, f32)>,
+    x: f32,
+    color: Color,
+    cuts: Vec<usize>,
+}
+
+impl<'a> TextRuns<'a> {
+    pub(crate) fn of(tree: &'a Tree, id: NodeId, fonts: &'a [Font], x: f32, color: Color) -> Option<Self> {
+        let node = tree.get(id)?;
+        let text = node.text.as_deref()?;
+        let font_index = node.resolved.font.min(fonts.len().checked_sub(1)?);
+        let px = node.resolved.px;
+        let ascent = fonts[font_index].horizontal_line_metrics(px)?.ascent;
+        let marks = node.marks();
+        let room = tree
+            .taffy
+            .layout(node.taffy)
+            .map_or(node.abs.w, |l| node.abs.w - l.padding.left - l.border.left - l.padding.right - l.border.right)
+            .max(0.0);
+        let ellipsis = node
+            .style
+            .ellipsis
+            .as_ref()
+            .filter(|_| !node.style.wrap && marks.is_empty() && node.input.is_none())
+            .map(|ellipsis| (ellipsis, room));
+        let cuts = node.shaders.iter().flat_map(|s| [s.start, s.end]).filter(|&at| text.is_char_boundary(at.min(text.len()))).collect();
+        Some(TextRuns { text, fonts, font_index, px, ascent, marks, spans: &node.spans, ellipsis, x, color, cuts })
+    }
+
+    // Shader ranges start and end their own runs, whichever style spans cover them.
+    fn cut(&self, range: Range<usize>) -> Vec<Range<usize>> {
+        let mut at: Vec<usize> = self.cuts.iter().copied().filter(|&c| c > range.start && c < range.end).collect();
+        at.sort_unstable();
+        at.dedup();
+        let mut pieces = Vec::new();
+        let mut from = range.start;
+        for c in at {
+            pieces.push(from..c);
+            from = c;
+        }
+        pieces.push(from..range.end);
+        pieces
+    }
+
+    // Each run's `source` is the byte offset in the node's text where the run's text starts; the ellipsis marker has none.
+    pub(crate) fn line(&self, line: Range<usize>, top: f32) -> Vec<LineRun> {
+        let (text, font, px, marks) = (self.text, &self.fonts[self.font_index], self.px, self.marks);
+        let run = |source: Option<usize>, string: String, x: f32, face: usize, width: f32, color: Color, style: TextStyle, marks: Vec<Mark>| LineRun {
+            source,
+            text: Text {
+                text: string,
+                font: self.font_index,
+                face,
+                px,
+                x,
+                top,
+                ascent: self.ascent,
+                width,
+                color,
+                bold: self.fonts[face].bold,
+                italic: self.fonts[face].italic,
+                style,
+                marks,
+            },
+        };
+        let cut = self.ellipsis.and_then(|(ellipsis, room)| crate::wrap::cut_line(text, line.clone(), ellipsis, font, px, room));
+        let pieces: Vec<(Range<usize>, Option<&str>)> = match &cut {
+            Some(cut) => vec![(line.start..cut.from, None), (cut.from..cut.from, Some(cut.marker.as_str())), (cut.to..line.end, None)],
+            None if self.spans.is_empty() && !self.cuts.iter().any(|&at| at > line.start && at < line.end) => {
+                let shown = rebased(marks, line.clone());
+                let width = measure_marked(font, &text[line.clone()], 0..line.len(), px, &shown);
+                return vec![run(Some(line.start), text[line.clone()].to_string(), self.x, self.font_index, width, self.color, TextStyle::Run, shown)];
+            }
+            None => vec![(line.clone(), None)],
+        };
+        let mut x = self.x.trunc();
+        let mut out = Vec::new();
+        for (piece, marker) in pieces {
+            let segments: Vec<(Option<usize>, String, TextSpan, f32, Vec<Mark>)> = match marker {
+                Some(marker) => {
+                    let at = piece.start.saturating_sub(1).max(line.start)..piece.start.max(line.start + 1).min(line.end);
+                    let span = split_by_spans(at, self.spans, self.color).first().map_or(TextSpan { color: self.color, ..TextSpan::default() }, |(_, span)| *span);
+                    vec![(None, marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
+                }
+                None => split_by_spans(piece, self.spans, self.color)
+                    .into_iter()
+                    .flat_map(|(range, span)| self.cut(range).into_iter().map(move |piece| (piece, span)))
+                    .filter_map(|(range, span)| {
+                        let segment = text.get(range.clone())?.to_string();
+                        Some((Some(range.start), segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
+                    })
+                    .collect(),
+            };
+            for (source, segment, span, width, segment_marks) in segments {
+                let face = font.variant(span.bold, span.italic).min(self.fonts.len() - 1);
+                let style = TextStyle::Span { underline: span.underline, strikethrough: span.strikethrough };
+                out.push(run(source, segment, x, face, width, span.color, style, segment_marks));
+                x += width;
+            }
+        }
+        out
+    }
+}
+
+fn shader_run(id: NodeId, clocks: &HashMap<String, ShaderClock>, props: &ShaderProps, region: PxRect, cells: Vec<ShaderCell>, font: f32, source: Vec<Op>) -> ShaderRun {
+    let clock = clocks.get(&props.id);
+    let start = clock.filter(|_| props.time.is_none()).map(|c| c.start);
+    let t = props.time.unwrap_or_else(|| start.map_or(0.0, |s| s.elapsed().as_secs_f32() * 1000.0));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (id.to_bits(), &props.id).hash(&mut hasher);
+    ShaderRun {
+        key: hasher.finish(),
+        node: id.to_bits(),
+        id: props.id.clone(),
+        program: props.program.clone(),
+        params: props.params.clone(),
+        region,
+        cells,
+        breaks: Vec::new(),
+        font,
+        t,
+        start,
+        ended: start.is_some() && clock.is_some_and(|c| c.ended),
+        unclipped: props.unclipped,
+        reads: props.source,
+        source,
+    }
+}
+
+fn shader_cells(runs: &TextRuns<'_>, lines: &[Range<usize>], range: Range<usize>, top: f32, line_h: f32, font: &Font, px: f32) -> (Vec<ShaderCell>, Vec<ShaderCell>) {
+    let (mut cells, mut breaks) = (Vec::new(), Vec::new());
+    for (i, line) in lines.iter().enumerate() {
+        if line.start >= range.end || line.end <= range.start {
+            continue;
+        }
+        let row = top + line_h * i as f32;
+        let line_runs = runs.line(line.clone(), row);
+        let line_end = line_runs.last().map(|run| run.text.x + run.text.width);
+        for run in line_runs {
+            let Some(source) = run.source else { continue };
+            let t = &run.text;
+            let mut pen = match t.style {
+                TextStyle::Run => t.x.trunc(),
+                _ => t.x,
+            };
+            for (offset, ch) in t.text.char_indices() {
+                let advance = char_advance(font, ch, offset, px, &t.marks);
+                if range.contains(&(source + offset)) && ch != '\n' {
+                    cells.push(ShaderCell { x: pen, y: row, w: advance, h: line_h });
+                }
+                pen += advance;
+            }
+        }
+        if let Some(x) = line_end
+            && range.contains(&line.end)
+            && runs.text[line.end..].starts_with('\n')
+        {
+            breaks.push(ShaderCell { x, y: row, w: measure_text(font, " ", px), h: line_h });
+        }
+    }
+    (cells, breaks)
+}
+
+fn cell_region<'a>(cells: impl IntoIterator<Item = &'a ShaderCell>, margin: f32) -> Option<PxRect> {
+    let mut cells = cells.into_iter().peekable();
+    let first = *cells.peek()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x + first.w, first.y + first.h);
+    for c in cells {
+        x0 = x0.min(c.x);
+        y0 = y0.min(c.y);
+        x1 = x1.max(c.x + c.w);
+        y1 = y1.max(c.y + c.h);
+    }
+    let (x0, y0) = ((x0 - margin).floor(), (y0 - margin).floor());
+    Some(rect_of(x0, y0, (x1 + margin).ceil() - x0, (y1 + margin).ceil() - y0))
 }
 
 fn rebased(marks: &[Mark], line: Range<usize>) -> Vec<Mark> {

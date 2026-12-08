@@ -110,6 +110,8 @@ function createRoot(options?: RootOptions): Root
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
 | `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
+| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd/ctrl+c or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
+| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd/ctrl+c does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
@@ -139,6 +141,7 @@ function createRoot(options?: RootOptions): Root
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
+| `setCopyOnSelect(on)` | turns `copyOnSelect` on or off |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
 | `createSurface(): Surface` | creates a pixel surface for `<Box surface>` |
 | `setRender({ maxFps?, highlightTransmits?, frameEvents?, tiles? })` | frame rate cap and render debug options; `tiles` (`"auto"`, `"on"`, `"off"`) sends image updates as non overlapping tiles instead of overlaid patches; `"auto"` tiles in rex |
@@ -213,17 +216,104 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 | component | props (file:line) |
 | --- | --- |
-| `Box` | `BoxProps` `:123`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; it bubbles like other pointer events, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it; pointer events stop bubbling at it, but key events from a focused input inside it still reach `onKey`/`onKeyCapture` on its ancestors), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (a layout change under a still pointer fires leave, never enter), `onMouseDown(MouseDownEvent)`, `onKey(KeyEvent)`, the `on…Capture` variants, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
-| `Text` | `TextProps` `:166`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:233`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (passive by default: it sees the paste after it lands. Wrapped in `cancelable(...)` it runs before pasted text is inserted and `event.preventDefault()` keeps it out; it must be called synchronously. The engine waits for a cancelable handler, and keys typed meanwhile land after the paste), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Box` | `BoxProps` `:123`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; it bubbles like other pointer events, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it; pointer events stop bubbling at it, but key events from a focused input inside it still reach `onKey`/`onKeyCapture` on its ancestors), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (a layout change under a still pointer fires leave, never enter), `onMouseDown(MouseDownEvent)`, `onKey(KeyEvent)`, the `on…Capture` variants, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `onCopy(CopyEvent)` (after a copy of a selection inside this box, or from an `Input` inside it; bubbles from the innermost box holding everything copied up to the root option, see `RootOptions.onCopy`), `contentHeight`, `surface: Surface`, `shader: ShaderUse`, `onShaderEnd(id)` (see Shaders) |
+| `Text` | `TextProps` `:166`. children must be strings or numbers. `spans: { start, end, color?, background?, bold?, italic?, underline?, strikethrough?, shader? }[]` (a span without `color` only carries its `shader` and leaves the text's look alone), `onShaderEnd(id)`, `onClick`, `onMouseEnter`, `onMouseLeave` |
+| `Input` | `InputProps` `:233`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)` (`CaretInfo` and `ChangeInfo` carry `selection: { start, end } | null`, the selected byte range), `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (passive by default: it sees the paste after it lands. Wrapped in `cancelable(...)` it runs before pasted text is inserted and `event.preventDefault()` keeps it out; it must be called synchronously. The engine waits for a cancelable handler, and keys typed meanwhile land after the paste), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans` (as on `Text`, `shader` included), `onShaderEnd(id)`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
 | `Image` | `ImageProps` `:270`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
 | `Path` | `PathProps` `:144`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
 | `MarkedText` | `MarkedTextProps` `:255`. `text`, `marks`, `renderMark`, `serializeMark` |
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
-| `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `onImageClick(src)` (a click on an image block, given the path or url as written), `highlight`, `highlightBg` |
+| `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `onImageClick(src)` (a click on an image block, given the path or url as written), `highlight`, `highlightBg`, `id` (starts the key of every text node it renders: block `i` is `${id}:${i}`, table cell `r`, `c` of block `i` is `${id}:${i}:${r}:${c}`; defaults to an id unique to the instance, so selection and copy parts always say which Markdown they came from), `shaders: MarkdownShader[]` (`{ key, start, end, shader }`: a span shader on bytes `start`..`end` of the text node `key`, the same keys and byte ranges `SelectionPart`s and `CopyEvent` parts report, so a copy's parts can be handed straight back; a range across blocks is one entry per block with the same shader `id`) |
 | `WebView` | see WebView |
 | `Video` | `packages/pixel/src/video.tsx`. `src`, `fit: "contain" \| "cover" \| "fill"`, `muted`, `loop`, `rate`, `volume`, `range`, `onReady`, `onTime`, `onState`, `ref` → `VideoHandle`, plus `Box` props except `surface` and `children`. See Video |
 | `DevTools` | `packages/pixel/src/devtools.tsx:100`. `target: RefObject<WebViewHandle> \| WebViewHandle`, `dock: "bottom" \| "right"`, `panel`, `onAction("close" \| "dock-bottom" \| "dock-right")`, `style`, `keepFrame` |
+
+### Shaders
+
+A shader is a small program in the pxs language that moves and recolours the pixels of a text span or a box, frame by frame, entirely inside the engine. The normative definition of the language is `engine/crates/pixel-shader/SPEC.md`; this is a summary.
+
+```ts
+shader(source: string): Shader            // compiles synchronously; throws ShaderError { kind, line, column, message } on bad source
+ShaderUse { program: Shader, id: string, params?: Record<string, number | [number, number] | Color>, time?: number, overflow?: "clip" | "visible", source?: "ink" | "cells", margin?: number }
+```
+
+Put a `ShaderUse` on a span (`spans: [{ start, end, color, shader }]` on `Text` or `Input`) or on a `Box` (`shader`). The engine renders what it would draw there once into an offscreen buffer (the span's glyphs, or the box with its subtree, inside the box's rectangle), cuts it into square blocks, and runs the program over the blocks every frame. It knows where the span is through wraps, scrolls and resizes, so the app never measures text. Output may fly outside the source; it is clipped to the nearest clipping ancestor (or only to the window with `overflow: "visible"`) and never changes layout. Only the area the effect covered last frame or covers now is repainted, and nothing runs while no shader is live.
+
+A span shader's `source` says what it reads. `"ink"` (the default) is the span's glyphs alone, drawn on a clear buffer, so output outside the glyphs shows what is behind. `"cells"` is everything drawn in the span's cells up to and including its glyphs: the background, a span `background`, the selection highlight, the glyphs. The cells include a one-space slot after each line break inside the span, where the selection highlight reaches past the line's text, so a moved or scaled span leaves no highlight behind. A pixel of the cells that an output lands on is replaced by it (set back to the view's clear colour, then the output composited over it); a pixel of the cells nothing lands on keeps what was under the span without its glyphs. The program runs only over the span's region, so the cost follows the length of the span. Use `"cells"` for effects behind the letters, like a glint across a copied selection, or a scale that redraws the whole cell area; box shaders always read the box.
+
+`margin` grows a span's region by that many device pixels on every side. For a source of cells the margin reads as transparent but has blocks, so a program can gather into it. With `overflow: "clip"` a cells shader's output stays in its cells; with `overflow: "visible"` it may cover anything in the view, and only what it covers is repainted. `sample(p)` reads the source picture at any point of the region (nearest pixel); `smooth(p)` mixes the four pixels around `p`, which keeps strokes even when the picture is drawn at a fraction of a pixel. `sample` at 1.04 to 1.10 doubles and drops pixel columns, so letters look unevenly bold; use `smooth` when a stage needs to read between pixels.
+
+To move the whole source, set the top-level outputs `scale` and `pivot` (both `vec2`, per frame, so they may depend on `t`): every pixel of the region then shows the source scaled by `scale` about `pivot` (default the region's middle), and a pixel of the cells the scaled source no longer covers is cleared, filtered like `smooth` but done natively, row by row and on several threads, so it costs a few nanoseconds a pixel instead of running the program per pixel. `band` and `across` (`vec2`s) narrow where the `blocks` stage runs: only blocks whose `home.x * across.x + home.y * across.y` is in `[band.x, band.y)` run it, and see the scaled picture as `src`; the rest show the picture unchanged, so a moving stripe costs only its own area. Setting any of the four turns this on. To pop a span by `k` without cropping, use `scale = vec2(k, k)`, `overflow: "visible"` and a `margin` of at least `(k - 1) / 2` times the larger side of the region. A full screen of copied text (1300 × 600 device pixels) scaled every frame with a stripe in a band costs about 2 ms a frame on an M4, so it keeps up with a 120 Hz display; doing the same scale with `smooth` in the stage costs about 100 ms.
+
+A program that never reads `t` and has no `dur` is not animated: it runs when it appears and again only when its source, params, region or the view change, and costs nothing in between. An animated program runs every frame, but frames whose output matches the last one repaint nothing.
+
+`origin` and `view` put a program in window space. `view` is the size of the app's pane and `origin` is where the shader's region starts in it, both in device pixels, in the same coordinates as `useRect` and `CaretInfo` (`origin` is floored to whole pixels). `home + origin` is a block's position on screen, so every run that computes from it draws one continuous pattern across text nodes, Markdown blocks and boxes, whatever each run's region is. Both are read every frame, so they follow scrolling, reflow and resizes while the effect runs; `block` and `dur` cannot depend on them. The region is the box's rectangle for a box shader, and the bounding box of the span's cells for a span (grown by `ceil(font / 4)` when it reads its ink). A diagonal sweep shared by every node of a copied selection:
+
+```
+pxs 1
+dur = 930
+blocks {
+  let w = home + origin
+  let front = t / 930 * (view.x + view.y)
+  let d = front - (w.x + w.y * 0.8)
+  tint = if d >= 0 && d < 9 { #4f8cff } else { #00000000 }
+}
+```
+
+`id` names one run: the engine's clock starts when an id first appears and keeps going while it stays. `time` (milliseconds) fixes the clock instead, for tests and scrubbing. When a program with a `dur` passes it, the source is drawn exactly as without the shader and `onShaderEnd(id)` fires once on that `Text`, `Input` or `Box`; remove the shader then. `params` are matched by name against the program's `param` declarations; an unknown name or a value of the wrong type is a `TypeError`. The cells renderer draws the text plainly and still fires `onShaderEnd`. While a shader runs inside a list, that list is repainted instead of kept as a scroll layer.
+
+A program is `pxs 1` followed by params, settings (`block`, the block size in device pixels, and `dur`), top-level `let`s, sprites, and up to two stages: `blocks { }` runs once per block that has ink (inputs `home`, `src`, `index`, `char`; outputs `pos`, `tint`, `solid`, `alpha`) and `emit N { }` runs for N particles (input `i`; outputs `pos`, `side`, `color`, `alpha`, `shape`, `frame`, `tint`). The top level may also set `scale`, `pivot`, `band` and `across` (see above). Everywhere: `t` (ms), `n` (characters), `size`, `font`, `block`, `dur`, `pi`, `origin` and `view`. Types are `num`, `vec2` and `color` (`#rrggbb[aa]`); there are no loops or user functions, and every builtin is exactly defined, so a program gives the same pixels on every platform. Builtins: `abs floor round fract min max clamp mix mod snap sqrt sin cos len vec2 hsl hash rand cell sample smooth` (`rand`, `sample` and `smooth` only in stages).
+
+```tsx
+const rise = shader(`pxs 1
+param gap = 40
+block = max(1, round(font / 7))
+dur = n * gap + 300
+blocks {
+  let k = clamp((t - char * gap) / 300, 0, 1)
+  pos = if k >= 1 { home } else { snap(home + vec2(0, (1 - k) * 6 * block), block) }
+  tint = if k >= 1 { #00000000 } else { #ffd166 }
+  alpha = if t < char * gap { 0 } else { 1 }
+}`);
+
+<Input spans={[{ start: 0, end: 13, color: theme.text, shader: { program: rise, id: `rise-${n}` } }]} onShaderEnd={() => setRising(null)} />
+```
+
+A copy glint that sweeps across a copied Markdown selection from its own top-left, behind the letters, while the whole copy pops by up to 6% about its middle. Positions are worked out in view space (`origin` turns them into each block's own region), so every block of the copy scales about the same point and the stripe lines up across them:
+
+```tsx
+const glint = shader(`pxs 1
+param from = 0
+param to = 0
+param middle = vec2(0, 0)
+dur = 930
+let p = t / 930
+let k = 1 + 0.06 * sin(p * pi)
+scale = vec2(k, k)
+pivot = middle - origin
+let front = from + p * (to - from + 40) - 20 - (origin.x + origin.y * 0.8)
+band = vec2(front - 9, front)
+across = vec2(1, 0.8)
+blocks {
+  tint = if src.a > 0 { #4f8cff } else { src }
+  solid = 1
+  alpha = src.a
+}`);
+
+function copyShaders(copy: CopyEvent): MarkdownShader[] {
+  const rects = copy.parts.flatMap((part) => part.rects);
+  const left = Math.min(...rects.map((r) => r.x)), top = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.w)), bottom = Math.max(...rects.map((r) => r.y + r.h));
+  const params = { from: left + top * 0.8, to: right + bottom * 0.8, middle: [(left + right) / 2, (top + bottom) / 2] as [number, number] };
+  const margin = Math.ceil(0.03 * Math.max(right - left, bottom - top)) + 2;
+  return copy.parts.map((part) => ({ ...part, shader: { program: glint, id: "copy", source: "cells", overflow: "visible", margin, params } }));
+}
+
+const [copied, setCopied] = useState<CopyEvent | null>(null);
+<Box onCopy={setCopied}>
+  <Markdown id="answer" text={text} theme={theme} rem={14} shaders={copied ? copyShaders(copied) : undefined} />
+</Box>
+```
 
 ### Events
 
@@ -586,6 +676,7 @@ The engine draws through `pixel_core::backend::Backend` (`engine/crates/pixel-co
 
 - Required: `start` (first size, colors and `Device`), `waker`, `poll(timeout)` (the only place the engine thread blocks), `present(Frame)`.
 - Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_status`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
+- Timed waits (the terminal's input poll up to the next frame, the present wait) go through `pixel_core::backend::wait_readable` and `sleep_until`. On macOS these use a kqueue timer marked critical, because a process started from a background launchd job (an agent or CI daemon) otherwise has every sleep and poll timeout stretched by up to 100 ms, which drops a 120 Hz animation to about 10 fps.
 - Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`). `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
 - Surfaces drawn by the host: match them to JS surfaces with `surfaceId` from `@zenbu-labs/pixel/core`.
 - Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for the presenter overlay).

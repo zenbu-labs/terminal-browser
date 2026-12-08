@@ -388,8 +388,28 @@ impl Canvas {
         self.clip_stack.push((x1, y1, x2, y2));
     }
 
+    // Runs `draw` clipped only by the outermost clip, the area being repainted.
+    pub(crate) fn outermost_clip(&mut self, draw: impl FnOnce(&mut Canvas)) {
+        let inner = self.clip_stack.split_off(self.clip_stack.len().min(1));
+        draw(self);
+        self.clip_stack.extend(inner);
+    }
+
     pub fn pop_clip(&mut self) {
         self.clip_stack.pop();
+    }
+
+    pub(crate) fn set_pixel(&mut self, x: i32, y: i32, premultiplied: [u8; 4]) {
+        let (cx1, cy1, cx2, cy2) = self.clip_bounds();
+        if x < cx1 as i32 || y < cy1 as i32 || x >= cx2 as i32 || y >= cy2 as i32 {
+            return;
+        }
+        let i = ((y as u32 * self.width + x as u32) * 4) as usize;
+        self.pixels[i..i + 4].copy_from_slice(&premultiplied);
+    }
+
+    pub(crate) fn reset_clips(&mut self) {
+        self.clip_stack.clear();
     }
 
     pub fn add_occluder(&mut self, x: f32, y: f32, w: f32, h: f32) -> u32 {
@@ -416,6 +436,30 @@ impl Canvas {
             tally(|s| &s.boxes_clipped_out);
         }
         inside
+    }
+
+    pub(crate) fn clear_area(&mut self, x: i32, y: i32, w: u32, h: u32) {
+        let x0 = x.clamp(0, self.width as i32) as u32;
+        let x1 = (x + w as i32).clamp(0, self.width as i32) as u32;
+        for row in y.max(0)..(y + h as i32).min(self.height as i32) {
+            let start = ((row as u32 * self.width + x0) * 4) as usize;
+            let end = ((row as u32 * self.width + x1) * 4) as usize;
+            self.pixels[start..end].fill(0);
+        }
+    }
+
+    // Lays `color` over the pixel like a glyph pixel with that coverage.
+    #[inline(always)]
+    pub(crate) fn cover_pixel(&mut self, x: i32, y: i32, color: [u8; 3], coverage: u8) {
+        let (cx1, cy1, cx2, cy2) = self.clip_bounds();
+        if x < cx1 as i32 || y < cy1 as i32 || x >= cx2 as i32 || y >= cy2 as i32 {
+            return;
+        }
+        let i = ((y as u32 * self.width + x as u32) * 4) as usize;
+        let c = u32::from(coverage);
+        for (dst, src) in self.pixels[i..i + 4].iter_mut().zip([color[0], color[1], color[2], 255]) {
+            *dst = ((u32::from(*dst) * (255 - c) + u32::from(src) * c) / 255) as u8;
+        }
     }
 
     pub(crate) fn clip_bounds(&self) -> (u32, u32, u32, u32) {
@@ -607,16 +651,21 @@ impl Canvas {
         face: &pixel_core::fonts::Font,
         layout: &pixel_core::fonts::Font,
         text: &str,
-        x: i32,
+        x: f32,
         baseline: i32,
         px: f32,
         color: [u8; 4],
         shear: f32,
+        marks: &[Mark],
     ) {
-        let mut pen_x = x as f32;
-        for ch in text.chars() {
-            let advance = char_advance(layout, ch, 0, px, &[]);
-            let glyph_x = pen_x + ((advance - char_advance(face, ch, 0, px, &[])) / 2.0).round();
+        let mut pen_x = x;
+        for (i, ch) in text.char_indices() {
+            let advance = char_advance(layout, ch, i, px, marks);
+            if ch == MARK_CHAR {
+                pen_x += advance;
+                continue;
+            }
+            let glyph_x = (pen_x + ((advance - char_advance(face, ch, i, px, marks)) / 2.0).round()).round();
             let mut buf = [0u8; 4];
             self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear);
             pen_x += advance;
@@ -1431,6 +1480,34 @@ impl Canvas {
     }
 }
 
+
+// Lays one row of a shader's premultiplied picture over `dst`, the canvas pixels from the picture's first column,
+// keeping to `columns` and leaving out the pixels in `skip`. A pixel `inside` marks is set back to `clear` first, so the
+// picture replaces it.
+pub(crate) fn blend_picture_row(dst: &mut [u8], line: &[u8], columns: std::ops::Range<usize>, skip: std::ops::Range<usize>, inside: Option<&[bool]>, clear: [u8; 4]) {
+    let (from, to) = (columns.start, columns.end.min(line.len() / 4));
+    for part in [from..skip.start.clamp(from, to), skip.end.clamp(from, to)..to] {
+        let dst = &mut dst[part.start * 4..part.end * 4];
+        let src = &line[part.start * 4..part.end * 4];
+        let mask = inside.map(|m| &m[part.clone()]);
+        for (k, (d, s)) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)).enumerate() {
+            let a = u32::from(s[3]);
+            if a == 255 {
+                d.copy_from_slice(s);
+                continue;
+            }
+            if mask.is_some_and(|m| m[k]) {
+                d.copy_from_slice(&clear);
+            }
+            if a == 0 && s[..3] == [0, 0, 0] {
+                continue;
+            }
+            for (dc, sc) in d.iter_mut().zip(s) {
+                *dc = (u32::from(*sc) + (u32::from(*dc) * (255 - a) + 127) / 255).min(255) as u8;
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
