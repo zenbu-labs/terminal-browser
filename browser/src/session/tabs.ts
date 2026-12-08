@@ -287,10 +287,13 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  view(renamingId: number | null): TabRow[] {
+  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
-      title: this.label(tab),
+      title:
+        fullUrlWhenActive && tab.id === this.activeId && tab.id !== renamingId
+          ? displayUrl(tab.state.url)
+          : this.label(tab),
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
       active: tab.id === this.activeId,
