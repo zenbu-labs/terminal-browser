@@ -53,6 +53,7 @@ pub(crate) enum Identity {
     Ghostty { version: (u32, u32, u32) },
     LibGhostty,
     Kitty { version: (u32, u32, u32) },
+    Monstar,
     Rex,
     Unknown,
 }
@@ -67,7 +68,7 @@ impl Identity {
     fn takes_patches(self) -> bool {
         match self {
             Identity::Ghostty { version } => version >= (1, 2, 0),
-            Identity::LibGhostty | Identity::Kitty { .. } | Identity::Rex => true,
+            Identity::LibGhostty | Identity::Kitty { .. } | Identity::Monstar | Identity::Rex => true,
             Identity::Unknown => false,
         }
     }
@@ -272,6 +273,7 @@ pub(super) fn parse_xtversion(buf: &[u8]) -> Option<Identity> {
         "ghostty" => Identity::Ghostty { version },
         "libghostty" => Identity::LibGhostty,
         "kitty" => Identity::Kitty { version },
+        "monstar" => Identity::Monstar,
         "rex" => Identity::Rex,
         _ => Identity::Unknown,
     })
@@ -463,6 +465,7 @@ mod tests {
             Some(Identity::Rex)
         );
         assert_eq!(parse_xtversion(b"\x1bP>|libghostty\x1b\\"), Some(Identity::LibGhostty));
+        assert_eq!(parse_xtversion(b"\x1bP>|monstar\x1b\\"), Some(Identity::Monstar));
         assert_eq!(
             parse_xtversion(b"\x1bP>|WezTerm 20240203\x1b\\"),
             Some(Identity::Unknown)
@@ -482,6 +485,9 @@ mod tests {
         assert_eq!(local(None, Identity::LibGhostty), Presenter::Patched);
         assert!(Identity::LibGhostty.deletes_before_replace());
         assert!(!Identity::LibGhostty.is_ghostty());
+        assert_eq!(local(None, Identity::Monstar), Presenter::Patched);
+        assert!(Identity::Monstar.deletes_before_replace());
+        assert!(!Identity::Monstar.is_ghostty());
         assert_eq!(local(None, Identity::Unknown), Presenter::Full);
         assert_eq!(local(None, Identity::Rex), Presenter::Patched);
         assert_eq!(local(Some("full"), ghostty), Presenter::Full);
@@ -523,4 +529,3 @@ mod tests {
         assert!(matches!(straight_pixels(&canvas, true), Cow::Owned(_)));
     }
 }
-
