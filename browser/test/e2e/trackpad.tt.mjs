@@ -98,19 +98,21 @@ async function browser(launch, pad) {
   return tab;
 }
 
-function fling(pad, frames, reports) {
+async function fling(pad, frames, reports) {
   let pending = 0;
-  return pad.play(frames, {
+  let reported = Promise.resolve();
+  await pad.play(frames, {
     each: async (frame) => {
       if (!reports) return;
       pending += frame.dy;
       while (Math.abs(pending) >= LINE) {
-        const down = pending < 0;
-        await reports.wheel(down ? 1 : -1, SPOT);
-        pending += down ? LINE : -LINE;
+        const lines = pending < 0 ? 1 : -1;
+        reported = reported.then(() => reports.wheel(lines, SPOT));
+        pending += lines * LINE;
       }
     },
   });
+  await reported;
 }
 
 async function run(launch, count, body) {
