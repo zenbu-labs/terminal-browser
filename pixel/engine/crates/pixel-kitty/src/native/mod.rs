@@ -1,6 +1,6 @@
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +21,7 @@ const KEEPALIVE: Duration = Duration::from_secs(2);
 const REARM: Duration = Duration::from_secs(6);
 
 const SOCKET_NAME: &str = "pixel-native-scroll-1.sock";
+const INJECTED_SOCKET_VAR: &str = "PIXEL_NATIVE_INPUT_SOCKET";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_RETRY: Duration = Duration::from_millis(20);
 const RESPAWN_AFTER: Duration = Duration::from_millis(300);
@@ -104,6 +105,21 @@ fn with_helper<R>(id: u64, apply: impl FnOnce(&mut SharedHelper) -> R) -> Option
     shared.as_mut().filter(|helper| helper.id == id).map(apply)
 }
 
+struct Source {
+    socket: PathBuf,
+    helper: Option<String>,
+}
+
+fn source() -> Option<Source> {
+    if let Some(socket) = std::env::var_os(INJECTED_SOCKET_VAR).filter(|socket| !socket.is_empty()) {
+        return Some(Source { socket: socket.into(), helper: None });
+    }
+    Some(Source {
+        socket: std::env::temp_dir().join(SOCKET_NAME),
+        helper: Some(helper_path()?),
+    })
+}
+
 fn helper_path() -> Option<String> {
     std::env::var("NATIVE_SCROLL_SOCKET_HELPER")
         .ok()
@@ -141,21 +157,44 @@ fn run_by_this_user(stream: &UnixStream) -> bool {
     status == 0 && uid == me
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
+fn run_by_this_user(stream: &UnixStream) -> bool {
+    use std::os::fd::AsRawFd as _;
+    let mut peer = libc::ucred { pid: 0, uid: 0, gid: 0 };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the descriptor is a live socket owned by `stream`, and `peer` holds `len` writable bytes.
+    #[allow(unsafe_code)]
+    let (status, me) = unsafe {
+        (
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut peer).cast(),
+                &mut len,
+            ),
+            libc::getuid(),
+        )
+    };
+    status == 0 && len as usize == std::mem::size_of::<libc::ucred>() && peer.uid == me
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn run_by_this_user(_stream: &UnixStream) -> bool {
     false
 }
 
-fn connect(path: &str) -> Option<UnixStream> {
-    let socket = std::env::temp_dir().join(SOCKET_NAME);
+fn connect(source: &Source) -> Option<UnixStream> {
     let started = Instant::now();
     let mut spawned_at: Option<Instant> = None;
     while started.elapsed() < CONNECT_TIMEOUT {
-        if let Ok(stream) = UnixStream::connect(&socket) {
+        if let Ok(stream) = UnixStream::connect(&source.socket) {
             return run_by_this_user(&stream).then_some(stream);
         }
-        if spawned_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER) {
-            spawn_helper(path, &socket);
+        if let Some(helper) = &source.helper
+            && spawned_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER)
+        {
+            spawn_helper(helper, &source.socket);
             spawned_at = Some(Instant::now());
         }
         std::thread::sleep(CONNECT_RETRY);
@@ -163,10 +202,10 @@ fn connect(path: &str) -> Option<UnixStream> {
     None
 }
 
-fn serve(id: u64, path: String) {
+fn serve(id: u64, source: Source) {
     let mut unstable = 0;
     while unstable < MAX_UNSTABLE_CONNECTIONS {
-        let Some(stream) = connect(&path) else {
+        let Some(stream) = connect(&source) else {
             break;
         };
         let connected_at = Instant::now();
@@ -197,9 +236,9 @@ fn serve(id: u64, path: String) {
 fn subscribe(waker: Option<Waker>) -> Option<Receiver<Msg>> {
     let mut shared = SHARED.lock().unwrap();
     if shared.is_none() {
-        let path = helper_path()?;
+        let source = source()?;
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        std::thread::spawn(move || serve(id, path));
+        std::thread::spawn(move || serve(id, source));
         *shared = Some(SharedHelper {
             id,
             stream: None,
