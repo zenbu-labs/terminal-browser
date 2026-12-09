@@ -29,6 +29,7 @@ pub(crate) struct NativePairing {
     marks: Vec<(usize, Mark)>,
     swipes: Vec<usize>,
     zoom: f32,
+    unsure_zoom: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +59,7 @@ impl NativePairing {
             marks: Vec::new(),
             swipes: Vec::new(),
             zoom: 1.0,
+            unsure_zoom: 1.0,
         }
     }
 
@@ -99,7 +101,11 @@ impl NativePairing {
                     if let Some(point) = point {
                         hover.note_cursor(scale_point(point, scale), now);
                     }
-                    self.zoom *= 1.0 + magnification;
+                    match hover.verdict(now, pane, pad) {
+                        Verdict::Deliver => self.zoom *= 1.0 + magnification,
+                        Verdict::Unknown => self.unsure_zoom *= 1.0 + magnification,
+                        Verdict::Discard => {}
+                    }
                 }
                 NativeEvent::Scroll {
                     delta_x,
@@ -217,6 +223,10 @@ impl NativePairing {
             std::mem::replace(&mut self.zoom, 1.0),
             std::mem::take(&mut self.ready),
         )
+    }
+
+    pub fn take_unsure_zoom(&mut self) -> f32 {
+        std::mem::replace(&mut self.unsure_zoom, 1.0)
     }
 
     pub fn take_marks(&mut self) -> Vec<(usize, Mark)> {
