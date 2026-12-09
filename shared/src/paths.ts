@@ -74,7 +74,7 @@ export const SHORTCUTS_FILE = path.join(CONFIG_DIR, "shortcuts.json");
 
 export function ensureSocketsDir(): void {
   fs.mkdirSync(SOCKETS_DIR, { recursive: true, mode: 0o700 });
-  const stat = fs.lstatSync(SOCKETS_DIR);
+  const stat = fs.statSync(SOCKETS_DIR);
   if (!stat.isDirectory() || stat.uid !== os.userInfo().uid) {
     throw new Error("permission error: Failed to spawn agent browser. Was this terminal-browser instance installed by a different user?");
   }
