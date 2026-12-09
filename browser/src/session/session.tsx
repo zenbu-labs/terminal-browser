@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
@@ -50,6 +51,7 @@ import { RecordSession } from "../record/session";
 import type { RecordActions } from "../record/types";
 import { Registry } from "../registry";
 import { Chrome } from "../ui/chrome";
+import { newTabRowsFit } from "../ui/modals";
 import type {
   ChromeActions,
   ChromeLayout,
@@ -62,6 +64,8 @@ import type {
   ToastView,
   ReleaseView,
   ImportView,
+  NewTabResult,
+  NewTabView,
 } from "../ui/types";
 import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
@@ -82,6 +86,8 @@ import type { DevtoolsPlacement, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
+import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
+import type { RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager } from "./tabs";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
@@ -160,15 +166,34 @@ function bundledFontPath(): string {
 
 interface NewTabState {
   query: string;
+  history: "exact" | "partial" | null;
+  recent: RecentMatch[];
   suggestions: string[];
   index: number;
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
   openedWithoutTabs: boolean;
+  browsing: { filter: string; index: number; offset: number; direct: boolean } | null;
 }
 
 const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
 const FULL_DISK_ACCESS_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+
+interface NewTabItem extends NewTabResult {
+  open: { url: string } | { search: string } | "browse";
+}
+
+const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
+const BROWSE_ROWS = 10;
+
+function ago(ms: number): string {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.round(hours / 24)}d`;
+}
 
 interface ClearDataState {
   checked: Set<BrowsingDataKind>;
@@ -184,6 +209,27 @@ interface BrowserImportState {
   failure: ImportView["failure"];
 }
 
+let visitsWatched = false;
+
+function watchVisits() {
+  if (visitsWatched) return;
+  visitsWatched = true;
+  app.on("web-contents-created", (_event, contents) => {
+    let last: string | null = null;
+    const visited = (url: string) => {
+      const store = recentUrlsAt(contents.session.storagePath);
+      const key = recentKey(url);
+      if (!store.enabled || !key || key === last) return;
+      last = key;
+      store.visit(key);
+    };
+    contents.on("did-navigate", (_navigated, url) => visited(url));
+    contents.on("did-navigate-in-page", (_navigated, url, mainFrame) => {
+      if (mainFrame) visited(url);
+    });
+  });
+}
+
 class Session {
   private readonly ctx: SessionContext;
   private readonly terminal: Terminal | null;
@@ -196,12 +242,14 @@ class Session {
     transparent: boolean;
   };
   private readonly partition: string | null;
+  private readonly recentUrls: RecentUrls;
   private readonly socksPort: number | null;
   private readonly browserPreload: string;
   private readonly settings = new SettingsManager(
     {
       requestRender: () => this.render(),
       settingsChanged: () => {
+        if (this.recentUrls) this.applyRecentSettings();
         this.applyRenderSettings();
         this.recalculateLayout();
         this.render();
@@ -324,6 +372,9 @@ class Session {
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
     this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
+    this.applyRecentSettings();
+    watchVisits();
     this.fallbackState = { ...initialWebViewState(""), loading: false };
     this.copyOnSelect = ctx.env.TERMINAL_BROWSER_COPY_ON_SELECT === "1";
     this.browserPreload = reactGrabPreloadPath(this.copyOnSelect);
@@ -557,6 +608,9 @@ class Session {
     this.registry?.dispose();
     this.registry = null;
     this.settings.dispose();
+    try {
+      this.recentUrls.flush();
+    } catch {}
     this.tabs.stopAll();
     if (this.root) this.root.stop(code, { terminalClosed });
     else this.ctx.onClose(code);
@@ -587,7 +641,10 @@ class Session {
   }
 
   private readonly tabActions: TabActions = {
-    state: (id, state) => this.tabs.stateChanged(id, state),
+    state: (id, state) => {
+      this.tabs.stateChanged(id, state);
+      this.describeVisit(state);
+    },
     openWindow: (id, details) => this.tabs.openWindow(id, details),
     contextMenu: (id, params) => this.tabs.contextMenu(id, params),
     download: (progress) => this.showDownload(progress),
@@ -659,7 +716,7 @@ class Session {
           }
           newTab={
             this.newTab
-              ? { suggestions: this.newTab.suggestions, index: this.newTab.index, noTabs: this.tabs.count === 0 }
+              ? this.newTabView(this.newTab)
               : null
           }
           urlEdit={this.urlEditOpen}
@@ -791,7 +848,7 @@ class Session {
       this.tabs.create(this.resolveInput(text));
       this.closeNewTabModal();
     },
-    newTabPick: (index) => this.pickNewTab(index),
+    newTabPick: (index) => this.pickNewTab(index + (this.newTab?.browsing?.offset ?? 0)),
     newTabCancel: () => this.dismissNewTabModal(),
     devtoolsDividerHover: (hovering) => {
       this.dividerHover = hovering;
@@ -1008,12 +1065,25 @@ class Session {
       } else if (event.key === "enter") this.runPalette();
       return true;
     }
+    if (this.newTab?.browsing) {
+      const browsing = this.newTab.browsing;
+      const step = listStep(event);
+      if (event.key === "escape") this.stopBrowsingHistory();
+      else if (step) {
+        const count = this.browseRows(browsing.filter).length;
+        if (count > 0) {
+          browsing.index = (browsing.index + step + count) % count;
+          this.render();
+        }
+      } else if (event.key === "enter") this.pickNewTab(browsing.index);
+      return true;
+    }
     if (this.newTab) {
       const session = this.newTab;
       const step = listStep(event);
       if (event.key === "escape") this.dismissNewTabModal();
       else if (step) {
-        const count = session.suggestions.length;
+        const count = this.newTabResults(session).length;
         if (count > 0) {
           session.index =
             step > 0
@@ -1134,6 +1204,10 @@ class Session {
         return;
       case "data.clear":
         this.openClearData();
+        return;
+      case "history.open":
+        this.openNewTabModal();
+        this.browseHistory(true);
         return;
       case "data.import":
         this.openImport();
@@ -1558,7 +1632,42 @@ class Session {
   }
 
   private clearBrowsingData(kinds: BrowsingDataKind[]): Promise<void> {
+    if (kinds.includes("history")) this.recentUrls.clear();
     return clearBrowsingData(browsingSession(this.partition), kinds);
+  }
+
+  private recentUrlsOn(): boolean {
+    return this.settings.get("search.recentUrls") === "on";
+  }
+
+  private applyRecentSettings() {
+    this.recentUrls.enabled = this.recentUrlsOn();
+    this.recentUrls.setLimit(Number(this.settings.get("search.recentUrlsLimit")));
+  }
+
+  private describeVisit(state: WebViewState) {
+    if (this.recentUrls.enabled) this.recentUrls.describe(state.url, state.title, state.favicon);
+  }
+
+  private newTabResults(session: NewTabState): NewTabItem[] {
+    const history: NewTabItem[] = session.history
+      ? [{ text: TAB_HISTORY_COPY.label, detail: null, meta: null, favicon: null, icon: "history", open: "browse" }]
+      : [];
+    const recent = session.recent.map(
+      (match): NewTabItem => ({
+        text: displayUrl(match.url),
+        detail: null,
+        meta: null,
+        favicon: match.favicon,
+        icon: /^https?:/.test(match.url) ? "globe" : "file",
+        open: { url: match.url },
+      }),
+    );
+    const shown = new Set(recent.map((result) => result.text.toLowerCase()));
+    const searches = session.suggestions
+      .filter((text) => !shown.has(text.toLowerCase()))
+      .map((text): NewTabItem => ({ text, detail: null, meta: null, favicon: null, icon: "search", open: { search: text } }));
+    return [...history, ...recent, ...searches];
   }
 
   private closePageMenu() {
@@ -1851,11 +1960,14 @@ class Session {
     if (this.newTab) return;
     this.newTab = {
       query: "",
+      history: null,
+      recent: [],
       suggestions: [],
       index: -1,
       seq: 0,
       timer: null,
       openedWithoutTabs: this.tabs.count === 0,
+      browsing: null,
     };
     this.blurToOverlay();
     this.setCaptureKeys(["enter", "up", "down"]);
@@ -1863,8 +1975,70 @@ class Session {
   }
 
   private pickNewTab(index: number) {
-    const text = this.newTab?.suggestions[index];
-    if (text !== undefined) this.actions.newTabSubmit(text);
+    const session = this.newTab;
+    if (!session) return;
+    const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
+    if (!item) return;
+    if (item.open === "browse") return this.browseHistory(false);
+    if ("search" in item.open) return this.actions.newTabSubmit(item.open.search);
+    this.tabs.create(item.open.url);
+    this.closeNewTabModal();
+  }
+
+  private browseHistory(direct: boolean) {
+    const session = this.newTab;
+    if (!session) return;
+    session.browsing = { filter: "", index: 0, offset: 0, direct };
+    this.render();
+  }
+
+  private stopBrowsingHistory() {
+    const session = this.newTab;
+    if (!session) return;
+    if (session.browsing?.direct) return this.dismissNewTabModal();
+    session.browsing = null;
+    this.newTabQuery(session.query);
+  }
+
+  private browseRows(filter: string): NewTabItem[] {
+    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const now = Date.now();
+    return this.recentUrls
+      .newestFirst()
+      .map((entry) => ({ entry, shown: displayUrl(entry.url) }))
+      .filter(({ entry, shown }) => words.every((word) => `${entry.title} ${shown}`.toLowerCase().includes(word)))
+      .map(({ entry, shown }) => ({
+        text: entry.title || shown,
+        detail: entry.title ? shown : null,
+        meta: ago(now - entry.lastVisit),
+        favicon: entry.favicon,
+        icon: /^https?:/.test(entry.url) ? "globe" : "file",
+        open: { url: entry.url },
+      }));
+  }
+
+  private newTabView(session: NewTabState): NewTabView {
+    const base = { noTabs: this.tabs.count === 0 };
+    const browsing = session.browsing;
+    if (!browsing) {
+      return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
+    }
+    const rows = this.browseRows(browsing.filter);
+    const fits = this.layout ? newTabRowsFit(this.layout, BROWSE_ROWS) : BROWSE_ROWS;
+    browsing.offset = Math.min(browsing.offset, browsing.index, Math.max(0, rows.length - fits));
+    browsing.offset = Math.max(browsing.offset, browsing.index - fits + 1);
+    const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;
+    return {
+      ...base,
+      results: rows.slice(browsing.offset, browsing.offset + fits).map((row) => ({
+        ...row,
+        favicon: row.favicon && fs.existsSync(row.favicon) ? row.favicon : null,
+      })),
+      index: browsing.index - browsing.offset,
+      browsing: true,
+      query: browsing.filter,
+      empty,
+    };
   }
 
   private closeNewTabModal() {
@@ -1883,8 +2057,15 @@ class Session {
   private newTabQuery(text: string) {
     const session = this.newTab;
     if (!session) return;
+    if (session.browsing) {
+      session.browsing = { ...session.browsing, filter: text, index: 0, offset: 0 };
+      this.render();
+      return;
+    }
     session.query = text;
-    session.index = -1;
+    session.history = this.recentUrlsOn() ? historyMatch(text) : null;
+    session.recent = this.recentUrlsOn() ? this.recentUrls.match(text) : [];
+    session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
     if (!text.trim() || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
@@ -1905,7 +2086,7 @@ class Session {
       .then((suggestions) => {
         if (this.newTab !== session || session.seq !== seq) return;
         session.suggestions = suggestions;
-        if (session.index >= suggestions.length) session.index = -1;
+        if (session.index >= this.newTabResults(session).length) session.index = -1;
         this.render();
       })
       .catch(() => { });
@@ -1968,6 +2149,7 @@ class Session {
       command("tab.duplicate"),
       command("tab.copyLink"),
       command("tab.rename"),
+      ...(this.recentUrlsOn() ? [command("history.open")] : []),
       command("data.clear"),
       ...(IMPORT_SUPPORTED ? [command("data.import")] : []),
       ...(DEV_BUILD || this.settings.get("debug.developerMode") === "on"

@@ -38,6 +38,7 @@ export const COMMANDS = {
   "devtools.console": { label: "Devtools console", keys: platform(["cmd+alt+j"], ["ctrl+alt+j"]) },
   "record.toggle": { label: "Record page", keys: shared(["ctrl+shift+r"]) },
   "grab.toggle": { label: "Send to agent", keys: shared(["ctrl+g"]) },
+  "history.open": { label: "Tab history", keys: shared([]) },
   "data.clear": {
     label: "Clear browsing data",
     keys: platform(["cmd+shift+x", "ctrl+shift+x"], ["ctrl+shift+x"]),
