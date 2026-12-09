@@ -6,7 +6,7 @@ import { app } from "electron";
 import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
-import { DAEMON_SOCKET } from "shared";
+import { DAEMON_SOCKET, ensureSocketsDir } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
 import { pruneSessions } from "./session/resume";
@@ -43,7 +43,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     app.exit(3);
     return;
   }
-  fs.mkdirSync(path.dirname(DAEMON_SOCKET), { recursive: true });
+  ensureSocketsDir();
   fs.rmSync(DAEMON_SOCKET, { force: true });
   await stopAllAgentBrowsers();
 

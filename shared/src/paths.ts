@@ -16,7 +16,12 @@ const STATE_HOME = base("XDG_STATE_HOME", ".local/state");
 const CACHE_HOME = base("XDG_CACHE_HOME", ".cache");
 const CONFIG_HOME = base("XDG_CONFIG_HOME", ".config");
 
-const RUNTIME_HOME = process.env.XDG_RUNTIME_DIR ?? STATE_HOME;
+function socketsHome(): string {
+  for (const value of [process.env.XDG_RUNTIME_DIR, process.env.TMPDIR]) {
+    if (value && path.isAbsolute(value)) return value;
+  }
+  return "/tmp";
+}
 
 function installRoot(): { root: string; dev: boolean } {
   const dist = process.env.TERMINAL_BROWSER_DIST_ROOT;
@@ -49,10 +54,10 @@ export const DATA_DIR = path.join(DATA_HOME, APP_DIR_NAME);
 export const LOGS_DIR = path.join(STATE_HOME, APP_DIR_NAME, "logs");
 export const RESUME_DIR = path.join(STATE_HOME, APP_DIR_NAME, "resume");
 export const FAVICONS_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "favicons");
-export const INSTANCES_DIR = path.join(RUNTIME_HOME, APP_DIR_NAME, "instances");
-export const AGENT_SOCKETS_DIR = path.join(RUNTIME_HOME, APP_DIR_NAME, "agent-browser");
-export const agentBrowserSession = (browserKey: string) => `terminal-browser-${browserKey}`;
-export const DAEMON_SOCKET = path.join(RUNTIME_HOME, APP_DIR_NAME, "daemon.sock");
+export const SOCKETS_DIR = path.join(socketsHome(), `tb-${os.userInfo().uid}-${suffix}`);
+export const INSTANCES_DIR = path.join(SOCKETS_DIR, "instances");
+export const agentBrowserSession = (browserKey: string) => `tb-${browserKey}`;
+export const DAEMON_SOCKET = path.join(SOCKETS_DIR, "daemon.sock");
 export const DB_FILE = path.join(DATA_DIR, "terminal-browser.db");
 
 function configDir(): string {
@@ -63,6 +68,15 @@ function configDir(): string {
 export const CONFIG_DIR = configDir();
 export const SETTINGS_FILE = path.join(CONFIG_DIR, "settings.json");
 export const SHORTCUTS_FILE = path.join(CONFIG_DIR, "shortcuts.json");
+
+export function ensureSocketsDir(): void {
+  fs.mkdirSync(SOCKETS_DIR, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(SOCKETS_DIR);
+  if (!stat.isDirectory() || stat.uid !== os.userInfo().uid) {
+    throw new Error("permission error: Failed to spawn agent browser. Was this terminal-browser instance installed by a different user?");
+  }
+  if ((stat.mode & 0o077) !== 0) fs.chmodSync(SOCKETS_DIR, 0o700);
+}
 
 export function ensureDataDir(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });

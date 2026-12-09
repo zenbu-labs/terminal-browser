@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test, expect } from "testingterm";
 import { MAC, alive, expectRestored, page, sandbox, until } from "./harness.mjs";
@@ -105,8 +106,8 @@ test("a daemon slower to start than the old 15 second limit still opens the brow
     const term = box.open(launch, [own]);
     daemon = await until(() => daemonSpawnedBy(`open ${own}`), "the open command to spawn the daemon", 20000);
     process.kill(daemon, "SIGSTOP");
-    const appDir = fs.readdirSync(box.dir).find((name) => name.startsWith("terminal-browser"));
-    expect(fs.existsSync(path.join(box.dir, appDir ?? "", "daemon.sock"))).toBe(false);
+    const socketsDir = fs.readdirSync(box.dir).find((name) => name.startsWith(`tb-${os.userInfo().uid}-`));
+    expect(fs.existsSync(path.join(box.dir, socketsDir ?? "", "daemon.sock"))).toBe(false);
 
     await new Promise((resolve) => setTimeout(resolve, 17000));
     expect(alive(daemon)).toBe(true);
