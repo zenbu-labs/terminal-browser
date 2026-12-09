@@ -26,7 +26,7 @@ const AGENT = agentBrowser();
 
 function agentDaemon(box, key) {
   const appDir = fs.readdirSync(box.dir).find((name) => name.startsWith("terminal-browser"));
-  return Number(fs.readFileSync(path.join(box.dir, appDir, "agent-browser", `terminal-browser-${key}.pid`), "utf8"));
+  return Number(fs.readFileSync(path.join(box.dir, appDir, `tb-${key}.pid`), "utf8"));
 }
 
 // fixme: placeholder copy
@@ -87,6 +87,49 @@ const SKIPPED = `${NAME} (skipped: no agent-browser; run scripts/agent-browser.s
     await box.cleanup();
   }
 });
+
+const FALLBACK_PREFIX = `tb-${os.userInfo().uid}-`;
+const fallbackDirs = () => new Set(fs.readdirSync("/tmp").filter((name) => name.startsWith(FALLBACK_PREFIX)));
+
+const LONG_HOMES = [
+  { home: "someone-long", usesTmp: false, name: "action works for a user whose home path is too long to hold agent-browser's socket" },
+  {
+    home: "someone-with-a-long-home",
+    usesTmp: true,
+    name: "a user whose home path is too long for any socket opens a browser and drives it, with every socket kept in /tmp",
+  },
+];
+
+for (const { home: homeName, usesTmp, name } of LONG_HOMES) {
+  (AGENT ? test : test.skip)(name, async ({ launch }) => {
+    const dir = fs.mkdtempSync("/tmp/tb-home-");
+    const home = path.join(dir, homeName);
+    fs.mkdirSync(home, { recursive: true });
+    const box = sandbox({ XDG_RUNTIME_DIR: undefined }, { home });
+    const before = fallbackDirs();
+    const created = () => [...fallbackDirs()].filter((entry) => !before.has(entry));
+    try {
+      const term = box.open(launch, [AGENT_PAGE]);
+      await expect(term).toHaveTitle(/^agent$/, { timeout: 60000 });
+      const [{ key }] = await box.browsers();
+      const action = (...args) => box.cli(["action", "--browser", key, "--", ...args], { TERMINAL_BROWSER_AGENT: AGENT });
+
+      await action("fill", "#name", "Rob");
+      await expect(term).toHaveTitle(/^name:Rob$/);
+      await action("click", "button");
+      await expect(term).toHaveTitle(/^hello Rob$/);
+      expect((await action("get", "text", "#greeting")).trim()).toBe("hello Rob");
+      expect(created().some((entry) => fs.existsSync(path.join("/tmp", entry, "daemon.sock")))).toBe(usesTmp);
+
+      await term.press("ctrl+q");
+      await expect(term).toHaveExited({ code: 0 });
+    } finally {
+      await box.cleanup();
+      for (const entry of created()) fs.rmSync(path.join("/tmp", entry), { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, { timeout: 90000 });
+}
 
 // fixme: placeholder copy
 const LIFETIME = "agent-browser stops when the daemon shuts down, and a killed daemon's agent-browser is stopped by the next daemon";

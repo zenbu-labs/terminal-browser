@@ -7,7 +7,7 @@ import { removeInstance, upsertInstance } from "shared";
 import type { InstanceRow } from "shared";
 
 import type { WebViewState } from "@zenbu-labs/pixel";
-import { INSTANCES_DIR } from "shared";
+import { INSTANCES_DIR, ensureSocketsDir } from "shared";
 import { BROWSING_DATA_KINDS, isBrowsingDataKind } from "./session/browsing-data";
 import type { BrowsingDataKind } from "./session/browsing-data";
 
@@ -57,6 +57,7 @@ export class Registry {
     this.host = host;
     this.tty = host.tty ?? callerTty().path;
     this.socketPath = path.join(INSTANCES_DIR, `${host.key}.sock`);
+    ensureSocketsDir();
     fs.mkdirSync(INSTANCES_DIR, { recursive: true });
     fs.rmSync(this.socketPath, { force: true });
     this.server = net.createServer((connection) => this.serve(connection));

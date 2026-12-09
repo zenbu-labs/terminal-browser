@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { AGENT_SOCKETS_DIR, agentBrowserSession } from "shared";
+import { SOCKETS_DIR, agentBrowserSession, ensureSocketsDir } from "shared";
 import type { Terminal } from "@zenbu-labs/pixel/terminal";
 
 import { control } from "./control";
@@ -59,8 +59,8 @@ function sessionName(browser: Browser): string {
 }
 
 function childEnv(): NodeJS.ProcessEnv {
-  fs.mkdirSync(AGENT_SOCKETS_DIR, { recursive: true });
-  return { ...process.env, AGENT_BROWSER_SOCKET_DIR: AGENT_SOCKETS_DIR };
+  ensureSocketsDir();
+  return { ...process.env, AGENT_BROWSER_SOCKET_DIR: SOCKETS_DIR };
 }
 
 function runAgent(binary: string, args: string[]): { status: number; stdout: string } {
@@ -72,6 +72,14 @@ function runAgent(binary: string, args: string[]): { status: number; stdout: str
   if (result.error) throw result.error;
   if (result.stderr) process.stderr.write(result.stderr);
   return { status: result.status ?? 1, stdout: result.stdout ?? "" };
+}
+
+function agentError(stdout: string): string {
+  try {
+    const parsed = JSON.parse(stdout) as { error?: unknown };
+    if (typeof parsed.error === "string") return `: ${parsed.error}`;
+  } catch {}
+  return stdout.trim() ? `: ${stdout.trim()}` : "";
 }
 
 function parseTabs(stdout: string): AgentTab[] {
@@ -101,10 +109,12 @@ function agentTabs(binary: string, browser: Browser): AgentTab[] {
   }
   const reconnect = runAgent(binary, ["--session", session, "connect", port, "--json"]);
   if (reconnect.status !== 0) {
-    throw new Error(`could not connect agent-browser to terminal browser ${recordKey(browser)} on port ${port}`);
+    throw new Error(
+      `could not connect agent-browser to terminal browser ${recordKey(browser)} on port ${port}${agentError(reconnect.stdout)}`,
+    );
   }
   const retry = runAgent(binary, ["--session", session, "tab", "list", "--json"]);
-  if (retry.status !== 0) throw new Error("agent-browser could not list tabs after reconnecting");
+  if (retry.status !== 0) throw new Error(`agent-browser could not list tabs after reconnecting${agentError(retry.stdout)}`);
   return parseTabs(retry.stdout);
 }
 

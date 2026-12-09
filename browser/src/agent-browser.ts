@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { AGENT_SOCKETS_DIR, agentBrowserSession } from "shared";
+import { SOCKETS_DIR, agentBrowserSession } from "shared";
 
 const STOP_GRACE_MS = 3000;
 
@@ -29,12 +29,12 @@ function answers(socket: string): Promise<boolean> {
 async function stopSession(session: string): Promise<void> {
   let pid: number;
   try {
-    pid = Number(fs.readFileSync(path.join(AGENT_SOCKETS_DIR, `${session}.pid`), "utf8").trim());
+    pid = Number(fs.readFileSync(path.join(SOCKETS_DIR, `${session}.pid`), "utf8").trim());
   } catch {
     return;
   }
   if (!Number.isInteger(pid) || pid <= 0) return;
-  if (!(await answers(path.join(AGENT_SOCKETS_DIR, `${session}.sock`)))) return;
+  if (!(await answers(path.join(SOCKETS_DIR, `${session}.sock`)))) return;
   if (!signal(pid, "SIGTERM")) return;
   const deadline = Date.now() + STOP_GRACE_MS;
   while (Date.now() < deadline) {
@@ -51,7 +51,7 @@ export function stopAgentBrowser(browserKey: string): Promise<void> {
 export async function stopAllAgentBrowsers(): Promise<void> {
   let entries: string[];
   try {
-    entries = fs.readdirSync(AGENT_SOCKETS_DIR);
+    entries = fs.readdirSync(SOCKETS_DIR);
   } catch {
     return;
   }

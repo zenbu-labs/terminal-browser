@@ -8,6 +8,7 @@ import readline from "node:readline";
 
 import {
   DAEMON_SOCKET,
+  ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
   socketTerminal,
@@ -169,6 +170,7 @@ function browserBuildStamp(): string {
 
 function connectDaemon(): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
+    ensureSocketsDir();
     const socket = net.connect(DAEMON_SOCKET);
     socket.once("connect", () => resolve(socket));
     socket.once("error", reject);
@@ -233,6 +235,7 @@ function startFailure(daemon: StartingDaemon, why: string): Error {
 }
 
 async function daemonSocket(): Promise<net.Socket> {
+  ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}

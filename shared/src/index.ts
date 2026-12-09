@@ -5,13 +5,14 @@ export {
   RESUME_DIR,
   FAVICONS_DIR,
   INSTANCES_DIR,
-  AGENT_SOCKETS_DIR,
+  SOCKETS_DIR,
   agentBrowserSession,
   DAEMON_SOCKET,
   DB_FILE,
   CONFIG_DIR,
   SETTINGS_FILE,
   SHORTCUTS_FILE,
+  ensureSocketsDir,
   ensureDataDir,
 } from "./paths";
 export { openStore, store } from "./client";
