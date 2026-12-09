@@ -16,13 +16,6 @@ const STATE_HOME = base("XDG_STATE_HOME", ".local/state");
 const CACHE_HOME = base("XDG_CACHE_HOME", ".cache");
 const CONFIG_HOME = base("XDG_CONFIG_HOME", ".config");
 
-function socketsHome(): string {
-  for (const value of [process.env.XDG_RUNTIME_DIR, process.env.TMPDIR]) {
-    if (value && path.isAbsolute(value)) return value;
-  }
-  return "/tmp";
-}
-
 function installRoot(): { root: string; dev: boolean } {
   const dist = process.env.TERMINAL_BROWSER_DIST_ROOT;
   if (dist) return { root: physical(dist), dev: false };
@@ -54,7 +47,17 @@ export const DATA_DIR = path.join(DATA_HOME, APP_DIR_NAME);
 export const LOGS_DIR = path.join(STATE_HOME, APP_DIR_NAME, "logs");
 export const RESUME_DIR = path.join(STATE_HOME, APP_DIR_NAME, "resume");
 export const FAVICONS_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "favicons");
-export const SOCKETS_DIR = path.join(socketsHome(), `tb-${os.userInfo().uid}-${suffix}`);
+const UNIX_SOCKET_PATH_MAX = 103;
+const LONGEST_SOCKET_NAME = "instances/4194304-9999.sock";
+
+function socketsDir(): string {
+  const preferred = path.join(process.env.XDG_RUNTIME_DIR ?? STATE_HOME, APP_DIR_NAME);
+  if (Buffer.byteLength(path.join(preferred, LONGEST_SOCKET_NAME)) <= UNIX_SOCKET_PATH_MAX) return preferred;
+  const id = crypto.createHash("sha256").update(preferred).digest("hex").slice(0, 8);
+  return path.join("/tmp", `tb-${os.userInfo().uid}-${id}`);
+}
+
+export const SOCKETS_DIR = socketsDir();
 export const INSTANCES_DIR = path.join(SOCKETS_DIR, "instances");
 export const agentBrowserSession = (browserKey: string) => `tb-${browserKey}`;
 export const DAEMON_SOCKET = path.join(SOCKETS_DIR, "daemon.sock");
