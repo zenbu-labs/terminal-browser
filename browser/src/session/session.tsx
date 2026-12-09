@@ -15,6 +15,7 @@ import type {
   Page,
   ResumeLauncher,
   Root,
+  SiteZoom,
   WebViewHandle,
   WebViewState,
 } from "@zenbu-labs/pixel";
@@ -104,6 +105,7 @@ import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
+import { SavedZoom, savedZoomAt } from "./site-zoom";
 import { TabManager, tabHandle } from "./tabs";
 import { holdTunnel } from "./tunnels";
 import { EXTENSIONS_PAGE, SessionExtensions } from "./extensions";
@@ -303,6 +305,9 @@ class Session {
   };
   private readonly partition: string | null;
   private readonly recentUrls: RecentUrls;
+  private readonly savedZoom: SavedZoom;
+  private readonly siteZoom: SiteZoom;
+  private appliedZoom: number;
   private readonly socksPort: number | null;
   private readonly browserPreload: string;
   private readonly settings = new SettingsManager(
@@ -310,6 +315,7 @@ class Session {
       requestRender: () => this.render(),
       settingsChanged: () => {
         if (this.recentUrls) this.applyRecentSettings();
+        if (this.siteZoom) this.applyZoomSetting();
         this.applyRenderSettings();
         this.recalculateLayout();
         this.render();
@@ -476,6 +482,13 @@ class Session {
       : (ctx.paneExtensions?.scope.partition ?? null);
     if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
+    // a --zoom browser leaves the saved zoom alone
+    this.savedZoom =
+      this.sessionFlags.forceZoom === null
+        ? savedZoomAt(browsingSession(this.partition).storagePath)
+        : new SavedZoom(null);
+    this.siteZoom = this.savedZoom.siteZoom(() => this.defaultZoom());
+    this.appliedZoom = this.defaultZoom();
     this.applyRecentSettings();
     watchVisits();
     this.fallbackState = { ...initialWebViewState(""), loading: false };
@@ -721,6 +734,7 @@ class Session {
       },
       scale: this.pageScale,
       zoomFactor: this.root?.pageZoom ?? 1,
+      siteZoom: this.siteZoom,
       background: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
       onChange: (state) => this.tabActions.state(tab.id, state),
       onOpenWindow: (details) => this.tabActions.openWindow(tab.id, details),
@@ -964,6 +978,7 @@ class Session {
     this.settings.dispose();
     try {
       this.recentUrls.flush();
+      this.savedZoom.flush();
     } catch {}
     this.extensions?.dispose();
     this.extensions = null;
@@ -1005,8 +1020,7 @@ class Session {
       transparent:
         tab.page === null &&
         (tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on"),
-      defaultZoom: this.defaultZoom(),
-      forceZoom: this.sessionFlags.forceZoom,
+      siteZoom: this.siteZoom,
     }));
   }
 
@@ -1682,6 +1696,13 @@ class Session {
 
   private defaultZoom(): number {
     return this.sessionFlags.forceZoom ?? parsePageZoom(this.settings.get("page.zoom")) ?? 1;
+  }
+
+  private applyZoomSetting() {
+    const zoom = this.defaultZoom();
+    if (zoom === this.appliedZoom) return;
+    this.appliedZoom = zoom;
+    for (const tab of this.tabs.all()) tabHandle(tab)?.refreshZoom();
   }
 
   private applyZoom(direction: ZoomDirection) {

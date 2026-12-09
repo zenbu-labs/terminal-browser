@@ -16,7 +16,7 @@ import type { DialogAnswer, DialogRequest } from "./web/dialogs";
 import type { BrowserWindowOptions, OpenWindowPolicy } from "./web/host";
 import { deviceSize } from "./web/types";
 import type { ScreenSize, SurfaceLayout, WebViewState } from "./web/types";
-import type { ZoomDirection } from "./web/zoom";
+import type { SiteZoom, ZoomDirection } from "./web/zoom";
 import { controllerOf } from "./extensions/create";
 import type { Extensions } from "./extensions/create";
 import type { Placement, ViewPlace } from "./extensions/link";
@@ -43,7 +43,7 @@ interface PageSource {
   browserWindowOptions?: BrowserWindowOptions;
   extensions?: Extensions;
   tab?: ViewTab;
-  forceZoom?: number;
+  siteZoom?: SiteZoom;
 }
 
 let loneTabs = 0;
@@ -94,6 +94,7 @@ export interface PageHandle {
   forward(): void;
   reload(): void;
   zoom(direction: ZoomDirection): number;
+  refreshZoom(): void;
   setAudioMuted(muted: boolean): void;
   cdp(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
   requestClose(): Promise<boolean>;
@@ -117,15 +118,15 @@ export function createPageHost(
     browserWindowOptions: {
       ...passthrough,
       webPreferences: {
+        zoomFactor: source.zoomFactor,
         ...passthrough.webPreferences,
-        zoomFactor: source.zoomFactor * (passthrough.webPreferences?.zoomFactor ?? 1),
         ...(partition
           ? { partition: source.persist === false ? memoryPartition(partition) : persistentPartition(partition) }
           : {}),
         ...(source.preload ? { preload: path.resolve(source.preload) } : {}),
       },
     },
-    forceZoom: source.forceZoom ?? null,
+    siteZoom: source.siteZoom,
     pageZoom: source.zoomFactor,
   }, {
     ...hooks,
@@ -238,6 +239,10 @@ export class Page implements PageHandle {
     return this.host.zoom(direction);
   }
 
+  refreshZoom() {
+    this.host.refreshZoom();
+  }
+
   setAudioMuted(muted: boolean) {
     this.host.setAudioMuted(muted);
   }
@@ -261,7 +266,7 @@ export function createPage(options: PageOptions): Page {
   return new Page(options);
 }
 
-/** Zooms pages by a ratio, once per site, because Chromium shares a site's zoom between its pages. */
+/** Scales the zoom that corrects for the display scale, once per page. */
 export function zoomPages(pages: Iterable<Page>, ratio: number) {
   zoomPagesByHost([...pages].map((page) => page.host), ratio);
 }

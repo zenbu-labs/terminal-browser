@@ -53,7 +53,8 @@ import type { Page, PageHandlers } from "./page";
 import { laidOutScript } from "./web/laid-out";
 import { frameFits, frameSizeFor, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
-import type { ZoomDirection } from "./web/zoom";
+import type { SiteZoom, ZoomDirection } from "./web/zoom";
+import { controllerOf } from "./extensions/create";
 import type { Extensions } from "./extensions/create";
 import type { ViewTab } from "./extensions/types";
 
@@ -90,7 +91,7 @@ export interface WebViewProps extends PageHandlers {
   browserWindowOptions?: BrowserWindowOptions;
   extensions?: Extensions;
   tab?: ViewTab;
-  forceZoom?: number;
+  siteZoom?: SiteZoom;
   autoFocus?: boolean;
   passWheel?: boolean | ((event: WheelEvent) => boolean);
   devtools?: boolean | DevtoolsDock;
@@ -114,6 +115,7 @@ export interface WebViewHandle {
   forward(): void;
   reload(): void;
   zoom(direction: ZoomDirection): number;
+  refreshZoom(): void;
   setAudioMuted(muted: boolean): void;
   find(text: string): void;
   findNext(forward: boolean): void;
@@ -320,9 +322,15 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     const createHost = (latest: () => WebViewProps) => {
       const info = registry.root.info;
       debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
+      const partition = initial.partition ?? (initial.extensions ? controllerOf(initial.extensions).options.partition : undefined);
       return createPageHost(
         rootLayout(),
-        { ...initial, background: registry.background(), zoomFactor: registry.pageZoom },
+        {
+          ...initial,
+          background: registry.background(),
+          zoomFactor: registry.pageZoom,
+          siteZoom: initial.siteZoom ?? registry.siteZoom(partition ? `${initial.persist === false ? "memory" : "persist"}:${partition}` : ""),
+        },
         ownPlace && { kind: "tab", tab: ownPlace },
         {
           theme: registry.theme(),
@@ -662,7 +670,13 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
         back: () => host().back(),
         forward: () => host().forward(),
         reload: () => host().reload(),
-        zoom: (direction) => host().zoom(direction),
+        zoom: (direction) => {
+          const factor = host().zoom(direction);
+          // other views on the same site follow, as they do in Chromium
+          registry.refreshZoom();
+          return factor;
+        },
+        refreshZoom: () => host().refreshZoom(),
         setAudioMuted: (muted) => host().setAudioMuted(muted),
         find: (text) => host().find(text),
         findNext: (forward) => host().findNext(forward),

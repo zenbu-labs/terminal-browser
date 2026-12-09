@@ -1,16 +1,11 @@
-import type { Session, WebContents } from "electron";
-
 const ZOOM_PRESETS = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5,
 ];
 
 export type ZoomDirection = 1 | -1 | 0;
 
-
-export function stepZoom(contents: WebContents, direction: ZoomDirection): number {
-  const factor = nextZoom(contents.getZoomFactor(), direction);
-  contents.setZoomFactor(factor);
-  return factor;
+export function clampZoom(factor: number): number {
+  return Math.min(ZOOM_PRESETS.at(-1)!, Math.max(ZOOM_PRESETS[0], Math.round(factor * 1000) / 1000));
 }
 
 export function nextZoom(current: number, direction: ZoomDirection) {
@@ -19,41 +14,30 @@ export function nextZoom(current: number, direction: ZoomDirection) {
   return [...ZOOM_PRESETS].reverse().find(preset => preset < current * 0.999) ?? ZOOM_PRESETS[0];
 }
 
-
-export function scaleZoom(contents: WebContents, ratio: number): number {
-  const floor = ZOOM_PRESETS[0];
-  const ceiling = ZOOM_PRESETS.at(-1)!;
-  const exact = contents.getZoomFactor() * ratio;
-  const factor = Math.min(ceiling, Math.max(floor, Math.round(exact * 1000) / 1000));
-  contents.setZoomFactor(factor);
-  return factor;
+// The zoom an app wants for each site, before the page zoom that corrects for the display scale.
+// Chromium saves the last factor of each site to disk, display correction included, so pixel
+// sets the factor itself on each navigation and does not rely on what Chromium saved.
+export interface SiteZoom {
+  zoomFor(site: string): number;
+  // null: go back to the default
+  setZoom(site: string, factor: number | null): void;
 }
 
-
-export interface ZoomedPage {
-  readonly webContents: WebContents;
-  scaleZoom(ratio: number): number;
+export function memorySiteZoom(defaultZoom = 1): SiteZoom {
+  const zoomed = new Map<string, number>();
+  return {
+    zoomFor: (site) => zoomed.get(site) ?? defaultZoom,
+    setZoom: (site, factor) => {
+      if (factor === null) zoomed.delete(site);
+      else zoomed.set(site, factor);
+    },
+  };
 }
 
-export function zoomHosts(hosts: Iterable<ZoomedPage & { popup: ZoomedPage | null }>, ratio: number) {
+export function zoomHosts(hosts: Iterable<{ scaleZoom(ratio: number): void }>, ratio: number) {
   if (ratio === 1) return;
-  const zoomed = new Map<Session, Set<string>>();
-  for (const host of hosts) {
-    if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
-    if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
-  }
+  for (const host of new Set(hosts)) host.scaleZoom(ratio);
 }
-
-// Chromium shares one zoom level between all pages of a site, so zooming each page would compound
-function firstOnSite(zoomed: Map<Session, Set<string>>, contents: WebContents): boolean {
-  const sites = zoomed.get(contents.session) ?? new Set<string>();
-  zoomed.set(contents.session, sites);
-  const site = URL.parse(contents.getURL())?.host ?? "";
-  if (sites.has(site)) return false;
-  sites.add(site);
-  return true;
-}
-
 
 export function zoomDirection(key: string): ZoomDirection | null {
   if (key === "=" || key === "+") return 1;
@@ -62,7 +46,7 @@ export function zoomDirection(key: string): ZoomDirection | null {
   return null;
 }
 
-// Chromium remembers zoom per hostname, ignoring the port, or per full URL when there is no hostname
+// Sites share a zoom as in Chromium: per hostname, ignoring the port, or per full URL when there is no hostname
 export function zoomSite(url: string): string {
   try {
     const parsed = new URL(url);

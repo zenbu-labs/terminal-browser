@@ -249,7 +249,7 @@ export function zoomPagesByHost(hosts: Iterable<Page>, ratio: number) {
     const { PageHost } = browserHost;
     return zoomHosts([...hosts].filter(host => host instanceof PageHost), ratio);
   }
-  const ids = [...hosts].flatMap(host => viewIds.get(host) ?? []);
+  const ids = [...new Set(hosts)].flatMap(host => viewIds.get(host) ?? []);
   if (ids.length) shared?.link.send(0, { type: "zoomHosts", ids, ratio });
 }
 
@@ -326,11 +326,8 @@ export function createPage(...args: [...PageArgs, Options]): Page {
       zoom = nextZoom(zoom, direction);
       return zoom;
     },
-    scaleZoom(ratio) {
-      call("scaleZoom", ratio);
-      zoom *= ratio;
-      return zoom;
-    },
+    scaleZoom: ratio => call("scaleZoom", ratio),
+    refreshZoom: () => call("refreshZoom"),
     setBackground: async color => call("setBackground", color),
     requestClose: async () => host.engine !== "ready" || link.request(id, { type: "call", method: "requestClose", args: [] }),
     selectionText: () => link.request(id, { type: "call", method: "selectionText", args: [] }),
@@ -410,8 +407,9 @@ export function createPage(...args: [...PageArgs, Options]): Page {
       }
     },
   });
+  const { siteZoom: _, ...sent } = options;
   void link.request(id, { type: "create", config: {
-    layout, options, theme: hooks.theme, navigationPrefix: hooks.navigationPrefix,
+    layout, options: sent, theme: hooks.theme, navigationPrefix: hooks.navigationPrefix,
     openWindow: typeof hooks.openWindow === "function" ? "ask" : hooks.openWindow,
   } }).catch(error => { if (views.has(id)) fail(error); });
   return host;
