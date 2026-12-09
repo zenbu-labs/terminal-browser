@@ -61,6 +61,14 @@ export const SETTINGS = {
       { value: SUGGESTIONS_OFF, name: "Off", logo: null },
     ],
   }),
+  "search.recentUrls": setting({
+    group: "general",
+    label: "Recent sites in results",
+    hint: "Show sites you have visited at the top of new tab results.",
+    schema: z.enum(["on", "off"]),
+    default: "on",
+    choices: onOff,
+  }),
   "telemetry.usage": setting({
     group: "general",
     label: "Disable anonymous telemetry",
@@ -143,6 +151,15 @@ export const SETTINGS = {
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,
+  }),
+  "search.recentUrlsLimit": setting({
+    group: "advanced",
+    label: "Recent sites max count",
+    hint: "The maximum number of websites saved in recent tab history",
+    schema: z.coerce.string().regex(/^[1-9]\d*$/, "expected a whole number of sites"),
+    default: "5000",
+    unit: "sites",
+    choices: [plain("1000"), plain("5000"), plain("20000")],
   }),
   "render.fps": setting({
     group: "advanced",

@@ -52,10 +52,21 @@ export interface PaletteView {
   items: { id: string; label: string; shortcut: string }[];
 }
 
+export interface NewTabResult {
+  text: string;
+  detail: string | null;
+  meta: string | null;
+  favicon: string | null;
+  icon: "search" | "globe" | "file" | "history";
+}
+
 export interface NewTabView {
-  suggestions: string[];
+  results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  browsing: boolean;
+  query: string;
+  empty: string | null;
 }
 
 export interface TabRow {
