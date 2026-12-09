@@ -241,6 +241,9 @@ impl Engine {
     }
 
     pub(super) fn emit_input_lines(&mut self, out: &mut Vec<EngineEvent>) {
+        if !self.host_visible {
+            return;
+        }
         for view in self.comp.active_views() {
             if !self.comp.views[view].tree.has_line_inputs() {
                 continue;

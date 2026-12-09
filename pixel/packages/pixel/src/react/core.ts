@@ -37,7 +37,7 @@ import { setProfileExporter } from "./devtools/profile-exporter";
 import { installFiberHook } from "./devtools/fiber-hook";
 import type { Rgba } from "./native";
 import { publishColors } from "./colors";
-import { publishTerminalVisible } from "./visibility";
+import { onTerminalVisibleChange, publishTerminalVisible, terminalVisible } from "./visibility";
 import { refreshTheme } from "./devtools/theme";
 import {
   devtoolsStore,
@@ -400,14 +400,23 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     bridge.push(APP_VIEW, { op: "queryLayout", ids });
     bridge.flush();
   };
+  let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
+    let missed = false;
+    const queryWatched = () => queryLayout(options.layoutIds?.());
+    stopRequeryingWhenShown = onTerminalVisibleChange(() => {
+      if (!terminalVisible() || !missed) return;
+      missed = false;
+      queryWatched();
+    });
     bridge.afterCommit = (view) => {
       if (view !== APP_VIEW || queued) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
-        queryLayout(options.layoutIds?.());
+        if (terminalVisible()) queryWatched();
+        else missed = true;
       });
     };
   }
@@ -860,6 +869,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
       bridge.engine.stop();
+      stopRequeryingWhenShown();
       stopForwardingResize();
       stopRestoringOnExit();
     },
