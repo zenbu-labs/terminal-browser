@@ -21,7 +21,7 @@ import type { Rect } from "./devtools-layout";
 import { useNodeRect } from "./layout";
 import { PopupCard } from "./popup";
 import type { PopupView } from "./popup";
-import { Box } from "./react";
+import { Box, useTerminalVisible } from "./react";
 import type {
   DragEvent,
   EngineKeyEvent,
@@ -33,7 +33,7 @@ import type {
   SurfaceCapture,
   WheelEvent,
 } from "./react";
-import { RootContext, handleEntries, useRegistryColors, useTerminalVisible } from "./registry";
+import { RootContext, handleEntries, useRegistryColors } from "./registry";
 import type { ViewEntry } from "./registry";
 import { makeTheme } from "./theme";
 import type {
@@ -141,7 +141,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     );
   }
   const colors = useRegistryColors(registry);
-  const terminalVisible = useTerminalVisible(registry);
+  const terminalVisible = useTerminalVisible();
   const theme = useMemo(() => makeTheme(colors), [colors]);
   const hidden = !!props.hidden;
   const rem = registry.root.info.basePx;

@@ -37,6 +37,7 @@ import { setProfileExporter } from "./devtools/profile-exporter";
 import { installFiberHook } from "./devtools/fiber-hook";
 import type { Rgba } from "./native";
 import { publishColors } from "./colors";
+import { publishTerminalVisible } from "./visibility";
 import { refreshTheme } from "./devtools/theme";
 import {
   devtoolsStore,
@@ -125,6 +126,7 @@ export type {
 } from "./native";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
+export { onTerminalVisibleChange, terminalVisible, useTerminalVisible } from "./visibility";
 export { Surface, SurfaceCapture } from "./surface";
 export { videoInfo, videoStill } from "./video-files";
 export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
@@ -690,6 +692,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         options.onFocus?.(!!event.focused);
         break;
       case "visible":
+        publishTerminalVisible(!!event.visible);
         options.onVisible?.(!!event.visible);
         break;
       case "devtools":

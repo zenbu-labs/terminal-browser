@@ -36,7 +36,6 @@ export class ViewRegistry {
     at: 0,
   });
   readonly colors: Store<TerminalColors>;
-  readonly terminalVisible: Store<boolean> = createStore(true);
   pageZoom = 1;
 
   constructor(
@@ -193,11 +192,6 @@ export const RootContext = createContext<ViewRegistry | null>(null);
 
 export function useRegistryColors(registry: ViewRegistry): TerminalColors {
   return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);
-}
-
-export function useTerminalVisible(registry: ViewRegistry): boolean {
-  const store = registry.terminalVisible;
-  return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
 export const handleEntries = new WeakMap<object, ViewEntry>();
