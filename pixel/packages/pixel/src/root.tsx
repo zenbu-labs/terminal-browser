@@ -78,23 +78,11 @@ function ownTty(): string | undefined {
 const liveRoots = new Set<{ stop(code: number, options: { terminalClosed: boolean }): void }>();
 let signalsInstalled = false;
 
-function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
-  registry.pageZoom = pageZoom;
-  const zoomed = new Map<Electron.Session, Set<string>>();
-  for (const host of registry.hosts()) {
-    if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
-    if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
-  }
-}
-
-// Chromium shares one zoom level between all pages of a site, so zooming each page would compound
-function firstOnSite(zoomed: Map<Electron.Session, Set<string>>, contents: Electron.WebContents): boolean {
-  const sites = zoomed.get(contents.session) ?? new Set<string>();
-  zoomed.set(contents.session, sites);
-  const site = URL.parse(contents.getURL())?.host ?? "";
-  if (sites.has(site)) return false;
-  sites.add(site);
-  return true;
+// `ratio` comes from a display move or a terminal font size change. Both scale every page and are
+// not saved as a site's zoom.
+function zoomPages(registry: ViewRegistry, ratio: number) {
+  registry.pageZoom *= ratio;
+  registry.refreshZoom();
 }
 
 function installSignals() {
@@ -188,7 +176,7 @@ export function createRoot(options: RootOptions = {}): Root {
     onResize: (size) => {
       const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {
-        if (ratio != null) zoomPages(registry, ratio, scaler!.pageZoom);
+        if (ratio != null) zoomPages(registry, ratio);
         for (const listener of registry.resizeListeners) listener();
       }
       options.onResize?.(size);
@@ -231,7 +219,7 @@ export function createRoot(options: RootOptions = {}): Root {
   if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
     void terminalWindowBounds().then((bounds) => {
       const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
-      if (ratio != null) zoomPages(views, ratio, scaler!.pageZoom);
+      if (ratio != null) zoomPages(views, ratio);
     });
   }
 

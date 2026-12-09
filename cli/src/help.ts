@@ -24,8 +24,8 @@ Options:
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
   --zoom <level>        Page zoom for this browser, as a factor (1.5) or percent (150%).
-                        Also becomes the remembered zoom for each site it opens.
-                        For a default that leaves remembered zoom alone, use
+                        Overrides the zoom saved for each site. Zoom changes in this
+                        browser are not saved. To change the default zoom, use
                         terminal-browser config set page.zoom 1.5
 
 Examples:

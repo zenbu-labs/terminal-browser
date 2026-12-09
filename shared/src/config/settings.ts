@@ -165,7 +165,7 @@ export const SETTINGS = {
   "page.zoom": setting({
     group: "general",
     label: "Default page zoom",
-    hint: "Zoom new tabs start at. Sites you've zoomed before keep their own zoom.",
+    hint: "Zoom for each site you have not zoomed yourself. Sites you zoom keep their own zoom.",
     schema: z.coerce
       .string()
       .refine((value) => parsePageZoom(value) !== null, `expected ${PAGE_ZOOM_RANGE}`)
