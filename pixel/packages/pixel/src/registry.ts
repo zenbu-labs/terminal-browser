@@ -1,4 +1,4 @@
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
@@ -189,6 +189,14 @@ export class ViewRegistry {
 }
 
 export const RootContext = createContext<ViewRegistry | null>(null);
+
+const alwaysVisible = () => true;
+const noVisibilityChanges = () => () => {};
+
+export function useTerminalVisible(): boolean {
+  const root = useContext(RootContext)?.root;
+  return useSyncExternalStore(root?.onVisibleChange ?? noVisibilityChanges, root?.visible ?? alwaysVisible);
+}
 
 export function useRegistryColors(registry: ViewRegistry): TerminalColors {
   return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);

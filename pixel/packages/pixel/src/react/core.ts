@@ -37,7 +37,6 @@ import { setProfileExporter } from "./devtools/profile-exporter";
 import { installFiberHook } from "./devtools/fiber-hook";
 import type { Rgba } from "./native";
 import { publishColors } from "./colors";
-import { onTerminalVisibleChange, publishTerminalVisible, terminalVisible } from "./visibility";
 import { refreshTheme } from "./devtools/theme";
 import {
   devtoolsStore,
@@ -126,7 +125,6 @@ export type {
 } from "./native";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
-export { onTerminalVisibleChange, terminalVisible, useTerminalVisible } from "./visibility";
 export { Surface, SurfaceCapture } from "./surface";
 export { videoInfo, videoStill } from "./video-files";
 export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
@@ -236,6 +234,8 @@ export interface ProgramStatus {
 export interface PixelRoot {
   info: EngineInfo;
   sharedTextures: boolean;
+  visible(): boolean;
+  onVisibleChange(listener: () => void): () => void;
   render(element: ReactNode): void;
   flushSync<T>(fn: () => T): T;
   registerFont(face: FontFace): Promise<void>;
@@ -400,13 +400,27 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     bridge.push(APP_VIEW, { op: "queryLayout", ids });
     bridge.flush();
   };
+  let visible = true;
+  const visibleListeners = new Set<() => void>();
+  const setVisible = (next: boolean) => {
+    if (next === visible) return;
+    visible = next;
+    for (const listener of [...visibleListeners]) listener();
+  };
+  const isVisible = () => visible;
+  const onVisibleChange = (listener: () => void) => {
+    visibleListeners.add(listener);
+    return () => {
+      visibleListeners.delete(listener);
+    };
+  };
   let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
     let missed = false;
     const queryWatched = () => queryLayout(options.layoutIds?.());
-    stopRequeryingWhenShown = onTerminalVisibleChange(() => {
-      if (!terminalVisible() || !missed) return;
+    stopRequeryingWhenShown = onVisibleChange(() => {
+      if (!visible || !missed) return;
       missed = false;
       queryWatched();
     });
@@ -415,7 +429,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       queued = true;
       queueMicrotask(() => {
         queued = false;
-        if (terminalVisible()) queryWatched();
+        if (visible) queryWatched();
         else missed = true;
       });
     };
@@ -701,7 +715,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         options.onFocus?.(!!event.focused);
         break;
       case "visible":
-        publishTerminalVisible(!!event.visible);
+        setVisible(!!event.visible);
         options.onVisible?.(!!event.visible);
         break;
       case "devtools":
@@ -839,6 +853,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   const engineRoot: EngineRoot = {
     info,
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
+    visible: isVisible,
+    onVisibleChange,
     render(element: ReactNode) {
       const wrapped = devtoolsEnabled
         ? createElement(ReactProfiler, { id: "pixel-app", onRender: onAppRender }, element)
