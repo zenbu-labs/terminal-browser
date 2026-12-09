@@ -48,6 +48,22 @@ test("the packed packages install into a fresh create-pixel app", async () => {
   expect(fs.existsSync(path.join(installed, "pixel/electron/dist/.zenbu-electron-sha256"))).toBe(true);
 }, { timeout: 300000 });
 
+async function drawnPixels(term, timeout = 15000) {
+  const deadline = Date.now() + timeout;
+  let drawn = 0;
+  do {
+    const shot = readPng((await term.screenshot({ name: "app" })).path);
+    const background = shot.hex(0.01, 0.01);
+    drawn = 0;
+    for (let y = 0; y < 60; y++) {
+      for (let x = 0; x < 100; x++) if (shot.hex(x / 99, y / 59) !== background) drawn++;
+    }
+    if (drawn > 30) return drawn;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  } while (Date.now() < deadline);
+  return drawn;
+}
+
 test("the app draws and quits cleanly", async ({ launch }) => {
   const screenSocket = screenSocketPath();
   const screen = new Screen(screenSocket);
@@ -62,13 +78,7 @@ test("the app draws and quits cleanly", async ({ launch }) => {
     await screen.waitForText("ctrl+c to quit", 60000);
     await screen.waitForText("Docs →");
 
-    const shot = readPng((await term.screenshot({ name: "app" })).path);
-    const background = shot.hex(0.01, 0.01);
-    let drawn = 0;
-    for (let y = 0; y < 60; y++) {
-      for (let x = 0; x < 100; x++) if (shot.hex(x / 99, y / 59) !== background) drawn++;
-    }
-    expect(drawn).toBeGreaterThan(30);
+    expect(await drawnPixels(term)).toBeGreaterThan(30);
 
     await term.press("ctrl+c");
     await expect(term).toHaveExited({ code: 0 });

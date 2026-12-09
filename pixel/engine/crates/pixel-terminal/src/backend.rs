@@ -17,6 +17,8 @@ use crate::terminal::{self, SessionEnv, Terminal, WindowSize};
 const CELL_REPLY_WAIT: Duration = Duration::from_millis(150);
 const COLOR_SETTLE_DELAY: Duration = Duration::from_millis(50);
 const COLOR_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
+const FIRST_COLOR_RETRY: Duration = Duration::from_millis(500);
+const LAST_COLOR_RETRY: Duration = Duration::from_secs(8);
 const RELAYED_RESIZE_POLL: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
@@ -70,6 +72,7 @@ pub struct TerminalBackend {
     resized: Option<Metrics>,
     color_request_at: Option<Instant>,
     last_color_request: Option<Instant>,
+    color_retry: Option<(Instant, Duration)>,
     focused: bool,
     pointer: Option<(f32, f32)>,
     last_pointer_activity: Option<Instant>,
@@ -130,6 +133,7 @@ impl TerminalBackend {
             resized: None,
             color_request_at: None,
             last_color_request: None,
+            color_retry: None,
             focused: true,
             pointer: None,
             last_pointer_activity: None,
@@ -250,14 +254,20 @@ impl TerminalBackend {
     }
 
     fn send_due_color_request(&mut self) -> io::Result<()> {
-        let Some(at) = self.color_request_at else {
-            return Ok(());
-        };
-        if Instant::now() < at {
+        let now = Instant::now();
+        let requested = self.color_request_at.is_some_and(|at| now >= at);
+        let retrying = self.color_retry.is_some_and(|(at, _)| now >= at);
+        if !requested && !retrying {
             return Ok(());
         }
-        self.color_request_at = None;
-        self.last_color_request = Some(Instant::now());
+        if requested {
+            self.color_request_at = None;
+        }
+        if let Some((_, delay)) = self.color_retry.filter(|_| retrying) {
+            let next = delay * 2;
+            self.color_retry = (next <= LAST_COLOR_RETRY).then_some((now + next, next));
+        }
+        self.last_color_request = Some(now);
         self.term.request_colors()
     }
 
@@ -326,6 +336,9 @@ impl TerminalBackend {
                 None
             }
             terminal::Event::Colors(colors) => {
+                if colors.background.is_some() {
+                    self.color_retry = None;
+                }
                 self.presenter.colors(colors);
                 Some(Event::Colors(colors))
             }
@@ -341,6 +354,9 @@ impl Backend for TerminalBackend {
         self.term.set_cell_size(cell);
         self.window = window_from(&ws, cell, self.presenter.whole_cells());
         self.cell = cell;
+        if colors.background.is_none() && !self.term.reports_color_scheme() {
+            self.color_retry = Some((Instant::now() + FIRST_COLOR_RETRY, FIRST_COLOR_RETRY));
+        }
         self.presenter.colors(colors);
         self.presenter.geometry(&ws, cell);
         self.cell_estimate = ws.cell_size();
@@ -419,6 +435,7 @@ impl Backend for TerminalBackend {
     fn deadline(&self) -> Option<Instant> {
         [
             self.color_request_at,
+            self.color_retry.map(|(at, _)| at),
             self.awaiting_cell.as_ref().map(|(_, at)| *at),
             self.presenter.deadline(),
             self.term.relayed().then(|| Instant::now() + RELAYED_RESIZE_POLL),

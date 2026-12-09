@@ -399,9 +399,37 @@ const CHECKS = [
   },
 ];
 
+const MOUSE_ACTIONS = ["click", "dblclick", "move", "down", "up", "drag", "wheel"];
+
+async function untilReportingMouse(term) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    await term.waitForIdle(50);
+    if ((await term.screen()).mouseTracking) return;
+  }
+  // fixme: placeholder copy
+  throw new Error("expected the terminal to report the mouse again within 15000ms");
+}
+
+// tmux turns the terminal's mouse reporting off while it writes the app's graphics, so mouse input waits for tmux to finish.
+function mouseAfterTmuxWrites(term) {
+  return new Proxy(term, {
+    get(target, key) {
+      const value = Reflect.get(target, key);
+      if (typeof value !== "function") return value;
+      if (!MOUSE_ACTIONS.includes(key)) return value.bind(target);
+      return async (...args) => {
+        await untilReportingMouse(target);
+        return value.apply(target, args);
+      };
+    },
+  });
+}
+
 async function runChecklist(launch, row) {
   const socket = screenSocketPath();
-  const { term } = start(launch, row, { app: APP, env: { PIXEL_SCREEN_SOCKET: socket, ...IGNORE_THIS_MACS_TRACKPAD } });
+  const started = start(launch, row, { app: APP, env: { PIXEL_SCREEN_SOCKET: socket, ...IGNORE_THIS_MACS_TRACKPAD } });
+  const term = row.tmux ? mouseAfterTmuxWrites(started.term) : started.term;
   const screen = new Screen(socket);
   try {
     const { padding } = await term.info();
