@@ -96,7 +96,6 @@ const LONG_HOMES = [
   {
     home: "someone-with-a-long-home",
     usesTmp: true,
-    // fixme: placeholder copy
     name: "a user whose home path is too long for any socket opens a browser and drives it, with every socket kept in /tmp",
   },
 ];
