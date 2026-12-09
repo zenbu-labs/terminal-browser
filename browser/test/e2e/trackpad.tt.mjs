@@ -21,8 +21,8 @@ function scrolledBy(frames) {
 }
 
 function parse(title) {
-  const found = title.match(/^scroll:(-?\d+) peak:(\d+) pinch:([\d.]+) wheels:(\d+)$/);
-  return found && { scroll: Number(found[1]), peak: Number(found[2]), pinch: found[3], wheels: Number(found[4]) };
+  const found = title.match(/^scroll:(-?\d+) peak:(\d+) pinch:([\d.]+) wheels:(\d+) moves:(\d+)$/);
+  return found && { scroll: Number(found[1]), peak: Number(found[2]), pinch: found[3], wheels: Number(found[4]), moves: Number(found[5]) };
 }
 
 async function browser(launch, pad) {
@@ -91,6 +91,12 @@ async function browser(launch, pad) {
     await expect(term).toHaveTitle(/^scroll:0 /, { timeout: 60000 });
     // fixme: placeholder copy
     await withLog(() => pad.armed > armed, "the browser to connect to the trackpad and ask for cursor positions", 10000);
+    const pointedAt = async () => {
+      await term.move(SPOT);
+      return parse((await term.screen()).title)?.moves > 0;
+    };
+    // fixme: placeholder copy
+    await withLog(pointedAt, "the page to receive the pointer", 20000);
   } catch (error) {
     await tab.cleanup();
     throw error;

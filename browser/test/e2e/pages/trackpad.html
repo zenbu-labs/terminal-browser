@@ -14,9 +14,10 @@
   let peak = 0;
   let pinch = 1;
   let wheels = 0;
+  let moves = 0;
   const show = () => {
     peak = Math.max(peak, Math.round(scrollY));
-    document.title = `scroll:${Math.round(scrollY)} peak:${peak} pinch:${pinch.toFixed(3)} wheels:${wheels}`;
+    document.title = `scroll:${Math.round(scrollY)} peak:${peak} pinch:${pinch.toFixed(3)} wheels:${wheels} moves:${moves}`;
   };
   show();
   addEventListener("scroll", show);
@@ -32,4 +33,8 @@
     },
     { passive: false },
   );
+  addEventListener("mousemove", () => {
+    moves += 1;
+    show();
+  });
 </script>
