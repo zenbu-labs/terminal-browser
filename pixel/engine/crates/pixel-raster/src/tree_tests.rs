@@ -622,6 +622,36 @@ fn placeholder_slot_fills_the_image_rect_until_the_decode_lands() {
 }
 
 #[test]
+fn styled_text_paints_glyphs_after_inline_widgets() {
+    let last_ink_x = |spans| {
+        let mut tree = Tree::new((300.0, 40.0));
+        let prefix = "é ";
+        let text = format!("{prefix}{MARK_CHAR} after");
+        let label = tree.create(Props {
+            text: Some(text),
+            marks: vec![(1, prefix.len())],
+            spans,
+            ..Props::default()
+        });
+        let widget = tree.create(Props {
+            mark: Some(1),
+            style: Style {
+                width: Dimension::Px(50.0),
+                height: Dimension::Px(10.0),
+                ..Style::default()
+            },
+            ..Props::default()
+        });
+        tree.append(tree.root(), label);
+        tree.append(label, widget);
+        let canvas = painted(&mut tree, (300, 40), None);
+        (0..canvas.width).rev().find(|&x| (0..canvas.height).any(|y| pixel(&canvas, x, y)[0] > 0)).unwrap()
+    };
+    let span = TextSpan { start: 0, end: "é".len(), color: [255; 4], ..TextSpan::default() };
+    assert!(last_ink_x(vec![span]).abs_diff(last_ink_x(Vec::new())) <= 1);
+}
+
+#[test]
 fn static_text_marks_place_widgets_like_inputs() {
     let mut tree = Tree::new((400.0, 100.0));
     let sentinel = pixel_core::MARK_CHAR;

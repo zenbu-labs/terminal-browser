@@ -612,10 +612,15 @@ impl Canvas {
         px: f32,
         color: [u8; 4],
         shear: f32,
+        marks: &[Mark],
     ) {
         let mut pen_x = x as f32;
-        for ch in text.chars() {
-            let advance = char_advance(layout, ch, 0, px, &[]);
+        for (offset, ch) in text.char_indices() {
+            let advance = char_advance(layout, ch, offset, px, marks);
+            if ch == MARK_CHAR {
+                pen_x += advance;
+                continue;
+            }
             let glyph_x = pen_x + ((advance - char_advance(face, ch, 0, px, &[])) / 2.0).round();
             let mut buf = [0u8; 4];
             self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear);

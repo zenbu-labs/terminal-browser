@@ -159,7 +159,7 @@ impl Painter<'_> {
             }
             TextStyle::Span { underline, strikethrough } => {
                 for dx in passes {
-                    self.canvas.draw_fitted(face, font, &t.text, t.x as i32 + dx, baseline, t.px, t.color, shear);
+                    self.canvas.draw_fitted(face, font, &t.text, t.x as i32 + dx, baseline, t.px, t.color, shear, &t.marks);
                 }
                 let thickness = (t.px / 14.0).max(1.0);
                 if underline {
