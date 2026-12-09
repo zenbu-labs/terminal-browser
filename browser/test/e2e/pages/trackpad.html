@@ -15,9 +15,10 @@
   let pinch = 1;
   let wheels = 0;
   let moves = 0;
+  let delta = 0;
   const show = () => {
     peak = Math.max(peak, Math.round(scrollY));
-    document.title = `scroll:${Math.round(scrollY)} peak:${peak} pinch:${pinch.toFixed(3)} wheels:${wheels} moves:${moves}`;
+    document.title = `scroll:${Math.round(scrollY)} peak:${peak} pinch:${pinch.toFixed(3)} wheels:${wheels} moves:${moves} delta:${delta}`;
   };
   show();
   addEventListener("scroll", show);
@@ -28,6 +29,8 @@
       if (event.ctrlKey) {
         event.preventDefault();
         pinch *= Math.exp(-event.deltaY / 100);
+      } else {
+        delta += event.deltaY;
       }
       show();
     },
