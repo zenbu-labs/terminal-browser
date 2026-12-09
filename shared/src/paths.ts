@@ -50,14 +50,15 @@ export const FAVICONS_DIR = path.join(CACHE_HOME, APP_DIR_NAME, "favicons");
 const UNIX_SOCKET_PATH_MAX = 103;
 const LONGEST_SOCKET_NAME = "instances/4194304-9999.sock";
 
-function socketsDir(): string {
-  const preferred = path.join(process.env.XDG_RUNTIME_DIR ?? STATE_HOME, APP_DIR_NAME);
-  if (Buffer.byteLength(path.join(preferred, LONGEST_SOCKET_NAME)) <= UNIX_SOCKET_PATH_MAX) return preferred;
-  const id = crypto.createHash("sha256").update(preferred).digest("hex").slice(0, 8);
+const PREFERRED_SOCKETS_DIR = path.join(process.env.XDG_RUNTIME_DIR ?? STATE_HOME, APP_DIR_NAME);
+const SOCKETS_IN_TMP = Buffer.byteLength(path.join(PREFERRED_SOCKETS_DIR, LONGEST_SOCKET_NAME)) > UNIX_SOCKET_PATH_MAX;
+
+function tmpSocketsDir(): string {
+  const id = crypto.createHash("sha256").update(PREFERRED_SOCKETS_DIR).digest("hex").slice(0, 8);
   return path.join("/tmp", `tb-${os.userInfo().uid}-${id}`);
 }
 
-export const SOCKETS_DIR = socketsDir();
+export const SOCKETS_DIR = SOCKETS_IN_TMP ? tmpSocketsDir() : PREFERRED_SOCKETS_DIR;
 export const INSTANCES_DIR = path.join(SOCKETS_DIR, "instances");
 export const agentBrowserSession = (browserKey: string) => `tb-${browserKey}`;
 export const DAEMON_SOCKET = path.join(SOCKETS_DIR, "daemon.sock");
@@ -74,7 +75,8 @@ export const SHORTCUTS_FILE = path.join(CONFIG_DIR, "shortcuts.json");
 
 export function ensureSocketsDir(): void {
   fs.mkdirSync(SOCKETS_DIR, { recursive: true, mode: 0o700 });
-  const stat = fs.statSync(SOCKETS_DIR);
+  if (!SOCKETS_IN_TMP) return;
+  const stat = fs.lstatSync(SOCKETS_DIR);
   if (!stat.isDirectory() || stat.uid !== os.userInfo().uid) {
     throw new Error("permission error: Failed to spawn agent browser. Was this terminal-browser instance installed by a different user?");
   }
