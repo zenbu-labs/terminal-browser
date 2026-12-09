@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 #[cfg(target_os = "macos")]
 use std::thread;
 use std::time::Duration;
@@ -10,13 +10,14 @@ pub struct CpuThrottle {
 
 const MAX_THREADS: usize = 8;
 const RUN_QUANTUM: Duration = Duration::from_millis(4);
-const IDLE_POLL: Duration = Duration::from_millis(30);
 
 struct Inner {
     rate_x100: AtomicU32,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     threads: [AtomicU32; MAX_THREADS],
     shutdown: AtomicBool,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    controller: Mutex<Option<std::thread::Thread>>,
 }
 
 impl CpuThrottle {
@@ -25,16 +26,24 @@ impl CpuThrottle {
             rate_x100: AtomicU32::new(100),
             threads: Default::default(),
             shutdown: AtomicBool::new(false),
+            controller: Mutex::new(None),
         });
-        #[cfg(target_os = "macos")]
-        {
-            let controller = inner.clone();
-            thread::Builder::new()
-                .name("cpu-throttle".into())
-                .spawn(move || run_controller(&controller))
-                .ok();
-        }
         Self { inner }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn wake_controller(&self) {
+        let mut controller = self.inner.controller.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(thread) = controller.as_ref() {
+            thread.unpark();
+            return;
+        }
+        let inner = self.inner.clone();
+        *controller = thread::Builder::new()
+            .name("cpu-throttle".into())
+            .spawn(move || run_controller(&inner))
+            .ok()
+            .map(|handle| handle.thread().clone());
     }
 
     pub fn register_current_thread(&self) {
@@ -62,6 +71,10 @@ impl CpuThrottle {
         self.inner
             .rate_x100
             .store((clamped * 100.0) as u32, Ordering::Release);
+        #[cfg(target_os = "macos")]
+        if clamped > 1.01 {
+            self.wake_controller();
+        }
     }
 
     pub fn rate(&self) -> f32 {
@@ -82,6 +95,9 @@ impl Default for CpuThrottle {
 impl Drop for CpuThrottle {
     fn drop(&mut self) {
         self.inner.shutdown.store(true, Ordering::Release);
+        if let Some(thread) = self.inner.controller.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref() {
+            thread.unpark();
+        }
     }
 }
 
@@ -163,7 +179,7 @@ fn run_controller(inner: &Inner) {
         }
         let rate = inner.rate_x100.load(Ordering::Acquire) as f32 / 100.0;
         if rate <= 1.01 {
-            thread::sleep(IDLE_POLL);
+            thread::park();
             continue;
         }
         thread::sleep(RUN_QUANTUM);
@@ -212,6 +228,18 @@ mod tests {
         assert_eq!(idle.rate(), 8.0);
         idle.set_rate(99.0);
         assert_eq!(idle.rate(), 50.0);
+    }
+
+    #[test]
+    fn controller_thread_only_exists_once_something_is_throttled() {
+        let throttle = CpuThrottle::new();
+        throttle.set_rate(1.0);
+        assert!(throttle.inner.controller.lock().unwrap().is_none());
+        throttle.set_rate(4.0);
+        assert_eq!(throttle.inner.controller.lock().unwrap().is_some(), CpuThrottle::supported());
+        throttle.set_rate(1.0);
+        thread::sleep(Duration::from_millis(20));
+        assert_eq!(throttle.rate(), 1.0);
     }
 
     #[test]
