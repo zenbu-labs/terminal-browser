@@ -160,11 +160,13 @@ impl DocSelectionState {
         fonts: &[crate::fonts::Font],
     ) -> bool {
         let scope = doc.scope_at(point);
-        let Some(pos) = pos_hit(doc, point, fonts, scope) else {
+        let hit = pos_hit(doc, point, fonts, scope);
+        let clicks = self.clicks.register(point, hit.map(|pos| pos.node.to_bits()), Instant::now());
+        let Some(pos) = hit else {
             return false;
         };
         self.scope = scope;
-        let gesture = ClickGesture::from_count(self.clicks.register(point, Instant::now()));
+        let gesture = ClickGesture::from_count(clicks);
         let range = {
             let text = doc.text_of(pos.node).unwrap_or_default();
             match gesture {
@@ -207,7 +209,6 @@ impl DocSelectionState {
             return false;
         };
         self.scope = scope;
-        self.clicks.register(point, Instant::now());
         self.selection = Some(DocSelection::collapsed(pos));
         self.selecting = true;
         self.cell_press = (pointer == Pointer::Coarse).then_some(CellPress {
