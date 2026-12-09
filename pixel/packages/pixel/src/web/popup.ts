@@ -3,8 +3,6 @@ import type { BrowserWindow } from "electron";
 import type { PointerShape, Surface } from "../react";
 import { cursorShapeFor } from "./cursor";
 import { PageInput } from "./input";
-import { scaleZoom, stepZoom } from "./zoom";
-import type { ZoomDirection } from "./zoom";
 
 export interface PopupState {
   url: string;
@@ -22,6 +20,7 @@ export class PopupWindow {
   private readonly surface: Surface;
   private readonly onChange: () => void;
   private readonly renderScale: number;
+  private readonly zoomFor: (url: string) => number;
   private stateValue: PopupState;
   private visible = true;
   private terminalVisible = true;
@@ -37,8 +36,10 @@ export class PopupWindow {
     scale: () => number,
     onChange: () => void,
     onClosed: () => void,
-    openWindow?: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse,
+    openWindow: ((details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse) | undefined,
+    zoomFor: (url: string) => number,
   ) {
+    this.zoomFor = zoomFor;
     this.window = window;
     this.surface = surface;
     this.onChange = onChange;
@@ -58,7 +59,10 @@ export class PopupWindow {
     });
     const contents = window.webContents;
     contents.on("page-title-updated", (_event, title) => this.update({ title }));
-    contents.on("did-navigate", (_event, url) => this.update({ url }));
+    contents.on("did-navigate", (_event, url) => {
+      this.applyZoom();
+      this.update({ url });
+    });
     contents.on("did-navigate-in-page", (_event, url, mainFrame) => {
       if (mainFrame) this.update({ url });
     });
@@ -82,6 +86,7 @@ export class PopupWindow {
       this.surface.clear();
       onClosed();
     });
+    this.applyZoom();
     void this.startStreaming(size, renderScale).catch(() => {});
     this.focus();
   }
@@ -98,12 +103,10 @@ export class PopupWindow {
     if (!this.destroyed) this.window.destroy();
   }
 
-  zoom(direction: ZoomDirection): number {
-    return stepZoom(this.window.webContents, direction);
-  }
-
-  scaleZoom(ratio: number): number {
-    return scaleZoom(this.window.webContents, ratio);
+  applyZoom() {
+    if (this.destroyed) return;
+    const contents = this.window.webContents;
+    contents.setZoomFactor(this.zoomFor(contents.getURL() || this.stateValue.url));
   }
 
   setVisible(visible: boolean) {
