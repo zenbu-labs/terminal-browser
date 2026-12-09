@@ -264,15 +264,28 @@ async function startDaemon(chromiumArgs: string[]): Promise<net.Socket> {
   throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
 }
 
+async function exited(daemon: StartingDaemon, limitMs: number): Promise<boolean> {
+  const deadline = Date.now() + limitMs;
+  while (!daemon.exit && Date.now() < deadline) await sleep(50);
+  return daemon.exit !== null;
+}
+
+function canFallBackToX11(): boolean {
+  return process.platform === "linux" && Boolean(process.env.DISPLAY);
+}
+
 async function daemonSocket(): Promise<net.Socket> {
   ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}
-  if (process.platform === "linux" && process.env.DISPLAY) {
+  if (canFallBackToX11()) {
     // Electron can hang forever at startup on Wayland (seen on GNOME with NVIDIA), while X11 works on the same machine
-    const socket = await daemonReady(spawnDaemon([]), WAYLAND_START_LIMIT_MS);
+    const wayland = spawnDaemon([]);
+    const socket = await daemonReady(wayland, WAYLAND_START_LIMIT_MS);
     if (socket) return socket;
+    // a replacement started while this one is still alive would get a different browser profile
+    if (!(await exited(wayland, 5_000))) throw startFailure(wayland, "hung on Wayland and could not be stopped");
     return startDaemon(["--ozone-platform=x11"]);
   }
   return startDaemon([]);
@@ -508,7 +521,8 @@ async function launchInSplit(
     tty: ownTtyPath() ?? callerTty().path,
   });
   // ssh auth prompts run inside the new pane first
-  const patience = argv.some((arg) => arg.startsWith("--ssh=")) ? 600_000 : 20_000;
+  const startup = argv.some((arg) => arg.startsWith("--ssh=")) ? 600_000 : 20_000;
+  const patience = startup + (canFallBackToX11() ? WAYLAND_START_LIMIT_MS : 0);
   const deadline = Date.now() + patience;
   while (Date.now() < deadline) {
     const fresh = (await instances()).find((record) => !before.has(recordKey(record)));
