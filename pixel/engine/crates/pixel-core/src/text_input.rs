@@ -937,7 +937,7 @@ impl TextInput {
         match (mouse.kind, mouse.button) {
             (MouseKind::Down, MouseButton::Left) => {
                 let offset = geometry.offset_at(&self.text, &self.marks, point, fonts);
-                match ClickGesture::from_count(self.clicks.register(point, Instant::now())) {
+                match ClickGesture::from_count(self.clicks.register(point, Some(0), Instant::now())) {
                     ClickGesture::Place => {
                         self.set_cursor(offset, false);
                         self.selecting = true;
