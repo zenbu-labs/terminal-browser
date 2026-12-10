@@ -503,11 +503,21 @@ async function launchInSplit(
   fail(`browser did not register within ${Math.round(patience / 1000)}s (is the split open?)`);
 }
 
+let detected: Promise<Terminal | null> | null = null;
 let asked: Promise<TerminalCheck> | null = null;
 
-function currentTerminal(): Promise<TerminalCheck> {
-  const socket = terminalSocket(process.env);
-  asked ??= checkTerminal(socket ? socketTerminal(socket) : detect());
+function currentTerminal(): Promise<Terminal | null> {
+  detected ??= (async () => {
+    const socket = terminalSocket(process.env);
+    const terminal = socket ? socketTerminal(socket) : detect();
+    await terminal?.prepare?.();
+    return terminal;
+  })();
+  return detected;
+}
+
+function checkedTerminal(): Promise<TerminalCheck> {
+  asked ??= currentTerminal().then((terminal) => checkTerminal(terminal));
   return asked;
 }
 
@@ -532,22 +542,22 @@ function localFileOrUrl(arg: string): string {
 
 async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {
   const url = typed === undefined ? undefined : localFileOrUrl(typed);
-  const check = await currentTerminal();
-  const target = chooseBrowser(await browsers(check.terminal), key);
+  const terminal = await currentTerminal();
+  const target = chooseBrowser(await browsers(terminal), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
     const opened = (await control(target.socket, where)) as { openedTab?: number };
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  await requireGraphics(check);
+  await requireGraphics(await checkedTerminal());
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
-  if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
+  if (!canSplit(terminal)) fail(cannotOpenPanes(terminal));
   argv.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
   if (tty) argv.push(`--parent-tty=${tty}`);
-  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", argv, null)));
+  reportOpened(recordKey(await launchInSplit(terminal!, "right", argv, null)));
   return 0;
 }
 
@@ -582,7 +592,7 @@ async function clearBrowsingDataCommand(args: string[]): Promise<number> {
     ...(takeBoolFlag(args, "--cache") ? ["cache"] : []),
   ];
   if (args.length > 0) fail(`unexpected ${args[0]} (see terminal-browser clear-browsing-data --help)`);
-  const found = await browsers((await currentTerminal()).terminal);
+  const found = await browsers(await currentTerminal());
   const target = chooseBrowser(found, key) ?? (found.length === 1 ? found[0] : undefined);
   if (!target) {
     if (found.length === 0) fail("no browser is open, so there is nothing to clear");
@@ -711,12 +721,12 @@ async function openCommand(args: string[]) {
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
-  await requireGraphics(await currentTerminal());
+  await requireGraphics(await checkedTerminal());
   const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
     return openHere(argv);
   }
-  const terminal = (await currentTerminal()).terminal;
+  const terminal = await currentTerminal();
   const direction = split ?? "right";
   if (!canSplit(terminal)) fail(cannotOpenPanes(terminal));
   const own = ownTtyPath();
@@ -790,7 +800,7 @@ async function main(): Promise<number> {
     requirePaneAccess();
     const all = takeBoolFlag(args, "--all");
     const json = takeBoolFlag(args, "--json");
-    await lsCommand((await currentTerminal()).terminal, all, json);
+    await lsCommand(await currentTerminal(), all, json);
     return 0;
   }
   if (command === "setup") return setupCommand(electronBinary());
@@ -824,7 +834,7 @@ async function main(): Promise<number> {
       if (passthrough.length > 0) fail("error");
     }
     if (own.length > 0) fail(`unexpected ${own[0]} — put agent-browser arguments after --`);
-    return actionCommand((await currentTerminal()).terminal, options);
+    return actionCommand(await currentTerminal(), options);
   }
   const rest = process.argv.slice(2);
   if (asksForHelp(rest)) {
