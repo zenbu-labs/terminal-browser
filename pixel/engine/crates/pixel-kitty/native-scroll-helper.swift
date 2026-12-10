@@ -1,16 +1,12 @@
 import AppKit
 
-guard CommandLine.arguments.count == 2 else { exit(2) }
-private let socketPath = CommandLine.arguments[1]
+guard CommandLine.arguments.count <= 2 else { exit(2) }
+private let sharedSocketPath = CommandLine.arguments.dropFirst().first
 
 for fd in 3..<min(getdtablesize(), 1 << 16) { close(fd) }
 
-setsid()
 signal(SIGPIPE, SIG_IGN)
 signal(SIGHUP, SIG_IGN)
-
-private let lockFd = open(socketPath + ".lock", O_CREAT | O_RDWR, 0o600)
-guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
 
 private func openListener(at path: String) -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -29,7 +25,13 @@ private func openListener(at path: String) -> Int32? {
     return fd
 }
 
-guard let listener = openListener(at: socketPath) else { exit(1) }
+private let listener: Int32? = sharedSocketPath.map { path in
+    setsid()
+    let lockFd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+    guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
+    guard let fd = openListener(at: path) else { exit(1) }
+    return fd
+}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
@@ -101,7 +103,7 @@ private final class Clients {
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.idleExit) {
             self.lock.lock()
             if self.armedUntil.isEmpty {
-                unlink(socketPath)
+                if let sharedSocketPath { unlink(sharedSocketPath) }
                 exit(0)
             }
             self.lock.unlock()
@@ -462,17 +464,23 @@ private func serve(_ fd: Int32) {
     close(fd)
 }
 
-Thread.detachNewThread {
-    while true {
-        let fd = accept(listener, nil, nil)
-        if fd < 0 {
-            if errno == EINTR || errno == ECONNABORTED { continue }
-            exit(1)
+if let listener {
+    Thread.detachNewThread {
+        while true {
+            let fd = accept(listener, nil, nil)
+            if fd < 0 {
+                if errno == EINTR || errno == ECONNABORTED { continue }
+                exit(1)
+            }
+            Thread.detachNewThread { serve(fd) }
         }
-        Thread.detachNewThread { serve(fd) }
+    }
+    clients.exitIfStillIdle()
+} else {
+    Thread.detachNewThread {
+        serve(STDIN_FILENO)
+        exit(0)
     }
 }
-
-clients.exitIfStillIdle()
 
 app.run()

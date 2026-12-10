@@ -1,4 +1,5 @@
 use std::io::{BufRead as _, BufReader, Write as _};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -20,8 +21,7 @@ pub const PHASE_BEGAN: u32 = 1;
 const KEEPALIVE: Duration = Duration::from_secs(2);
 const REARM: Duration = Duration::from_secs(6);
 
-const SOCKET_NAME: &str = "pixel-native-scroll-1.sock";
-const INJECTED_SOCKET_VAR: &str = "PIXEL_NATIVE_INPUT_SOCKET";
+const SHARED_SOCKET_VAR: &str = "PIXEL_NATIVE_INPUT_SOCKET";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_RETRY: Duration = Duration::from_millis(20);
 const RESPAWN_AFTER: Duration = Duration::from_millis(300);
@@ -105,19 +105,19 @@ fn with_helper<R>(id: u64, apply: impl FnOnce(&mut SharedHelper) -> R) -> Option
     shared.as_mut().filter(|helper| helper.id == id).map(apply)
 }
 
-struct Source {
-    socket: PathBuf,
-    helper: Option<String>,
+enum Source {
+    Private { helper: String },
+    Shared { socket: PathBuf, helper: Option<String> },
 }
 
 fn source() -> Option<Source> {
-    if let Some(socket) = std::env::var_os(INJECTED_SOCKET_VAR).filter(|socket| !socket.is_empty()) {
-        return Some(Source { socket: socket.into(), helper: None });
+    if let Some(socket) = std::env::var_os(SHARED_SOCKET_VAR).filter(|socket| !socket.is_empty()) {
+        return Some(Source::Shared {
+            socket: socket.into(),
+            helper: helper_path(),
+        });
     }
-    Some(Source {
-        socket: std::env::temp_dir().join(SOCKET_NAME),
-        helper: Some(helper_path()?),
-    })
+    Some(Source::Private { helper: helper_path()? })
 }
 
 fn helper_path() -> Option<String> {
@@ -127,24 +127,27 @@ fn helper_path() -> Option<String> {
         .filter(|path| Path::new(path).is_file())
 }
 
-fn spawn_helper(path: &str, socket: &Path) {
-    match Command::new(path)
-        .arg(socket)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+fn spawn_helper(command: &mut Command) -> bool {
+    match command.stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
         Ok(mut child) => {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
+            true
         }
-        Err(error) => pixel_core::logging::warn(
-            "engine",
-            format!("native scroll helper failed to start ({path}): {error}"),
-        ),
+        Err(error) => {
+            pixel_core::logging::warn(
+                "engine",
+                format!("native scroll helper failed to start ({:?}): {error}", command.get_program()),
+            );
+            false
+        }
     }
+}
+
+fn start_private(helper: &str) -> Option<UnixStream> {
+    let (ours, theirs) = UnixStream::pair().ok()?;
+    spawn_helper(Command::new(helper).stdin(Stdio::from(OwnedFd::from(theirs)))).then_some(ours)
 }
 
 #[cfg(target_os = "macos")]
@@ -185,16 +188,23 @@ fn run_by_this_user(_stream: &UnixStream) -> bool {
 }
 
 fn connect(source: &Source) -> Option<UnixStream> {
+    match source {
+        Source::Private { helper } => start_private(helper),
+        Source::Shared { socket, helper } => connect_shared(socket, helper.as_deref()),
+    }
+}
+
+fn connect_shared(socket: &Path, helper: Option<&str>) -> Option<UnixStream> {
     let started = Instant::now();
     let mut spawned_at: Option<Instant> = None;
     while started.elapsed() < CONNECT_TIMEOUT {
-        if let Ok(stream) = UnixStream::connect(&source.socket) {
+        if let Ok(stream) = UnixStream::connect(socket) {
             return run_by_this_user(&stream).then_some(stream);
         }
-        if let Some(helper) = &source.helper
+        if let Some(helper) = helper
             && spawned_at.is_none_or(|at| at.elapsed() > RESPAWN_AFTER)
         {
-            spawn_helper(helper, &source.socket);
+            spawn_helper(Command::new(helper).arg(socket).stdin(Stdio::null()));
             spawned_at = Some(Instant::now());
         }
         std::thread::sleep(CONNECT_RETRY);
@@ -473,6 +483,105 @@ mod tests {
 
         let fields: Vec<&str> = "w none".split_whitespace().collect();
         assert_eq!(parse_rect(&fields), None);
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("pixel-kitty-{test}-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn fake_helper(&self, script: &str) -> String {
+            use std::os::unix::fs::PermissionsExt as _;
+            let path = self.0.join("helper");
+            std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path.to_str().unwrap().to_owned()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn running(pid: i32) -> bool {
+        #[allow(unsafe_code)]
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe {
+            libc::kill(pid, 0) == 0
+        }
+    }
+
+    #[test]
+    fn a_private_helper_talks_over_its_stdin_and_exits_when_the_engine_lets_go() {
+        let scratch = Scratch::new("private");
+        let helper = scratch.fake_helper(
+            r#"echo "scale 3 $$ $#" >&0; read line; echo "got $line" >&0; cat >/dev/null"#,
+        );
+        let mut stream = connect(&Source::Private { helper }).expect("helper started");
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+
+        let hello = lines.next().unwrap().unwrap();
+        let fields: Vec<&str> = hello.split_whitespace().collect();
+        assert_eq!((fields[0], fields[1], fields[3]), ("scale", "3", "0"), "no socket argument");
+        let pid: i32 = fields[2].parse().unwrap();
+
+        stream.write_all(b"positions 1\n").unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), "got positions 1");
+
+        drop(lines);
+        drop(stream);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while running(pid) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!running(pid), "the helper outlived its engine");
+    }
+
+    #[test]
+    fn a_private_helper_that_keeps_dying_right_away_is_given_up_on() {
+        let scratch = Scratch::new("dies");
+        let helper = scratch.fake_helper("exit 0");
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let (tx, _rx) = channel();
+        *SHARED.lock().unwrap() = Some(SharedHelper {
+            id,
+            stream: None,
+            subscribers: vec![(tx, None)],
+            scale: 2.0,
+            dead: false,
+            wanting: 0,
+            armed_at: None,
+        });
+
+        serve(id, Source::Private { helper });
+
+        let shared = SHARED.lock().unwrap();
+        let helper = shared.as_ref().unwrap();
+        assert!(helper.dead);
+        assert!(helper.subscribers.is_empty());
+    }
+
+    #[test]
+    fn a_configured_socket_is_used_as_is_when_something_already_listens_there() {
+        let scratch = Scratch::new("configured");
+        let socket = scratch.0.join("listening.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let helper = scratch.fake_helper("touch \"$0.ran\"");
+
+        let stream = connect(&Source::Shared {
+            socket: socket.clone(),
+            helper: Some(helper.clone()),
+        });
+
+        assert!(stream.is_some());
+        assert!(listener.accept().is_ok());
+        assert!(!Path::new(&format!("{helper}.ran")).exists());
     }
 
     #[test]
