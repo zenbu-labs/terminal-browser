@@ -720,8 +720,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         options.onFocus?.(!!event.focused);
         break;
       case "visible":
-        setVisible(!!event.visible);
+        reconciler.flushSyncFromReconciler(() => setVisible(!!event.visible));
         options.onVisible?.(!!event.visible);
+        if (event.visible) {
+          bridge.push(view, { op: "shown" });
+          bridge.flush();
+        }
         break;
       case "devtools":
         enableDevtools();
