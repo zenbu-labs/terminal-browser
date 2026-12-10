@@ -487,7 +487,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       case "click": {
         try {
           const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
-          propagate(propsOf(view), event.targets ?? [], "onClick", click);
+          reconciler.flushSyncFromReconciler(() => propagate(propsOf(view), event.targets ?? [], "onClick", click));
         } finally {
           if (typeof event.token === "number") {
             bridge.flush();
