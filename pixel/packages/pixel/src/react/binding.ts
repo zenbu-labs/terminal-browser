@@ -1,8 +1,8 @@
-import type { DiffRow, HighlightSpan, HostOptions, MarkdownBlock, NativeEngine, TerminalStream } from "./native";
+import type { DiffRow, HighlightSpan, HostOptions, MarkdownBlock, NativeEngine, TerminalStream, TrackpadHelper } from "./native";
 
 export interface NativeBinding {
   PixelEngine: {
-    new (tty?: string, wrapper?: string, sessionEnv?: Record<string, string>, host?: HostOptions, stream?: TerminalStream): NativeEngine;
+    new (tty?: string, wrapper?: string, sessionEnv?: Record<string, string>, host?: HostOptions, stream?: TerminalStream, trackpadHelper?: TrackpadHelper): NativeEngine;
     withBackend(name: string, options?: string): NativeEngine;
   };
   prepareFonts?(): void;

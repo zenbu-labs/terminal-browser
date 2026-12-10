@@ -5,7 +5,7 @@ use pixel_core::backend::Event;
 use pixel_core::logging;
 use pixel_core::{Mods, Mouse, MouseKind};
 
-use super::NativeScroll;
+use super::{NativeScroll, TrackpadHelper};
 use super::Waker;
 use super::hover::HoverOracle;
 use super::pairing::{Mark, NativePairing};
@@ -35,8 +35,8 @@ impl Default for NativeInput {
 }
 
 impl NativeInput {
-    pub fn start(&mut self, waker: Option<Waker>) {
-        self.native = NativeScroll::spawn(waker);
+    pub fn start(&mut self, setting: &TrackpadHelper, waker: Option<Waker>) {
+        self.native = NativeScroll::spawn(setting, waker);
         self.use_native = self.native.is_some();
     }
 

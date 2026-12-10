@@ -7,7 +7,7 @@ import { Screen, screenSocketPath } from "./screen.mjs";
 import { start } from "./terminals.mjs";
 
 const APP = path.resolve(import.meta.dirname, "lists");
-const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_SOCKET_HELPER: path.join(APP, "no-trackpad-helper") };
+const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_HELPER: path.join(APP, "no-trackpad-helper") };
 const PALETTES = {
   a: ["#802020", "#208020", "#202080", "#808020"],
   b: ["#208080", "#802080", "#604020", "#206040"],

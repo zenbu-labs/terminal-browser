@@ -16,7 +16,7 @@ import { isCancelable, propagate, propagatingEvent } from "./events";
 import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
-import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream } from "./native";
+import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream, TrackpadHelper } from "./native";
 import { Surface, surfaceId } from "./surface";
 import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
@@ -122,6 +122,7 @@ export type {
   SurfaceShm,
   TerminalColors,
   TerminalStream,
+  TrackpadHelper,
 } from "./native";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
@@ -205,6 +206,13 @@ export interface RootOptions {
   stream?: TerminalStream;
   wrapper?: "tmux";
   sessionEnv?: NodeJS.ProcessEnv;
+  // fixme: placeholder copy
+  /**
+   * Where trackpad scroll and pinch gestures come from on macOS.
+   * Leave it out to start a private helper that only this app uses and that quits with it.
+   * `join` connects to a helper another app serves; `joinOrHost` may start one that other apps share.
+   */
+  trackpadHelper?: TrackpadHelper;
 }
 
 export interface EngineRootOptions extends RootOptions {
@@ -363,8 +371,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   const bridge = options.engine
     ? new Bridge(options.engine)
     : options.tty || options.host || options.stream
-      ? new Bridge(createNativeEngine(options.tty, options.wrapper, options.sessionEnv, options.host, options.stream))
-      : getBridge(options.wrapper);
+      ? new Bridge(createNativeEngine(options.tty, options.wrapper, options.sessionEnv, options.host, options.stream, options.trackpadHelper))
+      : getBridge(options.wrapper, options.trackpadHelper);
   const devtoolsEnabled = options.devtools !== false;
   setProfileExporter(platform.exportProfile);
   if (options.cwd) platform.setProfileDirectory(options.cwd);

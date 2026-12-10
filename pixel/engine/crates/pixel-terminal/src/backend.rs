@@ -9,6 +9,7 @@ use pixel_core::backend::{
 use pixel_core::fonts::Font;
 use pixel_core::logging;
 use pixel_kitty::Wrapper;
+use pixel_kitty::native::TrackpadHelper;
 use serde_json::json;
 
 use crate::presenter::{CellsPresenter, KittyPresenter, Presenter};
@@ -57,11 +58,13 @@ pub struct TerminalOptions {
     pub session_env: SessionEnv,
     pub watch_resize: bool,
     pub renderer: Renderer,
+    pub trackpad_helper: TrackpadHelper,
 }
 
 pub struct TerminalBackend {
     presenter: Box<dyn Presenter>,
     term: Terminal,
+    trackpad_helper: TrackpadHelper,
     window: (u32, u32),
     cell: (u32, u32),
     cell_estimate: Option<(u32, u32)>,
@@ -122,6 +125,7 @@ impl TerminalBackend {
         Ok(Self {
             presenter,
             term,
+            trackpad_helper: options.trackpad_helper,
             window: (0, 0),
             cell: terminal::DEFAULT_CELL,
             cell_estimate: None,
@@ -344,7 +348,7 @@ impl Backend for TerminalBackend {
         self.presenter.colors(colors);
         self.presenter.geometry(&ws, cell);
         self.cell_estimate = ws.cell_size();
-        self.presenter.start_input(&mut self.term);
+        self.presenter.start_input(&mut self.term, &self.trackpad_helper);
         logging::info(
             "engine",
             format!(

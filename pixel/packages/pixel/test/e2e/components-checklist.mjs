@@ -9,7 +9,7 @@ const APP = path.resolve(import.meta.dirname, "components");
 const BACKGROUND = "#101820";
 const SCREEN_KEYS = { text: "F1", boxes: "F2", scroll: "F3", media: "F4" };
 const FIRST_PAGE_UNDER_LOAD_MS = 60000;
-const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_SOCKET_HELPER: path.join(APP, "no-trackpad-helper") };
+const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_HELPER: path.join(APP, "no-trackpad-helper") };
 
 // fixme: placeholder copy
 const NO_MOUSE = "the terminal reports no mouse";

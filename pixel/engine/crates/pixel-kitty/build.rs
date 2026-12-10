@@ -9,6 +9,6 @@ fn main() {
         .status()
         .is_ok_and(|status| status.success());
     if compiled {
-        println!("cargo:rustc-env=NATIVE_SCROLL_SOCKET_HELPER={out}");
+        println!("cargo:rustc-env=NATIVE_SCROLL_HELPER={out}");
     }
 }

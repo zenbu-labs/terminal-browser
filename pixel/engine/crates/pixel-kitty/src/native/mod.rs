@@ -21,12 +21,19 @@ pub const PHASE_BEGAN: u32 = 1;
 const KEEPALIVE: Duration = Duration::from_secs(2);
 const REARM: Duration = Duration::from_secs(6);
 
-const SHARED_SOCKET_VAR: &str = "PIXEL_NATIVE_INPUT_SOCKET";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_RETRY: Duration = Duration::from_millis(20);
 const RESPAWN_AFTER: Duration = Duration::from_millis(300);
 const STABLE_AFTER: Duration = Duration::from_secs(1);
 const MAX_UNSTABLE_CONNECTIONS: u32 = 3;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TrackpadHelper {
+    #[default]
+    Private,
+    Join(PathBuf),
+    JoinOrHost(PathBuf),
+}
 
 pub type Point = (f32, f32);
 pub type Rect = (f32, f32, f32, f32);
@@ -68,6 +75,7 @@ impl Msg {
 
 struct SharedHelper {
     id: u64,
+    setting: TrackpadHelper,
     stream: Option<UnixStream>,
     subscribers: Vec<(Sender<Msg>, Option<Waker>)>,
     scale: f32,
@@ -77,6 +85,19 @@ struct SharedHelper {
 }
 
 impl SharedHelper {
+    fn new(id: u64, setting: TrackpadHelper) -> Self {
+        Self {
+            id,
+            setting,
+            stream: None,
+            subscribers: Vec::new(),
+            scale: 2.0,
+            dead: false,
+            wanting: 0,
+            armed_at: None,
+        }
+    }
+
     fn sync_arming(&mut self) {
         let want = self.wanting > 0;
         let due = match (want, self.armed_at) {
@@ -97,12 +118,12 @@ impl SharedHelper {
     }
 }
 
-static SHARED: Mutex<Option<SharedHelper>> = Mutex::new(None);
+static HELPERS: Mutex<Vec<SharedHelper>> = Mutex::new(Vec::new());
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 fn with_helper<R>(id: u64, apply: impl FnOnce(&mut SharedHelper) -> R) -> Option<R> {
-    let mut shared = SHARED.lock().unwrap();
-    shared.as_mut().filter(|helper| helper.id == id).map(apply)
+    let mut helpers = HELPERS.lock().unwrap();
+    helpers.iter_mut().find(|helper| helper.id == id).map(apply)
 }
 
 enum Source {
@@ -110,20 +131,24 @@ enum Source {
     Shared { socket: PathBuf, helper: Option<String> },
 }
 
-fn source() -> Option<Source> {
-    if let Some(socket) = std::env::var_os(SHARED_SOCKET_VAR).filter(|socket| !socket.is_empty()) {
-        return Some(Source::Shared {
-            socket: socket.into(),
+fn source(setting: &TrackpadHelper) -> Option<Source> {
+    match setting {
+        TrackpadHelper::Private => Some(Source::Private { helper: helper_path()? }),
+        TrackpadHelper::Join(socket) => Some(Source::Shared {
+            socket: socket.clone(),
+            helper: None,
+        }),
+        TrackpadHelper::JoinOrHost(socket) => Some(Source::Shared {
+            socket: socket.clone(),
             helper: helper_path(),
-        });
+        }),
     }
-    Some(Source::Private { helper: helper_path()? })
 }
 
 fn helper_path() -> Option<String> {
-    std::env::var("NATIVE_SCROLL_SOCKET_HELPER")
+    std::env::var("NATIVE_SCROLL_HELPER")
         .ok()
-        .or_else(|| option_env!("NATIVE_SCROLL_SOCKET_HELPER").map(String::from))
+        .or_else(|| option_env!("NATIVE_SCROLL_HELPER").map(String::from))
         .filter(|path| Path::new(path).is_file())
 }
 
@@ -243,30 +268,26 @@ fn serve(id: u64, source: Source) {
     });
 }
 
-fn subscribe(waker: Option<Waker>) -> Option<Receiver<Msg>> {
-    let mut shared = SHARED.lock().unwrap();
-    if shared.is_none() {
-        let source = source()?;
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        std::thread::spawn(move || serve(id, source));
-        *shared = Some(SharedHelper {
-            id,
-            stream: None,
-            subscribers: Vec::new(),
-            scale: 2.0,
-            dead: false,
-            wanting: 0,
-            armed_at: None,
-        });
-    }
-    let helper = shared.as_mut().unwrap();
+fn subscribe(setting: &TrackpadHelper, waker: Option<Waker>) -> Option<(u64, Receiver<Msg>)> {
+    let mut helpers = HELPERS.lock().unwrap();
+    let at = match helpers.iter().position(|helper| helper.setting == *setting) {
+        Some(at) => at,
+        None => {
+            let source = source(setting)?;
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            std::thread::spawn(move || serve(id, source));
+            helpers.push(SharedHelper::new(id, setting.clone()));
+            helpers.len() - 1
+        }
+    };
+    let helper = &mut helpers[at];
     if helper.dead {
         return None;
     }
     let (tx, rx) = channel();
     let _ = tx.send(Msg::Scale(helper.scale));
     helper.subscribers.push((tx, waker));
-    Some(rx)
+    Some((helper.id, rx))
 }
 
 fn read_lines(id: u64, stream: UnixStream) {
@@ -342,6 +363,7 @@ fn parse_scroll(fields: &[&str]) -> Option<Msg> {
 }
 
 pub struct NativeScroll {
+    helper: u64,
     rx: Receiver<Msg>,
     pub scale: f32,
     dead: bool,
@@ -350,9 +372,10 @@ pub struct NativeScroll {
 }
 
 impl NativeScroll {
-    pub fn spawn(waker: Option<Waker>) -> Option<Self> {
-        let rx = subscribe(waker)?;
+    pub fn spawn(setting: &TrackpadHelper, waker: Option<Waker>) -> Option<Self> {
+        let (helper, rx) = subscribe(setting, waker)?;
         Some(Self {
+            helper,
             rx,
             scale: 2.0,
             dead: false,
@@ -388,19 +411,18 @@ impl NativeScroll {
             return;
         }
         self.synced_at = Some(Instant::now());
-        let mut shared = SHARED.lock().unwrap();
-        let Some(helper) = shared.as_mut() else {
-            return;
-        };
-        if want != self.wants_positions {
-            self.wants_positions = want;
-            if want {
-                helper.wanting += 1;
-            } else {
-                helper.wanting = helper.wanting.saturating_sub(1);
+        let wanted = &mut self.wants_positions;
+        with_helper(self.helper, |helper| {
+            if want != *wanted {
+                *wanted = want;
+                if want {
+                    helper.wanting += 1;
+                } else {
+                    helper.wanting = helper.wanting.saturating_sub(1);
+                }
             }
-        }
-        helper.sync_arming();
+            helper.sync_arming();
+        });
     }
 
     // fixme: placeholder copy
@@ -412,10 +434,11 @@ impl NativeScroll {
 
 impl Drop for NativeScroll {
     fn drop(&mut self) {
-        let mut shared = SHARED.lock().unwrap();
-        let Some(helper) = shared.as_mut() else {
+        let mut helpers = HELPERS.lock().unwrap();
+        let Some(at) = helpers.iter().position(|helper| helper.id == self.helper) else {
             return;
         };
+        let helper = &mut helpers[at];
         if self.wants_positions {
             helper.wanting = helper.wanting.saturating_sub(1);
             helper.sync_arming();
@@ -426,7 +449,7 @@ impl Drop for NativeScroll {
             if let Some(stream) = &helper.stream {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
-            *shared = None;
+            helpers.swap_remove(at);
         }
     }
 }
@@ -434,6 +457,7 @@ impl Drop for NativeScroll {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::net::UnixListener;
 
     fn scroll(line: &str) -> NativeEvent {
         let fields: Vec<&str> = line.split_whitespace().collect();
@@ -549,29 +573,23 @@ mod tests {
         let helper = scratch.fake_helper("exit 0");
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
         let (tx, _rx) = channel();
-        *SHARED.lock().unwrap() = Some(SharedHelper {
-            id,
-            stream: None,
-            subscribers: vec![(tx, None)],
-            scale: 2.0,
-            dead: false,
-            wanting: 0,
-            armed_at: None,
-        });
+        let mut entry = SharedHelper::new(id, TrackpadHelper::Join(scratch.0.join("unused.sock")));
+        entry.subscribers.push((tx, None));
+        HELPERS.lock().unwrap().push(entry);
 
         serve(id, Source::Private { helper });
 
-        let shared = SHARED.lock().unwrap();
-        let helper = shared.as_ref().unwrap();
-        assert!(helper.dead);
-        assert!(helper.subscribers.is_empty());
+        let (dead, subscribers) = with_helper(id, |helper| (helper.dead, helper.subscribers.len())).unwrap();
+        HELPERS.lock().unwrap().retain(|helper| helper.id != id);
+        assert!(dead);
+        assert_eq!(subscribers, 0);
     }
 
     #[test]
-    fn a_configured_socket_is_used_as_is_when_something_already_listens_there() {
+    fn join_or_host_uses_a_socket_that_already_answers_without_starting_a_helper() {
         let scratch = Scratch::new("configured");
         let socket = scratch.0.join("listening.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let listener = UnixListener::bind(&socket).unwrap();
         let helper = scratch.fake_helper("touch \"$0.ran\"");
 
         let stream = connect(&Source::Shared {
@@ -582,6 +600,79 @@ mod tests {
         assert!(stream.is_some());
         assert!(listener.accept().is_ok());
         assert!(!Path::new(&format!("{helper}.ran")).exists());
+    }
+
+    #[test]
+    fn joining_a_socket_nobody_serves_never_starts_a_helper_and_gives_up() {
+        let scratch = Scratch::new("join-nobody");
+        let socket = scratch.0.join("nobody.sock");
+        let setting = TrackpadHelper::Join(socket.clone());
+        assert!(matches!(source(&setting), Some(Source::Shared { helper: None, .. })));
+
+        let mut scroll = NativeScroll::spawn(&setting, None).expect("joining always subscribes");
+        let deadline = Instant::now() + CONNECT_TIMEOUT + Duration::from_secs(5);
+        while !scroll.dead() && Instant::now() < deadline {
+            scroll.drain();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert!(scroll.dead(), "the engine kept waiting for a helper nobody serves");
+        assert!(!socket.exists());
+        assert!(!scratch.0.join("nobody.sock.lock").exists());
+    }
+
+    fn accept_within(listener: &UnixListener, wait: Duration) -> Option<UnixStream> {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + wait;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    return Some(stream);
+                }
+                Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(_) => return None,
+            }
+        }
+    }
+
+    #[test]
+    fn each_trackpad_setting_in_one_process_gets_its_own_helper_and_roots_with_the_same_setting_share_one() {
+        let scratch = Scratch::new("settings");
+        let (a, b) = (scratch.0.join("a.sock"), scratch.0.join("b.sock"));
+        let (listen_a, listen_b) = (UnixListener::bind(&a).unwrap(), UnixListener::bind(&b).unwrap());
+
+        let first = NativeScroll::spawn(&TrackpadHelper::Join(a.clone()), None).unwrap();
+        let second = NativeScroll::spawn(&TrackpadHelper::Join(a.clone()), None).unwrap();
+        let mut other = NativeScroll::spawn(&TrackpadHelper::Join(b.clone()), None).unwrap();
+        let hosting = NativeScroll::spawn(&TrackpadHelper::JoinOrHost(a.clone()), None).unwrap();
+
+        assert_eq!(first.helper, second.helper);
+        assert_ne!(first.helper, other.helper);
+        assert_ne!(first.helper, hosting.helper);
+        assert_ne!(other.helper, hosting.helper);
+
+        let wait = Duration::from_secs(5);
+        let on_a = [accept_within(&listen_a, wait).unwrap(), accept_within(&listen_a, wait).unwrap()];
+        let on_b = accept_within(&listen_b, wait).unwrap();
+        let settle = Duration::from_millis(300);
+        assert!(accept_within(&listen_a, settle).is_none(), "two settings on one path connect only twice");
+        assert!(accept_within(&listen_b, settle).is_none(), "one setting connects only once");
+
+        other.request_positions(true);
+        on_b.set_read_timeout(Some(wait)).unwrap();
+        let mut asked = String::new();
+        BufReader::new(&on_b).read_line(&mut asked).unwrap();
+        assert_eq!(asked, "positions 1\n");
+        for stream in &on_a {
+            stream.set_nonblocking(true).unwrap();
+            let mut nothing = [0; 1];
+            assert!(std::io::Read::read(&mut &*stream, &mut nothing).is_err(), "another setting's helper was asked for positions");
+        }
+
+        drop((first, second, other, hosting));
+        let helpers = HELPERS.lock().unwrap();
+        assert!(!helpers.iter().any(|helper| matches!(&helper.setting, TrackpadHelper::Join(path) | TrackpadHelper::JoinOrHost(path) if path.starts_with(&scratch.0))));
     }
 
     #[test]

@@ -41,7 +41,7 @@ import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
-const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX", "PIXEL_NATIVE_INPUT_SOCKET"]);
+const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 

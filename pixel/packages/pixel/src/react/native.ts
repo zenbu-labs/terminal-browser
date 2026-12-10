@@ -101,6 +101,28 @@ export interface TerminalStream {
   heightPx?: number;
 }
 
+export type TrackpadHelper =
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to a trackpad helper that another app already serves at this socket path.
+       * This app never starts a helper and never serves trackpad input to other apps.
+       * If nothing answers, scrolling falls back to plain wheel ticks.
+       */
+      join: string;
+      joinOrHost?: never;
+    }
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to the trackpad helper at this socket path, or start one there if nothing answers.
+       * Other apps run by the same user that use this path will receive the trackpad input
+       * from the helper this app starts, even after this app quits, until the last of them disconnects.
+       */
+      joinOrHost: string;
+      join?: never;
+    };
+
 export interface HighlightSpan {
   start: number;
   end: number;
@@ -167,6 +189,7 @@ export function createNativeEngine(
   sessionEnv?: NodeJS.ProcessEnv,
   host?: HostOptions,
   stream?: TerminalStream,
+  trackpadHelper?: TrackpadHelper,
 ): NativeEngine {
   const env = sessionEnv
     ? Object.fromEntries(
@@ -175,7 +198,7 @@ export function createNativeEngine(
         ),
       )
     : undefined;
-  const pixelEngine = new (requireBinding().PixelEngine)(tty, wrapper, env, host, stream);
+  const pixelEngine = new (requireBinding().PixelEngine)(tty, wrapper, env, host, stream, trackpadHelper);
 
   return pixelEngine
 }

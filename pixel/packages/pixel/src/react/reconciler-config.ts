@@ -1,7 +1,7 @@
 import Reconciler from "react-reconciler";
 import { DefaultEventPriority } from "react-reconciler/constants";
 
-import { createNativeEngine, HostOptions, NativeEngine } from "./native";
+import { createNativeEngine, HostOptions, NativeEngine, type TrackpadHelper } from "./native";
 import { Color, parseColor, serializeStyle, Style } from "./styles";
 import { Surface, surfaceId } from "./surface";
 import { cancelKeys, isCancelable, PropagatingEvent } from "./events";
@@ -360,8 +360,8 @@ export class Bridge {
 
 let defaultBridge: Bridge | null = null;
 
-export function getBridge(wrapper?: string): Bridge {
-  if (!defaultBridge) defaultBridge = new Bridge(createNativeEngine(undefined, wrapper));
+export function getBridge(wrapper?: string, trackpadHelper?: TrackpadHelper): Bridge {
+  if (!defaultBridge) defaultBridge = new Bridge(createNativeEngine(undefined, wrapper, undefined, undefined, undefined, trackpadHelper));
   return defaultBridge;
 }
 
