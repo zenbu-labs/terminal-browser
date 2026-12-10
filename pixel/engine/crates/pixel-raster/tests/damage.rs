@@ -455,6 +455,7 @@ impl Model {
         let mut style = self.style();
         if in_scroller && self.rng.chance(20) {
             style.position = Position::Sticky;
+            style.z_index = self.rng.below(3) as i32 - 1;
             style.inset = Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() };
             style.background = solid(self.rng.color());
         }
@@ -510,7 +511,7 @@ impl Model {
         let count = count(desc);
         let index = 1 + self.rng.below(count.saturating_sub(1));
         let Some(target) = nth(desc, index) else { return "nothing".into() };
-        let what = self.rng.below(9);
+        let what = self.rng.below(10);
         match what {
             0 => target.style.background = if self.rng.chance(80) { solid(self.rng.color()) } else { None },
             1 => target.style.color = Some(self.rng.color()),
@@ -541,6 +542,7 @@ impl Model {
                 target.children.insert(to, child);
             }
             7 if target.text.is_none() => target.style = Style { overflow: target.style.overflow, height: target.style.height, ..self.style() },
+            8 if target.style.position != Position::Flow => target.style.z_index = self.rng.below(3) as i32 - 1,
             _ => target.style.corner_radius = [self.rng.below(10) as f32; 4],
         }
         format!("change {what} on node {index}")

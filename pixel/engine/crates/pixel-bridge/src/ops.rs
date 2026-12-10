@@ -709,6 +709,7 @@ struct StyleDto {
     margin: Option<EdgesDto>,
     gap: Option<f32>,
     position: Option<String>,
+    z_index: Option<f64>,
     inset: Option<InsetDto>,
     overflow: Option<String>,
     overflow_x: Option<String>,
@@ -830,6 +831,7 @@ impl StyleDto {
                 Some("sticky") => Position::Sticky,
                 _ => Position::Flow,
             },
+            z_index: self.z_index.filter(|z| z.is_finite()).map_or(0, |z| z as i32),
             inset: self.inset.map_or(Inset::default(), |i| Inset {
                 left: inset_value(i.left),
                 top: inset_value(i.top),

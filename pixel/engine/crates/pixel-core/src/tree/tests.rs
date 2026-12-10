@@ -246,6 +246,104 @@ fn a_normal_flow_child_that_overflows_its_parent_stays_under_a_later_sibling() {
     assert!(!tree.drawn_after(spill, next));
 }
 
+fn overlapping(z: [i32; 3]) -> (Tree, [NodeId; 3]) {
+    let mut tree = Tree::new((200.0, 100.0));
+    let ids = z.map(|z_index| {
+        let id = tree.create(Props {
+            style: Style {
+                position: Position::Absolute,
+                z_index,
+                inset: Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+                width: Dimension::Px(100.0),
+                height: Dimension::Px(50.0),
+                ..Style::default()
+            },
+            clickable: true,
+            ..Props::default()
+        });
+        tree.append(tree.root(), id);
+        id
+    });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    (tree, ids)
+}
+
+#[test]
+fn z_index_paints_and_hit_tests_higher_positioned_nodes_above_later_ones() {
+    let (tree, [high, low, mid]) = overlapping([2, 0, 1]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![low, mid, high]);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![high, tree.root()]);
+    assert!(tree.drawn_after(high, mid));
+    assert!(tree.drawn_after(mid, low));
+}
+
+#[test]
+fn equal_z_index_keeps_tree_order() {
+    let (tree, [a, b, c]) = overlapping([1, 1, 0]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![c, a, b]);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![b, tree.root()]);
+}
+
+#[test]
+fn a_negative_z_index_paints_under_normal_flow_siblings() {
+    let (mut tree, [under, _, _]) = overlapping([-1, 0, 0]);
+    let flow = tree.create(Props {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(100.0), ..Style::default() },
+        clickable: true,
+        ..Props::default()
+    });
+    tree.append(tree.root(), flow);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let order: Vec<NodeId> = tree.paint_children(tree.root()).collect();
+    assert_eq!(&order[..2], &[under, flow]);
+    assert!(tree.drawn_after(flow, under));
+}
+
+#[test]
+fn a_sticky_header_with_a_higher_z_index_paints_over_sticky_rows_further_down() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let sticky = |z_index| Style {
+        position: Position::Sticky,
+        z_index,
+        inset: Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        width: Dimension::Px(200.0),
+        height: Dimension::Px(20.0),
+        flex_shrink: 0.0,
+        ..Style::default()
+    };
+    let header = tree.create(Props { style: sticky(1), ..Props::default() });
+    let section = tree.create(Props { style: Style { flex_direction: FlexDirection::Column, ..Style::default() }, ..Props::default() });
+    let row = tree.create(Props { style: sticky(0), ..Props::default() });
+    tree.append(tree.root(), header);
+    tree.append(tree.root(), section);
+    tree.append(section, row);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![section, row, header]);
+    assert!(tree.drawn_after(header, row));
+}
+
+#[test]
+fn z_index_only_orders_nodes_inside_the_same_stacking_ancestor() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let absolute = |z_index| Style {
+        position: Position::Absolute,
+        z_index,
+        inset: Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        width: Dimension::Px(100.0),
+        height: Dimension::Px(50.0),
+        ..Style::default()
+    };
+    let low = tree.create(Props { style: absolute(0), ..Props::default() });
+    let inner = tree.create(Props { style: absolute(100), clickable: true, ..Props::default() });
+    let top = tree.create(Props { style: absolute(1), clickable: true, ..Props::default() });
+    tree.append(tree.root(), low);
+    tree.append(low, inner);
+    tree.append(tree.root(), top);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![top, tree.root()]);
+    assert!(tree.drawn_after(top, inner));
+}
+
 #[test]
 fn nodes_that_ignore_the_pointer_let_it_through_to_what_is_under_them() {
     let mut tree = Tree::new((200.0, 100.0));
@@ -2270,6 +2368,63 @@ fn a_modal_makes_everything_outside_it_inert() {
     assert_eq!(tree.hit_target(10.0, 10.0), Some(HitTarget::Click(backdrop)), "a click outside lands on the modal");
     assert_eq!(tree.hit_target(110.0, 10.0), Some(HitTarget::Input(field)));
     assert!(tree.scroll_area_at(10.0, 10.0).is_none());
+}
+
+#[test]
+fn the_modal_painted_on_top_takes_the_pointer_even_when_it_comes_first_in_the_tree() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let dialog = |z_index| Props {
+        style: Style { position: Position::Absolute, z_index, width: Dimension::Px(200.0), height: Dimension::Px(50.0), ..Style::default() },
+        modal: true,
+        clickable: true,
+        ..Props::default()
+    };
+    let front = tree.create(dialog(2));
+    let back = tree.create(dialog(1));
+    tree.append(tree.root(), front);
+    tree.append(tree.root(), back);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.modal_root(), Some(front));
+    assert!(tree.inert(back));
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![front]);
+}
+
+#[test]
+fn scrolling_a_modal_out_of_view_does_not_change_which_modal_is_active() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let panel = tree.create(Props {
+        style: Style { position: Position::Absolute, z_index: 2, overflow: Overflow::Scroll, flex_direction: FlexDirection::Column, width: Dimension::Px(200.0), height: Dimension::Px(40.0), ..Style::default() },
+        ..Props::default()
+    });
+    let spacer = tree.create(Props { style: Style { height: Dimension::Px(100.0), flex_shrink: 0.0, ..Style::default() }, ..Props::default() });
+    let clipped = tree.create(Props {
+        style: Style { height: Dimension::Px(20.0), width: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() },
+        modal: true,
+        ..Props::default()
+    });
+    let visible = tree.create(Props {
+        style: Style { position: Position::Absolute, z_index: 1, width: Dimension::Px(200.0), height: Dimension::Px(50.0), ..Style::default() },
+        modal: true,
+        ..Props::default()
+    });
+    tree.append(tree.root(), panel);
+    tree.append(panel, spacer);
+    tree.append(panel, clipped);
+    tree.append(tree.root(), visible);
+    let mut fonts = crate::fonts::FontRegistry::bundled();
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
+    tree.scroll_state_mut(panel, Axis::Y).unwrap().position = 100.0;
+    tree.invalidate(panel, Invalidation::Place);
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(!tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
+    tree.scroll_state_mut(panel, Axis::Y).unwrap().position = 0.0;
+    tree.invalidate(panel, Invalidation::Place);
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
 }
 
 #[test]

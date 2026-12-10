@@ -173,6 +173,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `padding`, `margin` | `number \| { top, right, bottom, left }` |
 | `gap` | `number` |
 | `position` | `"flow" \| "absolute" \| "sticky"` (sticky: `inset.top` is how close to the top of the scroll area it stops; it stays inside its parent and paints over the parent's other children) |
+| `zIndex` | `number`, whole numbers, default `0`. Only affects `absolute` and `sticky` nodes: higher paints and hit-tests above lower within the same stacking ancestor (see Stacking), equal values keep tree order, negative values paint under that ancestor's normal-flow children |
 | `inset` | `{ top, right, bottom, left }`, numbers or percents |
 | `overflow` | `"visible" \| "hidden" \| "scroll"` (scrolls up and down) |
 | `overflowX` | `"visible" \| "hidden" \| "scroll"` (scrolls sideways, with its bar along the bottom; trackpads scroll it with a sideways swipe and mouse wheels with shift held; the box keeps its own width and its content can be wider. For rows that all run as wide as the longest one, put them in a column with `flexShrink: 0, minWidth: "100%"` inside it) |
@@ -248,7 +249,7 @@ Coordinates are pixels relative to the element.
 
 Pointer events (`onClick`, `onContextMenu`, `onWheel`, `onMouseDown`, `onMouseMove`, `onPointer`, `onDrag`) go to the topmost node under the pointer and every ancestor of it, like the DOM: first the `on…Capture` handlers from the outside in, then the `on…` handlers from the target out. Every event has `stopPropagation()` and `preventDefault()`. Nodes drawn over a node block it unless they are its ancestors; `style.pointerEvents: "none"` lets the pointer through a node and its children.
 
-Stacking follows CSS without z-index: `position: "absolute"` and `"sticky"` nodes paint and hit-test above normal-flow nodes, even later siblings of their parent, up to the nearest positioned, clipping (`overflow`), masked, backdrop-filtered, surface or modal ancestor. Normal-flow content that overflows its box stays under later siblings.
+Stacking follows CSS: `position: "absolute"` and `"sticky"` nodes paint and hit-test above normal-flow nodes, even later siblings of their parent, up to the nearest positioned, clipping (`overflow`), masked, backdrop-filtered, surface or modal ancestor. Among those raised nodes, `zIndex` orders them and ties keep tree order, so a pinned sticky header needs a higher `zIndex` than positioned content that scrolls under it. Every positioned node stacks its own children, so `zIndex` only compares nodes that share a stacking ancestor. Normal-flow content that overflows its box stays under later siblings.
 
 `onMouseEnter` / `onMouseLeave` follow the whole path under the pointer and do not bubble: a box stays hovered while the pointer is over its children. Hover only starts when the pointer moves; a layout change under a still pointer can end hover but never start it. `hoverBackground` / `hoverColor` paint from the same state.
 
