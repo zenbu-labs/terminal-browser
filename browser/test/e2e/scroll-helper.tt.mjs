@@ -5,8 +5,27 @@ import { test, expect } from "testingterm";
 import { MAC, alive, page, sandbox, until } from "./harness.mjs";
 
 const LONG = page("long.html");
-const SHARED = "browsers configured with the same socket share one trackpad helper, survive it being killed, and let it exit after the last one quits";
+const SHARED = "browsers set to join or host the same socket share one trackpad helper, survive it being killed, and let it exit after the last one quits";
 const PRIVATE = "by default every browser gets its own trackpad helper that writes no files and quits with its browser";
+const JOIN_NOBODY = "a browser set to join a socket nobody serves never starts a trackpad helper and scrolls by wheel ticks";
+
+function configDir(tmp, settings) {
+  const dir = path.join(tmp, "config");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "settings.json"), JSON.stringify(settings));
+  return dir;
+}
+
+function engineLog(term) {
+  const state = term.home && path.join(term.home, ".local", "state");
+  if (!state || !fs.existsSync(state)) return [];
+  return fs
+    .readdirSync(state)
+    .map((name) => path.join(state, name, "logs", "engine.jsonl"))
+    .filter((file) => fs.existsSync(file))
+    .flatMap((file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean))
+    .map((line) => JSON.parse(line).message);
+}
 
 function helperProcesses() {
   let out;
@@ -74,7 +93,8 @@ async function scrolls(term, what) {
 (MAC ? test : test.skip)(MAC ? SHARED : `${SHARED} (skipped: the helper is macOS only)`, async ({ launch }) => {
   const tmp = fs.realpathSync(fs.mkdtempSync("/tmp/tb-scroll-"));
   const socket = path.join(tmp, "trackpad.sock");
-  const configured = { PIXEL_NATIVE_INPUT_SOCKET: socket, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" };
+  const config = configDir(tmp, { trackpadHelper: { joinOrHost: socket } });
+  const configured = { TERMINAL_BROWSER_CONFIG_DIR: config, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" };
   const first = sandbox(configured);
   const second = sandbox(configured);
   try {
@@ -164,6 +184,30 @@ async function scrolls(term, what) {
     await first.cleanup().catch(() => {});
     await second.cleanup().catch(() => {});
     for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test(JOIN_NOBODY, async ({ launch }) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync("/tmp/tb-scroll-"));
+  const socket = path.join(tmp, "nobody.sock");
+  const config = configDir(tmp, { "debug.logFile": "on", trackpadHelper: { join: socket } });
+  const box = sandbox({ TERMINAL_BROWSER_CONFIG_DIR: config, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" });
+  try {
+    const term = box.open(launch, [LONG]);
+    await expect(term).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    const [{ pid: daemon }] = await box.browsers();
+    await until(async () => {
+      await term.move({ x: 400, y: 300 });
+      return engineLog(term).some((message) => message.includes("falling back to wheel ticks"));
+    }, "the engine to give up on the socket and fall back to wheel ticks", 15000);
+    await scrolls(term, "the browser by wheel ticks");
+
+    expect(privateHelpersUnder(daemon)).toEqual([]);
+    expect(sharedHelpers(socket)).toEqual([]);
+    expect(socketFiles(tmp)).toEqual([]);
+  } finally {
+    await box.cleanup().catch(() => {});
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
