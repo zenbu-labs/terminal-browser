@@ -80,6 +80,7 @@ pub enum EngineEvent {
         x: f32,
         y: f32,
         offset: Option<usize>,
+        token: u64,
     },
     ClickOutside {
         view: usize,
@@ -285,6 +286,7 @@ pub struct Engine {
     active_view: usize,
     host_focused: bool,
     host_visible: bool,
+    reveal_hold: Option<Instant>,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
     default_menu: bool,
     menu: MenuController,
@@ -345,6 +347,7 @@ pub struct Engine {
 const PRECISE_WAIT_TAIL: Duration = Duration::from_micros(1500);
 const PRECISE_WAIT_STEP: Duration = Duration::from_micros(250);
 const ROW_CATCH_UP_POLL: Duration = Duration::from_millis(8);
+const REVEAL_HOLD: Duration = Duration::from_millis(150);
 const ROW_CATCH_UP_BUDGET: Duration = Duration::from_millis(4);
 const ROW_CATCH_UP_MARGIN: Duration = Duration::from_millis(3);
 
@@ -380,6 +383,7 @@ impl Engine {
             active_view: 0,
             host_focused: true,
             host_visible: true,
+            reveal_hold: None,
             profile: info.device.scroll.clone(),
             default_menu: false,
             menu: MenuController::default(),
@@ -634,6 +638,7 @@ impl Engine {
             self.key_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
+            self.reveal_hold,
         ];
         for deadline in deadlines.into_iter().flatten() {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -908,6 +913,7 @@ impl Engine {
             Event::Visible(visible) => {
                 if visible != self.host_visible {
                     self.host_visible = visible;
+                    self.reveal_hold = visible.then(|| Instant::now() + REVEAL_HOLD);
                     logging::info("engine", if visible { "host visible, painting resumed" } else { "host hidden, painting paused" });
                     crate::profiler::mark("visibility", 0, || if visible { "visible".into() } else { "hidden".into() });
                 }

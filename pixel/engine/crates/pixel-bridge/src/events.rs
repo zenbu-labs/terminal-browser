@@ -76,13 +76,14 @@ fn origins_json(engine: &Engine, ids: &IdMap, view: usize, path: &[NodeId]) -> s
 
 pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option<String> {
     let value = match event {
-        EngineEvent::Click { view, path, x, y, offset } => json!({
+        EngineEvent::Click { view, path, x, y, offset, token } => json!({
             "type": "click",
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
             "x": x,
             "y": y,
             "offset": offset,
+            "token": token,
         }),
         EngineEvent::ClickOutside {
             view,

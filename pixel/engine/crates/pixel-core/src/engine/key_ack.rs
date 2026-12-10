@@ -25,16 +25,17 @@ impl KeyAck {
 
 impl Engine {
     pub(super) fn forward_key(&mut self, view: usize, event: KeyEvent, out: &mut Vec<EngineEvent>) {
-        let token = (event.kind != KeyKind::Release).then(|| {
-            self.key_ack.next_token += 1;
-            self.key_ack.next_token
-        });
-        if let Some(token) = token
-            && !self.key_ack.app_unresponsive
-        {
+        let token = (event.kind != KeyKind::Release).then(|| self.await_ack());
+        out.push(EngineEvent::Key { view, event, token });
+    }
+
+    pub(super) fn await_ack(&mut self) -> u64 {
+        self.key_ack.next_token += 1;
+        let token = self.key_ack.next_token;
+        if !self.key_ack.app_unresponsive {
             self.key_ack.awaiting = Some((token, Instant::now() + KEY_ACK_TIMEOUT));
         }
-        out.push(EngineEvent::Key { view, event, token });
+        token
     }
 
     pub fn ack_key(&mut self, token: u64) {

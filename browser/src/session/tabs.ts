@@ -9,7 +9,7 @@ import { DOC_SCHEME, displayUrl, isMarkdownDocument } from "../url";
 export interface Tab {
   readonly id: number;
   readonly url: string;
-  readonly ref: RefObject<WebViewHandle>;
+  readonly ref: RefObject<WebViewHandle | null>;
   readonly transparent: boolean;
   state: WebViewState;
   customTitle: string | null;

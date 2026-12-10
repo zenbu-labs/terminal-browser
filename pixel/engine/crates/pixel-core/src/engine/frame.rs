@@ -66,6 +66,12 @@ impl Engine {
         !self.host_visible || (!self.frame_deferred && !self.draws_something())
     }
 
+    pub fn shown(&mut self) {
+        if self.reveal_hold.take().is_some() {
+            self.comp.dirty = true;
+        }
+    }
+
     pub(super) fn draws_something(&self) -> bool {
         self.comp.dirty
             || self.backend.pending_present()
@@ -79,6 +85,12 @@ impl Engine {
         self.apply_scroll_requests();
         if !self.host_visible {
             return self.keep_presenter_tidy_while_hidden();
+        }
+        if let Some(until) = self.reveal_hold {
+            if Instant::now() < until {
+                return Ok(());
+            }
+            self.reveal_hold = None;
         }
         let now = Instant::now();
         if let Some(due) = self.next_frame_at()

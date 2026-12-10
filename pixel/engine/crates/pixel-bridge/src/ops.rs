@@ -236,6 +236,7 @@ enum Op {
     AckKey {
         token: u64,
     },
+    Shown {},
     RequestClipboardImage {},
     SetClipboard {
         text: String,
@@ -1188,6 +1189,7 @@ fn apply_op(
         }
         Op::ResolveEvent { token, prevented } => engine.resolve_event(token, prevented),
         Op::AckKey { token } => engine.ack_key(token),
+        Op::Shown {} => engine.shown(),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
     }
@@ -1793,6 +1795,26 @@ mod key_ack_tests {
     }
 
     #[test]
+    fn keys_typed_right_after_a_click_wait_for_the_app_to_handle_the_click() {
+        let mut page = Page::with_unfocused_input();
+        page.ops(r#"{"op":"create","id":2,"props":{"style":{"width":400,"height":180},"clickable":true}},{"op":"insertBefore","parent":0,"child":2},{"op":"focus","id":1}"#);
+        page.send(vec![typed('a'), typed('b')]);
+        assert_eq!(page.text(), "ab");
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up), typed('z')]);
+        let token = events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Click { token, .. } => Some(*token),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the click reaches the app with a token: {events:?}"));
+        assert_eq!(page.text(), "ab", "the key waits for the click to be handled");
+        page.ops(&format!(r#"{{"op":"focus","id":1}},{{"op":"inputSplice","id":1,"start":0,"end":0,"text":""}},{{"op":"ackKey","token":{token}}}"#));
+        page.pump();
+        assert_eq!(page.text(), "zab", "the key lands where the click handler put the caret");
+    }
+
+    #[test]
     fn after_a_timeout_keys_stop_waiting_until_the_app_acks_again() {
         let mut page = Page::with_unfocused_input();
         page.send(vec![ctrl('l')]);
@@ -1916,10 +1938,38 @@ mod frame_damage_tests {
 
         events.lock().unwrap().push_back(Event::Visible(true));
         run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown, "nothing is presented until the app has caught up");
+        run(&mut engine, r#"{"op":"shown"}"#);
         run(&mut engine, "");
         let frames = frames.lock().unwrap();
         assert_eq!(frames.len(), shown + 1, "the return is a single frame");
         let painted = frames.last().copied().flatten().expect("returning is not a whole repaint");
         assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
+    }
+
+    #[test]
+    fn a_shown_terminal_paints_on_its_own_when_the_app_never_catches_up() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let backend = Box::new(Recording(frames.clone(), events.clone()));
+        let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
+        let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
+        let mut run = |engine: &mut Engine, ops: &str| {
+            let outcome = apply_ops(engine, &mut ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            engine.pump(Some(Duration::ZERO)).unwrap();
+        };
+        run(&mut engine, r#"{"op":"create","id":1,"props":{"text":"hello","style":{"width":100,"height":20}}},{"op":"insertBefore","parent":0,"child":1}"#);
+        events.lock().unwrap().push_back(Event::Visible(false));
+        run(&mut engine, "");
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"howdy","style":{"width":100,"height":20}}}"#);
+        let shown = frames.lock().unwrap().len();
+
+        events.lock().unwrap().push_back(Event::Visible(true));
+        run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown);
+        std::thread::sleep(Duration::from_millis(200));
+        run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown + 1, "the held frame goes out once the hold runs out");
     }
 }

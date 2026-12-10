@@ -9,12 +9,12 @@
   },
   "dependencies": {
     "@zenbu-labs/pixel": "workspace:*",
-    "react": "^18.3.1",
+    "react": "~19.2.0",
     "shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.0",
+    "@types/react": "~19.2.0",
     "typescript": "^5.5.0"
   }
 }

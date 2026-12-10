@@ -77,7 +77,7 @@ test("a <Video> opens its file on mount, sends its props, and closes on unmount"
   assert.deepEqual(engine.commands.find((c) => c.op === "range"), { op: "range", start: 1000, end: 4000, id: open.id });
   assert.ok(!ops.includes("close"));
   root.render(null);
-  await settle();
+  await until(() => engine.commands.at(-1)?.op === "close");
   assert.deepEqual(engine.commands.at(-1), { op: "close", id: open.id });
   root.stop();
 });

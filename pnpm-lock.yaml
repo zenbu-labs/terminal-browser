@@ -27,11 +27,11 @@ importers:
         specifier: 1.12.0
         version: 1.12.0
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       react-grab:
         specifier: 0.2.0
-        version: 0.2.0(react@18.3.1)
+        version: 0.2.0(react@19.2.9)
       rehype-highlight:
         specifier: 7.0.2
         version: 7.0.2
@@ -82,8 +82,8 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -113,8 +113,8 @@ importers:
         specifier: workspace:*
         version: link:../pixel/packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       shared:
         specifier: workspace:*
         version: link:../shared
@@ -123,8 +123,8 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -137,15 +137,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -156,15 +156,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -175,15 +175,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -194,15 +194,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -226,15 +226,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -254,8 +254,8 @@ importers:
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       svgpath:
         specifier: ^2.6.0
         version: 2.6.0
@@ -267,8 +267,8 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -279,15 +279,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -298,15 +298,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -326,15 +326,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -345,15 +345,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -370,15 +370,15 @@ importers:
         specifier: workspace:*
         version: link:../../pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -394,21 +394,21 @@ importers:
   pixel/packages/pixel:
     dependencies:
       react-reconciler:
-        specifier: ^0.29.2
-        version: 0.29.2(react@18.3.1)
+        specifier: ~0.33.0
+        version: 0.33.0(react@19.2.9)
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       '@types/react-reconciler':
-        specifier: ^0.28.8
-        version: 0.28.9(@types/react@18.3.31)
+        specifier: ~0.33.0
+        version: 0.33.1(@types/react@19.2.18)
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -1033,16 +1033,13 @@ packages:
   '@types/node@22.20.1':
     resolution: {integrity: sha512-EANqOCF9QFyra+4pfxUcX9STKJpCLjMbObVzljIJomAWSnuSIEAvyzEU53GaajbXJEgdh0iEcPL+DGvpUd4k1Q==}
 
-  '@types/prop-types@15.7.15':
-    resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
-
-  '@types/react-reconciler@0.28.9':
-    resolution: {integrity: sha512-HHM3nxyUZ3zAylX8ZEyrDNd2XZOnQ0D5XfunJF5FLQnZbHHYq4UWvW1QfelQNXv1ICNkwYhfxjwfnqivYB6bFg==}
+  '@types/react-reconciler@0.33.1':
+    resolution: {integrity: sha512-0kF59ji2mKuHUd5wytHSpmORybMYVerJvq0K10pz9ZFoOlJ3e+w1LBjLshWpCrokeyQOioRodNbO4PH4ddvRfg==}
     peerDependencies:
       '@types/react': '*'
 
-  '@types/react@18.3.31':
-    resolution: {integrity: sha512-vfEqpXTvwT91yhmwdfouStN2hSKwTvyRs8qpLfADyrq/kxDw0hZM7Wk9Ug1FELj8hIby+S/+kQCSRFF32nv2Qw==}
+  '@types/react@19.2.18':
+    resolution: {integrity: sha512-AnzbBERsrLKtk2XSfTbYRLjQPdy116Sty4q+T+Bp3IC4l6jNBvreVPAHmpq9qhXQM7CXZPjLVmGMw9sy+hxQ3w==}
 
   '@types/unist@3.0.3':
     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
@@ -1608,9 +1605,6 @@ packages:
   jose@6.2.14:
     resolution: {integrity: sha512-3JasLuki1NRLQvY4wCoC37KZk4qxoBx2k2aFqLxT84IezqW0bkJKnNtxnZj/Fu1xsQivoc/lytxaRHJoGLjJ1A==}
 
-  js-tokens@4.0.0:
-    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
-
   json-schema-to-ts@3.1.1:
     resolution: {integrity: sha512-+DWg8jCJG2TEnpy7kOm/7/AxaYoaRbjVB4LFZLySZlWn8exGs3A4OLJR966cVvU26N7X9TWxl+Jsw7dzAqKT6g==}
     engines: {node: '>=16'}
@@ -1642,10 +1636,6 @@ packages:
 
   longest-streak@3.1.0:
     resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
-
-  loose-envify@1.4.0:
-    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
-    hasBin: true
 
   lowlight@3.3.0:
     resolution: {integrity: sha512-0JNhgFoPvP6U6lE/UdVsSq99tn6DhjjpAj5MxG49ewd2mOBVtwWYIT8ClyABhq198aXXODMU6Ox8DrGy/CpTZQ==}
@@ -1942,14 +1932,14 @@ packages:
       react:
         optional: true
 
-  react-reconciler@0.29.2:
-    resolution: {integrity: sha512-zZQqIiYgDCTP/f1N/mAR10nJGrPD2ZR+jDSEsKWJHYC7Cm2wodlwbR3upZRdC3cjIjSlTLNVyO7Iu0Yy7t2AYg==}
+  react-reconciler@0.33.0:
+    resolution: {integrity: sha512-KetWRytFv1epdpJc3J4G75I4WrplZE5jOL7Yq0p34+OVOKF4Se7WrdIdVC45XsSSmUTlht2FM/fM1FZb1mfQeA==}
     engines: {node: '>=0.10.0'}
     peerDependencies:
-      react: ^18.3.1
+      react: ^19.2.0
 
-  react@18.3.1:
-    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+  react@19.2.9:
+    resolution: {integrity: sha512-RuLdAokXv3sRmZa2/N8QH0KmTBIgDKC+buRUikGqow31+mGSGidLCX2o4XFq8OV+xBFWfhM9DVgTq1PPHADH4w==}
     engines: {node: '>=0.10.0'}
 
   readable-stream@3.6.2:
@@ -2013,8 +2003,8 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  scheduler@0.23.2:
-    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+  scheduler@0.27.0:
+    resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
 
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
@@ -2611,15 +2601,12 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
-  '@types/prop-types@15.7.15': {}
-
-  '@types/react-reconciler@0.28.9(@types/react@18.3.31)':
+  '@types/react-reconciler@0.33.1(@types/react@19.2.18)':
     dependencies:
-      '@types/react': 18.3.31
+      '@types/react': 19.2.18
 
-  '@types/react@18.3.31':
+  '@types/react@19.2.18':
     dependencies:
-      '@types/prop-types': 15.7.15
       csstype: 3.2.3
 
   '@types/unist@3.0.3': {}
@@ -2670,9 +2657,9 @@ snapshots:
       file-uri-to-path: 1.0.0
     optional: true
 
-  bippy@0.6.1(react@18.3.1):
+  bippy@0.6.1(react@19.2.9):
     dependencies:
-      react: 18.3.1
+      react: 19.2.9
 
   bl@4.1.0:
     dependencies:
@@ -3226,8 +3213,6 @@ snapshots:
 
   jose@6.2.14: {}
 
-  js-tokens@4.0.0: {}
-
   json-schema-to-ts@3.1.1:
     dependencies:
       '@babel/runtime': 7.29.10
@@ -3257,10 +3242,6 @@ snapshots:
       yoctocolors: 2.2.0
 
   longest-streak@3.1.0: {}
-
-  loose-envify@1.4.0:
-    dependencies:
-      js-tokens: 4.0.0
 
   lowlight@3.3.0:
     dependencies:
@@ -3768,22 +3749,19 @@ snapshots:
       strip-json-comments: 2.0.1
     optional: true
 
-  react-grab@0.2.0(react@18.3.1):
+  react-grab@0.2.0(react@19.2.9):
     dependencies:
       '@react-grab/cli': 0.2.0
-      bippy: 0.6.1(react@18.3.1)
+      bippy: 0.6.1(react@19.2.9)
     optionalDependencies:
-      react: 18.3.1
+      react: 19.2.9
 
-  react-reconciler@0.29.2(react@18.3.1):
+  react-reconciler@0.33.0(react@19.2.9):
     dependencies:
-      loose-envify: 1.4.0
-      react: 18.3.1
-      scheduler: 0.23.2
+      react: 19.2.9
+      scheduler: 0.27.0
 
-  react@18.3.1:
-    dependencies:
-      loose-envify: 1.4.0
+  react@19.2.9: {}
 
   readable-stream@3.6.2:
     dependencies:
@@ -3911,9 +3889,7 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  scheduler@0.23.2:
-    dependencies:
-      loose-envify: 1.4.0
+  scheduler@0.27.0: {}
 
   semver@7.8.5:
     optional: true
