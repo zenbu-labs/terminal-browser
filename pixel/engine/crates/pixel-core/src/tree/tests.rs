@@ -2390,6 +2390,44 @@ fn the_modal_painted_on_top_takes_the_pointer_even_when_it_comes_first_in_the_tr
 }
 
 #[test]
+fn scrolling_a_modal_out_of_view_does_not_change_which_modal_is_active() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let panel = tree.create(Props {
+        style: Style { position: Position::Absolute, z_index: 2, overflow: Overflow::Scroll, flex_direction: FlexDirection::Column, width: Dimension::Px(200.0), height: Dimension::Px(40.0), ..Style::default() },
+        ..Props::default()
+    });
+    let spacer = tree.create(Props { style: Style { height: Dimension::Px(100.0), flex_shrink: 0.0, ..Style::default() }, ..Props::default() });
+    let clipped = tree.create(Props {
+        style: Style { height: Dimension::Px(20.0), width: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() },
+        modal: true,
+        ..Props::default()
+    });
+    let visible = tree.create(Props {
+        style: Style { position: Position::Absolute, z_index: 1, width: Dimension::Px(200.0), height: Dimension::Px(50.0), ..Style::default() },
+        modal: true,
+        ..Props::default()
+    });
+    tree.append(tree.root(), panel);
+    tree.append(panel, spacer);
+    tree.append(panel, clipped);
+    tree.append(tree.root(), visible);
+    let mut fonts = crate::fonts::FontRegistry::bundled();
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
+    tree.scroll_state_mut(panel, Axis::Y).unwrap().position = 100.0;
+    tree.invalidate(panel, Invalidation::Place);
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(!tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
+    tree.scroll_state_mut(panel, Axis::Y).unwrap().position = 0.0;
+    tree.invalidate(panel, Invalidation::Place);
+    tree.flush_layout(&mut fonts, 16.0);
+    assert!(tree.node(clipped).offscreen);
+    assert_eq!(tree.modal_root(), Some(clipped));
+}
+
+#[test]
 fn a_removed_modal_leaves_the_tree_interactive() {
     let mut tree = Tree::new((200.0, 100.0));
     let prompt = tree.create(Props {

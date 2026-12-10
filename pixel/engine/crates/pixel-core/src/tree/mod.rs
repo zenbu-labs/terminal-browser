@@ -1541,7 +1541,7 @@ impl Tree {
             self.node_mut(id).order = order;
             self.paint_order.push(id);
         }
-        let modal = modals.into_iter().max_by_key(|&id| self.paint_path(id));
+        let modal = modals.into_iter().max_by_key(|&id| self.stacking_path(id, false));
         self.set_modal(modal);
     }
 
@@ -1579,10 +1579,14 @@ impl Tree {
     }
 
     pub(crate) fn paint_children(&self, id: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
-        let children = self.get(id).map_or(&[][..], RNode::placed_children);
+        self.stacked_children(id, true)
+    }
+
+    fn stacked_children(&self, id: NodeId, placed: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        let children = self.get(id).map_or(&[][..], |n| if placed { n.placed_children() } else { &n.children });
         let mut raised = Vec::new();
         if self.get(id).is_some_and(RNode::stacks) {
-            self.raised_within(id, &mut raised);
+            self.raised_within(id, &mut raised, placed);
         }
         let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
         raised.sort_by_key(z);
@@ -1593,18 +1597,19 @@ impl Tree {
             .chain(above)
     }
 
-    fn raised_within(&self, id: NodeId, out: &mut Vec<NodeId>) {
-        for &child in self.node(id).placed_children() {
+    fn raised_within(&self, id: NodeId, out: &mut Vec<NodeId>, placed: bool) {
+        let parent = self.node(id);
+        for &child in if placed { parent.placed_children() } else { &parent.children } {
             let Some(node) = self.get(child) else {
                 continue;
             };
-            if node.hidden || node.offscreen || (node.mark.is_some() && !node.mark_visible) || (node.slot.is_some() && !node.slot_visible) {
+            if node.hidden || (placed && node.offscreen) || (node.mark.is_some() && !node.mark_visible) || (node.slot.is_some() && !node.slot_visible) {
                 continue;
             }
             if node.positioned() {
                 out.push(child);
             } else if !node.stacks() {
-                self.raised_within(child, out);
+                self.raised_within(child, out, placed);
             }
         }
     }
@@ -2650,11 +2655,15 @@ impl Tree {
     }
 
     fn paint_path(&self, id: NodeId) -> Option<Vec<usize>> {
+        self.stacking_path(id, true)
+    }
+
+    fn stacking_path(&self, id: NodeId, placed: bool) -> Option<Vec<usize>> {
         let mut path = Vec::new();
         let mut current = id;
         while current != self.root {
             let parent = self.paint_parent(current)?;
-            path.push(self.paint_children(parent).position(|c| c == current)?);
+            path.push(self.stacked_children(parent, placed).position(|c| c == current)?);
             current = parent;
         }
         path.reverse();
