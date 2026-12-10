@@ -1,24 +1,135 @@
-
 import AppKit
+
+guard CommandLine.arguments.count <= 2 else { exit(2) }
+private let sharedSocketPath = CommandLine.arguments.dropFirst().first
+
+for fd in 3..<min(getdtablesize(), 1 << 16) { close(fd) }
+
+signal(SIGPIPE, SIG_IGN)
+signal(SIGHUP, SIG_IGN)
+
+private func removeOwnSocket(at path: String) -> Bool {
+    var info = stat()
+    if lstat(path, &info) != 0 { return errno == ENOENT }
+    guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { return false }
+    return unlink(path) == 0
+}
+
+private func openListener(at path: String) -> Int32? {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return nil }
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+    guard removeOwnSocket(at: path) else { return nil }
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard bound == 0, chmod(path, 0o600) == 0, listen(fd, 64) == 0 else { return nil }
+    return fd
+}
+
+private let listener: Int32? = sharedSocketPath.map { path in
+    setsid()
+    let lockFd = open(path + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
+    guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
+    guard let fd = openListener(at: path) else { exit(1) }
+    return fd
+}
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
-
-let scale = NSScreen.main?.backingScaleFactor ?? 2.0
-print("scale \(scale)")
-fflush(stdout)
 
 private func cursorPoint() -> CGPoint {
     CGEvent(source: nil)?.location ?? .zero
 }
 
-private let outputLock = NSLock()
+private func uptime() -> Double {
+    ProcessInfo.processInfo.systemUptime
+}
+
+private final class Clients {
+    private let lock = NSLock()
+    private var armedUntil: [Int32: Double] = [:]
+    private var scale = NSScreen.main?.backingScaleFactor ?? 2.0
+
+    private static let keepalive = 8.0
+    private static let idleExit = 2.0
+    private static let sendBuffer: Int32 = 1 << 18
+
+    func add(_ fd: Int32) {
+        var size = Self.sendBuffer
+        setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size))
+        lock.lock()
+        armedUntil[fd] = 0
+        write("scale \(scale)", to: [fd])
+        lock.unlock()
+    }
+
+    func remove(_ fd: Int32) {
+        lock.lock()
+        armedUntil[fd] = nil
+        let idle = armedUntil.isEmpty
+        lock.unlock()
+        if idle { exitIfStillIdle() }
+    }
+
+    func setArmed(_ fd: Int32, _ value: Bool) {
+        lock.lock()
+        if armedUntil[fd] != nil {
+            armedUntil[fd] = value ? uptime() + Self.keepalive : 0
+        }
+        lock.unlock()
+    }
+
+    func anyArmed() -> Bool {
+        let now = uptime()
+        lock.lock()
+        defer { lock.unlock() }
+        return armedUntil.values.contains { now < $0 }
+    }
+
+    func setScale(_ value: CGFloat) {
+        lock.lock()
+        scale = value
+        write("scale \(value)", to: Array(armedUntil.keys))
+        lock.unlock()
+    }
+
+    func send(_ line: String, armedOnly: Bool = false) {
+        let now = uptime()
+        lock.lock()
+        write(line, to: armedUntil.filter { !armedOnly || now < $0.value }.map(\.key))
+        lock.unlock()
+    }
+
+    func exitIfStillIdle() {
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.idleExit) {
+            self.lock.lock()
+            if self.armedUntil.isEmpty {
+                if let sharedSocketPath { _ = removeOwnSocket(at: sharedSocketPath) }
+                exit(0)
+            }
+            self.lock.unlock()
+        }
+    }
+
+    private func write(_ line: String, to fds: [Int32]) {
+        let bytes = Array((line + "\n").utf8)
+        for fd in fds where Darwin.send(fd, bytes, bytes.count, MSG_DONTWAIT) != bytes.count {
+            armedUntil[fd] = nil
+            shutdown(fd, SHUT_RDWR)
+        }
+    }
+}
+
+private let clients = Clients()
 
 private func emit(_ line: String) {
-    outputLock.lock()
-    print(line)
-    fflush(stdout)
-    outputLock.unlock()
+    clients.send(line)
 }
 
 private func windowUnderCursor(_ point: CGPoint) -> CGRect? {
@@ -78,51 +189,46 @@ private let windowProbe = WindowProbe()
 
 private final class PositionStream {
     private let lock = NSLock()
-    private var armedUntil = 0.0
     private var lastEmit = 0.0
 
-    private static let keepalive = 8.0
-
-    func setArmed(_ value: Bool) {
-        lock.lock()
-        armedUntil = value ? ProcessInfo.processInfo.systemUptime + Self.keepalive : 0
-        lock.unlock()
-        if value { windowProbe.invalidate() }
-    }
-
     func tick() {
+        guard clients.anyArmed() else { return }
         lock.lock()
-        let now = ProcessInfo.processInfo.systemUptime
-        guard now < armedUntil, now - lastEmit > 1.0 / 90.0 else {
+        let now = uptime()
+        guard now - lastEmit > 1.0 / 90.0 else {
             lock.unlock()
             return
         }
         lastEmit = now
         lock.unlock()
         let point = cursorPoint()
-        emit("m \(point.x) \(point.y)")
+        clients.send("m \(point.x) \(point.y)", armedOnly: true)
         windowProbe.refresh(point, force: false)
     }
 }
 
 private let positions = PositionStream()
 
-NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { event in
-    let precise = event.hasPreciseScrollingDeltas ? 1 : 0
-    let point = cursorPoint()
-    windowProbe.refresh(point, force: event.phase.contains(.began))
-    emit("s \(event.scrollingDeltaY) \(event.phase.rawValue) \(event.momentumPhase.rawValue) \(precise) \(event.scrollingDeltaX) \(point.x) \(point.y)")
-}
+private let listensToInput = ProcessInfo.processInfo.environment["NATIVE_SCROLL_HELPER_IGNORE_INPUT"] != "1"
 
-NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { _ in
-    positions.tick()
+if listensToInput {
+    NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { event in
+        let precise = event.hasPreciseScrollingDeltas ? 1 : 0
+        let point = cursorPoint()
+        windowProbe.refresh(point, force: event.phase.contains(.began))
+        emit("s \(event.scrollingDeltaY) \(event.phase.rawValue) \(event.momentumPhase.rawValue) \(precise) \(event.scrollingDeltaX) \(point.x) \(point.y)")
+    }
+
+    NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged]) { _ in
+        positions.tick()
+    }
 }
 
 NotificationCenter.default.addObserver(
     forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
 ) { _ in
     windowProbe.invalidate()
-    emit("scale \(NSScreen.main?.backingScaleFactor ?? 2.0)")
+    clients.setScale(NSScreen.main?.backingScaleFactor ?? 2.0)
 }
 private let fingerStride = 96
 
@@ -337,18 +443,51 @@ private final class MultitouchPinch {
 }
 
 private let pinch = MultitouchPinch()
-pinch.start()
-pinch.watchForDeviceChanges()
+if listensToInput {
+    pinch.start()
+    pinch.watchForDeviceChanges()
+}
 
-DispatchQueue.global().async {
-    while let line = readLine() {
-        let fields = line.split(separator: " ")
-        if fields.count == 2, fields[0] == "positions" {
-            positions.setArmed(fields[1] == "1")
+private func serve(_ fd: Int32) {
+    clients.add(fd)
+    windowProbe.invalidate()
+    var pending: [UInt8] = []
+    var chunk = [UInt8](repeating: 0, count: 256)
+    while true {
+        let count = read(fd, &chunk, chunk.count)
+        if count < 0, errno == EINTR { continue }
+        guard count > 0 else { break }
+        pending.append(contentsOf: chunk[0..<count])
+        while let newline = pending.firstIndex(of: 10) {
+            let line = String(decoding: pending[..<newline], as: UTF8.self)
+            pending.removeSubrange(...newline)
+            guard line == "positions 1" || line == "positions 0" else { continue }
+            let armed = line == "positions 1"
+            clients.setArmed(fd, armed)
+            if armed { windowProbe.invalidate() }
         }
     }
+    clients.remove(fd)
+    close(fd)
+}
 
-    exit(0)
+if let listener {
+    Thread.detachNewThread {
+        while true {
+            let fd = accept(listener, nil, nil)
+            if fd < 0 {
+                if errno == EINTR || errno == ECONNABORTED { continue }
+                exit(1)
+            }
+            Thread.detachNewThread { serve(fd) }
+        }
+    }
+    clients.exitIfStillIdle()
+} else {
+    Thread.detachNewThread {
+        serve(STDIN_FILENO)
+        exit(0)
+    }
 }
 
 app.run()

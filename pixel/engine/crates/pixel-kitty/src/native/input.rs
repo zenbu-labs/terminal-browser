@@ -5,9 +5,9 @@ use pixel_core::backend::Event;
 use pixel_core::logging;
 use pixel_core::{Mods, Mouse, MouseKind};
 
-use super::NativeScroll;
+use super::{NativeScroll, TrackpadHelper};
 use super::Waker;
-use super::hover::{HoverOracle, Verdict};
+use super::hover::HoverOracle;
 use super::pairing::{Mark, NativePairing};
 
 const PINCH_HOVER_WINDOW: Duration = Duration::from_millis(2000);
@@ -35,8 +35,8 @@ impl Default for NativeInput {
 }
 
 impl NativeInput {
-    pub fn start(&mut self, waker: Option<Waker>) {
-        self.native = NativeScroll::spawn(waker);
+    pub fn start(&mut self, setting: &TrackpadHelper, waker: Option<Waker>) {
+        self.native = NativeScroll::spawn(setting, waker);
         self.use_native = self.native.is_some();
     }
 
@@ -89,16 +89,13 @@ impl NativeInput {
         queued: &mut VecDeque<Event>,
     ) {
         self.ingest_native(extent, pixel_mouse);
-        let (zoom, scrolls) = self.pairing.take();
-        let (pane, pad) = extent;
-        let pinch_here = match self.hover_oracle.verdict(Instant::now(), pane, pad) {
-            Verdict::Deliver => true,
-            Verdict::Discard => false,
-            Verdict::Unknown => last_pointer_activity
-                .is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW),
-        };
+        let (mut zoom, scrolls) = self.pairing.take();
+        let unsure_zoom = self.pairing.take_unsure_zoom();
+        if last_pointer_activity.is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW) {
+            zoom *= unsure_zoom;
+        }
         let magnification = zoom - 1.0;
-        if magnification != 0.0 && pinch_here {
+        if magnification != 0.0 {
             queued.push_back(Event::Pinch { at: pointer, magnification });
         }
         let mut marks: Vec<(usize, Option<Mark>)> = self.pairing.take_marks().into_iter().map(|(at, mark)| (at, Some(mark))).collect();
@@ -243,6 +240,20 @@ mod tests {
 
         feed(&mut input, vec![pinch((1400.0, 500.0))]);
         assert_eq!(pinches(&mut input), 0, "the pointer is elsewhere");
+    }
+
+    #[test]
+    fn a_pinch_is_judged_where_it_happened_not_where_the_pointer_went_next() {
+        let mut input = located();
+        feed(&mut input, vec![pinch((1400.0, 500.0)), NativeEvent::Cursor { point: (500.0, 500.0) }]);
+        assert_eq!(pinches(&mut input), 0, "it ended over the pane, but the pinch was elsewhere");
+
+        feed(&mut input, vec![
+            NativeEvent::Window { rect: Some((450.0, 450.0, 100.0, 100.0)) },
+            pinch((500.0, 500.0)),
+            NativeEvent::Window { rect: None },
+        ]);
+        assert_eq!(pinches(&mut input), 0, "another window was on top when it happened");
     }
 
     #[test]

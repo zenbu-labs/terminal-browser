@@ -17,7 +17,7 @@ export { surfaceId } from "./react/surface";
 export { makeTheme } from "./theme";
 export type { Theme } from "./theme";
 
-export interface CoreRootOptions extends Omit<EngineRootOptions, "tty" | "host" | "wrapper" | "sessionEnv" | "cwd" | "engine"> {
+export interface CoreRootOptions extends Omit<EngineRootOptions, "tty" | "host" | "wrapper" | "sessionEnv" | "cwd" | "engine" | "trackpadHelper"> {
   engine: NativeEngine;
   displayScale?: number;
 }

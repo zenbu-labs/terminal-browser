@@ -1,0 +1,43 @@
+<!doctype html>
+<title>trackpad</title>
+<style>
+  html, body { margin: 0; font: 24px sans-serif; }
+  section { height: 100vh; }
+</style>
+<section style="background: #ff00ff">one</section>
+<section style="background: #00ffff">two</section>
+<section style="background: #ffff00">three</section>
+<section style="background: #ff00ff">four</section>
+<section style="background: #00ffff">five</section>
+<section style="background: #ffff00">six</section>
+<script>
+  let peak = 0;
+  let pinch = 1;
+  let wheels = 0;
+  let moves = 0;
+  let delta = 0;
+  const show = () => {
+    peak = Math.max(peak, Math.round(scrollY));
+    document.title = `scroll:${Math.round(scrollY)} peak:${peak} pinch:${pinch.toFixed(3)} wheels:${wheels} moves:${moves} delta:${delta}`;
+  };
+  show();
+  addEventListener("scroll", show);
+  addEventListener(
+    "wheel",
+    (event) => {
+      wheels += 1;
+      if (event.ctrlKey) {
+        event.preventDefault();
+        pinch *= Math.exp(-event.deltaY / 100);
+      } else {
+        delta += event.deltaY;
+      }
+      show();
+    },
+    { passive: false },
+  );
+  addEventListener("mousemove", () => {
+    moves += 1;
+    show();
+  });
+</script>

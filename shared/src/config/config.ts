@@ -18,8 +18,11 @@ export interface ConfigFiles {
 }
 
 
+export type TrackpadHelperSetting = { join: string } | { joinOrHost: string };
+
 export interface LoadedConfig {
   settings: Settings | null;
+  trackpadHelper: TrackpadHelperSetting | null;
   shortcuts: ShortcutOverrides | null;
   errors: string[];
 }
@@ -36,6 +39,17 @@ const jsonObject = z
   .pipe(z.record(z.string(), z.unknown()));
 
 type JsonObject = z.infer<typeof jsonObject>;
+
+const TRACKPAD_HELPER_KEY = "trackpadHelper";
+
+// fixme: placeholder copy
+const socketPath = z.string().refine((value) => path.isAbsolute(value), "expected an absolute socket path");
+
+const trackpadHelper = z
+  .strictObject({ join: socketPath.optional(), joinOrHost: socketPath.optional() })
+  // fixme: placeholder copy
+  .refine((value) => (value.join === undefined) !== (value.joinOrHost === undefined), "expected exactly one of join or joinOrHost")
+  .transform((value): TrackpadHelperSetting => (value.join !== undefined ? { join: value.join } : { joinOrHost: value.joinOrHost! }));
 
 const chord = z.string().refine((spec) => parseChord(spec) !== null, {
   message: "not a valid key chord",
@@ -84,6 +98,14 @@ function settingsFrom(file: string, raw: JsonObject): { value: Settings; errors:
   return { value: value as Settings, errors };
 }
 
+function trackpadHelperFrom(file: string, raw: JsonObject): { value: TrackpadHelperSetting | null; errors: string[] } {
+  if (raw[TRACKPAD_HELPER_KEY] === undefined) return { value: null, errors: [] };
+  const parsed = trackpadHelper.safeParse(raw[TRACKPAD_HELPER_KEY]);
+  if (parsed.success) return { value: parsed.data, errors: [] };
+  const issue = deepestIssue(parsed.error.issues);
+  return { value: null, errors: [describe(file, { path: [TRACKPAD_HELPER_KEY, ...issue.path], message: issue.message })] };
+}
+
 function shortcutsFrom(file: string, raw: JsonObject): { value: ShortcutOverrides; errors: string[] } {
   const value: ShortcutOverrides = {};
   const errors: string[] = [];
@@ -115,14 +137,17 @@ export class ConfigStore {
     const settingsFile = readJsonObject(this.files.settings);
     const shortcutsFile = readJsonObject(this.files.shortcuts);
     const settings = settingsFile.value && settingsFrom(this.files.settings, settingsFile.value);
+    const trackpad = settingsFile.value && trackpadHelperFrom(this.files.settings, settingsFile.value);
     const shortcuts =
       shortcutsFile.value && shortcutsFrom(this.files.shortcuts, shortcutsFile.value);
     return {
       settings: settings?.value ?? null,
+      trackpadHelper: trackpad?.value ?? null,
       shortcuts: shortcuts?.value ?? null,
       errors: [
         settingsFile.error,
         ...(settings?.errors ?? []),
+        ...(trackpad?.errors ?? []),
         shortcutsFile.error,
         ...(shortcuts?.errors ?? []),
       ].filter((error): error is string => !!error),

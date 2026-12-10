@@ -311,6 +311,30 @@ test("window.transparent defaults off, persists on, and refuses other values", (
   assert.equal(broken.settings["window.transparent"], "off");
 });
 
+test("trackpadHelper reads join or joinOrHost and reports anything else without touching other settings", () => {
+  const store = tempStore();
+  assert.equal(store.load().trackpadHelper, null);
+
+  const write = (value) => fs.writeFileSync(store.files.settings, JSON.stringify({ "window.transparent": "on", trackpadHelper: value }));
+  write({ join: "/tmp/pad.sock" });
+  assert.deepEqual(store.load().trackpadHelper, { join: "/tmp/pad.sock" });
+  write({ joinOrHost: "/tmp/pad.sock" });
+  assert.deepEqual(store.load().trackpadHelper, { joinOrHost: "/tmp/pad.sock" });
+
+  for (const bad of [{ join: "/a.sock", joinOrHost: "/b.sock" }, {}, { join: "pad.sock" }, { host: "/a.sock" }, "/a.sock"]) {
+    write(bad);
+    const loaded = store.load();
+    assert.equal(loaded.trackpadHelper, null, JSON.stringify(bad));
+    assert.equal(loaded.errors.length, 1, JSON.stringify(bad));
+    assert.match(loaded.errors[0], /trackpadHelper/);
+    assert.equal(loaded.settings["window.transparent"], "on");
+  }
+
+  write({ join: "/tmp/pad.sock" });
+  store.setSetting("window.transparent", "off");
+  assert.deepEqual(store.load().trackpadHelper, { join: "/tmp/pad.sock" });
+});
+
 test("render settings map to engine values and the startup env", () => {
   assert.equal(maxFps("display", 120), 120);
   assert.equal(maxFps("uncapped", 120), 0);

@@ -328,6 +328,25 @@ pub struct StreamOptions {
 }
 
 #[napi(object)]
+pub struct TrackpadHelperOptions {
+    pub join: Option<String>,
+    pub join_or_host: Option<String>,
+}
+
+fn trackpad_helper(options: Option<TrackpadHelperOptions>) -> Result<pixel_terminal::TrackpadHelper> {
+    let Some(TrackpadHelperOptions { join, join_or_host }) = options else {
+        return Ok(pixel_terminal::TrackpadHelper::Private);
+    };
+    match (join, join_or_host) {
+        (None, None) => Ok(pixel_terminal::TrackpadHelper::Private),
+        (Some(socket), None) => Ok(pixel_terminal::TrackpadHelper::Join(socket.into())),
+        (None, Some(socket)) => Ok(pixel_terminal::TrackpadHelper::JoinOrHost(socket.into())),
+        // fixme: placeholder copy
+        (Some(_), Some(_)) => Err(Error::from_reason("trackpadHelper takes either join or joinOrHost, not both")),
+    }
+}
+
+#[napi(object)]
 pub struct SurfaceShm {
     pub fd: i32,
     pub width: u32,
@@ -428,6 +447,7 @@ impl PixelEngine {
         session_env: Option<std::collections::HashMap<String, String>>,
         host: Option<HostOptions>,
         stream: Option<StreamOptions>,
+        trackpad: Option<TrackpadHelperOptions>,
     ) -> Result<Self> {
         let session_env = match session_env {
             Some(env) => pixel_terminal::SessionEnv::of_session(env),
@@ -455,6 +475,7 @@ impl PixelEngine {
             session_env,
             watch_resize: false,
             renderer,
+            trackpad_helper: trackpad_helper(trackpad)?,
         })
         .map_err(err)?;
         Self::start_with(Box::new(backend))

@@ -6,7 +6,7 @@ use pixel_core::backend::{Event, Frame};
 use pixel_core::fonts::Font;
 use pixel_core::{Device, Mouse};
 use pixel_kitty::Kitty;
-use pixel_kitty::native::Pane;
+use pixel_kitty::native::{Pane, TrackpadHelper};
 
 use crate::terminal::{DEFAULT_CELL, SessionEnv, Terminal, WindowSize};
 
@@ -61,7 +61,7 @@ pub(crate) trait Presenter: Send {
         shape
     }
 
-    fn start_input(&mut self, _term: &mut Terminal) {}
+    fn start_input(&mut self, _term: &mut Terminal, _trackpad_helper: &TrackpadHelper) {}
     fn native_scroll(&self) -> bool {
         false
     }
@@ -213,13 +213,13 @@ impl Presenter for KittyPresenter {
         self.kitty.pointer_shape(shape)
     }
 
-    fn start_input(&mut self, term: &mut Terminal) {
+    fn start_input(&mut self, term: &mut Terminal, trackpad_helper: &TrackpadHelper) {
         if (term.is_hosted() && !term.is_embedded()) || (term.is_stream() && !self.local_terminal) {
             self.kitty.native().stop();
             return;
         }
         let waker = term.waker().ok().map(|waker| Box::new(move || waker.wake()) as pixel_kitty::native::Waker);
-        self.kitty.native().start(waker);
+        self.kitty.native().start(trackpad_helper, waker);
     }
 
     fn native_scroll(&self) -> bool {

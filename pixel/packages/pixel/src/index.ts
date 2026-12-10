@@ -67,7 +67,7 @@ export {
   cancelable,
 } from "./react";
 export type { LogRow, LogBuffer, Idle } from "./react";
-export type { TerminalStream } from "./react/native";
+export type { TerminalStream, TrackpadHelper } from "./react/native";
 export { STREAM_ENV, STREAM_SIZE_ENV, TERMINAL_ENV, streamFromEnv, streamed, terminalFromEnv } from "./terminal/stream";
 export type {
   BoxProps,

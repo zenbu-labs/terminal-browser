@@ -445,6 +445,7 @@ class Session {
       },
       cwd: this.ctx.cwd,
       launcher: this.ctx.launcher ?? undefined,
+      trackpadHelper: this.settings.trackpadHelper ?? undefined,
       onKey: (event) => this.handleKey(event),
       onResize: () => {
         // really?
