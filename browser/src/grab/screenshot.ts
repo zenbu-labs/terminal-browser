@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ClipboardItem, clipboard } from "electron";
 import type { NativeImage, Rectangle, WebContents } from "electron";
@@ -7,8 +8,12 @@ import { stampedName } from "../record/paths";
 import type { GrabRegion } from "./grab";
 import type { Screenshot } from "./target";
 
-const OUTPUT_ROOT = "/tmp/terminal-browser/screenshots";
 const CAPTION_MAX_LINES = 24;
+
+function screenshotRoot(): string {
+  const uid = process.getuid?.();
+  return path.join(os.tmpdir(), uid == null ? "terminal-browser" : `terminal-browser-${uid}`, "screenshots");
+}
 
 const OVERLAY = `document.querySelector("[data-react-grab]")`;
 const HIDE_OVERLAY = `(() => {
@@ -80,14 +85,32 @@ async function captureRegion(view: WebViewHandle, region: GrabRegion): Promise<N
   }
 }
 
-function saveScreenshot(png: Buffer, pageUrl: string): string {
-  fs.mkdirSync(OUTPUT_ROOT, { recursive: true });
-  const base = path.join(OUTPUT_ROOT, stampedName(pageUrl));
+function ensurePrivateDir(dir: string): void {
+  try {
+    fs.mkdirSync(dir, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const stat = fs.lstatSync(dir);
+  const uid = process.getuid?.();
+  if (!stat.isDirectory() || (uid != null && stat.uid !== uid)) {
+    throw new Error(`refusing to use unsafe screenshot directory: ${dir}`);
+  }
+}
+
+export function saveScreenshot(png: Buffer, pageUrl: string, root = screenshotRoot()): string {
+  ensurePrivateDir(path.dirname(root));
+  ensurePrivateDir(root);
+  const base = path.join(root, stampedName(pageUrl));
   for (let i = 0; ; i++) {
     const file = i === 0 ? `${base}.png` : `${base}-${i + 1}.png`;
-    if (fs.existsSync(file)) continue;
-    fs.writeFileSync(file, png);
-    return file;
+    try {
+      fs.writeFileSync(file, png, { flag: "wx", mode: 0o600 });
+      return file;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
   }
 }
 

@@ -41,7 +41,7 @@ import { bundledAsset } from "../assets";
 import { CopyOnSelect, Grab, reactGrabPreloadPath } from "../grab/grab";
 import type { GrabRegion } from "../grab/grab";
 import { grabScreenshot } from "../grab/screenshot";
-import { AgentPaneFinder } from "../grab/target";
+import { AgentPaneFinder, clipboardAvailable } from "../grab/target";
 import type { EmbeddedAgent } from "../grab/target";
 import type { ZoomDirection } from "../zoom";
 
@@ -344,6 +344,7 @@ class Session {
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
   private readonly copyOnSelect: boolean;
+  private readonly hasClipboard: boolean;
   private readonly agentPanes: AgentPaneFinder;
   private shownRecord: RecordSession | null = null;
   private recordStarting = false;
@@ -357,12 +358,16 @@ class Session {
     this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
+    this.hasClipboard =
+      clipboardAvailable(process.platform, process.env) &&
+      clipboardAvailable(process.platform, ctx.env);
     this.agentPanes = new AgentPaneFinder({
       terminal: this.terminal,
       parentTty: flagValue(this.argv, "--parent-tty"),
       cwd: ctx.cwd,
       self: () => this.findOwnPane(),
       embedded: embeddedAgent(ctx.env.TERMINAL_BROWSER_AGENT_BRIDGE, ctx.env.TERMINAL_BROWSER_AGENT_TOKEN),
+      clipboard: this.hasClipboard,
     });
     this.sessionFlags = {
       clipboardRead: this.argv.includes("--allow-clipboard-read"),
@@ -1837,7 +1842,7 @@ class Session {
 
   private async sendGrab(handle: WebViewHandle, content: string, region: GrabRegion | null) {
     const screenshot = region ? await grabScreenshot(handle, region, content, handle.state.url) : null;
-    if (screenshot) await screenshot.copyWithText().catch(() => this.root?.setClipboard(content));
+    if (screenshot && this.hasClipboard) await screenshot.copyWithText().catch(() => this.root?.setClipboard(content));
     else this.root?.setClipboard(content);
     try {
       const delivery = await this.agentPanes.send(content, screenshot);
