@@ -141,7 +141,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     );
   }
   const colors = useRegistryColors(registry);
-  const terminalVisible = useTerminalVisible(registry);
+  const terminalVisible = useTerminalVisible();
   const theme = useMemo(() => makeTheme(colors), [colors]);
   const hidden = !!props.hidden;
   const rem = registry.root.info.basePx;

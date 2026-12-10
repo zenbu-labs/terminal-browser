@@ -1,4 +1,4 @@
-import { createContext, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
@@ -36,7 +36,6 @@ export class ViewRegistry {
     at: 0,
   });
   readonly colors: Store<TerminalColors>;
-  readonly terminalVisible: Store<boolean> = createStore(true);
   pageZoom = 1;
 
   constructor(
@@ -191,13 +190,16 @@ export class ViewRegistry {
 
 export const RootContext = createContext<ViewRegistry | null>(null);
 
-export function useRegistryColors(registry: ViewRegistry): TerminalColors {
-  return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);
+const alwaysVisible = () => true;
+const noVisibilityChanges = () => () => {};
+
+export function useTerminalVisible(): boolean {
+  const root = useContext(RootContext)?.root;
+  return useSyncExternalStore(root?.onVisibleChange ?? noVisibilityChanges, root?.visible ?? alwaysVisible);
 }
 
-export function useTerminalVisible(registry: ViewRegistry): boolean {
-  const store = registry.terminalVisible;
-  return useSyncExternalStore(store.subscribe, store.get, store.get);
+export function useRegistryColors(registry: ViewRegistry): TerminalColors {
+  return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);
 }
 
 export const handleEntries = new WeakMap<object, ViewEntry>();

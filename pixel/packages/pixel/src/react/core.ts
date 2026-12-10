@@ -234,6 +234,8 @@ export interface ProgramStatus {
 export interface PixelRoot {
   info: EngineInfo;
   sharedTextures: boolean;
+  visible(): boolean;
+  onVisibleChange(listener: () => void): () => void;
   render(element: ReactNode): void;
   flushSync<T>(fn: () => T): T;
   registerFont(face: FontFace): Promise<void>;
@@ -398,14 +400,37 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     bridge.push(APP_VIEW, { op: "queryLayout", ids });
     bridge.flush();
   };
+  let visible = true;
+  const visibleListeners = new Set<() => void>();
+  const setVisible = (next: boolean) => {
+    if (next === visible) return;
+    visible = next;
+    for (const listener of [...visibleListeners]) listener();
+  };
+  const isVisible = () => visible;
+  const onVisibleChange = (listener: () => void) => {
+    visibleListeners.add(listener);
+    return () => {
+      visibleListeners.delete(listener);
+    };
+  };
+  let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
+    let missed = false;
+    const queryWatched = () => queryLayout(options.layoutIds?.());
+    stopRequeryingWhenShown = onVisibleChange(() => {
+      if (!visible || !missed) return;
+      missed = false;
+      queryWatched();
+    });
     bridge.afterCommit = (view) => {
       if (view !== APP_VIEW || queued) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
-        queryLayout(options.layoutIds?.());
+        if (visible) queryWatched();
+        else missed = true;
       });
     };
   }
@@ -690,6 +715,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         options.onFocus?.(!!event.focused);
         break;
       case "visible":
+        setVisible(!!event.visible);
         options.onVisible?.(!!event.visible);
         break;
       case "devtools":
@@ -827,6 +853,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   const engineRoot: EngineRoot = {
     info,
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
+    visible: isVisible,
+    onVisibleChange,
     render(element: ReactNode) {
       const wrapped = devtoolsEnabled
         ? createElement(ReactProfiler, { id: "pixel-app", onRender: onAppRender }, element)
@@ -857,6 +885,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
       bridge.engine.stop();
+      stopRequeryingWhenShown();
       stopForwardingResize();
       stopRestoringOnExit();
     },
