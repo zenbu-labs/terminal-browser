@@ -8,6 +8,7 @@ import { Surface, surfaceId } from "./surface";
 import { cancelKeys, isCancelable, PropagatingEvent } from "./events";
 
 export const APP_VIEW = 0;
+const MEASURE_PASSES = 4;
 export const DEVTOOLS_VIEW = 1;
 
 export interface ClickEvent extends PropagatingEvent {
@@ -316,6 +317,7 @@ export interface FlushSample {
   ops: number;
   start: number;
   dur: number;
+  measured: boolean;
 }
 
 export class Bridge {
@@ -325,9 +327,14 @@ export class Bridge {
   onFlush: ((sample: FlushSample) => void) | null = null;
   onTreeMutation: ((view: number) => void) | null = null;
   afterCommit: ((view: number) => void) | null = null;
+  layoutIds: () => number[] = () => [];
+  onMeasured: ((layout: string) => void) | null = null;
   private queues: Op[][] = [[], []];
   private nextId = 1;
   private seq = 0;
+  private measureWaiters: Array<() => void> = [];
+  private measurePasses = 0;
+  private committedSinceMeasure = false;
 
   constructor(engine: NativeEngine) {
     this.engine = engine;
@@ -342,20 +349,55 @@ export class Bridge {
     this.queues[view].push(op);
   }
 
+  measureBeforePaint(done: () => void) {
+    this.measureWaiters.push(done);
+  }
+
+  wantsMeasure(): boolean {
+    const settling = this.measurePasses > 0 && this.committedSinceMeasure;
+    return this.engine.measure != null && (this.measureWaiters.length > 0 || settling);
+  }
+
+  commit(view: number) {
+    if (view === APP_VIEW) this.committedSinceMeasure = true;
+    if (this.afterCommit) this.afterCommit(view);
+    else this.flush();
+  }
+
   flush() {
+    const measuring = this.wantsMeasure();
+    const waiters = this.measureWaiters.splice(0);
     for (let view = 0; view < this.queues.length; view++) {
       const ops = this.queues[view];
-      if (ops.length === 0) continue;
+      const app = view === APP_VIEW;
+      if (ops.length === 0 && !(app && measuring)) continue;
       this.queues[view] = [];
       const seq = ++this.seq;
       const payload = JSON.stringify({ view, seq, ops });
       const start = performance.timeOrigin + performance.now();
-      this.engine.applyOps(payload);
+      if (app && measuring) this.measure(payload);
+      else this.engine.applyOps(payload);
       if (this.onFlush) {
         const dur = performance.timeOrigin + performance.now() - start;
-        this.onFlush({ seq, view, ops: ops.length, start, dur });
+        this.onFlush({ seq, view, ops: ops.length, start, dur, measured: app && measuring });
       }
     }
+    if (measuring) for (const done of waiters) done();
+  }
+
+  private measure(payload: string) {
+    this.committedSinceMeasure = false;
+    const ids = this.layoutIds();
+    const measured = this.engine.measure!(payload, APP_VIEW, ids);
+    if (measured == null) return this.stopMeasuring([{ op: "queryLayout", ids }]);
+    this.onMeasured?.(measured.layout);
+    this.measurePasses = measured.moved ? this.measurePasses + 1 : 0;
+    if (this.measurePasses >= MEASURE_PASSES) this.stopMeasuring([]);
+  }
+
+  private stopMeasuring(ops: Op[]) {
+    this.measurePasses = 0;
+    this.engine.applyOps(JSON.stringify({ view: APP_VIEW, seq: ++this.seq, ops: [...ops, { op: "releasePaint" }] }));
   }
 }
 
@@ -777,8 +819,7 @@ const hostConfig = {
   },
 
   resetAfterCommit(container: Container) {
-    container.bridge.flush();
-    container.bridge.afterCommit?.(container.view);
+    container.bridge.commit(container.view);
   },
 
   preparePortalMount() {},

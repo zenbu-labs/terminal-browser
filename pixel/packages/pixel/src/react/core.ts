@@ -261,6 +261,7 @@ export interface PixelRoot {
   // nudge resize is a ridiculous api
   nudgeResize(): void;
   queryLayout(ids?: number[]): void;
+  measureBeforePaint(done: () => void): void;
   setClearColor(color: Rgba): void;
   requestClipboardImage(): void;
   setClipboard(text: string): void;
@@ -393,7 +394,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     reconciler.injectIntoDevTools();
     bridge.onFlush = (sample) => {
       recordSpan({
-        name: `ops flush (${sample.ops} ops)`,
+        name: sample.measured ? `layout measure (${sample.ops} ops)` : `ops flush (${sample.ops} ops)`,
         start: sample.start,
         dur: sample.dur,
         depth: 0,
@@ -405,9 +406,11 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   const info = JSON.parse(bridge.engine.info()) as EngineInfo;
   applyColors(info.colors);
   bridge.engine.setKeyEventTypes(!!options.keyEventTypes);
+  const askLayout = (ids?: number[]) => {
+    if (ids?.length !== 0) bridge.push(APP_VIEW, { op: "queryLayout", ids });
+  };
   const queryLayout = (ids?: number[]) => {
-    if (ids?.length === 0) return;
-    bridge.push(APP_VIEW, { op: "queryLayout", ids });
+    askLayout(ids);
     bridge.flush();
   };
   let visible = true;
@@ -427,6 +430,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
+    let appCommitted = false;
     let missed = false;
     const queryWatched = () => queryLayout(options.layoutIds?.());
     stopRequeryingWhenShown = onVisibleChange(() => {
@@ -434,13 +438,20 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       missed = false;
       queryWatched();
     });
+    bridge.layoutIds = () => options.layoutIds?.() ?? [];
+    bridge.onMeasured = (layout) => receiveLayout(JSON.parse(layout));
     bridge.afterCommit = (view) => {
-      if (view !== APP_VIEW || queued) return;
+      appCommitted ||= view === APP_VIEW;
+      if (queued) return;
       queued = true;
       queueMicrotask(() => {
         queued = false;
-        if (visible) queryWatched();
-        else missed = true;
+        if (appCommitted && !bridge.wantsMeasure()) {
+          if (visible) askLayout(options.layoutIds?.());
+          else missed = true;
+        }
+        appCommitted = false;
+        bridge.flush();
       });
     };
   }
@@ -487,6 +498,20 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         bridge.flush();
       }
     }
+  };
+
+  const receiveLayout = (event: EngineEventJson) => {
+    const rects = new Map<number, LayoutRect>();
+    for (const node of event.nodes ?? []) rects.set(node.id, node);
+    const snapshot: LayoutSnapshot = {
+      rects,
+      stats: event.stats ?? { frameMs: 0, fps: 0 },
+      width: event.width ?? 0,
+      height: event.height ?? 0,
+      at: Date.now(),
+    };
+    if (!event.partial) layoutStore.set(snapshot);
+    options.onLayout?.(snapshot);
   };
 
   const dispatch = (event: EngineEventJson) => {
@@ -764,20 +789,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           event.epochMs
         );
         break;
-      case "layout": {
-        const rects = new Map<number, LayoutRect>();
-        for (const node of event.nodes ?? []) rects.set(node.id, node);
-        const snapshot: LayoutSnapshot = {
-          rects,
-          stats: event.stats ?? { frameMs: 0, fps: 0 },
-          width: event.width ?? 0,
-          height: event.height ?? 0,
-          at: Date.now(),
-        };
-        if (!event.partial) layoutStore.set(snapshot);
-        options.onLayout?.(snapshot);
+      case "layout":
+        receiveLayout(event);
         break;
-      }
       case "profile":
         onEngineProfile({
           epochMs: event.epochMs ?? 0,
@@ -981,6 +995,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       forwardResize();
     },
     queryLayout,
+    measureBeforePaint(done: () => void) {
+      bridge.measureBeforePaint(done);
+    },
     setClearColor(color: Rgba) {
       bridge.push(APP_VIEW, { op: "setClearColor", color });
       bridge.flush();

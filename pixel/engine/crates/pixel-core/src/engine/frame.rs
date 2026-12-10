@@ -55,7 +55,15 @@ impl Engine {
         };
         let wait = transfer(self.last_frame_bytes, self.backend.byte_rate_limit())
             .max(transfer(self.backend.last_image_bytes(), self.backend.image_rate_limit()));
-        next_frame_at(self.frame_slot, self.frame_interval(), self.last_frame, wait)
+        next_frame_at(self.frame_slot, self.frame_interval(), self.last_frame, wait).max(self.paint_held_until)
+    }
+
+    pub fn hold_paint(&mut self, limit: Duration) {
+        self.paint_held_until = Some(Instant::now() + limit);
+    }
+
+    pub fn release_paint(&mut self) {
+        self.paint_held_until = None;
     }
 
     pub fn since_input(&self) -> Duration {

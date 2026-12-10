@@ -24,7 +24,7 @@ export type {
   WebViewState,
 } from "./webview";
 export { DevTools } from "./devtools";
-export { useRect } from "./layout";
+export { useRect, type RectOptions } from "./layout";
 export { useTerminalVisible } from "./registry";
 export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
 export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";

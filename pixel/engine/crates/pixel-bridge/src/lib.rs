@@ -9,7 +9,7 @@ use pixel_core::{Engine, EngineEvent, HostColors, fontdue};
 use serde_json::json;
 
 pub use events::event_json;
-pub use ops::{HostOps, IdMap, NoHostOps, OpOutcome, answer_layout_query, apply_ops};
+pub use ops::{HostOps, IdMap, NoHostOps, OpOutcome, answer_layout_query, apply_ops, measured_rects};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 

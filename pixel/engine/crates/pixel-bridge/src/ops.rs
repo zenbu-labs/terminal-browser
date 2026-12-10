@@ -156,6 +156,7 @@ enum Op {
     RequestIdle {
         request: u64,
     },
+    ReleasePaint {},
     ProfileStart {},
     ProfileStop {},
     SetLogCapture {
@@ -990,11 +991,20 @@ pub struct OpOutcome {
 }
 
 pub struct LayoutQuery {
-    view: usize,
-    only: Option<Vec<u32>>,
+    pub view: usize,
+    pub only: Option<Vec<u32>>,
 }
 
-pub fn answer_layout_query(engine: &mut Engine, ids: &[IdMap], query: LayoutQuery) -> String {
+pub fn measured_rects(engine: &Engine, ids: &[IdMap], query: &LayoutQuery) -> Vec<(u32, [f32; 4])> {
+    let Some(tree) = engine.comp.views.get(query.view).map(|view| &view.tree) else {
+        return Vec::new();
+    };
+    let map = &ids[query.view];
+    let rect = |ext: u32| tree.rect(map.node(ext)?).map(|rect| (ext, [rect.x, rect.y, rect.w, rect.h]));
+    query.only.iter().flatten().filter_map(|&ext| rect(ext)).collect()
+}
+
+pub fn answer_layout_query(engine: &mut Engine, ids: &[IdMap], query: &LayoutQuery) -> String {
     engine.flush_view_layout(query.view);
     layout_json(engine, &ids[query.view], query.view, query.only.as_deref())
 }
@@ -1138,6 +1148,7 @@ fn apply_op(
             engine.set_highlight(target);
         }
         Op::QueryLayout { ids: only } => layout_queries.push(LayoutQuery { view, only }),
+        Op::ReleasePaint {} => engine.release_paint(),
         Op::ProfileStart {} => engine.profile_start(),
         Op::ProfileStop {} => engine.profile_stop(),
         Op::SetLogCapture { on } => engine.set_log_capture(on),
