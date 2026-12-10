@@ -28,7 +28,11 @@ function parse(title) {
 async function browser(launch, pad) {
   const config = fs.mkdtempSync("/tmp/tb-config-");
   fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "debug.logFile": "on" }));
-  const box = sandbox({ PIXEL_NATIVE_INPUT_SOCKET: pad.socket, TERMINAL_BROWSER_CONFIG_DIR: config });
+  const box = sandbox({
+    PIXEL_NATIVE_INPUT_SOCKET: pad.socket,
+    NATIVE_SCROLL_SOCKET_HELPER: path.join(config, "no-trackpad-helper"),
+    TERMINAL_BROWSER_CONFIG_DIR: config,
+  });
   const armed = pad.armed;
   const term = box.open(launch, [PAGE]);
 

@@ -2,18 +2,61 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { MAC, page, sandbox, until } from "./harness.mjs";
+import { MAC, alive, page, sandbox, until } from "./harness.mjs";
 
 const LONG = page("long.html");
-const SOCKET_NAME = "pixel-native-scroll-1.sock";
-const NAME = "browsers in different daemons share one trackpad helper, survive it being killed, and let it exit after the last one quits";
+const SHARED = "browsers configured with the same socket share one trackpad helper, survive it being killed, and let it exit after the last one quits";
+const PRIVATE = "by default every browser gets its own trackpad helper that writes no files and quits with its browser";
 
-function helpers(tmp) {
+function helperProcesses() {
+  let out;
   try {
-    return execFileSync("pgrep", ["-f", path.join(tmp, SOCKET_NAME)], { encoding: "utf8" }).split("\n").filter(Boolean).map(Number);
+    out = execFileSync("lsof", ["-nP", "-c", "native-scroll", "-F", "pRftn"], { encoding: "utf8" });
   } catch {
     return [];
   }
+  const found = [];
+  let file;
+  for (const line of out.split("\n").filter(Boolean)) {
+    const [tag, value] = [line[0], line.slice(1)];
+    if (tag === "p") found.push({ pid: Number(value), ppid: 0, files: [] });
+    else if (tag === "R") found.at(-1).ppid = Number(value);
+    else if (tag === "f") found.at(-1).files.push((file = { fd: value, type: "", name: "" }));
+    else if (tag === "t") file.type = value;
+    else if (tag === "n") file.name = value;
+  }
+  return found;
+}
+
+function sharedHelpers(socket) {
+  return helperProcesses()
+    .filter((helper) => helper.files.some((file) => file.name === `${socket}.lock`))
+    .map((helper) => helper.pid);
+}
+
+function parentOf(pid) {
+  try {
+    return Number(execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+  } catch {
+    return 0;
+  }
+}
+
+function argsOf(pid) {
+  return execFileSync("ps", ["-o", "args=", "-p", String(pid)], { encoding: "utf8" }).trim();
+}
+
+function descendsFrom(pid, ancestor) {
+  for (let at = parentOf(pid); at > 1; at = parentOf(at)) if (at === ancestor) return true;
+  return false;
+}
+
+function privateHelpersUnder(daemon) {
+  return helperProcesses().filter((helper) => descendsFrom(helper.pid, daemon));
+}
+
+function socketFiles(dir) {
+  return fs.readdirSync(dir, { recursive: true }).filter((name) => /\.(sock|lock)$/.test(name));
 }
 
 function scrollY(title) {
@@ -28,27 +71,29 @@ async function scrolls(term, what) {
   await until(async () => scrollY((await term.screen()).title) !== before, `${what} to scroll`, 10000);
 }
 
-(MAC ? test : test.skip)(MAC ? NAME : `${NAME} (skipped: the helper is macOS only)`, async ({ launch }) => {
-  const tmp = fs.mkdtempSync("/tmp/tb-scroll-");
-  const isolated = { TMPDIR: tmp, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" };
-  const first = sandbox(isolated);
-  const second = sandbox(isolated);
+(MAC ? test : test.skip)(MAC ? SHARED : `${SHARED} (skipped: the helper is macOS only)`, async ({ launch }) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync("/tmp/tb-scroll-"));
+  const socket = path.join(tmp, "trackpad.sock");
+  const configured = { PIXEL_NATIVE_INPUT_SOCKET: socket, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" };
+  const first = sandbox(configured);
+  const second = sandbox(configured);
   try {
     const a = first.open(launch, [LONG]);
     await expect(a).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
     // fixme: placeholder copy
-    const [helper] = await until(() => helpers(tmp).length === 1 && helpers(tmp), "one helper for the first browser");
+    const [helper] = await until(() => sharedHelpers(socket).length === 1 && sharedHelpers(socket), "one helper for the first browser");
     await scrolls(a, "the first browser");
+    expect(fs.existsSync(socket)).toBe(true);
 
     const b = second.open(launch, [LONG]);
     await expect(b).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
     await scrolls(b, "the second browser");
-    expect(helpers(tmp)).toEqual([helper]);
+    expect(sharedHelpers(socket)).toEqual([helper]);
 
     process.kill(helper, "SIGKILL");
     // fixme: placeholder copy
     const [replacement] = await until(() => {
-      const now = helpers(tmp);
+      const now = sharedHelpers(socket);
       return now.length === 1 && now[0] !== helper && now;
     }, "one replacement helper after the first was killed");
     await scrolls(a, "the first browser after the helper was replaced");
@@ -57,16 +102,68 @@ async function scrolls(term, what) {
     await a.close();
     await first.cleanup();
     await scrolls(b, "the second browser after the first quit");
-    expect(helpers(tmp)).toEqual([replacement]);
+    expect(sharedHelpers(socket)).toEqual([replacement]);
 
     await b.close();
     await second.cleanup();
     // fixme: placeholder copy
-    await until(() => helpers(tmp).length === 0, "the helper to exit after the last browser quit", 10000);
+    await until(() => sharedHelpers(socket).length === 0, "the helper to exit after the last browser quit", 10000);
+    expect(fs.existsSync(socket)).toBe(false);
   } finally {
     await first.cleanup().catch(() => {});
     await second.cleanup().catch(() => {});
-    for (const pid of helpers(tmp)) process.kill(pid, "SIGKILL");
+    for (const pid of sharedHelpers(socket)) process.kill(pid, "SIGKILL");
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+(MAC ? test : test.skip)(MAC ? PRIVATE : `${PRIVATE} (skipped: the helper is macOS only)`, async ({ launch }) => {
+  const tmp = fs.realpathSync(fs.mkdtempSync("/tmp/tb-scroll-"));
+  const isolated = { TMPDIR: tmp, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" };
+  const first = sandbox(isolated);
+  const second = sandbox(isolated);
+  const started = [];
+  try {
+    const a = first.open(launch, [LONG]);
+    await expect(a).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    const [{ pid: daemonA }] = await first.browsers();
+    // fixme: placeholder copy
+    const [helperA] = await until(() => privateHelpersUnder(daemonA).length === 1 && privateHelpersUnder(daemonA), "one helper for the first browser");
+    started.push(helperA.pid);
+    expect(helperA.files.filter((file) => file.type === "unix").map((file) => file.fd)).toEqual(["0"]);
+    expect(argsOf(helperA.pid)).toMatch(/\/native-scroll-helper$/);
+    await scrolls(a, "the first browser");
+
+    const b = second.open(launch, [LONG]);
+    await expect(b).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    const [{ pid: daemonB }] = await second.browsers();
+    expect(daemonB).not.toBe(daemonA);
+    // fixme: placeholder copy
+    const [helperB] = await until(() => privateHelpersUnder(daemonB).length === 1 && privateHelpersUnder(daemonB), "one helper for the second browser");
+    started.push(helperB.pid);
+    expect(helperB.files.filter((file) => file.type === "unix").map((file) => file.fd)).toEqual(["0"]);
+    expect(helperB.pid).not.toBe(helperA.pid);
+    await scrolls(b, "the second browser");
+    expect(privateHelpersUnder(daemonA).map((helper) => helper.pid)).toEqual([helperA.pid]);
+
+    expect(socketFiles(tmp)).toEqual([]);
+
+    await a.close();
+    await first.cleanup();
+    // fixme: placeholder copy
+    await until(() => !alive(helperA.pid), "the first browser's helper to exit with it", 10000);
+    expect(alive(helperB.pid)).toBe(true);
+    await scrolls(b, "the second browser after the first quit");
+
+    await b.close();
+    await second.cleanup();
+    // fixme: placeholder copy
+    await until(() => !alive(helperB.pid), "the second browser's helper to exit with it", 10000);
+    expect(socketFiles(tmp)).toEqual([]);
+  } finally {
+    await first.cleanup().catch(() => {});
+    await second.cleanup().catch(() => {});
+    for (const pid of started) if (alive(pid)) process.kill(pid, "SIGKILL");
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
