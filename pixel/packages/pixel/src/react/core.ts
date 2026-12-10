@@ -361,6 +361,12 @@ export interface RootPlatform {
   exitWithEngine(error: string | null): void;
 }
 
+function rethrowUncaught(error: unknown) {
+  setImmediate(() => {
+    throw error;
+  });
+}
+
 export function createEngineRoot(options: EngineRootOptions, platform: RootPlatform): EngineRoot {
   const bridge = options.engine
     ? new Bridge(options.engine)
@@ -376,11 +382,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     devtoolsInstalled = true;
     platform.installConsoleCapture();
     installFiberHook();
-    reconciler.injectIntoDevTools({
-      bundleType: 0,
-      version: "18.3.1",
-      rendererPackageName: "pixel-react",
-    });
+    reconciler.injectIntoDevTools();
     bridge.onFlush = (sample) => {
       recordSpan({
         name: `ops flush (${sample.ops} ops)`,
@@ -451,9 +453,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     false,
     null,
     "pixel",
+    rethrowUncaught,
+    reconciler.defaultOnCaughtError,
     (error: unknown) => {
       engineLogs.push("error", "react", String(error));
     },
+    () => {},
     null
   );
   if (devtoolsEnabled) platform.installConsoleCapture();
@@ -661,7 +666,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "key": {
         try {
-          reconciler.flushSync(() => {
+          reconciler.flushSyncFromReconciler(() => {
             if (view === DEVTOOLS_VIEW) {
               if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
             } else {
@@ -689,7 +694,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           text: event.text,
           mods: event.mods!,
         });
-        answer(view, event.token, () => reconciler.flushSync(() => propagate(propsOf(view), event.targets ?? [], "onKey", key)));
+        answer(view, event.token, () => reconciler.flushSyncFromReconciler(() => propagate(propsOf(view), event.targets ?? [], "onKey", key)));
         break;
       }
       case "rightClick": {
@@ -862,7 +867,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       reconciler.updateContainer(wrapped, root, null, null);
     },
     flushSync(fn) {
-      return reconciler.flushSync(fn);
+      return reconciler.flushSyncFromReconciler(fn);
     },
     registerFont(face: FontFace) {
       return new Promise<void>((resolve, reject) => {
@@ -880,7 +885,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       return bridge.engine.framesPresented?.() ?? 0;
     },
     stop() {
-      reconciler.flushSync(() => {
+      reconciler.flushSyncFromReconciler(() => {
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();

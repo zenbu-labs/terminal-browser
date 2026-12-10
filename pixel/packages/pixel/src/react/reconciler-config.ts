@@ -1,5 +1,6 @@
+import { createContext } from "react";
 import Reconciler from "react-reconciler";
-import { DefaultEventPriority } from "react-reconciler/constants";
+import { DefaultEventPriority, NoEventPriority } from "react-reconciler/constants";
 
 import { createNativeEngine, HostOptions, NativeEngine } from "./native";
 import { Color, parseColor, serializeStyle, Style } from "./styles";
@@ -575,7 +576,14 @@ function remove(child: Instance) {
 
 const CONTAINER_NODE_ID = 0;
 
+let currentUpdatePriority: number = NoEventPriority;
+
+type HostContext = Record<string, never>;
+const HOST_CONTEXT: HostContext = {};
+
 const hostConfig = {
+  rendererPackageName: "pixel-react",
+  rendererVersion: "19.2.0",
   supportsMutation: true,
   supportsPersistence: false,
   supportsHydration: false,
@@ -617,20 +625,11 @@ const hostConfig = {
     return false;
   },
 
-  prepareUpdate(
-    _instance: Instance,
-    _type: string,
-    _oldProps: AnyProps,
-    newProps: AnyProps
-  ): AnyProps {
-    return newProps;
-  },
-
   commitUpdate(
     instance: Instance,
-    newProps: AnyProps,
     _type: string,
-    oldProps: AnyProps
+    oldProps: AnyProps,
+    newProps: AnyProps
   ) {
     const b = instance.bridge;
     const prevProps = instance.props;
@@ -707,11 +706,11 @@ const hostConfig = {
   resetTextContent() {},
   commitMount() {},
 
-  getRootHostContext(): null {
-    return null;
+  getRootHostContext(): HostContext {
+    return HOST_CONTEXT;
   },
 
-  getChildHostContext(parentContext: null): null {
+  getChildHostContext(parentContext: HostContext): HostContext {
     return parentContext;
   },
 
@@ -789,9 +788,63 @@ const hostConfig = {
   supportsMicrotasks: true,
   scheduleMicrotask: queueMicrotask,
 
-  getCurrentEventPriority(): number {
-    return DefaultEventPriority;
+  setCurrentUpdatePriority(priority: number) {
+    currentUpdatePriority = priority;
   },
+
+  getCurrentUpdatePriority(): number {
+    return currentUpdatePriority;
+  },
+
+  resolveUpdatePriority(): number {
+    return currentUpdatePriority === NoEventPriority ? DefaultEventPriority : currentUpdatePriority;
+  },
+
+  shouldAttemptEagerTransition(): boolean {
+    return false;
+  },
+
+  trackSchedulerEvent() {},
+
+  resolveEventType(): null {
+    return null;
+  },
+
+  resolveEventTimeStamp(): number {
+    return -1.1;
+  },
+
+  requestPostPaintCallback() {},
+
+  maySuspendCommit(): boolean {
+    return false;
+  },
+
+  maySuspendCommitOnUpdate(): boolean {
+    return false;
+  },
+
+  maySuspendCommitInSyncRender(): boolean {
+    return false;
+  },
+
+  preloadInstance(): boolean {
+    return true;
+  },
+
+  startSuspendingCommit() {},
+
+  suspendInstance() {},
+
+  waitForCommitToBeReady(): null {
+    return null;
+  },
+
+  NotPendingTransition: null,
+
+  HostTransitionContext: createContext<unknown>(null),
+
+  resetFormInstance() {},
 
   getInstanceFromNode(): null {
     return null;

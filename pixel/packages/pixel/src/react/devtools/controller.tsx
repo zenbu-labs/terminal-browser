@@ -45,7 +45,10 @@ function mountDevtools() {
     false,
     null,
     "pixel-devtools",
+    reconciler.defaultOnUncaughtError,
+    reconciler.defaultOnCaughtError,
     () => { },
+    () => {},
     null
   );
   reconciler.updateContainer(createElement(DevtoolsApp), devtoolsRoot, null, null);
@@ -83,7 +86,7 @@ export function toggleDevtools() {
 
 export function unmountDevtools() {
   if (!devtoolsRoot) return;
-  reconciler.flushSync(() => {
+  reconciler.flushSyncFromReconciler(() => {
     reconciler.updateContainer(null, devtoolsRoot, null, null);
   });
   devtoolsRoot = null;

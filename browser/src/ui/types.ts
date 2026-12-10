@@ -251,7 +251,7 @@ export interface ChromeLayout {
 export interface TabView {
   id: number;
   url: string;
-  ref: RefObject<WebViewHandle>;
+  ref: RefObject<WebViewHandle | null>;
   active: boolean;
   partition: string | null;
   proxy: string | null;
