@@ -22,8 +22,8 @@ import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
 import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
 import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
-import { scaleZoom, stepZoom } from "./zoom";
-import type { ZoomDirection } from "./zoom";
+import { clampZoom, nextZoom, zoomSite } from "./zoom";
+import type { SiteZoom, ZoomDirection } from "./zoom";
 
 export const QUIT_URL = "pixel://quit";
 
@@ -90,6 +90,8 @@ export interface HostOptions {
   clipboardRead: boolean;
   proxy: ProxySetting | null;
   browserWindowOptions: BrowserWindowOptions;
+  siteZoom: SiteZoom;
+  pageZoom: () => number;
 }
 
 export class PageHost {
@@ -97,6 +99,8 @@ export class PageHost {
   private readonly popupSurface: Surface;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
+  private readonly siteZoom: SiteZoom;
+  private readonly pageZoom: () => number;
   private readonly onState: (state: WebViewState) => void;
   private renderScale: number;
   private layout: SurfaceLayout;
@@ -165,7 +169,9 @@ export class PageHost {
     this.layout = layout;
     this.onState = onState;
     this.renderScale = renderScaleFor(layout);
-    this.state = initialWebViewState(options.url);
+    this.siteZoom = options.siteZoom;
+    this.pageZoom = options.pageZoom;
+    this.state = { ...initialWebViewState(options.url), zoom: options.siteZoom.zoomFor(zoomSite(options.url)) };
     const size = this.contentSize(layout);
     this.window = new BrowserWindow(
       windowOptions(this.browserWindowOptions, size, offscreenPreferences(this.renderScale)),
@@ -237,6 +243,7 @@ export class PageHost {
       this.unloadSettled();
       this.input.holdUntil(untilRendered(this.window.webContents));
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
+      this.applyZoom(url);
       this.updateNavigation(this.state.loading, url);
     });
     this.window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
@@ -412,16 +419,25 @@ export class PageHost {
     this.closeRequest = null;
   }
 
-  zoom(direction: ZoomDirection): number {
-    const factor = stepZoom(this.window.webContents, direction);
-    this.updateState({ zoom: factor });
-    return factor;
+  // Sets the factor on each navigation, so a factor Chromium saved for the site never stays
+  private applyZoom(url: string) {
+    const factor = this.siteZoom.zoomFor(zoomSite(url));
+    this.window.webContents.setZoomFactor(clampZoom(factor * this.pageZoom()));
+    if (factor !== this.state.zoom) this.updateState({ zoom: factor });
   }
 
-  scaleZoom(ratio: number): number {
-    const factor = scaleZoom(this.window.webContents, ratio);
-    this.updateState({ zoom: factor });
-    return factor;
+  // Applies the site zoom and page zoom again, after either changed
+  refreshZoom(): void {
+    if (this.stopped) return;
+    this.applyZoom(this.window.webContents.getURL() || this.state.url);
+    for (const popup of this.popups) popup.applyZoom();
+  }
+
+  zoom(direction: ZoomDirection): number {
+    const site = zoomSite(this.window.webContents.getURL() || this.state.url);
+    this.siteZoom.setZoom(site, direction === 0 ? null : nextZoom(this.siteZoom.zoomFor(site), direction));
+    this.refreshZoom();
+    return this.state.zoom;
   }
 
   attachCdp(): Promise<void> {
@@ -689,7 +705,6 @@ export class PageHost {
       loading,
       canGoBack: contents.navigationHistory.canGoBack(),
       canGoForward: contents.navigationHistory.canGoForward(),
-      zoom: contents.getZoomFactor(),
     });
   }
 
@@ -761,6 +776,7 @@ export class PageHost {
         this.onPopupChange?.();
       },
       (details) => this.handleWindowOpen(details, child.webContents),
+      (url) => clampZoom(this.siteZoom.zoomFor(zoomSite(url)) * this.pageZoom()),
     );
     popup.setTerminalVisible(this.terminalVisible);
     popup.onCursorChange = () => {

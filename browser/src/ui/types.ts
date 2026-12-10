@@ -11,6 +11,7 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
   PointerEvent,
+  SiteZoom,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
@@ -258,6 +259,7 @@ export interface TabView {
   preload: string | null;
   clipboardRead: boolean;
   transparent: boolean;
+  siteZoom: SiteZoom;
 }
 
 export interface TabActions {

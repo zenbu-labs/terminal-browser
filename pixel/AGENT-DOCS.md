@@ -358,6 +358,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
 | `clipboardRead` | allows the page to read the clipboard |
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |
+| `siteZoom: SiteZoom` | `{ zoomFor(site), setZoom(site, factor \| null) }`: the zoom for each site (`zoomSite(url)`), without the display correction. The view sets `zoomFor(site)` times the page zoom on each navigation, after a display move or terminal font size change, and on `refreshZoom()`; `zoom()` writes through `setZoom` (`null` on reset). Chromium's own saved zoom is ignored, because it saves the display correction too. Default: `memorySiteZoom()`, one per partition, in memory |
 | `autoFocus` | focuses on mount |
 | `devtools: boolean \| "bottom" \| "right"` | opens Chrome DevTools |
 | `hidden` | hides without unloading |
@@ -372,7 +373,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 
 ### WebViewState (`packages/pixel/src/web/types.ts:5`)
 
-`{ url, title, loading, canGoBack, canGoForward, findMatches: { active, total } | null, zoom, favicon: string | null }`
+`{ url, title, loading, canGoBack, canGoForward, findMatches: { active, total } | null, zoom, favicon: string | null }`. `zoom` is the site zoom, without the display correction
 
 ### WebViewHandle (`:67`)
 
@@ -384,7 +385,8 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 | `loadURL(url)` | navigates |
 | `back()`, `forward()`, `reload()` | history navigation |
 | `focus()`, `blur()` | keyboard focus |
-| `zoom(1 \| -1 \| 0): number` | zoom in, out, reset; returns zoom level |
+| `zoom(1 \| -1 \| 0): number` | zoom in, out, reset the page's site; every view on that site follows; returns the site zoom |
+| `refreshZoom()` | applies `siteZoom.zoomFor` again, e.g. after the app's default changed |
 | `find(text)`, `findNext(forward)`, `stopFind()` | find in page |
 | `cdp(method, params?)` | sends a Chrome DevTools Protocol command |
 | `openDevtools()`, `closeDevtools()` | Chrome DevTools |
@@ -420,6 +422,7 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `appLog(level, target, text)` | `react/index.ts:52` | writes to the devtools log panel |
 | `engineLogs` | `react/devtools/stores.ts:6` | engine log store |
 | `QUIT_URL` | `web/host.ts:20` | `"pixel://quit"` |
+| `memorySiteZoom(defaultZoom?)`, `zoomSite(url)` | `web/zoom.ts` | an in-memory `SiteZoom`; the site key a URL zooms under (hostname without port, or the whole URL when there is no hostname) |
 
 ### encodeRecording job
 

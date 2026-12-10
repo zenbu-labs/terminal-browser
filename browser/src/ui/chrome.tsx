@@ -590,6 +590,7 @@ function BrowserTabContents({
           preload={tab.preload ?? undefined}
           clipboardRead={tab.clipboardRead}
           browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
+          siteZoom={tab.siteZoom}
           style={{
             position: "absolute",
             inset: { top: layout.page.y, left: layout.page.x },

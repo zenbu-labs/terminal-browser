@@ -6,6 +6,8 @@ import type { Store } from "./react/devtools/store";
 import type { PageHost } from "./web/host";
 import type { PageInput } from "./web/input";
 import type { TerminalTheme } from "./web/session";
+import { memorySiteZoom } from "./web/zoom";
+import type { SiteZoom } from "./web/zoom";
 
 export interface ViewEntry {
   host: PageHost | null;
@@ -37,6 +39,7 @@ export class ViewRegistry {
   });
   readonly colors: Store<TerminalColors>;
   pageZoom = 1;
+  private readonly siteZooms = new Map<string, SiteZoom>();
 
   constructor(
     readonly root: PixelRoot,
@@ -58,6 +61,20 @@ export class ViewRegistry {
 
   *hosts(): Iterable<PageHost> {
     for (const view of this.views) if (view.host) yield view.host;
+  }
+
+  // for views without their own SiteZoom: kept in memory, one per partition, as Chromium keeps zoom
+  siteZoom(partition: string): SiteZoom {
+    let zoom = this.siteZooms.get(partition);
+    if (!zoom) {
+      zoom = memorySiteZoom();
+      this.siteZooms.set(partition, zoom);
+    }
+    return zoom;
+  }
+
+  refreshZoom() {
+    for (const host of this.hosts()) host.refreshZoom();
   }
 
   focus(entry: ViewEntry, target: "page" | "devtools" | "popup" = "page") {
