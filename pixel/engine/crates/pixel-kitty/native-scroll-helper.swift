@@ -8,6 +8,13 @@ for fd in 3..<min(getdtablesize(), 1 << 16) { close(fd) }
 signal(SIGPIPE, SIG_IGN)
 signal(SIGHUP, SIG_IGN)
 
+private func removeOwnSocket(at path: String) -> Bool {
+    var info = stat()
+    if lstat(path, &info) != 0 { return errno == ENOENT }
+    guard info.st_mode & S_IFMT == S_IFSOCK, info.st_uid == getuid() else { return false }
+    return unlink(path) == 0
+}
+
 private func openListener(at path: String) -> Int32? {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     guard fd >= 0 else { return nil }
@@ -15,7 +22,7 @@ private func openListener(at path: String) -> Int32? {
     address.sun_family = sa_family_t(AF_UNIX)
     guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return nil }
     withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
-    unlink(path)
+    guard removeOwnSocket(at: path) else { return nil }
     let bound = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -27,7 +34,7 @@ private func openListener(at path: String) -> Int32? {
 
 private let listener: Int32? = sharedSocketPath.map { path in
     setsid()
-    let lockFd = open(path + ".lock", O_CREAT | O_RDWR, 0o600)
+    let lockFd = open(path + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
     guard lockFd >= 0, flock(lockFd, LOCK_EX | LOCK_NB) == 0 else { exit(0) }
     guard let fd = openListener(at: path) else { exit(1) }
     return fd
@@ -103,7 +110,7 @@ private final class Clients {
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.idleExit) {
             self.lock.lock()
             if self.armedUntil.isEmpty {
-                if let sharedSocketPath { unlink(sharedSocketPath) }
+                if let sharedSocketPath { _ = removeOwnSocket(at: sharedSocketPath) }
                 exit(0)
             }
             self.lock.unlock()

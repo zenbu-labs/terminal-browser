@@ -621,6 +621,26 @@ mod tests {
         assert!(!scratch.0.join("nobody.sock.lock").exists());
     }
 
+    #[test]
+    fn hosting_at_a_path_that_holds_a_regular_file_leaves_the_file_alone() {
+        if helper_path().is_none() {
+            return;
+        }
+        let scratch = Scratch::new("host-over-file");
+        let socket = scratch.0.join("notes.txt");
+        std::fs::write(&socket, "keep me").unwrap();
+
+        let mut scroll = NativeScroll::spawn(&TrackpadHelper::JoinOrHost(socket.clone()), None).unwrap();
+        let deadline = Instant::now() + CONNECT_TIMEOUT + Duration::from_secs(5);
+        while !scroll.dead() && Instant::now() < deadline {
+            scroll.drain();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        assert!(scroll.dead(), "a helper claimed a path that holds someone's file");
+        assert_eq!(std::fs::read_to_string(&socket).unwrap(), "keep me");
+    }
+
     fn accept_within(listener: &UnixListener, wait: Duration) -> Option<UnixStream> {
         listener.set_nonblocking(true).unwrap();
         let deadline = Instant::now() + wait;
