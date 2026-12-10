@@ -2371,6 +2371,25 @@ fn a_modal_makes_everything_outside_it_inert() {
 }
 
 #[test]
+fn the_modal_painted_on_top_takes_the_pointer_even_when_it_comes_first_in_the_tree() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let dialog = |z_index| Props {
+        style: Style { position: Position::Absolute, z_index, width: Dimension::Px(200.0), height: Dimension::Px(50.0), ..Style::default() },
+        modal: true,
+        clickable: true,
+        ..Props::default()
+    };
+    let front = tree.create(dialog(2));
+    let back = tree.create(dialog(1));
+    tree.append(tree.root(), front);
+    tree.append(tree.root(), back);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.modal_root(), Some(front));
+    assert!(tree.inert(back));
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![front]);
+}
+
+#[test]
 fn a_removed_modal_leaves_the_tree_interactive() {
     let mut tree = Tree::new((200.0, 100.0));
     let prompt = tree.create(Props {

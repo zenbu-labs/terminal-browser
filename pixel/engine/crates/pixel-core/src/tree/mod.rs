@@ -1522,7 +1522,7 @@ impl Tree {
 
     fn rebuild_order(&mut self) {
         self.paint_order.clear();
-        let mut modal = None;
+        let mut modals = Vec::new();
         let mut stack = vec![self.root];
         while let Some(id) = stack.pop() {
             let node = self.node(id);
@@ -1535,12 +1535,13 @@ impl Tree {
             let is_modal = node.modal;
             stack.extend(node.children.iter().rev());
             if is_modal {
-                modal = Some(id);
+                modals.push(id);
             }
             let order = self.paint_order.len() as u32;
             self.node_mut(id).order = order;
             self.paint_order.push(id);
         }
+        let modal = modals.into_iter().max_by_key(|&id| self.paint_path(id));
         self.set_modal(modal);
     }
 
