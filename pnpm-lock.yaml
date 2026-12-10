@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  katex: 0.18.11
+
 importers:
 
   .:
@@ -393,19 +396,6 @@ importers:
       react-reconciler:
         specifier: ~0.33.0
         version: 0.33.0(react@19.2.9)
-    optionalDependencies:
-      '@zenbu-labs/pixel-native-darwin-arm64':
-        specifier: 0.0.20
-        version: 0.0.20
-      '@zenbu-labs/pixel-native-darwin-x64':
-        specifier: 0.0.20
-        version: 0.0.20
-      '@zenbu-labs/pixel-native-linux-arm64':
-        specifier: 0.0.20
-        version: 0.0.20
-      '@zenbu-labs/pixel-native-linux-x64':
-        specifier: 0.0.20
-        version: 0.0.20
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -422,6 +412,19 @@ importers:
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
+    optionalDependencies:
+      '@zenbu-labs/pixel-native-darwin-arm64':
+        specifier: 0.0.20
+        version: link:../native/darwin-arm64
+      '@zenbu-labs/pixel-native-darwin-x64':
+        specifier: 0.0.20
+        version: link:../native/darwin-x64
+      '@zenbu-labs/pixel-native-linux-arm64':
+        specifier: 0.0.20
+        version: link:../native/linux-arm64
+      '@zenbu-labs/pixel-native-linux-x64':
+        specifier: 0.0.20
+        version: link:../native/linux-x64
 
   shared:
     dependencies:
@@ -1048,26 +1051,6 @@ packages:
     resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
     engines: {node: '>=14.6'}
 
-  '@zenbu-labs/pixel-native-darwin-arm64@0.0.20':
-    resolution: {integrity: sha512-fdC7Clgl3UvNIP5sW7QmnFPReclq2AA5xt/xTFsuIPvzKRlRnOjJ8l7My4cquw6CMXL/mU/+hnPXLPwZm1lKxg==}
-    cpu: [arm64]
-    os: [darwin]
-
-  '@zenbu-labs/pixel-native-darwin-x64@0.0.20':
-    resolution: {integrity: sha512-nhSgwHF+lbP4ROtoePcDNJX2WVYmer1F/pvN/ezISi2XCEkiCgzADfULavDVnhu2S5k3XThqAUUyaRTiqNSCug==}
-    cpu: [x64]
-    os: [darwin]
-
-  '@zenbu-labs/pixel-native-linux-arm64@0.0.20':
-    resolution: {integrity: sha512-SZBkH/QalkxLIdOrQyalS6mnwznrahcZhq0z2DUvNFDeCp7zZEu1wE0NAyahRF6Z0C6Da7XUZiNmL3ap4xGOTA==}
-    cpu: [arm64]
-    os: [linux]
-
-  '@zenbu-labs/pixel-native-linux-x64@0.0.20':
-    resolution: {integrity: sha512-CnH7U6NGO+4OKuvuH8xHFTFQrHNocNgYHzVnL6D4BD1o0z1sk2H54c4ac7leg7EEjes8u7Iu4Zf4EUe+5sBetg==}
-    cpu: [x64]
-    os: [linux]
-
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
     engines: {node: '>= 0.6'}
@@ -1168,9 +1151,9 @@ packages:
     resolution: {integrity: sha512-H+y0Jo/T1RZ9qPP4Eh1pkcQcLRglraJaSLoyOtHxu6AapkjWVCy2Sit1QQ4x3Dng8qDlSsZEet7g5Pq06MvTgw==}
     engines: {node: '>=20'}
 
-  commander@8.3.0:
-    resolution: {integrity: sha512-OkTL9umf+He2DZkUq8f8J9of7yL6RJKI24dVITBmNfZBmri9zYZQrKkuXiKhyfPSu8tUhnVBB1iKXevvnlR4Ww==}
-    engines: {node: '>= 12'}
+  commander@15.0.0:
+    resolution: {integrity: sha512-z67u4ZhzCL/Tydu1lJARtEZYWbWaN7oYLHbsuzocr6y4N6WZAagG3RQ4FW61V1/0+jImpj293XfrcYnd1qxtPg==}
+    engines: {node: '>=22.12.0'}
 
   compare-version@0.1.2:
     resolution: {integrity: sha512-pJDh5/4wrEnXX/VWRZvruAGHkzKdr46z11OlTPN+VrATlWWhSKewNCJ1futCO5C7eJB3nPMFZA1LeYtcFboZ2A==}
@@ -1638,8 +1621,9 @@ packages:
   jsonfile@6.2.1:
     resolution: {integrity: sha512-zwOTdL3rFQ/lRdBnntKVOX6k5cKJwEc1HdilT71BWEu7J41gXIB2MRp+vxduPSwZJPWBxEzv4yH1wYLJGUHX4Q==}
 
-  katex@0.16.47:
-    resolution: {integrity: sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg==}
+  katex@0.18.11:
+    resolution: {integrity: sha512-yvyz/2VMKqoho/35Hat5w37wIEdWJ5ElVMidTAlWrxr5uW4aBGsEpveTmKh18/zw08v/7lGswCPon4OhqmqrTA==}
+    deprecated: Accidentally published with breaking changes. Use 0.19.0 instead.
     hasBin: true
 
   kleur@3.0.3:
@@ -2631,18 +2615,6 @@ snapshots:
 
   '@xmldom/xmldom@0.9.12': {}
 
-  '@zenbu-labs/pixel-native-darwin-arm64@0.0.20':
-    optional: true
-
-  '@zenbu-labs/pixel-native-darwin-x64@0.0.20':
-    optional: true
-
-  '@zenbu-labs/pixel-native-linux-arm64@0.0.20':
-    optional: true
-
-  '@zenbu-labs/pixel-native-linux-x64@0.0.20':
-    optional: true
-
   accepts@2.0.0:
     dependencies:
       mime-types: 3.0.2
@@ -2753,7 +2725,7 @@ snapshots:
 
   commander@14.0.3: {}
 
-  commander@8.3.0: {}
+  commander@15.0.0: {}
 
   compare-version@0.1.2: {}
 
@@ -3258,9 +3230,9 @@ snapshots:
     optionalDependencies:
       graceful-fs: 4.2.11
 
-  katex@0.16.47:
+  katex@0.18.11:
     dependencies:
-      commander: 8.3.0
+      commander: 15.0.0
 
   kleur@3.0.3: {}
 
@@ -3514,7 +3486,7 @@ snapshots:
     dependencies:
       '@types/katex': 0.16.8
       devlop: 1.1.0
-      katex: 0.16.47
+      katex: 0.18.11
       micromark-factory-space: 2.0.1
       micromark-util-character: 2.1.1
       micromark-util-symbol: 2.0.1
@@ -3812,7 +3784,7 @@ snapshots:
       '@types/katex': 0.16.8
       hast-util-from-html-isomorphic: 2.0.0
       hast-util-to-text: 4.0.3
-      katex: 0.16.47
+      katex: 0.18.11
       unist-util-visit-parents: 6.1.0
       vfile: 6.0.3
 
