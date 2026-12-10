@@ -171,6 +171,7 @@ pub(super) fn select(
     relayed: bool,
     identity: Identity,
     frame_edits: bool,
+    optimizations_allowed: bool,
 ) -> Presenter {
     if relayed {
         return match forced.map(str::trim) {
@@ -182,7 +183,7 @@ pub(super) fn select(
         Some("full") => Presenter::Full,
         Some("animation") if frame_edits && identity.animates_frames() => Presenter::Animation,
         Some("patched") => Presenter::Patched,
-        _ if identity.takes_patches() => Presenter::Patched,
+        _ if optimizations_allowed || identity.takes_patches() => Presenter::Patched,
         _ => Presenter::Full,
     };
 
@@ -327,7 +328,9 @@ impl Kitty {
         if wants_animation && !frame_edits {
             pixel_core::logging::warn("terminal", "animation was asked for but this terminal does not edit frames, choosing normally");
         }
-        let chosen = select(forced.as_deref(), self.wrapper.relayed(), self.identity, frame_edits);
+        let optimizations_allowed =
+            env.var("TERMINAL_BROWSER_ALLOW_KITTY_GRAPHICS_OPTIMIZATIONS").as_deref().map(str::trim) == Some("1");
+        let chosen = select(forced.as_deref(), self.wrapper.relayed(), self.identity, frame_edits, optimizations_allowed);
         pixel_core::logging::info(
             "terminal",
             format!("presenting frames as {chosen:?} (terminal {:?}, frame edits {frame_edits}, forced {:?})", self.identity, forced),
@@ -478,7 +481,7 @@ mod tests {
         let ghostty = Identity::Ghostty { version: (1, 3, 1) };
         let old_ghostty = Identity::Ghostty { version: (1, 1, 3) };
         let kitty = Identity::Kitty { version: (0, 46, 0) };
-        let local = |forced, identity| select(forced, false, identity, true);
+        let local = |forced, identity| select(forced, false, identity, true, false);
         assert_eq!(local(None, ghostty), Presenter::Patched, "inline, file, shared memory and ssh alike");
         assert_eq!(local(None, kitty), Presenter::Patched);
         assert_eq!(local(None, old_ghostty), Presenter::Full);
@@ -495,17 +498,22 @@ mod tests {
         assert_eq!(local(Some("animation"), kitty), Presenter::Patched, "kitty never animates, even when asked");
         assert_eq!(local(Some("animation"), ghostty), Presenter::Animation);
         assert_eq!(
-            select(Some("animation"), false, ghostty, false),
+            select(Some("animation"), false, ghostty, false, false),
             Presenter::Patched,
             "asking for animation on a terminal that failed the probe falls back"
         );
 
-        let relayed = |forced, frame_edits| select(forced, true, Identity::Unknown, frame_edits);
+        let relayed = |forced, frame_edits| select(forced, true, Identity::Unknown, frame_edits, false);
         assert_eq!(relayed(None, true), Presenter::Full, "through tmux whole frames unless animation is asked for");
         assert_eq!(relayed(Some("animation"), true), Presenter::Animation);
         assert_eq!(relayed(Some("animation"), false), Presenter::Full, "asked for but the probe failed");
         assert_eq!(relayed(Some("patched"), true), Presenter::Full, "patches cannot stack in placeholder cells");
         assert_eq!(relayed(Some("full"), true), Presenter::Full);
+
+        let allowed = |forced, relayed| select(forced, relayed, Identity::Unknown, true, true);
+        assert_eq!(allowed(None, false), Presenter::Patched);
+        assert_eq!(allowed(Some("full"), false), Presenter::Full);
+        assert_eq!(allowed(None, true), Presenter::Full);
     }
 
     #[test]
