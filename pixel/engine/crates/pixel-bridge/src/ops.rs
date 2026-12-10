@@ -1793,6 +1793,26 @@ mod key_ack_tests {
     }
 
     #[test]
+    fn keys_typed_right_after_a_click_wait_for_the_app_to_handle_the_click() {
+        let mut page = Page::with_unfocused_input();
+        page.ops(r#"{"op":"create","id":2,"props":{"style":{"width":400,"height":180},"clickable":true}},{"op":"insertBefore","parent":0,"child":2},{"op":"focus","id":1}"#);
+        page.send(vec![typed('a'), typed('b')]);
+        assert_eq!(page.text(), "ab");
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up), typed('z')]);
+        let token = events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Click { token, .. } => Some(*token),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the click reaches the app with a token: {events:?}"));
+        assert_eq!(page.text(), "ab", "the key waits for the click to be handled");
+        page.ops(&format!(r#"{{"op":"focus","id":1}},{{"op":"inputSplice","id":1,"start":0,"end":0,"text":""}},{{"op":"ackKey","token":{token}}}"#));
+        page.pump();
+        assert_eq!(page.text(), "zab", "the key lands where the click handler put the caret");
+    }
+
+    #[test]
     fn after_a_timeout_keys_stop_waiting_until_the_app_acks_again() {
         let mut page = Page::with_unfocused_input();
         page.send(vec![ctrl('l')]);

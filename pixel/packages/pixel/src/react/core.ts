@@ -485,8 +485,16 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     const view = event.view ?? APP_VIEW;
     switch (event.type) {
       case "click": {
-        const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
-        propagate(propsOf(view), event.targets ?? [], "onClick", click);
+        try {
+          const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
+          propagate(propsOf(view), event.targets ?? [], "onClick", click);
+        } finally {
+          if (typeof event.token === "number") {
+            bridge.flush();
+            bridge.push(view, { op: "ackKey", token: event.token });
+            bridge.flush();
+          }
+        }
         break;
       }
       case "clickOutside": {

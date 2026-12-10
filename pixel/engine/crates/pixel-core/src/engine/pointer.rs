@@ -252,12 +252,15 @@ impl Engine {
                     let tree = &self.comp.views[view].tree;
                     let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.clickable);
                     if view == click_view && released_over && !path.is_empty() {
+                        let offset = tree.offset_at_point(click_node, local, &self.fonts);
+                        let token = self.await_ack();
                         out.push(EngineEvent::Click {
                             view,
                             path,
                             x: local.0,
                             y: local.1,
-                            offset: tree.offset_at_point(click_node, local, &self.fonts),
+                            offset,
+                            token,
                         });
                     }
                 }

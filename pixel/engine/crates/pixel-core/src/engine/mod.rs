@@ -80,6 +80,7 @@ pub enum EngineEvent {
         x: f32,
         y: f32,
         offset: Option<usize>,
+        token: u64,
     },
     ClickOutside {
         view: usize,
