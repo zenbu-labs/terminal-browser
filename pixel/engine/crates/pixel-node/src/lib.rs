@@ -9,7 +9,7 @@ mod video;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::thread::JoinHandle;
 
 use napi::bindgen_prelude::*;
@@ -19,7 +19,8 @@ use napi::threadsafe_function::{
 use napi::{JsFunction, Result};
 use napi_derive::napi;
 use pixel_core::backend::Backend;
-use pixel_bridge::{IdMap, apply_ops, engine_info, event_json};
+use pixel_bridge::ops::LayoutQuery;
+use pixel_bridge::{IdMap, answer_layout_query, apply_ops, engine_info, event_json, measured_rects};
 use pixel_core::{Engine, EngineConfig, Waker};
 use pixel_terminal::TerminalBackend;
 use serde_json::json;
@@ -376,6 +377,19 @@ impl DamageRect {
 
 const IDLE_AFTER_INPUT: std::time::Duration = std::time::Duration::from_millis(300);
 const IDLE_RECHECK: std::time::Duration = std::time::Duration::from_millis(4);
+const MEASURE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_millis(8);
+const PAINT_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(50);
+
+enum Command {
+    Ops(String),
+    Measure { ops: String, query: LayoutQuery, reply: SyncSender<Measured> },
+}
+
+#[napi(object)]
+pub struct Measured {
+    pub layout: String,
+    pub moved: bool,
+}
 
 fn err(e: impl std::fmt::Display) -> Error {
     Error::from_reason(e.to_string())
@@ -427,8 +441,8 @@ pub fn prepare_fonts() {
 pub struct PixelEngine {
     engine: Option<Engine>,
     info: String,
-    tx: Sender<String>,
-    rx: Option<Receiver<String>>,
+    tx: Sender<Command>,
+    rx: Option<Receiver<Command>>,
     waker: Waker,
     surfaces: Arc<SurfaceMailbox>,
     videos: Arc<VideoInbox>,
@@ -527,9 +541,18 @@ impl PixelEngine {
 
     #[napi]
     pub fn apply_ops(&self, ops: String) -> Result<()> {
-        let _ = self.tx.send(ops);
+        let _ = self.tx.send(Command::Ops(ops));
         self.waker.wake();
         Ok(())
+    }
+
+    #[napi]
+    pub fn measure(&self, ops: String, view: u32, ids: Vec<u32>) -> Option<Measured> {
+        let (reply, answer) = sync_channel(1);
+        let query = LayoutQuery { view: view as usize, only: Some(ids) };
+        self.tx.send(Command::Measure { ops, query, reply }).ok()?;
+        self.waker.wake();
+        answer.recv_timeout(MEASURE_WAIT_LIMIT).ok()
     }
 
     #[napi]
@@ -702,6 +725,7 @@ impl PixelEngine {
             let mut autoprofile = Autoprofile::from_env(&mut engine);
             let (mut seen_carried, mut seen_lost) = (0u64, 0u64);
             let mut layout_queries = Vec::new();
+            let mut last_measured = Vec::new();
             let mut idle_requests = Vec::new();
             let mut applying = std::time::Duration::ZERO;
             let mut videos = pixel_video::Videos::default();
@@ -727,7 +751,7 @@ impl PixelEngine {
                     Err(e) => break Some(e.to_string()),
                 };
                 for query in layout_queries.drain(..) {
-                    let reply = pixel_bridge::answer_layout_query(&mut engine, &ids, query);
+                    let reply = pixel_bridge::answer_layout_query(&mut engine, &ids, &query);
                     dispatch_to_node.call(Ok(reply), ThreadsafeFunctionCallMode::NonBlocking);
                 }
                 if !idle_requests.is_empty() && engine.idle() && engine.since_input() >= IDLE_AFTER_INPUT {
@@ -740,6 +764,10 @@ impl PixelEngine {
                 autoprofile.tick(&mut engine);
                 let stopping = stop.load(Ordering::Relaxed);
                 while let Ok(cmd) = rx.try_recv() {
+                    let (cmd, measure) = match cmd {
+                        Command::Ops(ops) => (ops, None),
+                        Command::Measure { ops, query, reply } => (ops, Some((query, reply))),
+                    };
                     let started = std::time::Instant::now();
                     let mut outcome = apply_ops(&mut engine, &mut ids, &cmd, &mut terminal_ops::TerminalOps);
                     applying += started.elapsed();
@@ -755,6 +783,18 @@ impl PixelEngine {
                     }
                     for reply in outcome.replies {
                         dispatch_to_node.call(Ok(reply), ThreadsafeFunctionCallMode::NonBlocking);
+                    }
+                    if let Some((query, reply)) = measure {
+                        let layout = answer_layout_query(&mut engine, &ids, &query);
+                        let rects = measured_rects(&engine, &ids, &query);
+                        let moved = rects != last_measured;
+                        last_measured = rects;
+                        if moved {
+                            engine.hold_paint(PAINT_HOLD_LIMIT);
+                        } else {
+                            engine.release_paint();
+                        }
+                        let _ = reply.send(Measured { layout, moved });
                     }
                 }
                 if stopping {

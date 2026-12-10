@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
 
 import type { NodeHandle } from "./react";
@@ -6,16 +6,22 @@ import { RootContext } from "./registry";
 import type { ViewRegistry } from "./registry";
 import type { Rect } from "./devtools-layout";
 
-export function useRect(node: RefObject<NodeHandle | null>): Rect | null {
+export interface RectOptions {
+  beforePaint?: boolean;
+}
+
+export function useRect(node: RefObject<NodeHandle | null>, options?: RectOptions): Rect | null {
   const registry = useContext(RootContext);
   if (!registry) {
     throw new Error("useRect has to be used under a root from createRoot()");
   }
-  return useNodeRect(node, registry);
+  return useNodeRect(node, registry, options);
 }
 
-
-export function useNodeRect(node: RefObject<NodeHandle | null>, registry: ViewRegistry): Rect | null {
+export function useNodeRect(node: RefObject<NodeHandle | null>, registry: ViewRegistry, options?: RectOptions): Rect | null {
+  const beforePaint = options?.beforePaint ?? false;
+  const [, measured] = useReducer((count: number) => count + 1, 0);
+  const asked = useRef<number | null>(null);
   const last = useRef<Rect | null>(null);
   const read = useCallback(() => {
     const id = node.current?.id;
@@ -33,6 +39,12 @@ export function useNodeRect(node: RefObject<NodeHandle | null>, registry: ViewRe
       registry.rectWatchers.delete(watcher);
     };
   }, [node, registry]);
+  useLayoutEffect(() => {
+    const id = node.current?.id;
+    if (!beforePaint || id == null || id === asked.current) return;
+    asked.current = id;
+    if (!registry.layout.get().rects.has(id)) registry.measureBeforePaint(measured);
+  });
   useEffect(() => {
     const ask = () => registry.queryLayout();
     registry.resizeListeners.add(ask);

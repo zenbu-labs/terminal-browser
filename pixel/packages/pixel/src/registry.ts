@@ -98,6 +98,10 @@ export class ViewRegistry {
     this.root.queryLayout(this.watchedRects());
   }
 
+  measureBeforePaint(done: () => void) {
+    this.root.measureBeforePaint(done);
+  }
+
   background(): string {
     const bg = this.root.info.colors.background ?? [30, 32, 38, 255];
     return `#${bg.slice(0, 3).map((c) => c.toString(16).padStart(2, "0")).join("")}`;
