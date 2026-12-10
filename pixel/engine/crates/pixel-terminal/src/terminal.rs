@@ -170,6 +170,7 @@ pub struct Terminal {
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
     mouse_held: Option<(MouseButton, (i32, i32))>,
+    motion_after_cancel: Option<Mouse>,
     focused: bool,
     cell: Option<(u32, u32)>,
     pending: Vec<u8>,
@@ -423,6 +424,7 @@ impl Terminal {
             mouse_pixels: false,
             mouse_pixels_pending: false,
             mouse_held: None,
+            motion_after_cancel: None,
             focused: true,
             cell: None,
             pending: Vec::new(),
@@ -484,6 +486,9 @@ impl Terminal {
             self.wait_for_wake(timeout)?;
             return Ok(None);
         }
+        if let Some(motion) = self.motion_after_cancel.take() {
+            return Ok(Some(Event::Mouse(motion)));
+        }
         let deadline = timeout.map(|t| Instant::now() + t);
         loop {
             if let Some((raw, used)) = parse_event_kitty(&self.pending, self.kitty_keyboard) {
@@ -510,6 +515,7 @@ impl Terminal {
                         self.cell = Some(cell);
                         Event::CellSize(cell)
                     }
+                    RawEvent::LateReply => continue,
                     RawEvent::MousePixels(pixels) => {
                         if pixels && self.mouse_pixels_pending {
                             self.enable_mouse_pixels()?;
@@ -535,16 +541,14 @@ impl Terminal {
                             ),
                             None => self.mouse_position_px(x, y),
                         };
-                        Event::Mouse(cancel_unreleased(
-                            &mut self.mouse_held,
-                            Mouse {
-                                kind,
-                                button,
-                                mods,
-                                x,
-                                y,
-                            },
-                        ))
+                        let mouse = Mouse { kind, button, mods, x, y };
+                        match cancel_unreleased(&mut self.mouse_held, mouse) {
+                            Some(cancel) => {
+                                self.motion_after_cancel = Some(mouse);
+                                Event::Mouse(cancel)
+                            }
+                            None => Event::Mouse(mouse),
+                        }
                     }
                     RawEvent::Clip(packet) => match self.apply_clip_packet(packet) {
                         Some(event) => event,
@@ -1280,6 +1284,7 @@ enum RawEvent {
     ColorSchemeChanged,
     Visible(bool),
     MousePixels(bool),
+    LateReply,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1369,7 +1374,7 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
                 Some(text) => (RawEvent::Paste(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
                     Some((slot, rgba)) => (RawEvent::Color(slot, rgba), end),
-                    None => (RawEvent::Key(KeyEvent::plain(Key::Unknown)), end),
+                    None => (RawEvent::LateReply, end),
                 },
             })
         }
@@ -1562,6 +1567,7 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
             kind,
             text: None,
         }),
+        b'u' if params.starts_with(b"?") => RawEvent::LateReply,
         b'u' => RawEvent::Key(parse_kitty_key(params)),
         b'~' => {
             let key = match param(params, 0) {
@@ -1610,7 +1616,7 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
         b't' => match (parse_resize_report(params), parse_cell_report(params)) {
             (Some(ws), _) => RawEvent::WindowSize(ws),
             (None, Some(cell)) => RawEvent::CellSize(cell),
-            (None, None) => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
+            (None, None) => RawEvent::LateReply,
         },
         b'y' if params.starts_with(b"?1016;") => {
             RawEvent::MousePixels(parse_decrqm_1016(&buf[..end]).is_some_and(|(on, _)| on))
@@ -1618,9 +1624,14 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
         // `CSI ? 997 ; 1 n` — the terminal's palette changed under us.
         b'n' if params.starts_with(b"?997") => RawEvent::ColorSchemeChanged,
         b'n' if params.starts_with(b"?999;") => RawEvent::Visible(&params[5..] != b"2"),
+        _ if is_query_reply(params) => RawEvent::LateReply,
         _ => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
     };
     Some((event, end))
+}
+
+fn is_query_reply(params: &[u8]) -> bool {
+    params.first().is_some_and(|b| b"?>=".contains(b)) || params.contains(&b'$')
 }
 
 fn parse_resize_report(params: &[u8]) -> Option<WindowSize> {
@@ -1791,21 +1802,21 @@ fn consume_string_sequence(buf: &[u8]) -> Option<usize> {
     }
 }
 
-fn cancel_unreleased(held: &mut Option<(MouseButton, (i32, i32))>, mouse: Mouse) -> Mouse {
+fn cancel_unreleased(held: &mut Option<(MouseButton, (i32, i32))>, mouse: Mouse) -> Option<Mouse> {
     match mouse.kind {
         MouseKind::Down => *held = Some((mouse.button, (mouse.x, mouse.y))),
         MouseKind::Up => *held = None,
         MouseKind::Move => match *held {
             Some((button, (x, y))) if mouse.button == MouseButton::None => {
                 *held = None;
-                return Mouse { kind: MouseKind::Cancel, button, x, y, ..mouse };
+                return Some(Mouse { kind: MouseKind::Cancel, button, x, y, ..mouse });
             }
             Some((button, _)) => *held = Some((button, (mouse.x, mouse.y))),
             None => {}
         },
         _ => {}
     }
-    mouse
+    None
 }
 
 fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton, Mods, i32, i32)> {
@@ -2103,23 +2114,17 @@ mod tests {
     fn motion_without_a_button_cancels_a_press_the_terminal_never_released() {
         let at = |kind, button, x, y| Mouse { kind, button, mods: Mods::default(), x, y };
         let mut held = None;
-        cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
-        cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::Left, 40, 12));
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10)), None);
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::Left, 40, 12)), None);
         assert_eq!(
             cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 90, 30)),
-            at(MouseKind::Cancel, MouseButton::Left, 40, 12)
+            Some(at(MouseKind::Cancel, MouseButton::Left, 40, 12))
         );
-        assert_eq!(
-            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 95, 30)),
-            at(MouseKind::Move, MouseButton::None, 95, 30)
-        );
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 95, 30)), None);
 
         cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
         cancel_unreleased(&mut held, at(MouseKind::Up, MouseButton::Left, -36, 10));
-        assert_eq!(
-            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 20, 10)),
-            at(MouseKind::Move, MouseButton::None, 20, 10)
-        );
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 20, 10)), None);
     }
 
     #[test]
@@ -2378,7 +2383,7 @@ mod tests {
         // xterm.js < May 2026 replies OK to every transmission despite q=2.
         assert_eq!(
             parse_event(b"\x1b_Gi=1;OK\x1b\\"),
-            Some((key(Key::Unknown), 11))
+            Some((RawEvent::LateReply, 11))
         );
         assert_eq!(parse_event(b"\x1b_Gi=1;OK"), None, "reply mid-arrival");
         assert_eq!(
@@ -2388,8 +2393,26 @@ mod tests {
         );
         assert_eq!(
             parse_event(b"\x1bP1$r0m\x1b\\"),
-            Some((key(Key::Unknown), 9))
+            Some((RawEvent::LateReply, 9))
         );
+    }
+
+    #[test]
+    fn replies_to_startup_queries_that_arrive_late_are_not_keystrokes() {
+        for reply in [
+            b"\x1b[?62;22c".as_slice(),
+            b"\x1b[>1;10;0c",
+            b"\x1b[?1u",
+            b"\x1b[?5522;0$y",
+            b"\x1b[?2031;2$y",
+            b"\x1b[2;1$y",
+            b"\x1b[4;1020;1600t",
+            b"\x1bP>|ghostty 1.3.2-dev\x1b\\",
+        ] {
+            assert_eq!(parse_event(reply), Some((RawEvent::LateReply, reply.len())), "{reply:?}");
+        }
+        assert_eq!(parse_event(b"\x1b[97;5u"), Some((RawEvent::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('a')) }), 7)));
+        assert_eq!(parse_event(b"\x1b[1;5R"), Some((RawEvent::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Function(3)) }), 6)));
     }
 
     #[test]
@@ -2599,12 +2622,12 @@ mod tests {
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;?\x1b\\"),
-            Some((key(Key::Unknown), 10)),
+            Some((RawEvent::LateReply, 10)),
             "a query echo is not clipboard data"
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;!!!\x1b\\"),
-            Some((key(Key::Unknown), 12)),
+            Some((RawEvent::LateReply, 12)),
             "garbage payload swallowed silently"
         );
     }
@@ -2758,6 +2781,27 @@ mod tty_tests {
         assert!(
             matches!(event, Some(Event::Mouse(Mouse { x: 484, y: 328, .. }))),
             "the terminal was switched back to pixels: {event:?}"
+        );
+    }
+
+    #[test]
+    fn motion_after_a_lost_release_cancels_the_press_and_still_moves() {
+        let (mut master, _slave, path) = open_pty();
+        let _terminal = fake_terminal_answering_1016(&master, Some(b"\x1b[?1016;1$y"), Duration::ZERO);
+        let mut term = open(&path, Wrapper::None);
+        term.cell = Some((8, 16));
+        master.write_all(b"\x1b[<0;11;11M\x1b[<35;201;101M").unwrap();
+        let mut events = Vec::new();
+        while events.len() < 3 {
+            match term.poll_event(Some(Duration::from_millis(500))).unwrap() {
+                Some(Event::Mouse(mouse)) => events.push((mouse.kind, mouse.x, mouse.y)),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        assert_eq!(
+            events,
+            [(MouseKind::Down, 10, 10), (MouseKind::Cancel, 10, 10), (MouseKind::Move, 200, 100)]
         );
     }
 

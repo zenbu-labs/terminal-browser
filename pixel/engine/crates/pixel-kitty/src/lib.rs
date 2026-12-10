@@ -349,20 +349,9 @@ impl Kitty {
             return Ok(Some(false));
         }
         let name = path.to_string_lossy().into_owned();
-        self.io.out().write_all(&crate::kitty::kitty_query_medium(
-            FILE_PROBE_ID,
-            &name,
-            crate::kitty::Medium::File,
-            1,
-            1,
-            self.wrapper,
-        ))?;
-        self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), |buf| {
-            parse_probe_reply(buf, b"Gi=300;")
-        })?;
+        let reply = self.ask_medium(tty, FILE_PROBE_ID, &name, crate::kitty::Medium::File, b"Gi=300;");
         let _ = std::fs::remove_file(&path);
-        Ok(reply)
+        reply
     }
 
     fn probe_shared_memory(&mut self, tty: &mut dyn Tty) -> io::Result<Option<bool>> {
@@ -370,20 +359,24 @@ impl Kitty {
         if write_shm(&name, &[0, 0, 0, 255]).is_err() {
             return Ok(Some(false));
         }
-        self.io.out().write_all(&crate::kitty::kitty_query_medium(
-            SHM_PROBE_ID,
-            &name,
-            crate::kitty::Medium::Shared,
-            1,
-            1,
-            self.wrapper,
-        ))?;
-        self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), |buf| {
-            parse_probe_reply(buf, b"Gi=299;")
-        })?;
+        let reply = self.ask_medium(tty, SHM_PROBE_ID, &name, crate::kitty::Medium::Shared, b"Gi=299;");
         let _ = rustix::shm::unlink(&name);
-        Ok(reply)
+        reply
+    }
+
+    fn ask_medium(
+        &mut self,
+        tty: &mut dyn Tty,
+        id: u32,
+        name: &str,
+        medium: crate::kitty::Medium,
+        reply_prefix: &[u8],
+    ) -> io::Result<Option<bool>> {
+        self.io
+            .out()
+            .write_all(&crate::kitty::kitty_query_medium(id, name, medium, 1, 1, self.wrapper))?;
+        self.io.out().flush()?;
+        ask(tty, self.frame_probe_ms(), |buf| parse_probe_reply(buf, reply_prefix))
     }
 
 
