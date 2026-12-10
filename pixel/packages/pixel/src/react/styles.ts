@@ -96,6 +96,7 @@ export interface Style {
   margin?: number | Edges;
   gap?: number;
   position?: "flow" | "absolute" | "sticky";
+  zIndex?: number;
   inset?: InsetEdges;
   overflow?: "visible" | "hidden" | "scroll";
   overflowX?: "visible" | "hidden" | "scroll";
@@ -189,6 +190,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     margin: style.margin,
     gap: style.gap,
     position: style.position,
+    zIndex: style.zIndex,
     inset: style.inset,
     overflow: style.overflow,
     overflowX: style.overflowX,

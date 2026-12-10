@@ -246,6 +246,104 @@ fn a_normal_flow_child_that_overflows_its_parent_stays_under_a_later_sibling() {
     assert!(!tree.drawn_after(spill, next));
 }
 
+fn overlapping(z: [i32; 3]) -> (Tree, [NodeId; 3]) {
+    let mut tree = Tree::new((200.0, 100.0));
+    let ids = z.map(|z_index| {
+        let id = tree.create(Props {
+            style: Style {
+                position: Position::Absolute,
+                z_index,
+                inset: Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+                width: Dimension::Px(100.0),
+                height: Dimension::Px(50.0),
+                ..Style::default()
+            },
+            clickable: true,
+            ..Props::default()
+        });
+        tree.append(tree.root(), id);
+        id
+    });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    (tree, ids)
+}
+
+#[test]
+fn z_index_paints_and_hit_tests_higher_positioned_nodes_above_later_ones() {
+    let (tree, [high, low, mid]) = overlapping([2, 0, 1]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![low, mid, high]);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![high, tree.root()]);
+    assert!(tree.drawn_after(high, mid));
+    assert!(tree.drawn_after(mid, low));
+}
+
+#[test]
+fn equal_z_index_keeps_tree_order() {
+    let (tree, [a, b, c]) = overlapping([1, 1, 0]);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![c, a, b]);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![b, tree.root()]);
+}
+
+#[test]
+fn a_negative_z_index_paints_under_normal_flow_siblings() {
+    let (mut tree, [under, _, _]) = overlapping([-1, 0, 0]);
+    let flow = tree.create(Props {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(100.0), ..Style::default() },
+        clickable: true,
+        ..Props::default()
+    });
+    tree.append(tree.root(), flow);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let order: Vec<NodeId> = tree.paint_children(tree.root()).collect();
+    assert_eq!(&order[..2], &[under, flow]);
+    assert!(tree.drawn_after(flow, under));
+}
+
+#[test]
+fn a_sticky_header_with_a_higher_z_index_paints_over_sticky_rows_further_down() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let sticky = |z_index| Style {
+        position: Position::Sticky,
+        z_index,
+        inset: Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        width: Dimension::Px(200.0),
+        height: Dimension::Px(20.0),
+        flex_shrink: 0.0,
+        ..Style::default()
+    };
+    let header = tree.create(Props { style: sticky(1), ..Props::default() });
+    let section = tree.create(Props { style: Style { flex_direction: FlexDirection::Column, ..Style::default() }, ..Props::default() });
+    let row = tree.create(Props { style: sticky(0), ..Props::default() });
+    tree.append(tree.root(), header);
+    tree.append(tree.root(), section);
+    tree.append(section, row);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.paint_children(tree.root()).collect::<Vec<_>>(), vec![section, row, header]);
+    assert!(tree.drawn_after(header, row));
+}
+
+#[test]
+fn z_index_only_orders_nodes_inside_the_same_stacking_ancestor() {
+    let mut tree = Tree::new((200.0, 100.0));
+    let absolute = |z_index| Style {
+        position: Position::Absolute,
+        z_index,
+        inset: Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+        width: Dimension::Px(100.0),
+        height: Dimension::Px(50.0),
+        ..Style::default()
+    };
+    let low = tree.create(Props { style: absolute(0), ..Props::default() });
+    let inner = tree.create(Props { style: absolute(100), clickable: true, ..Props::default() });
+    let top = tree.create(Props { style: absolute(1), clickable: true, ..Props::default() });
+    tree.append(tree.root(), low);
+    tree.append(low, inner);
+    tree.append(tree.root(), top);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.hit_path(10.0, 10.0), vec![top, tree.root()]);
+    assert!(tree.drawn_after(top, inner));
+}
+
 #[test]
 fn nodes_that_ignore_the_pointer_let_it_through_to_what_is_under_them() {
     let mut tree = Tree::new((200.0, 100.0));

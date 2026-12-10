@@ -1583,11 +1583,13 @@ impl Tree {
         if self.get(id).is_some_and(RNode::stacks) {
             self.raised_within(id, &mut raised);
         }
-        children
-            .iter()
-            .copied()
-            .filter(move |&c| !self.get(c).is_some_and(RNode::positioned))
-            .chain(raised)
+        let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
+        raised.sort_by_key(z);
+        let above = raised.split_off(raised.partition_point(|id| z(id) < 0));
+        raised
+            .into_iter()
+            .chain(children.iter().copied().filter(move |&c| !self.get(c).is_some_and(RNode::positioned)))
+            .chain(above)
     }
 
     fn raised_within(&self, id: NodeId, out: &mut Vec<NodeId>) {
