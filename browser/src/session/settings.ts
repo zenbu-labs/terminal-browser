@@ -23,6 +23,7 @@ import type {
   SettingKey,
   Settings,
   ShortcutOverrides,
+  TrackpadHelperSetting,
 } from "shared";
 import { bundledAsset } from "../assets";
 import type { ReleaseView, SettingRow, SettingsActions, SettingsSection, SettingsView } from "../ui/types";
@@ -91,6 +92,7 @@ function homeRelative(file: string): string {
 export class SettingsManager {
   private readonly config: ConfigStore;
   private values: Settings;
+  private readonly trackpad: TrackpadHelperSetting | null;
   private overrides: ShortcutOverrides;
   private map: Keymap;
   private noSuper = false;
@@ -105,12 +107,17 @@ export class SettingsManager {
     this.config = new ConfigStore(files);
     const loaded = this.config.load();
     this.values = loaded.settings ?? defaultSettings();
+    this.trackpad = loaded.trackpadHelper;
     this.overrides = loaded.shortcuts ?? {};
     this.map = new Keymap(this.overrides, { noSuper: false });
   }
 
   get<K extends SettingKey>(key: K): Settings[K] {
     return this.values[key];
+  }
+
+  get trackpadHelper(): TrackpadHelperSetting | null {
+    return this.trackpad;
   }
 
   get keymap(): Keymap {
