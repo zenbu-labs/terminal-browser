@@ -106,19 +106,18 @@ async function browser(launch, pad) {
 
 async function fling(pad, frames, reports) {
   let pending = 0;
-  let reported = Promise.resolve();
   await pad.play(frames, {
     each: async (frame) => {
       if (!reports) return;
       pending += frame.dy;
       while (Math.abs(pending) >= LINE) {
         const lines = pending < 0 ? 1 : -1;
-        reported = reported.then(() => reports.wheel(lines, SPOT));
+        // The next frame waits for this report, so on a slow machine the reports can't fall behind the trackpad's frames.
+        await reports.wheel(lines, SPOT);
         pending += lines * LINE;
       }
     },
   });
-  await reported;
 }
 
 async function run(launch, count, body) {
