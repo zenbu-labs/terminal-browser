@@ -1,9 +1,9 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 
 import type { Rect } from "./scale";
 
-const run = promisify(execFile);
+const run = (command: string, args: string[]) =>
+  execFileSync(command, args, { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] });
 
 const FRONTMOST_WINDOW = `
 ObjC.import("CoreGraphics");
@@ -19,11 +19,11 @@ function run(pids) {
 }
 `;
 
-export async function terminalWindowBounds(): Promise<Rect | null> {
+export function terminalWindowBounds(): Rect | null {
   if (process.platform !== "darwin") return null;
   try {
-    const ancestors = processAncestors((await run("ps", ["-axo", "pid=,ppid="])).stdout, process.pid);
-    const { stdout } = await run("osascript", ["-l", "JavaScript", "-e", FRONTMOST_WINDOW, ...ancestors.map(String)]);
+    const ancestors = processAncestors(run("ps", ["-axo", "pid=,ppid="]), process.pid);
+    const stdout = run("osascript", ["-l", "JavaScript", "-e", FRONTMOST_WINDOW, ...ancestors.map(String)]);
     const [x, y, width, height] = stdout.trim().split(" ").map(Number);
     return width > 0 && height > 0 ? { x, y, width, height } : null;
   } catch {
