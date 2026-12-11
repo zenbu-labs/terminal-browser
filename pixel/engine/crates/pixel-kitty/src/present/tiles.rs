@@ -7,6 +7,7 @@ pub(crate) struct Tile {
     pub rect: Rect,
     pub sent: bool,
     pub dirty: bool,
+    pub shown: Vec<u8>,
 }
 
 pub(super) const FIRST_TILE_ID: u32 = 100_000;
@@ -48,7 +49,7 @@ pub(super) fn tiles_for(frame: (u32, u32), opaque: &[Rect], tile_px: u32) -> Vec
                 pieces = subtract(&pieces, area);
             }
             for rect in pieces {
-                tiles.push(Tile { id: FIRST_TILE_ID + tiles.len() as u32, rect, sent: false, dirty: true });
+                tiles.push(Tile { id: FIRST_TILE_ID + tiles.len() as u32, rect, sent: false, dirty: true, shown: Vec::new() });
             }
             x += tile_px;
         }
