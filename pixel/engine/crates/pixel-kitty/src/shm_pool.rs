@@ -10,7 +10,7 @@ const SMALLEST_CLASS: usize = 64 * 1024;
 
 pub(super) struct ShmPool {
     ready: Arc<Mutex<HashMap<usize, VecDeque<Region>>>>,
-    wanted: Option<Sender<usize>>,
+    wanted: Option<Sender<(usize, usize)>>,
     refill: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -55,7 +55,7 @@ impl ShmPool {
         let class = len.next_power_of_two().max(SMALLEST_CLASS);
         let region = self.ready.lock().ok()?.get_mut(&class).and_then(VecDeque::pop_front);
         if let Some(wanted) = &self.wanted {
-            let _ = wanted.send(class);
+            let _ = wanted.send((class, len));
         }
         region
     }
@@ -75,10 +75,10 @@ impl Drop for ShmPool {
     }
 }
 
-fn refill(prefix: String, requests: Receiver<usize>, ready: Arc<Mutex<HashMap<usize, VecDeque<Region>>>>) {
+fn refill(prefix: String, requests: Receiver<(usize, usize)>, ready: Arc<Mutex<HashMap<usize, VecDeque<Region>>>>) {
     let mut seq = 0u64;
     let mut recent: VecDeque<usize> = VecDeque::new();
-    while let Ok(len) = requests.recv() {
+    while let Ok((len, used)) = requests.recv() {
         recent.retain(|&l| l != len);
         recent.push_back(len);
         if recent.len() > SIZES_KEPT {
@@ -96,7 +96,7 @@ fn refill(prefix: String, requests: Receiver<usize>, ready: Arc<Mutex<HashMap<us
                 break;
             }
             seq += 1;
-            let Ok(region) = create(&format!("{prefix}-p{seq}"), len) else { break };
+            let Ok(region) = create(&format!("{prefix}-p{seq}"), len, used) else { break };
             match ready.lock() {
                 Ok(mut ready) => ready.entry(len).or_default().push_back(region),
                 Err(_) => return,
@@ -110,7 +110,7 @@ fn ready_per_size(class: usize) -> usize {
 }
 
 #[allow(unsafe_code)]
-fn create(name: &str, len: usize) -> io::Result<Region> {
+fn create(name: &str, len: usize, used: usize) -> io::Result<Region> {
     let fd = rustix::shm::open(
         name,
         rustix::shm::OFlags::CREATE | rustix::shm::OFlags::EXCL | rustix::shm::OFlags::RDWR,
@@ -121,7 +121,7 @@ fn create(name: &str, len: usize) -> io::Result<Region> {
         rustix::mm::mmap(std::ptr::null_mut(), len, rustix::mm::ProtFlags::READ | rustix::mm::ProtFlags::WRITE, rustix::mm::MapFlags::SHARED, &fd, 0)?
     };
     let mut region = Region { name: name.to_string(), ptr: ptr as usize, len, _fd: fd };
-    for page in region.bytes().chunks_mut(4096) {
+    for page in region.bytes()[..used.min(len)].chunks_mut(4096) {
         page[0] = 0;
     }
     Ok(region)
