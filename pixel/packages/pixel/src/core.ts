@@ -72,3 +72,4 @@ export function createRoot(options: CoreRootOptions): CoreRoot {
     },
   };
 }
+export { CanvasTransform } from "./canvas-transform";

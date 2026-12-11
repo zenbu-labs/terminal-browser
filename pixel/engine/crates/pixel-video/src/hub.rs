@@ -365,7 +365,10 @@ impl Video {
         let frame_ms = self.within_frames(self.position_ms);
         let Ok(player) = &mut self.player else { return };
         let surface = self.surface;
-        let size = engine.draw_size(surface);
+        let size = engine.draw_size(surface).map(|(w, h)| match self.info {
+            Some(info) if info.width > 0 && info.height > 0 => (w.min(info.width), h.min(info.height)),
+            _ => (w, h),
+        });
         player.set_frame_size(size);
         self.sized = size.is_some();
         if size.is_none() {
@@ -675,6 +678,9 @@ mod tests {
         surfaces.sizes.insert(10, (160, 90));
         videos.tick_at(&mut surfaces, start, &mut Vec::new());
         assert_eq!(fake.borrow().frame_size, Some((160, 90)));
+        surfaces.sizes.insert(10, (61440, 34560));
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        assert_eq!(fake.borrow().frame_size, Some((1920, 1080)));
     }
 
     #[test]

@@ -16,6 +16,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/react/styles.ts` | `Style`, `Color`, borders, gradients |
 | `packages/pixel/src/react/surface.ts` | `Surface`, `SurfaceCapture` |
 | `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoStill`: read a video file without playing it |
+| `packages/pixel/src/canvas-transform.ts` | `CanvasTransform` maps world points to local canvas coordinates with `toCanvas` and back with `toWorld`. Use `place(worldPoint, canvasPoint, scale)` to position the view and `zoomTo(canvasPoint, scale)` to keep a point fixed. On each render, `project(rect)` returns the transformed rectangle and `style(rect)` returns absolute layout props for a child of the canvas. |
 | `packages/pixel/src/video.tsx` | `Video`, `VideoHandle`, `useVideoTime`, `useVideoState`, `useVideoInfo` |
 | `packages/pixel/src/react/native.ts` | `EngineInfo`, `TerminalColors`, `highlight`, `diff`, `parseMarkdown`, recording encoders |
 | `packages/pixel/src/react/markdown.tsx` | `Markdown` |
@@ -53,6 +54,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `examples/tui-host-ts` | TypeScript TUI that embeds a pixel app with `PIXEL_EMBED` |
 | `examples/tui-host` | the same host in Python |
 | `examples/geometry-debug` | WebView with custom chrome and a live panel of engine geometry, resize events and transmits |
+| `examples/canvas-zoom` | Run `pixel examples/canvas-zoom` to zoom a still image, video and overlay together. Pass `-- <file>` to try another video. |
 | `examples/video-player` | a custom player on `<Video>` and its ref: scrub bar with a `videoStill` filmstrip, rates, frame steps, loop, trim; `pixel examples/video-player -- <file> [--muted]` |
 | `../browser` | terminal-browser, the largest pixel app |
 | `../claude-code-plugin` | pixel frames rendered inside a Claude Code pane |

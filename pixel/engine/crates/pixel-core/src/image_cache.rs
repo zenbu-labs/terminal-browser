@@ -552,10 +552,9 @@ pub(crate) fn image_size(src: &str, equal_to: &[String]) -> Option<(u32, u32)> {
     })
 }
 
-#[cfg(test)]
-fn with_image<R>(src: &str, f: impl FnOnce(tiny_skia::PixmapRef<'_>) -> R) -> Option<R> {
+pub fn with_image<R>(src: &str, equal_to: &[String], f: impl FnOnce(tiny_skia::PixmapRef<'_>) -> R) -> Option<R> {
     CACHE.with_borrow_mut(|cache| {
-        known(cache, src, &[]);
+        known(cache, src, equal_to);
         cache.entries[src].pixels.as_ref().map(|pixmap| f((**pixmap).as_ref()))
     })
 }
@@ -893,7 +892,7 @@ mod tests {
         assert_eq!(drawn_status("solid://frame", &[], 10, 5), ImageStatus::Pending);
         drain_until_landed();
         assert_eq!(status("solid://frame", &[]), ImageStatus::Ready);
-        assert_eq!(with_image("solid://frame", |pixels| (pixels.width(), pixels.height())), Some((10, 5)));
+        assert_eq!(with_image("solid://frame", &[], |pixels| (pixels.width(), pixels.height())), Some((10, 5)));
         assert_eq!(image_size("solid://frame", &[]), Some((40, 20)), "layout still sees the full size");
     }
 
@@ -903,11 +902,11 @@ mod tests {
         let src = path.to_string_lossy().to_string();
         assert_eq!(image_size(&src, &[]), Some((4, 2)));
         assert_eq!(status(&src, &[]), ImageStatus::Pending);
-        assert!(with_image(&src, |_| ()).is_none());
+        assert!(with_image(&src, &[], |_| ()).is_none());
         assert_eq!(drawn_status(&src, &[], 4, 2), ImageStatus::Pending);
         drain_until_landed();
         assert_eq!(status(&src, &[]), ImageStatus::Ready);
-        let alpha_seen = with_image(&src, |p| p.pixels().iter().any(|px| px.alpha() < 255));
+        let alpha_seen = with_image(&src, &[], |p| p.pixels().iter().any(|px| px.alpha() < 255));
         assert_eq!(alpha_seen, Some(true));
         std::fs::remove_file(&path).unwrap();
         assert_eq!(image_size(&src, &[]), Some((4, 2)), "still cached after the file is gone");
@@ -1022,7 +1021,7 @@ mod tests {
         let src = path.to_string_lossy().to_string();
         assert_eq!(drawn_status(&src, &[], 100, 200), ImageStatus::Pending);
         drain_until_landed();
-        assert_eq!(with_image(&src, |p| (p.width(), p.height())), Some((100, 200)));
+        assert_eq!(with_image(&src, &[], |p| (p.width(), p.height())), Some((100, 200)));
         assert_eq!(image_size(&src, &[]), Some((400, 800)), "layout keeps the file's own size");
         assert_eq!(drawn_status(&src, &[], 100, 200), ImageStatus::Ready);
         assert!(with_scaled_image(&src, 200, 400, [0.0; 4], &[], |p| p.width()).is_some(), "upscaled meanwhile");
@@ -1031,7 +1030,7 @@ mod tests {
             assert!(Instant::now() < deadline, "the larger decode never landed");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(with_image(&src, |p| (p.width(), p.height())), Some((200, 400)));
+        assert_eq!(with_image(&src, &[], |p| (p.width(), p.height())), Some((200, 400)));
     }
 
     #[test]

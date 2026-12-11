@@ -524,33 +524,44 @@ impl ScenePainter<'_> {
         if cols <= 0 || rows <= 0 {
             return;
         }
-        let Some(rgba) = pixel_core::scaled_rgba(src, equal_to, cols as u32, rows as u32 * 2) else {
-            return;
-        };
-        let clip = self.clip();
-        for row in 0..rows {
-            for col in 0..cols {
-                let (x, y) = (area.x0 + col, area.y0 + row);
-                if !clip.contains(x, y) {
-                    continue;
+        let visible = area.intersect(self.clip());
+        let bounds = (self.grid.width as i32, self.grid.height as i32);
+        let mut paint = |rgba: &[u8], width: i32, height: i32| {
+            let sample = |i: i32, size: i32, extent: i32| {
+                ((2 * i as i64 + 1) * size as i64 / (2 * extent as i64)) as usize
+            };
+            for y in visible.y0..visible.y1 {
+                let row = y - area.y0;
+                for x in visible.x0..visible.x1 {
+                    let Some(i) = self.at(x, y) else { continue };
+                    let sx = sample(x - area.x0, width, cols);
+                    let pixel = |py: i32| {
+                        let sy = sample(py, height, rows * 2);
+                        let at = (sy * width as usize + sx) * 4;
+                        [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+                    };
+                    let under = self.grid.bg_rgb[i];
+                    let over = |p: [u8; 4]| {
+                        let inv = 255 - p[3] as u32;
+                        let mix = |s: u8, d: u8| (s as u32 + d as u32 * inv / 255).min(255) as u8;
+                        [mix(p[0], under[0]), mix(p[1], under[1]), mix(p[2], under[2])]
+                    };
+                    let (top, bottom) = (over(pixel(row * 2)), over(pixel(row * 2 + 1)));
+                    self.grid.fg_rgb[i] = top;
+                    self.grid.bg_rgb[i] = bottom;
+                    self.grid.attrs[i] = 0;
+                    self.grid.put(i, "▀", 1);
                 }
-                let Some(i) = self.at(x, y) else { continue };
-                let pixel = |py: i32| {
-                    let at = ((py * cols + col) * 4) as usize;
-                    [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
-                };
-                let under = self.grid.bg_rgb[i];
-                let over = |p: [u8; 4]| {
-                    let inv = 255 - p[3] as u32;
-                    let mix = |s: u8, d: u8| (s as u32 + d as u32 * inv / 255).min(255) as u8;
-                    [mix(p[0], under[0]), mix(p[1], under[1]), mix(p[2], under[2])]
-                };
-                let (top, bottom) = (over(pixel(row * 2)), over(pixel(row * 2 + 1)));
-                self.grid.fg_rgb[i] = top;
-                self.grid.bg_rgb[i] = bottom;
-                self.grid.attrs[i] = 0;
-                self.grid.put(i, "▀", 1);
             }
+        };
+        if cols > bounds.0 || rows > bounds.1 {
+            pixel_core::image_cache::with_image(src, equal_to, |image| {
+                paint(image.data(), image.width() as i32, image.height() as i32);
+            });
+        } else {
+            pixel_core::image_cache::with_scaled_image(src, cols as u32, rows as u32 * 2, [0.0; 4], equal_to, |image| {
+                paint(image.data(), cols, rows * 2);
+            });
         }
     }
 }
