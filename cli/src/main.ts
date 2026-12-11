@@ -178,6 +178,7 @@ function connectDaemon(): Promise<net.Socket> {
 }
 
 const DAEMON_START_LIMIT_MS = 120_000;
+const WAYLAND_START_LIMIT_MS = 10_000;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -194,8 +195,8 @@ function fileSize(file: string): number {
   }
 }
 
-function spawnDaemon(): StartingDaemon {
-  const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
+function spawnDaemon(chromiumArgs: string[]): StartingDaemon {
+  const { command, cwd, log } = browserLaunchCommand(["--daemon", ...chromiumArgs]);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
@@ -234,13 +235,8 @@ function startFailure(daemon: StartingDaemon, why: string): Error {
   return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
-async function daemonSocket(): Promise<net.Socket> {
-  ensureSocketsDir();
-  try {
-    return await connectDaemon();
-  } catch {}
-  const daemon = spawnDaemon();
-  const deadline = Date.now() + DAEMON_START_LIMIT_MS;
+async function daemonReady(daemon: StartingDaemon, limitMs: number): Promise<net.Socket | null> {
+  const deadline = Date.now() + limitMs;
   for (;;) {
     try {
       return await connectDaemon();
@@ -254,11 +250,45 @@ async function daemonSocket(): Promise<net.Socket> {
     }
     if (Date.now() > deadline) {
       daemon.child.kill("SIGKILL");
-      // fixme: placeholder copy
-      throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
+      return null;
     }
     await sleep(200);
   }
+}
+
+async function startDaemon(chromiumArgs: string[]): Promise<net.Socket> {
+  const daemon = spawnDaemon(chromiumArgs);
+  const socket = await daemonReady(daemon, DAEMON_START_LIMIT_MS);
+  if (socket) return socket;
+  // fixme: placeholder copy
+  throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
+}
+
+async function exited(daemon: StartingDaemon, limitMs: number): Promise<boolean> {
+  const deadline = Date.now() + limitMs;
+  while (!daemon.exit && Date.now() < deadline) await sleep(50);
+  return daemon.exit !== null;
+}
+
+function canFallBackToX11(): boolean {
+  return process.platform === "linux" && Boolean(process.env.DISPLAY);
+}
+
+async function daemonSocket(): Promise<net.Socket> {
+  ensureSocketsDir();
+  try {
+    return await connectDaemon();
+  } catch {}
+  if (canFallBackToX11()) {
+    // Electron can hang forever at startup on Wayland (seen on GNOME with NVIDIA), while X11 works on the same machine
+    const wayland = spawnDaemon([]);
+    const socket = await daemonReady(wayland, WAYLAND_START_LIMIT_MS);
+    if (socket) return socket;
+    // a replacement started while this one is still alive would get a different browser profile
+    if (!(await exited(wayland, 5_000))) throw startFailure(wayland, "hung on Wayland and could not be stopped");
+    return startDaemon(["--ozone-platform=x11"]);
+  }
+  return startDaemon([]);
 }
 
 interface DaemonReply {
@@ -491,7 +521,8 @@ async function launchInSplit(
     tty: ownTtyPath() ?? callerTty().path,
   });
   // ssh auth prompts run inside the new pane first
-  const patience = argv.some((arg) => arg.startsWith("--ssh=")) ? 600_000 : 20_000;
+  const startup = argv.some((arg) => arg.startsWith("--ssh=")) ? 600_000 : 20_000;
+  const patience = startup + (canFallBackToX11() ? WAYLAND_START_LIMIT_MS : 0);
   const deadline = Date.now() + patience;
   while (Date.now() < deadline) {
     const fresh = (await instances()).find((record) => !before.has(recordKey(record)));
