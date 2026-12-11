@@ -8,7 +8,7 @@
     "postinstall": "scripts/plugin-types.sh --if-missing",
     "build:dist": "scripts/release.sh \"local-$(git rev-parse --short HEAD)\"",
     "install:dist": "scripts/install-local.sh",
-    "dist": "pnpm build:dist && pnpm install:dist",
+    "dist": "pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter 'terminal-browser-cli...' --filter 'terminal-browser...' build && pnpm build:dist && pnpm install:dist",
     "release:patch": "scripts/tag-release.sh patch",
     "release:minor": "scripts/tag-release.sh minor",
     "release:major": "scripts/tag-release.sh major",
