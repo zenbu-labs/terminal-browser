@@ -49,6 +49,7 @@ struct Painted {
 #[derive(Default)]
 pub struct Raster {
     views: Vec<ViewPixels>,
+    window: (u32, u32),
     frame: Canvas,
     changed: Vec<Rect>,
     direct: Option<usize>,
@@ -197,7 +198,7 @@ impl Raster {
     }
 
     fn shown_alone(&self, frame: &Frame<'_>, whole_frame: bool, direct: bool) -> Option<usize> {
-        let resized = (self.frame.width, self.frame.height) != frame.window;
+        let resized = self.window != frame.window;
         match frame.views {
             [only] if only.origin_x == 0 && only.size == frame.window && !resized && !whole_frame && direct => Some(only.view),
             _ => None,
@@ -206,16 +207,20 @@ impl Raster {
 
     fn compose(&mut self, frame: &Frame<'_>, painted: &[Painted], whole_frame: bool, direct: bool) {
         let window = frame.window;
-        let resized = (self.frame.width, self.frame.height) != window;
-        if resized {
-            self.frame = Canvas::new(window.0, window.1);
-        }
-        let everything = resized || whole_frame;
+        let resized = self.window != window;
+        self.window = window;
+        let mut everything = resized || whole_frame;
         let alone = match frame.views {
             [only] => only.origin_x == 0 && only.size == window && !everything && direct,
             _ => false,
         };
         self.direct = alone.then(|| frame.views[0].view);
+        if alone {
+            self.frame = Canvas::default();
+        } else if (self.frame.width, self.frame.height) != window {
+            self.frame = Canvas::new(window.0, window.1);
+            everything = true;
+        }
         self.changed.clear();
         let mut divider = None;
         if !alone {
@@ -242,7 +247,7 @@ impl Raster {
             self.last_divider = None;
         }
         self.collect_opaque(frame);
-        let (width, height) = (self.frame.width, self.frame.height);
+        let (width, height) = window;
         if everything {
             self.changed.push(Rect::sized(width, height));
             return;
@@ -266,13 +271,13 @@ impl Raster {
             let Some(pixels) = self.views.get(view.view) else { continue };
             let origin = view.origin_x;
             for area in &pixels.opaque {
-                let moved = Rect { x: area.rect.x + origin, ..area.rect }.clamped(self.frame.width, self.frame.height);
+                let moved = Rect { x: area.rect.x + origin, ..area.rect }.clamped(self.window.0, self.window.1);
                 if !moved.is_empty() {
                     self.opaque.push(OpaqueArea { surface: area.surface, rect: moved });
                 }
             }
             for rect in &pixels.ui_over_surfaces {
-                let moved = Rect { x: rect.x + origin, ..*rect }.clamped(self.frame.width, self.frame.height);
+                let moved = Rect { x: rect.x + origin, ..*rect }.clamped(self.window.0, self.window.1);
                 if !moved.is_empty() {
                     self.ui_over_surfaces.push(moved);
                 }
@@ -442,6 +447,34 @@ pub fn render_item(item: &Item, fonts: &[Font], area: pixel_core::PxRect) -> Opt
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use pixel_core::scene::{Scene, ViewFrame};
+
+    fn render_once(raster: &mut Raster, fonts: &pixel_core::fonts::FontRegistry, scene: &Scene, damage: Damage<'_>, relayout: bool) -> Vec<u8> {
+        let size = (40, 30);
+        let views = [ViewFrame { view: 0, origin_x: 0, size, clear: [12, 14, 18, 255], scene, damage, shift: None }];
+        let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout, input: None };
+        raster.render(&frame, RasterOptions { scroll_layer: true, direct: true, host_surfaces: false }).canvas.pixels.clone()
+    }
+
+    #[test]
+    fn the_window_copy_is_let_go_while_frames_go_straight_from_the_view() {
+        let (fonts, scene) = (fonts(), Scene::default());
+        let mut raster = Raster::new();
+        let first = render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert_eq!(raster.frame.pixels.len(), first.len(), "the first frame at a size is composed into the window copy");
+        let direct = render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert!(raster.direct.is_some());
+        assert!(raster.frame.pixels.is_empty());
+        assert_eq!(direct, first);
+        let composed = render_once(&mut raster, &fonts, &scene, Damage::None, true);
+        assert!(raster.direct.is_none());
+        assert_eq!(composed, first, "a composed frame after direct ones draws the whole view again");
+        assert_eq!(raster.last().changed, &[Rect::sized(40, 30)]);
+        render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert!(raster.frame.pixels.is_empty());
+    }
+
     pub(crate) fn fonts() -> pixel_core::fonts::FontRegistry {
         let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         pixel_core::fonts::FontRegistry::new(
