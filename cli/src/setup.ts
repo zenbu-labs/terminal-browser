@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { agentSkillsDir } from "./agent-dirs";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -79,7 +80,7 @@ export function linkSkills(): SkillLinks {
   };
 
   for (const agent of manifest.agents) {
-    const dir = path.join(os.homedir(), agent.location);
+    const dir = agentSkillsDir(agent.name, agent.location);
     if (!exists(path.dirname(dir))) continue;
     let made = false;
     for (const skill of manifest.skills) {
