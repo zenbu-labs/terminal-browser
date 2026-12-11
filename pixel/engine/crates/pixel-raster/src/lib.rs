@@ -18,6 +18,7 @@ pub use canvas::{Canvas, Moved, Overlay, Pixels, PixelFrame, ScrollLayer};
 pub use layer::{LayerCanvases, Unchanged, render_layer, scroll_layers};
 pub use opaque::{Opaque, opaque_areas, surface_covers};
 
+const IDLE_LAYER_CANVASES_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 const DIVIDER_BG: Color = [32, 33, 38, 255];
 const DIVIDER_BG_ACTIVE: Color = [58, 96, 168, 255];
 const DIVIDER_GRIP: Color = [118, 122, 132, 255];
@@ -60,6 +61,7 @@ pub struct Raster {
     last_divider: Option<(u32, bool)>,
     overlaid: bool,
     serial: u64,
+    layers_painted_at: Option<std::time::Instant>,
 }
 
 impl Raster {
@@ -69,6 +71,7 @@ impl Raster {
 
     pub fn render(&mut self, frame: &Frame<'_>, options: RasterOptions) -> PixelFrame<'_> {
         let mut painted = Vec::new();
+        self.release_idle_layer_canvases();
         self.serial += 1;
         let whole_frame = !frame.overlay.is_empty() || self.overlaid || frame.relayout;
         let shown_alone = self.shown_alone(frame, whole_frame, options.direct);
@@ -118,6 +121,7 @@ impl Raster {
             let drawn_from = pixels.drawn_from.take();
             let mut previous: Vec<Option<ScrollLayer>> = std::mem::take(&mut pixels.layers).into_iter().map(Some).collect();
             let serial = self.serial;
+            let mut painted_layers = false;
             pixels.layers = plans
                 .iter()
                 .map(|plan| {
@@ -134,6 +138,7 @@ impl Raster {
                         }
                         None => {
                             let kept = at.filter(|_| !whole).and_then(|at| previous.get_mut(at)?.take());
+                            painted_layers = true;
                             pixel_core::profiler::span("paint.layer", || {
                                 let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
                                 if canvases.size() != view.size {
@@ -155,6 +160,9 @@ impl Raster {
                 .collect();
             if verify::enabled() {
                 verify::check_layers(view.view, &pixels.canvas, &pixels.layers, root, frame.fonts, options.host_surfaces, view.clear);
+            }
+            if painted_layers {
+                self.layers_painted_at = Some(std::time::Instant::now());
             }
             pixels.rendered_for = plans.iter().map(|plan| plan.reuse_key(view.clear)).collect();
             pixels.drawn_from = (!plans.is_empty()).then(|| root.clone());
@@ -188,6 +196,19 @@ impl Raster {
             ui_over_surfaces: &self.ui_over_surfaces,
             layers: self.layers_of.map_or(&[], |view| &self.views[view].layers),
             surfaces: self.surface_layout.as_ref(),
+        }
+    }
+
+    pub fn layer_canvases_release_at(&self) -> Option<std::time::Instant> {
+        let held = self.views.iter().any(|view| view.layer_canvases.is_some());
+        self.layers_painted_at.filter(|_| held).map(|at| at + IDLE_LAYER_CANVASES_KEPT_FOR)
+    }
+
+    pub fn release_idle_layer_canvases(&mut self) {
+        if self.layer_canvases_release_at().is_some_and(|at| std::time::Instant::now() >= at) {
+            for view in &mut self.views {
+                view.layer_canvases = None;
+            }
         }
     }
 
