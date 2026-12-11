@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_DELAY, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
+use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_DELAY, FOCUS_CLICK_MIN_HOVER, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
 use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
@@ -501,18 +501,22 @@ fn the_wheel_scrolls_a_raised_scroller_over_a_later_one() {
     assert_eq!(position(&engine, lower), 0.0);
 }
 
+fn hovering_since(moved: Instant) -> Option<Instant> {
+    Some(moved - FOCUS_CLICK_MIN_HOVER)
+}
+
 #[test]
 fn focus_click_arms_after_recent_pointer_motion() {
     let moved = Instant::now();
     let now = moved + Duration::from_millis(200);
-    assert!(focus_click_arms(true, Some(moved), None, now));
+    assert!(focus_click_arms(true, hovering_since(moved), Some(moved), None, now));
 }
 
 #[test]
 fn focus_click_does_not_arm_when_disabled() {
     let moved = Instant::now();
     let now = moved + Duration::from_millis(200);
-    assert!(!focus_click_arms(false, Some(moved), None, now));
+    assert!(!focus_click_arms(false, hovering_since(moved), Some(moved), None, now));
 }
 
 #[test]
@@ -520,25 +524,42 @@ fn focus_click_does_not_arm_after_a_recent_real_click() {
     let moved = Instant::now();
     let clicked = moved + Duration::from_millis(100);
     let now = moved + Duration::from_millis(200);
-    assert!(!focus_click_arms(true, Some(moved), Some(clicked), now));
+    assert!(!focus_click_arms(true, hovering_since(moved), Some(moved), Some(clicked), now));
     let old_click = now - FOCUS_CLICK_POINTER_WINDOW - Duration::from_millis(1);
-    assert!(focus_click_arms(true, Some(moved), Some(old_click), now));
+    assert!(focus_click_arms(true, hovering_since(moved), Some(moved), Some(old_click), now));
 }
 
 #[test]
 fn focus_click_does_not_arm_without_recent_pointer_motion() {
     let moved = Instant::now();
     let now = moved + FOCUS_CLICK_POINTER_WINDOW + Duration::from_millis(1);
-    assert!(!focus_click_arms(true, Some(moved), None, now));
-    assert!(!focus_click_arms(true, None, None, now));
+    assert!(!focus_click_arms(true, hovering_since(moved), Some(moved), None, now));
+    assert!(!focus_click_arms(true, None, None, None, now));
 }
 
-fn return_to_pane_over(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
+#[test]
+fn focus_click_does_not_arm_when_the_pointer_only_just_arrived() {
+    let entered = Instant::now();
+    let now = entered + Duration::from_millis(5);
+    assert!(!focus_click_arms(true, Some(entered), Some(entered), None, now));
+}
+
+fn return_to_pane_over(engine: &mut Engine, x: i32, y: i32, hover: Duration) -> Vec<EngineEvent> {
     send(engine, crate::backend::Event::Focus(false));
     move_to(engine, x, y);
+    std::thread::sleep(hover);
+    move_to(engine, x + 1, y);
     send(engine, crate::backend::Event::Focus(true));
     std::thread::sleep(FOCUS_CLICK_DELAY + Duration::from_millis(25));
     pump(engine)
+}
+
+fn clickable_engine(focus_click: bool) -> (Engine, NodeId) {
+    let mut engine = engine();
+    engine.set_focus_click(focus_click);
+    let target = add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+    (engine, target)
 }
 
 #[test]
@@ -546,14 +567,19 @@ fn focus_click_is_off_unless_the_app_turns_it_on() {
     let mut engine = engine();
     add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
     pump(&mut engine);
-    assert!(clicked(&return_to_pane_over(&mut engine, 10, 10)).is_empty());
+    let hover = FOCUS_CLICK_MIN_HOVER + Duration::from_millis(50);
+    assert!(clicked(&return_to_pane_over(&mut engine, 10, 10, hover)).is_empty());
 }
 
 #[test]
-fn with_focus_click_on_regaining_focus_clicks_under_the_pointer() {
-    let mut engine = engine();
-    engine.set_focus_click(true);
-    let target = add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
-    pump(&mut engine);
-    assert_eq!(clicked(&return_to_pane_over(&mut engine, 10, 10)), vec![vec![target]]);
+fn with_focus_click_on_regaining_focus_after_hovering_clicks_under_the_pointer() {
+    let (mut engine, target) = clickable_engine(true);
+    let hover = FOCUS_CLICK_MIN_HOVER + Duration::from_millis(50);
+    assert_eq!(clicked(&return_to_pane_over(&mut engine, 10, 10, hover)), vec![vec![target]]);
+}
+
+#[test]
+fn focus_that_arrives_as_the_pointer_enters_does_not_click() {
+    let (mut engine, _) = clickable_engine(true);
+    assert!(clicked(&return_to_pane_over(&mut engine, 10, 10, Duration::ZERO)).is_empty());
 }

@@ -15,9 +15,13 @@ function openWithSettings(launch, settings) {
   return { box, term: box.open(launch, [PAGE]) };
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function returnToPane(term) {
   await term.focus(false);
   await term.move(BUTTON);
+  await sleep(300);
+  await term.move({ col: BUTTON.col + 1, row: BUTTON.row });
   await term.focus(true);
 }
 
@@ -37,11 +41,25 @@ test("with click on focus off, coming back to the pane does not click", async ({
   try {
     await expect(term).toHaveTitle(/^clicks:0$/, { timeout: 60000 });
     await returnToPane(term);
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await sleep(1000);
     await expect(term).toHaveTitle(/^clicks:0$/);
 
     await term.click(BUTTON);
     await expect(term).toHaveTitle(/^clicks:1$/);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("focus that arrives as the pointer enters the pane, like focus follows mouse, does not click", async ({ launch }) => {
+  const { box, term } = openWithSettings(launch, {});
+  try {
+    await expect(term).toHaveTitle(/^clicks:0$/, { timeout: 60000 });
+    await term.focus(false);
+    await term.move(BUTTON);
+    await term.focus(true);
+    await sleep(1000);
+    await expect(term).toHaveTitle(/^clicks:0$/);
   } finally {
     await box.cleanup();
   }
