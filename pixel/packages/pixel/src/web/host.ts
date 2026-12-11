@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from "electron";
+import { app, BrowserWindow, dialog, screen } from "electron";
 import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
 import {
   allowClipboardRead,
@@ -436,6 +436,19 @@ export class PageHost {
     if (!this.cdpAttached) this.listenToDebugger();
     await this.cdp("Runtime.enable");
     await this.cdp("Page.enable");
+    this.onCdpEvent("Page.fileChooserOpened", async (params) => {
+      try {
+        const { mode, backendNodeId } = params as { mode: string; backendNodeId: number };
+        const { node } = await this.cdp("DOM.describeNode", { backendNodeId }) as { node: { attributes: string[] } };
+        const directory = node.attributes.some((name, index) => index % 2 === 0 && name === "webkitdirectory");
+        app.focus({ steal: true });
+        const { canceled, filePaths } = await dialog.showOpenDialog({
+          properties: directory ? ["openDirectory"] : mode === "selectMultiple" ? ["openFile", "multiSelections"] : ["openFile"],
+        });
+        if (!canceled) await this.cdp("DOM.setFileInputFiles", { files: filePaths, backendNodeId });
+      } catch {}
+    });
+    await this.cdp("Page.setInterceptFileChooserDialog", { enabled: true });
     await this.emulateColorScheme();
   }
 
