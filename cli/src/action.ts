@@ -18,6 +18,11 @@ interface AgentTab {
   active: boolean;
 }
 
+interface AgentConnection {
+  binary: string;
+  args: string[];
+}
+
 interface Selection {
   browser: Browser;
   tab: TabTarget | null;
@@ -54,17 +59,13 @@ export function agentBrowserPath(): string {
   return execFileSync(script, ["--path"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 }
 
-function sessionName(browser: Browser): string {
-  return agentBrowserSession(recordKey(browser));
-}
-
 function childEnv(): NodeJS.ProcessEnv {
   ensureSocketsDir();
   return { ...process.env, AGENT_BROWSER_SOCKET_DIR: SOCKETS_DIR };
 }
 
-function runAgent(binary: string, args: string[]): { status: number; stdout: string } {
-  const result = spawnSync(binary, args, {
+function runAgent(agent: AgentConnection, args: string[]): { status: number; stdout: string } {
+  const result = spawnSync(agent.binary, [...agent.args, ...args], {
     encoding: "utf8",
     env: childEnv(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -98,29 +99,8 @@ function evalResult(stdout: string): unknown {
   return parsed.data?.result;
 }
 
-function agentTabs(binary: string, browser: Browser): AgentTab[] {
-  const session = sessionName(browser);
-  const port = String(browser.cdpPort);
-  const listing = runAgent(binary, ["--session", session, "--cdp", port, "tab", "list", "--json"]);
-  if (listing.status === 0) {
-    try {
-      return parseTabs(listing.stdout);
-    } catch {}
-  }
-  const reconnect = runAgent(binary, ["--session", session, "connect", port, "--json"]);
-  if (reconnect.status !== 0) {
-    throw new Error(
-      `could not connect agent-browser to terminal browser ${recordKey(browser)} on port ${port}${agentError(reconnect.stdout)}`,
-    );
-  }
-  const retry = runAgent(binary, ["--session", session, "tab", "list", "--json"]);
-  if (retry.status !== 0) throw new Error(`agent-browser could not list tabs after reconnecting${agentError(retry.stdout)}`);
-  return parseTabs(retry.stdout);
-}
-
 function matchTab(
-  binary: string,
-  session: string,
+  agent: AgentConnection,
   agentView: AgentTab[],
   tab: TabTarget,
 ): AgentTab {
@@ -135,14 +115,9 @@ function matchTab(
     );
   }
   for (const candidate of candidates) {
-    runAgent(binary, ["--session", session, "tab", candidate.tabId]);
-    const probe = runAgent(binary, [
-      "--session",
-      session,
-      "eval",
-      "performance.timeOrigin",
-      "--json",
-    ]);
+    const switched = runAgent(agent, ["tab", candidate.tabId]);
+    if (switched.status !== 0) continue;
+    const probe = runAgent(agent, ["eval", "performance.timeOrigin", "--json"]);
     if (probe.status !== 0) continue;
     try {
       if (evalResult(probe.stdout) === tab.timeOrigin) return { ...candidate, active: true };
@@ -289,18 +264,26 @@ export async function actionCommand(terminal: Terminal | null, options: ActionOp
     throw new Error(`tab ${tab.id} has no CDP target yet — is the page still starting?`);
   }
 
-  const binary = agentBrowserPath();
-  const session = sessionName(browser);
-  const match = matchTab(binary, session, agentTabs(binary, browser), tab);
+  const key = recordKey(browser);
+  const port = String(browser.cdpPort);
+  const agent: AgentConnection = {
+    binary: agentBrowserPath(),
+    args: ["--session", agentBrowserSession(key), "--cdp", port],
+  };
+  const listing = runAgent(agent, ["tab", "list", "--json"]);
+  if (listing.status !== 0) {
+    throw new Error(`agent-browser could not list tabs for terminal browser ${key} on port ${port}${agentError(listing.stdout)}`);
+  }
+  const match = matchTab(agent, parseTabs(listing.stdout), tab);
   if (!match.active) {
-    const switched = runAgent(binary, ["--session", session, "tab", match.tabId]);
+    const switched = runAgent(agent, ["tab", match.tabId]);
     if (switched.status !== 0) throw new Error(`agent-browser could not switch to ${match.tabId}`);
   }
   if (options.follow && !tab.active) {
     await control(browser.socket, { cmd: "activate-tab", tab: tab.id });
   }
 
-  const child = spawnSync(binary, ["--session", session, ...options.passthrough], {
+  const child = spawnSync(agent.binary, [...agent.args, ...options.passthrough], {
     env: childEnv(),
     stdio: "inherit",
   });
