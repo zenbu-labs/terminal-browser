@@ -106,8 +106,6 @@ std::thread_local! {
     static GLYPH_CACHE: std::cell::RefCell<GlyphCache> = std::cell::RefCell::new(GlyphCache::new());
     static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(usize, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static TO_WARM: std::cell::RefCell<Vec<(usize, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
-    static LAST_RESAMPLE: std::cell::Cell<Option<(u32, u32, u32, u32)>> =
-        const { std::cell::Cell::new(None) };
 }
 
 fn note_size(font: &pixel_core::fonts::Font, px: f32) {
@@ -1230,6 +1228,21 @@ impl Canvas {
         src_h: u32,
         radius: [f32; 4],
     ) {
+        self.blit_scaled::<false>(x, y, w, h, src, src_w, src_h, radius);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn blit_scaled<const BGRA: bool>(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        src: &[u8],
+        src_w: u32,
+        src_h: u32,
+        radius: [f32; 4],
+    ) {
         if src_w == 0 || src_h == 0 || src.len() < src_w as usize * src_h as usize * 4 {
             return;
         }
@@ -1238,7 +1251,7 @@ impl Canvas {
         if dst_w == 0 || dst_h == 0 {
             return;
         }
-        if (dst_w, dst_h) == (src_w, src_h) {
+        if !BGRA && (dst_w, dst_h) == (src_w, src_h) {
             if let Some(image) = tiny_skia::PixmapRef::from_bytes(src, src_w, src_h) {
                 self.blit_image_rounded(x, y, image, radius);
             }
@@ -1254,18 +1267,7 @@ impl Canvas {
         if x2 <= x1 || y2 <= y1 {
             return;
         }
-        // resample?
         pixel_core::profiler::count("surface.resampled", || 1);
-        LAST_RESAMPLE.with(|last| {
-            let sizes = (src_w, src_h, dst_w, dst_h);
-            if last.get() != Some(sizes) {
-                last.set(Some(sizes));
-                pixel_core::logging::warn(
-                    "paint",
-                    format!("resampling surface {src_w}x{src_h} into {dst_w}x{dst_h}"),
-                );
-            }
-        });
         let src_stride = src_w as usize * 4;
         let dst_stride = self.width as usize * 4;
         let weight = |i: i64, origin: i64, dst_extent: u32, max: u32| {
@@ -1291,6 +1293,9 @@ impl Canvas {
                 };
                 for c in 0..4 {
                     dst[c] = ((u32::from(a[c]) * (256 - f) + u32::from(b[c]) * f + 128) >> 8) as u8;
+                }
+                if BGRA {
+                    dst.swap(0, 2);
                 }
             }
         };
@@ -1515,6 +1520,20 @@ mod tests {
         );
         assert_eq!(canvas.pixels[(2 * 10 + 1) * 4], 255, "the band edge is exact");
         assert_eq!(canvas.pixels[(2 * 10 + 2) * 4], 0, "the hole edge is exact");
+    }
+
+    #[test]
+    fn zoom_samples_the_same_visible_region_from_bgra_and_rgba() {
+        let mut image = Canvas::new(3, 2);
+        let mut video = Canvas::new(3, 2);
+        let rgba = [255, 0, 0, 255, 0, 0, 255, 255];
+        let bgra = [0, 0, 255, 255, 255, 0, 0, 255];
+        image.blit_scaled_rgba(-32768.0, -16384.0, 65536.0, 32768.0, &rgba, 2, 1);
+        video.blit_scaled::<true>(-32768.0, -16384.0, 65536.0, 32768.0, &bgra, 2, 1, [0.0; 4]);
+        assert_eq!(image.pixels, video.pixels);
+        assert_eq!(&image.pixels[..4], &[128, 0, 128, 255]);
+        video.blit_scaled::<true>(-65533.0, 0.0, 65536.0, 2.0, &bgra, 2, 1, [0.0; 4]);
+        assert_eq!(&video.pixels[..4], &[0, 0, 255, 255]);
     }
 
     #[test]

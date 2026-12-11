@@ -143,3 +143,4 @@ export type {
 } from "./react";
 export { makeTheme } from "./theme";
 export type { Theme } from "./theme";
+export { CanvasTransform } from "./canvas-transform";

@@ -205,11 +205,7 @@ impl Painter<'_> {
                 if unscaled {
                     canvas.blit_bgra_rounded_hint(rect.x, rect.y, &pixels.pixels, pixels.width, pixels.height, s.radius);
                 } else {
-                    let mut rgba = pixels.pixels.clone();
-                    for px in rgba.chunks_exact_mut(4) {
-                        px.swap(0, 2);
-                    }
-                    canvas.blit_scaled_rgba_rounded(rect.x, rect.y, rect.w, rect.h, &rgba, pixels.width, pixels.height, s.radius);
+                    canvas.blit_scaled::<true>(rect.x, rect.y, rect.w, rect.h, &pixels.pixels, pixels.width, pixels.height, s.radius);
                 }
             });
         });
@@ -220,6 +216,12 @@ impl Painter<'_> {
         match i.status {
             ImageStatus::Ready => {
                 let canvas = &mut *self.canvas;
+                if rect.w > canvas.width as f32 || rect.h > canvas.height as f32 {
+                    pixel_core::image_cache::with_image(&i.src, &i.equal_to, |source| {
+                        canvas.blit_scaled_rgba_rounded(rect.x, rect.y, rect.w, rect.h, source.data(), source.width(), source.height(), i.radius);
+                    });
+                    return;
+                }
                 with_scaled_image(&i.src, rect.w.round().max(0.0) as u32, rect.h.round().max(0.0) as u32, i.radius, &i.equal_to, |pixmap| {
                     canvas.blit_image(rect.x, rect.y, pixmap)
                 });
