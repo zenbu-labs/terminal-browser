@@ -158,12 +158,18 @@ test("a located pane moves on a gesture's first pixels before the terminal repor
   await run(launch, 1, async (pad, tab) => {
     await tab.locate(LEFT);
     const frames = swipe(Array(60).fill(-1), onScreen(LEFT));
+    let scrolled = false;
     let reported = false;
     await pad.play(frames, {
       each: async () => {
-        if (reported || (await tab.state()).scroll === 0) return;
-        await tab.term.wheel(1, SPOT);
-        reported = true;
+        if (reported) return;
+        // Report right after a frame, not after a slow screen read, so the trackpad stream still looks live.
+        if (scrolled) {
+          await tab.term.wheel(1, SPOT);
+          reported = true;
+          return;
+        }
+        scrolled = (await tab.state()).scroll > 0;
       },
     });
     expect(reported).toBe(true);
