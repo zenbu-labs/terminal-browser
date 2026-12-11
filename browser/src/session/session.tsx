@@ -443,6 +443,7 @@ class Session {
         ...renderEnv((key) => this.settings.get(key)),
         OSC7577_TOKEN: this.ctx.resumeToken,
       },
+      focusClick: this.focusClickEnabled(),
       cwd: this.ctx.cwd,
       launcher: this.ctx.launcher ?? undefined,
       trackpadHelper: this.settings.trackpadHelper ?? undefined,
@@ -1364,6 +1365,11 @@ class Session {
     };
     root.setRender(render);
     root.setLogFile(this.settings.get("debug.logFile") === "on" ? ENGINE_LOG_FILE : null);
+    root.setFocusClick(this.focusClickEnabled());
+  }
+
+  private focusClickEnabled(): boolean {
+    return this.settings.get("mouse.focusClick") === "on";
   }
 
   private blurToOverlay() {

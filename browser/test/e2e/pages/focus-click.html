@@ -1,0 +1,16 @@
+<!doctype html>
+<title>clicks:0</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  button { position: fixed; inset: 0; border: 0; background: #ffff00; font: 48px sans-serif; }
+</style>
+<button>clicks: 0</button>
+<script>
+  const button = document.querySelector("button");
+  let clicks = 0;
+  button.addEventListener("click", () => {
+    clicks += 1;
+    button.textContent = `clicks: ${clicks}`;
+    document.title = `clicks:${clicks}`;
+  });
+</script>
