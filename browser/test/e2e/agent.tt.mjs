@@ -41,7 +41,11 @@ const SKIPPED = `${NAME} (skipped: no agent-browser; run scripts/agent-browser.s
     const term = box.open(launch, [AGENT_PAGE]);
     await expect(term).toHaveTitle(/^agent$/, { timeout: 60000 });
     const [{ key }] = await box.browsers();
-    const action = (...args) => box.cli(["action", "--browser", key, "--", ...args], { TERMINAL_BROWSER_AGENT: AGENT });
+    const actionEnv = {
+      TERMINAL_BROWSER_AGENT: AGENT,
+      AGENT_BROWSER_EXECUTABLE_PATH: path.join(box.dir, "missing-chrome"),
+    };
+    const action = (...args) => box.cli(["action", "--browser", key, "--", ...args], actionEnv);
 
     const snapshot = await action("snapshot", "-i");
     const ref = (pattern) => {
@@ -77,6 +81,16 @@ const SKIPPED = `${NAME} (skipped: no agent-browser; run scripts/agent-browser.s
       ["from eval", false],
       ["second", true],
     ]);
+
+    const actionInTab = async (id) =>
+      (await box.cli(["action", "--browser", key, "--tab", String(id), "--", "get", "title"], actionEnv)).trim();
+    expect(await actionInTab(tabs[1].id)).toBe("second");
+
+    await action("open", AGENT_PAGE);
+    await expect(term).toHaveTitle(/^agent$/);
+    const [{ tabs: withDuplicate }] = await box.browsers();
+    expect(await actionInTab(tabs[0].id)).toBe("from eval");
+    expect(await actionInTab(withDuplicate.at(-1).id)).toBe("agent");
 
     expect(JSON.parse(await box.cli(["action", "--browser", key, "done"])).key).toBe(key);
 
