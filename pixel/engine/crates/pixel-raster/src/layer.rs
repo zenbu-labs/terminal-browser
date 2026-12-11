@@ -325,15 +325,16 @@ pub fn render_layer(root: &Item, plan: &LayerPlan<'_>, canvases: &mut LayerCanva
         overlays.push(Overlay { pixels: canvas.straight_copy(*rect), above: false });
     }
     if let Some(rect) = thumb {
-        let color = plan.list.after.iter().find_map(|op| match op {
-            Op::Scrollbar(bar) if bar.axis == Axis::Y => Some(bar.thumb),
+        let bar = plan.list.after.iter().find_map(|op| match op {
+            Op::Scrollbar(bar) if bar.axis == Axis::Y => Some(bar),
             _ => None,
         });
         let canvas = &mut canvases.overlays;
         canvas.fill_rect(rect.x, rect.y, rect.w, rect.h, [0; 4]);
         canvas.push_clip(rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32);
-        if let Some((r, color)) = color {
-            canvas.fill_rounded_rect(r.x, r.y, r.w, r.h, [r.w.min(r.h) / 2.0; 4], color);
+        if let Some(bar) = bar {
+            let (r, color) = bar.thumb;
+            canvas.fill_rounded_rect(r.x, r.y, r.w, r.h, bar.corners(r), color);
         }
         canvas.pop_clip();
         overlays.push(Overlay { pixels: canvas.straight_copy(rect), above: true });

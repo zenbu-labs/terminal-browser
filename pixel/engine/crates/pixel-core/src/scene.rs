@@ -152,6 +152,14 @@ pub struct Scrollbar {
     pub axis: Axis,
     pub track: Option<(PxRect, Color)>,
     pub thumb: (PxRect, Color),
+    pub radius: Option<f32>,
+}
+
+impl Scrollbar {
+    pub fn corners(&self, rect: PxRect) -> [f32; 4] {
+        let pill = rect.w.min(rect.h) / 2.0;
+        [self.radius.map_or(pill, |r| r.min(pill)); 4]
+    }
 }
 
 impl Scene {
@@ -269,4 +277,22 @@ pub struct Frame<'a> {
     pub divider: Option<Divider>,
     pub overlay: &'a [Op],
     pub relayout: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(radius: Option<f32>) -> Scrollbar {
+        Scrollbar { axis: Axis::Y, track: None, thumb: (PxRect { x: 0.0, y: 0.0, w: 6.0, h: 40.0 }, [0; 4]), radius }
+    }
+
+    #[test]
+    fn scrollbar_corners_are_round_by_default_and_follow_the_radius_when_set() {
+        let thumb = bar(None).thumb.0;
+        assert_eq!(bar(None).corners(thumb), [3.0; 4]);
+        assert_eq!(bar(Some(0.0)).corners(thumb), [0.0; 4]);
+        assert_eq!(bar(Some(1.5)).corners(thumb), [1.5; 4]);
+        assert_eq!(bar(Some(100.0)).corners(thumb), [3.0; 4]);
+    }
 }

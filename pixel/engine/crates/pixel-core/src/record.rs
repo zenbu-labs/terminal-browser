@@ -683,7 +683,7 @@ fn scrollbar(tree: &Tree, id: NodeId, axis: Axis) -> Option<Scrollbar> {
     let expand = state.expand;
     let track = (expand > 0.0).then(|| (rects.track, fade(bar.track_color, opacity * expand)));
     let thumb = fade(lerp_color(bar.thumb_color, bar.thumb_hover_color, expand), opacity);
-    Some(Scrollbar { axis, track, thumb: (rects.thumb, thumb) })
+    Some(Scrollbar { axis, track, thumb: (rects.thumb, thumb), radius: bar.radius })
 }
 
 pub fn fade(color: Color, factor: f32) -> Color {
