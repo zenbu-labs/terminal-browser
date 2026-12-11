@@ -27,6 +27,8 @@ function loadCreateRootWithFakeEngine(calls) {
     stop() {}
   }
 
+  const dist = require("node:path").resolve(__dirname, "../dist") + "/";
+  for (const key of Object.keys(require.cache)) if (key.startsWith(dist)) delete require.cache[key];
   const load = Module._load;
   Module._load = function (request, ...rest) {
     if (request === "electron") return {};
@@ -46,6 +48,17 @@ test("an explicit focus click off reaches the engine before it starts", () => {
   const root = createRoot({ focusClick: false, devtools: false });
   try {
     assert.deepEqual(calls, ["setFocusClick:false", "start"]);
+  } finally {
+    root.stop();
+  }
+});
+
+test("focus click on reaches the engine before it starts", () => {
+  const calls = [];
+  const createRoot = loadCreateRootWithFakeEngine(calls);
+  const root = createRoot({ focusClick: true, devtools: false });
+  try {
+    assert.deepEqual(calls, ["setFocusClick:true", "start"]);
   } finally {
     root.stop();
   }

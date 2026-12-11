@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
+use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_DELAY, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
 use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
@@ -531,4 +531,29 @@ fn focus_click_does_not_arm_without_recent_pointer_motion() {
     let now = moved + FOCUS_CLICK_POINTER_WINDOW + Duration::from_millis(1);
     assert!(!focus_click_arms(true, Some(moved), None, now));
     assert!(!focus_click_arms(true, None, None, now));
+}
+
+fn return_to_pane_over(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
+    send(engine, crate::backend::Event::Focus(false));
+    move_to(engine, x, y);
+    send(engine, crate::backend::Event::Focus(true));
+    std::thread::sleep(FOCUS_CLICK_DELAY + Duration::from_millis(25));
+    pump(engine)
+}
+
+#[test]
+fn focus_click_is_off_unless_the_app_turns_it_on() {
+    let mut engine = engine();
+    add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+    assert!(clicked(&return_to_pane_over(&mut engine, 10, 10)).is_empty());
+}
+
+#[test]
+fn with_focus_click_on_regaining_focus_clicks_under_the_pointer() {
+    let mut engine = engine();
+    engine.set_focus_click(true);
+    let target = add(&mut engine, None, Props { style: sized(200.0, 100.0), clickable: true, ..Props::default() });
+    pump(&mut engine);
+    assert_eq!(clicked(&return_to_pane_over(&mut engine, 10, 10)), vec![vec![target]]);
 }

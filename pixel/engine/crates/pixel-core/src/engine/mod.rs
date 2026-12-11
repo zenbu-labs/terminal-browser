@@ -421,7 +421,7 @@ impl Engine {
             key_ack: key_ack::KeyAck::default(),
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
-            focus_click_enabled: true,
+            focus_click_enabled: false,
             last_pointer_activity: None,
             last_pointer_click: None,
             next_pasted_mark: 1 << 48,
