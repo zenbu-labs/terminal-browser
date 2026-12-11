@@ -3,7 +3,8 @@ use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-const READY_PER_SIZE: usize = 10;
+const READY_BYTES_PER_SIZE: usize = 20 << 20;
+const MOST_READY_PER_SIZE: usize = 10;
 const SIZES_KEPT: usize = 8;
 const SMALLEST_CLASS: usize = 64 * 1024;
 
@@ -88,9 +89,10 @@ fn refill(prefix: String, requests: Receiver<usize>, ready: Arc<Mutex<HashMap<us
                 }
             }
         }
+        let wanted = ready_per_size(len);
         loop {
-            let have = ready.lock().map(|r| r.get(&len).map_or(0, VecDeque::len)).unwrap_or(READY_PER_SIZE);
-            if have >= READY_PER_SIZE {
+            let have = ready.lock().map(|r| r.get(&len).map_or(0, VecDeque::len)).unwrap_or(wanted);
+            if have >= wanted {
                 break;
             }
             seq += 1;
@@ -101,6 +103,10 @@ fn refill(prefix: String, requests: Receiver<usize>, ready: Arc<Mutex<HashMap<us
             }
         }
     }
+}
+
+fn ready_per_size(class: usize) -> usize {
+    (READY_BYTES_PER_SIZE / class).clamp(1, MOST_READY_PER_SIZE)
 }
 
 #[allow(unsafe_code)]
@@ -132,10 +138,34 @@ mod tests {
         pool.take(SMALLEST_CLASS);
         pool.take(SMALLEST_CLASS * 4);
         drop(pool);
-        let left: Vec<String> = (1..=4 * READY_PER_SIZE as u64)
+        let left: Vec<String> = (1..=2 * MOST_READY_PER_SIZE as u64)
             .map(|seq| format!("{prefix}-p{seq}"))
             .filter(|name| rustix::shm::open(name.as_str(), rustix::shm::OFlags::RDONLY, rustix::fs::Mode::empty()).is_ok())
             .collect();
         assert_eq!(left, Vec::<String>::new());
+    }
+
+    #[test]
+    fn small_sizes_keep_ten_regions_ready_and_frame_sized_ones_keep_one() {
+        assert_eq!(ready_per_size(SMALLEST_CLASS), 10);
+        assert_eq!(ready_per_size(2 << 20), 10);
+        assert_eq!(ready_per_size(4 << 20), 5);
+        assert_eq!(ready_per_size(8 << 20), 2);
+        assert_eq!(ready_per_size(16 << 20), 1);
+        assert_eq!(ready_per_size(64 << 20), 1);
+    }
+
+    #[test]
+    fn a_frame_sized_request_leaves_one_region_ready() {
+        let pool = ShmPool::new(format!("/px-pool-frame-{}", std::process::id()));
+        let class = 16 << 20;
+        pool.take(class);
+        let started = std::time::Instant::now();
+        while !pool.has_ready(class) {
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "the pool never made a region");
+            std::thread::yield_now();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(pool.ready.lock().unwrap()[&class].len(), 1);
     }
 }
