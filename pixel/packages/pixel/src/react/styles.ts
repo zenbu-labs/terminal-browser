@@ -32,6 +32,7 @@ export interface ScrollbarStyle {
   hoverWidth?: number;
   margin?: number;
   minThumb?: number;
+  radius?: number;
   thumbColor?: Color;
   thumbHoverColor?: Color;
   trackColor?: Color;
@@ -223,6 +224,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
       hoverWidth: style.scrollbar.hoverWidth,
       margin: style.scrollbar.margin,
       minThumb: style.scrollbar.minThumb,
+      radius: style.scrollbar.radius,
       thumbColor: parseColor(style.scrollbar.thumbColor),
       thumbHoverColor: parseColor(style.scrollbar.thumbHoverColor),
       trackColor: parseColor(style.scrollbar.trackColor),

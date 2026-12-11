@@ -248,10 +248,10 @@ impl Painter<'_> {
 
 pub(crate) fn scrollbar(canvas: &mut Canvas, bar: &Scrollbar) {
     if let Some((track, color)) = bar.track {
-        canvas.fill_rounded_rect(track.x, track.y, track.w, track.h, [track.w.min(track.h) / 2.0; 4], color);
+        canvas.fill_rounded_rect(track.x, track.y, track.w, track.h, bar.corners(track), color);
     }
     let (thumb, color) = bar.thumb;
-    canvas.fill_rounded_rect(thumb.x, thumb.y, thumb.w, thumb.h, [thumb.w.min(thumb.h) / 2.0; 4], color);
+    canvas.fill_rounded_rect(thumb.x, thumb.y, thumb.w, thumb.h, bar.corners(thumb), color);
 }
 
 fn ink_on(color: Color) -> Color {
