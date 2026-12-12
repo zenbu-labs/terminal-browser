@@ -246,10 +246,11 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "precise": precise,
             "mods": mods_json(mods),
         }),
-        EngineEvent::MouseMove { view, path, x, y } => json!({
+        EngineEvent::MouseMove { view, path, offset, x, y } => json!({
             "type": "mouseMove",
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
+            "offset": offset,
             "x": x,
             "y": y,
         }),

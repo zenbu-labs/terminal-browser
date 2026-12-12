@@ -71,6 +71,7 @@ export interface DragEvent extends PropagatingEvent {
 export interface MouseMoveEvent extends PropagatingEvent {
   x: number;
   y: number;
+  offset?: number;
 }
 
 export interface MouseDownEvent extends PropagatingEvent {

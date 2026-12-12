@@ -216,11 +216,14 @@ impl Engine {
                 self.track_bar_hover(view, local);
                 self.update_hover(view, local, out);
                 let tree = &self.comp.views[view].tree;
-                let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.move_events);
+                let hit = tree.hit_path(local.0, local.1);
+                let path = tree.path_where(&hit, |n| n.move_events);
                 if !path.is_empty() {
+                    let offset = hit.iter().find_map(|&id| tree.character_at_point(id, local, &self.fonts));
                     out.push(EngineEvent::MouseMove {
                         view,
                         path,
+                        offset,
                         x: local.0,
                         y: local.1,
                     });

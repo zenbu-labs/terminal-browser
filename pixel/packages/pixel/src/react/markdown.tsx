@@ -11,7 +11,7 @@ import {
   type MarkdownSpan,
 } from "./native";
 import type { Color, FontFamily } from "./styles";
-import type { ClickEvent, ContextMenuEvent, TextSpan } from "./reconciler-config";
+import type { ClickEvent, ContextMenuEvent, MouseMoveEvent, TextSpan } from "./reconciler-config";
 
 export interface MarkdownTheme {
   fg: Color;
@@ -35,6 +35,7 @@ export interface MarkdownProps {
   onLinkClick?: (href: string) => void;
   linkMark?: (href: string) => ReactNode | null;
   underlineMarkedLink?: (href: string) => boolean;
+  linkUnderline?: "always" | "hover";
   onCopyCode?: (code: string) => void;
   onImageClick?: (src: string) => void;
   renderImage?: (src: string, alt: string) => ReactNode | null;
@@ -56,6 +57,7 @@ interface Nav {
   follow: (href: string) => void;
   linkMark: (href: string) => ReactNode | null;
   underlineMarked: (href: string) => boolean;
+  hoverUnderline: boolean;
   copy: (code: string) => void;
   imageClick: MutableRefObject<((src: string) => void) | undefined>;
   renderImage: (src: string, alt: string) => ReactNode | null;
@@ -71,6 +73,7 @@ export function Markdown({
   onLinkContextMenu,
   linkMark,
   underlineMarkedLink,
+  linkUnderline = "always",
   onCopyCode,
   onImageClick,
   renderImage,
@@ -107,10 +110,11 @@ export function Markdown({
     },
     linkMark: (href) => mark.current?.(href) ?? null,
     underlineMarked: (href) => underlineMarked.current?.(href) ?? false,
+    hoverUnderline: linkUnderline === "hover",
     copy: (code) => copyCode.current?.(code),
     imageClick,
     renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
-  }), [contextEnabled, renderImage]);
+  }), [contextEnabled, renderImage, linkUnderline]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
   const firstHighlighted = useRef<NodeHandle | null>(null);
@@ -345,7 +349,39 @@ function blockId(index: number | undefined): string | undefined {
   return index != null ? `md:${index}` : undefined;
 }
 
+function linkRuns(spans: { start: number; end: number; link?: string | null }[]): (number | null)[] {
+  let run: { href: string; end: number; start: number } | null = null;
+  return spans.map((span) => {
+    if (!span.link) return null;
+    const start = run !== null && run.href === span.link && run.end === span.start ? run.start : span.start;
+    run = { href: span.link, end: span.end, start };
+    return start;
+  });
+}
+
+function useLinkHover(nav?: Nav) {
+  const [over, setOver] = useState<number | null>(null);
+  const handlers = (spans: MarkdownSpan[]) => {
+    if (!nav?.hoverUnderline || !spans.some((s) => s.link)) return undefined;
+    const runs = linkRuns(spans);
+    return {
+      onMouseMove: (event: MouseMoveEvent) => {
+        const hit = event.offset == null ? -1 : spans.findIndex((s) => s.link && s.start <= event.offset! && event.offset! < s.end);
+        setOver(hit < 0 ? null : runs[hit]);
+      },
+      onMouseLeave: () => setOver(null),
+    };
+  };
+  const underlined = (styled: TextSpan[] | undefined) => {
+    if (!nav?.hoverUnderline || !styled) return styled;
+    const runs = linkRuns(styled);
+    return styled.map((span, at) => (span.link ? { ...span, underline: span.underline && runs[at] === over } : span));
+  };
+  return { handlers, underlined };
+}
+
 function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }: BlockProps) {
+  const hover = useLinkHover(nav);
   switch (block.kind) {
     case "heading": {
       const scale = HEADING_SCALE[block.level - 1] ?? 1;
@@ -358,8 +394,9 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
             else nav.anchors.current.delete(slug);
           }}
           style={{ fontSize: rem * scale, color: theme.fg }}
-          spans={styledSpans(block.text, block.spans, theme, { bold: true, cover: true })}
+          spans={hover.underlined(styledSpans(block.text, block.spans, theme, { bold: true, cover: true }))}
           {...linkHandlers(block.spans, nav)}
+          {...hover.handlers(block.spans)}
         >
           {block.text}
         </Text>
@@ -415,14 +452,16 @@ function Paragraph({
   index?: number;
   opts?: { bold?: boolean; cover?: boolean };
 }) {
+  const hover = useLinkHover(nav);
   const marked = nav && withLinkMarks(text, spans, nav);
   if (!marked) {
     return (
       <Text
         id={blockId(index)}
         style={{ color: theme.fg }}
-        spans={styledSpans(text, spans, theme, opts)}
+        spans={hover.underlined(styledSpans(text, spans, theme, opts))}
         {...linkHandlers(spans, nav)}
+        {...hover.handlers(spans)}
       >
         {text}
       </Text>
@@ -436,7 +475,7 @@ function Paragraph({
       id={blockId(index)}
       text={marked.text}
       marks={marked.marks.map(({ id, offset }) => ({ id, offset }))}
-      spans={styled}
+      spans={hover.underlined(styled)}
       style={{ color: theme.fg, wrap: true, selectable: true }}
       renderMark={(id) => {
         const found = marked.marks.find((m) => m.id === id);
@@ -452,6 +491,7 @@ function Paragraph({
         ) : null;
       }}
       {...linkHandlers(marked.spans, nav)}
+      {...hover.handlers(marked.spans)}
     />
   );
 }
