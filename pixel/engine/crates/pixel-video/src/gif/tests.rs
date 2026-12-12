@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use gif::DisposalMethod;
 
-use crate::{Playback, Player, Still, Tolerance};
+use crate::{Command, Event, Playback, Player, Still, Surfaces, Tolerance, Videos};
 
 const CLEAR: u8 = 255;
 
@@ -239,4 +239,50 @@ fn an_opaque_still_is_written_without_alpha() {
     still.write_png(&mut png).unwrap();
     let reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().unwrap();
     assert_eq!(reader.info().color_type, png::ColorType::Rgb);
+}
+
+#[derive(Default)]
+struct Screen {
+    shown: Vec<u8>,
+}
+
+impl Surfaces for Screen {
+    fn draw_size(&self, _surface: u32) -> Option<(u32, u32)> {
+        Some((1, 1))
+    }
+
+    fn write(&mut self, _surface: u32, _width: u32, _height: u32, bgra: &[u8], _stride: usize) {
+        self.shown.push(bgra[0]);
+    }
+
+    fn delete(&mut self, _surface: u32) {}
+}
+
+fn tick_until(videos: &mut Videos, screen: &mut Screen, events: &mut Vec<Event>, what: &str, done: impl Fn(&Screen, &[Event]) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !done(screen, events) {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}: shown {:?}, events {events:?}", screen.shown);
+        videos.tick(screen, events);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_last_frame_much_shorter_than_the_others_is_still_reached() {
+    let path = saved(&encoded(1, 1, &[drawn(20, DisposalMethod::Keep, 0, &[10]), drawn(20, DisposalMethod::Keep, 0, &[20]), drawn(2, DisposalMethod::Keep, 0, &[30])]));
+    let (mut videos, mut screen, mut events) = (Videos::default(), Screen::default(), Vec::new());
+    videos.apply(&mut screen, &mut events, Command::Open { id: 1, path, surface: 7 });
+    videos.apply(&mut screen, &mut events, Command::Seek { id: 1, ms: 420.0, exact: true });
+    tick_until(&mut videos, &mut screen, &mut events, "the last frame", |screen, _| screen.shown.last() == Some(&30));
+    videos.apply(&mut screen, &mut events, Command::Seek { id: 1, ms: 0.0, exact: true });
+    tick_until(&mut videos, &mut screen, &mut events, "the first frame", |screen, _| screen.shown.last() == Some(&10));
+    screen.shown.clear();
+    events.clear();
+    let started = Instant::now();
+    videos.apply(&mut screen, &mut events, Command::Play { id: 1 });
+    tick_until(&mut videos, &mut screen, &mut events, "the end", |_, events| events.contains(&Event::State { id: 1, playback: Playback::Ended }));
+    let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+    assert!(elapsed >= 400.0, "the clip lasts 420 ms and ended after {elapsed} ms");
+    tick_until(&mut videos, &mut screen, &mut events, "the last frame to stay", |screen, _| screen.shown.last() == Some(&30));
+    assert!(screen.shown.starts_with(&[20]), "{:?}", screen.shown);
 }

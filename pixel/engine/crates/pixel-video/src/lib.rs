@@ -72,6 +72,9 @@ pub trait Player {
     fn set_muted(&mut self, muted: bool);
     fn set_frame_size(&mut self, size: Option<(u32, u32)>);
     fn take_frame(&mut self, read: &mut dyn FnMut(Frame<'_>)) -> bool;
+    fn last_frame_ms(&self) -> Option<f64> {
+        None
+    }
 }
 
 pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {

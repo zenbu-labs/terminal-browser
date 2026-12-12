@@ -261,6 +261,10 @@ impl Player for GifPlayer {
         }
         shown
     }
+
+    fn last_frame_ms(&self) -> Option<f64> {
+        Some(self.index.start_us(self.index.frames() - 1) as f64 / 1000.0)
+    }
 }
 
 impl Drop for GifPlayer {
