@@ -2257,6 +2257,23 @@ fn a_list_anchored_to_its_end_lays_out_its_whole_last_screen_at_once() {
 }
 
 #[test]
+fn a_list_keeps_its_place_when_many_rows_are_added_between_the_screen_and_the_last_row() {
+    let rows = |added: usize| {
+        let mut list = list_of(10 + added, |_| 40.0, Style::default());
+        let last = list[0].children.remove(9);
+        list[0].children.push(last);
+        list
+    };
+    let mut tree = tree_of((40.0, 100.0), rows(0));
+    let list = tree.find("list").unwrap();
+    scroll_list(&mut tree, 200.0);
+    tree.reconcile(Desc { children: rows(40), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 200.0);
+    assert_eq!(tree.rect(tree.find("row5").unwrap()).unwrap().y, 0.0);
+}
+
+#[test]
 fn a_list_following_its_end_stays_there_while_rows_are_added_above() {
     let height = |i: usize| 10.0 + (i % 3) as f32 * 10.0;
     let style = Style { scroll_anchor: ScrollAnchor::End, ..Style::default() };

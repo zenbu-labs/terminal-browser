@@ -365,6 +365,7 @@ pub(crate) struct RNode {
     pub extent: PxRect,
     pub offscreen: bool,
     pub list_y: f32,
+    pub list_placed: bool,
     pub measured_width: f32,
     pub list_height: f32,
     list_width: f32,
@@ -782,6 +783,7 @@ impl Tree {
             extent: PxRect::ZERO,
             offscreen: false,
             list_y: 0.0,
+            list_placed: false,
             measured_width: f32::NAN,
             list_height: 0.0,
             list_width: f32::NAN,
@@ -1720,15 +1722,13 @@ impl Tree {
                 tree.taffy.layout(node.taffy).map_or(estimate, |l| l.size.height)
             }
         };
-        let anchor = if follow_end {
-            rows.len().saturating_sub(1)
-        } else {
-            rows.partition_point(|&row| {
-                let node = self.node(row);
-                node.list_y + height(self, row) <= position
-            })
-            .min(rows.len().saturating_sub(1))
-        };
+        let placed: Vec<usize> = (0..rows.len()).filter(|&index| self.node(rows[index]).list_placed).collect();
+        let top_row = placed
+            .get(placed.partition_point(|&index| self.node(rows[index]).list_y + height(self, rows[index]) <= position))
+            .or(placed.last())
+            .copied()
+            .unwrap_or(0);
+        let anchor = if follow_end { rows.len().saturating_sub(1) } else { top_row };
         let anchor_y = rows.get(anchor).map_or(0.0, |&row| self.node(row).list_y);
         let text_anchor = (!follow_end && node.list_width != width)
             .then(|| {
@@ -1743,12 +1743,6 @@ impl Tree {
                 })
             })
             .flatten();
-        let top_row = rows
-            .partition_point(|&row| {
-                let node = self.node(row);
-                node.list_y + height(self, row) <= position
-            })
-            .min(rows.len().saturating_sub(1));
         let top_y = rows.get(top_row).map_or(0.0, |&row| self.node(row).list_y);
         let mut first_changed = usize::MAX;
         let mut measure = |tree: &mut Self, index: usize| {
@@ -1843,7 +1837,9 @@ impl Tree {
         for &row in &rows[from..] {
             pending |= stale(self, row);
             let h = height(self, row);
-            self.node_mut(row).list_y = y;
+            let node = self.node_mut(row);
+            node.list_y = y;
+            node.list_placed = true;
             if !self.node(row).hidden {
                 y += h + gap;
                 shown += 1;
