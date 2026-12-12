@@ -158,8 +158,19 @@ impl Engine {
                 let local = self.comp.to_local(view, point);
                 self.active_view = view;
                 let tree = &self.comp.views[view].tree;
-                let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.context_menu_events);
-                let offset = path.first().and_then(|&node| tree.offset_at_point(node, local, &self.fonts));
+                let mut path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.context_menu_events);
+                let mut offset = None;
+                path.retain(|&id| {
+                    let Some(node) = tree.get(id) else { return false };
+                    let hit = tree.character_at_point(id, local, &self.fonts);
+                    if node.link_menu_only && !hit.is_some_and(|at| {
+                        node.links.iter().any(|link| link.start <= at && at < link.end)
+                    }) {
+                        return false;
+                    }
+                    offset = offset.or(hit);
+                    true
+                });
                 if path.is_empty() && self.default_menu && !tree.surface_at(local.0, local.1) {
                     self.open_menu(view, local);
                 }

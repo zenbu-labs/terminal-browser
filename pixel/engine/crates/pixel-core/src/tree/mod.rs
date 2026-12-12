@@ -260,6 +260,7 @@ pub struct Props {
     pub hover_events: bool,
     pub outside_click_events: bool,
     pub context_menu_events: bool,
+    pub link_menu_only: bool,
     pub modal: bool,
     pub drag_events: bool,
     pub selection_events: bool,
@@ -342,6 +343,7 @@ pub(crate) struct RNode {
     pub hover_events: bool,
     pub outside_click_events: bool,
     pub context_menu_events: bool,
+    pub link_menu_only: bool,
     pub modal: bool,
     pub drag_events: bool,
     pub selection_events: bool,
@@ -757,6 +759,7 @@ impl Tree {
             hover_events: props.hover_events,
             outside_click_events: props.outside_click_events,
             context_menu_events: props.context_menu_events,
+            link_menu_only: props.link_menu_only,
             modal: props.modal,
             drag_events: props.drag_events,
             selection_events: props.selection_events,
@@ -973,6 +976,7 @@ impl Tree {
         node.hover_events = props.hover_events;
         node.outside_click_events = props.outside_click_events;
         node.context_menu_events = props.context_menu_events;
+        node.link_menu_only = props.link_menu_only;
         let modal_changed = node.modal != props.modal;
         node.modal = props.modal;
         node.drag_events = props.drag_events;
@@ -3051,6 +3055,21 @@ impl Tree {
             geometry.max_width,
             marks,
         ))
+    }
+
+    pub(crate) fn character_at_point(
+        &self,
+        id: NodeId,
+        point: (f32, f32),
+        fonts: &[crate::fonts::Font],
+    ) -> Option<usize> {
+        let text = Tree::text_of(self, id)?;
+        let geometry = self.text_geometry(id)?;
+        if fonts.is_empty() || point.0 < geometry.origin.0 || point.1 < geometry.origin.1 {
+            return None;
+        }
+        let range = geometry.char_at(text, self.get(id)?.marks(), point, fonts);
+        (!range.is_empty()).then_some(range.start)
     }
 
     pub fn doc_selection(&self) -> Option<DocSelection> {

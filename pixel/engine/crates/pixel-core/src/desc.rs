@@ -42,6 +42,7 @@ impl Desc {
             hover_events: false,
             outside_click_events: false,
             context_menu_events: false,
+            link_menu_only: false,
             modal: false,
             drag_events: false,
             selection_events: false,

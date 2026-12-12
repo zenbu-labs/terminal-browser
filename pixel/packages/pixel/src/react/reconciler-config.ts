@@ -167,6 +167,7 @@ export interface TextSpan {
 }
 
 export interface TextProps extends PointerHandlers {
+  linkMenuOnly?: boolean;
   style?: Style;
   id?: string;
   spans?: TextSpan[];
@@ -256,6 +257,7 @@ export interface InputProps extends PointerHandlers {
 }
 
 export interface MarkedTextProps {
+  linkMenuOnly?: boolean;
   style?: Style;
   id?: string;
   text: string;
@@ -466,6 +468,7 @@ function serializeProps(
     hoverEvents: !!(props.onMouseEnter || props.onMouseLeave),
     outsideClickEvents: !!props.onClickOutside,
     contextMenuEvents: listens(props, "onContextMenu"),
+    linkMenuOnly: "linkMenuOnly" in props && props.linkMenuOnly,
     modal: !!props.modal,
     dragEvents: listens(props, "onDrag"),
     selectionEvents: !!props.onSelection,

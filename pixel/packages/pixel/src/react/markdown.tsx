@@ -48,6 +48,7 @@ type Anchors = MutableRefObject<Map<string, NodeHandle>>;
 
 interface Nav {
   anchors: Anchors;
+  contextEnabled: boolean;
   context: React.RefObject<MarkdownProps["onLinkContextMenu"]>;
   follow: (href: string) => void;
   linkMark: (href: string) => ReactNode | null;
@@ -83,7 +84,9 @@ export function Markdown({
   imageClick.current = onImageClick;
   const mark = useRef(linkMark);
   mark.current = linkMark;
-  const nav = useRef<Nav>({
+  const contextEnabled = Boolean(onLinkContextMenu);
+  const nav = useMemo<Nav>(() => ({
+    contextEnabled,
     anchors,
     context,
     follow: (href) => {
@@ -96,7 +99,7 @@ export function Markdown({
     linkMark: (href) => mark.current?.(href) ?? null,
     copy: (code) => copyCode.current?.(code),
     imageClick,
-  });
+  }), [contextEnabled]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
   const firstHighlighted = useRef<NodeHandle | null>(null);
@@ -112,7 +115,7 @@ export function Markdown({
       block,
       index,
       slug: slugs.get(index),
-      nav: nav.current,
+      nav,
       theme,
       rem,
       codeFamily,
@@ -256,6 +259,7 @@ const Block = memo(
     );
   },
   (a, b) =>
+    a.nav === b.nav &&
     a.theme === b.theme &&
     a.rem === b.rem &&
     a.codeFamily === b.codeFamily &&
@@ -475,7 +479,8 @@ function linkHandlers(spans: MarkdownSpan[], nav?: Nav) {
   };
   return {
     onClick: (event: ClickEvent) => handle(event, nav.follow),
-    onContextMenu: nav.context.current
+    linkMenuOnly: true,
+    onContextMenu: nav.contextEnabled
       ? (event: ContextMenuEvent) => handle(event, (href) => nav.context.current?.(href, event))
       : undefined,
   };
