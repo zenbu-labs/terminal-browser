@@ -890,6 +890,28 @@ fn a_copy_blended_background_replaces_the_content_under_it() {
 }
 
 #[test]
+fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opaque_area_under_it() {
+    let page = Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), background: Some(Paint::Solid([200, 0, 0, 255])), opaque: true, ..Style::default() },
+        children: vec![Desc {
+            style: Style { width: Dimension::Px(20.0), height: Dimension::Px(20.0), background: Some(Paint::Solid([255, 255, 255, 128])), background_blend: BlendMode::Source, ..Style::default() },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    };
+    let tree = tree_of((40.0, 40.0), vec![page]);
+    let scene = record_scene(&tree, &[font()]);
+    let covered = pixel_core::surfaces::Rect { x: 0, y: 0, w: 20, h: 20 };
+    assert!(crate::opaque_areas(&scene.root).areas.iter().all(|area| !area.rect.intersects(covered)), "the page is no longer opaque where the fill replaced it");
+    let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 40), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
+    let frame = pixel_core::scene::Frame { window: (40, 40), fonts: &[font()], views: &views, divider: None, overlay: &[], relayout: false };
+    let mut raster = crate::Raster::new();
+    let shown = raster.render(&frame, crate::RasterOptions::default());
+    assert!(!shown.premultiplied);
+    assert_eq!(pixel(shown.canvas, 10, 10), [255, 255, 255, 128], "straight alpha, not darkened by its own alpha");
+}
+
+#[test]
 fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
     let mut list = sections(10);
     list[0].style.height = Dimension::Px(100.0);

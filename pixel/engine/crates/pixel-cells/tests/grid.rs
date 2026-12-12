@@ -117,6 +117,10 @@ fn a_copy_blended_box_hides_the_text_under_it() {
     assert_eq!(handle.snapshot(), "under\nbeside\n", "a translucent fill keeps the text under it");
     show(&mut engine, column(vec![text("under"), text("beside"), cover(pixel_core::BlendMode::Source)]));
     assert_eq!(handle.snapshot(), "\nbeside\n");
+    let mut fade = cover(pixel_core::BlendMode::Source);
+    fade.style.background = Some(Paint::Gradient(pixel_core::LinearGradient { from: (0.0, 0.0), to: (1.0, 0.0), stops: vec![(0.0, [60, 60, 60, 100]), (1.0, [60, 60, 60, 0])] }));
+    show(&mut engine, column(vec![text("under"), text("beside"), fade]));
+    assert_eq!(handle.snapshot(), "\nbeside\n", "a gradient hides the text even where it fades to nothing");
 }
 
 #[test]

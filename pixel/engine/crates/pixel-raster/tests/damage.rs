@@ -114,6 +114,14 @@ fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, 
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
     let mut pixels = shown.canvas.pixels.clone();
+    if !shown.premultiplied {
+        for px in pixels.chunks_exact_mut(4) {
+            let a = u32::from(px[3]);
+            for c in &mut px[..3] {
+                *c = ((u32::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+    }
     let stride = size.0 as usize * 4;
     for layer in shown.layers {
         let area = layer.area;

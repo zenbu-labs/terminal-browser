@@ -235,10 +235,10 @@ impl ScenePainter<'_> {
             Op::Rect { rect, color, .. } => self.fill_rect(*rect, *color, false),
             Op::Selection { rect, color } => self.fill_rect(*rect, *color, true),
             Op::Rule { rect, color } => self.rule(*rect, *color),
-            Op::Gradient { rect, gradient, .. } => self.gradient(*rect, gradient),
+            Op::Gradient { rect, gradient, .. } => self.gradient(*rect, gradient, false),
             Op::Blend { rect, paint: Paint::Solid(color), mode: BlendMode::Source, .. } => self.replace(*rect, *color),
             Op::Blend { rect, paint: Paint::Solid(color), .. } => self.fill_rect(*rect, *color, false),
-            Op::Blend { rect, paint: Paint::Gradient(gradient), .. } => self.gradient(*rect, gradient),
+            Op::Blend { rect, paint: Paint::Gradient(gradient), mode, .. } => self.gradient(*rect, gradient, *mode == BlendMode::Source),
             Op::Border { rect, radius, color, .. } => self.border(*rect, radius.iter().any(|r| *r > 0.0), *color),
             Op::Text(text) => self.text_op(text),
             Op::Caret(caret) => {
@@ -315,13 +315,11 @@ impl ScenePainter<'_> {
             return self.fill_rect(rect, color, false);
         }
         let area = area.intersect(self.clip());
-        let bg = blend(color, self.base);
         for y in area.y0..area.y1 {
             for x in area.x0..area.x1 {
-                let Some(i) = self.at(x, y) else { continue };
-                self.grid.blank(i);
-                self.grid.bg_rgb[i] = bg;
-                self.grid.attrs[i] = 0;
+                if let Some(i) = self.at(x, y) {
+                    self.replace_cell(i, color);
+                }
             }
         }
     }
@@ -414,7 +412,7 @@ impl ScenePainter<'_> {
         }
     }
 
-    fn gradient(&mut self, rect: PxRect, gradient: &LinearGradient) {
+    fn gradient(&mut self, rect: PxRect, gradient: &LinearGradient, replace: bool) {
         let area = self.area(rect).intersect(self.clip());
         if area.is_empty() || gradient.stops.is_empty() {
             return;
@@ -427,9 +425,18 @@ impl ScenePainter<'_> {
                 let fy = (((y - self.origin.1) as f32 + 0.5) * self.cell.1 - rect.y) / rect.h.max(1.0);
                 let t = if length > 0.0 { ((fx - gradient.from.0) * dx + (fy - gradient.from.1) * dy) / length } else { 0.0 };
                 let color = sample(&gradient.stops, t.clamp(0.0, 1.0));
-                self.fill(Area { x0: x, y0: y, x1: x + 1, y1: y + 1 }, color, true);
+                match self.at(x, y) {
+                    Some(i) if replace => self.replace_cell(i, color),
+                    _ => self.fill(Area { x0: x, y0: y, x1: x + 1, y1: y + 1 }, color, true),
+                }
             }
         }
+    }
+
+    fn replace_cell(&mut self, i: usize, color: [u8; 4]) {
+        self.grid.blank(i);
+        self.grid.bg_rgb[i] = blend(color, self.base);
+        self.grid.attrs[i] = 0;
     }
 
     fn border(&mut self, rect: PxRect, rounded: bool, color: [u8; 4]) {
