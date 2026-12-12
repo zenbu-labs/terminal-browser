@@ -661,3 +661,18 @@ fn a_mouse_move_reports_the_character_to_a_listening_parent_of_plain_text() {
         .collect();
     assert_eq!(offsets, vec![(Some(0), vec![parent])]);
 }
+
+#[test]
+fn the_pointer_is_over_a_link_only_on_the_linked_characters() {
+    let mut engine = engine();
+    let links = vec![crate::tree::TextLink { start: 6, end: 11, target: "https://example.com".into() }];
+    add(&mut engine, None, Props { style: sized(200.0, 40.0), text: Some("hello world".into()), links, ..Props::default() });
+    pump(&mut engine);
+    let over: Vec<bool> = (0..200).map(|x| engine.comp.views[0].tree.over_link(x as f32, 5.0, &engine.fonts)).collect();
+    let first = over.iter().position(|&hit| hit).unwrap();
+    let last = over.iter().rposition(|&hit| hit).unwrap();
+    assert!(first > 0 && !over[..first].contains(&true));
+    assert!(over[first..=last].iter().all(|&hit| hit));
+    assert!(last < 199);
+    assert!(!engine.comp.views[0].tree.over_link(first as f32 + 1.0, 60.0, &engine.fonts));
+}

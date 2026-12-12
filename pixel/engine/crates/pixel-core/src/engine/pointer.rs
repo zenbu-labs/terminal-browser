@@ -357,7 +357,8 @@ impl Engine {
         } else {
             let view = self.comp.view_at(point.0);
             let local = self.comp.to_local(view, point);
-            self.comp.views[view].tree.pointer_shape_at(local.0, local.1)
+            let tree = &self.comp.views[view].tree;
+            if tree.over_link(local.0, local.1, &self.fonts) { "pointer" } else { tree.pointer_shape_at(local.0, local.1) }
         };
         if self.pointer_shape.as_deref() == Some(shape) {
             return;

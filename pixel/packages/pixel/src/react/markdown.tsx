@@ -481,6 +481,7 @@ function Paragraph({
         const found = marked.marks.find((m) => m.id === id);
         return found ? (
           <Box
+            style={{ pointerShape: "pointer" }}
             onClick={(event) => {
               event.stopPropagation();
               nav.follow(found.href);

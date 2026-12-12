@@ -198,7 +198,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `ellipsis` | `boolean \| { range?: [start, end], at?: "end" \| "start" \| "middle", marker? }`. A line that doesn't wrap and is too wide for its box is cut and shows `marker` (`"…"` by default) where it was cut. `range` is the part that gives way, as UTF-8 byte offsets into the text (the whole line when unset), and `at` is where in it the cut goes. Text with spans is cut too; the marker takes the look of the text just before the cut. `Bash(` + args + `)` with `range` over the args keeps the closing paren. In a row, text with `ellipsis` shrinks to fit like any clipped box rather than holding the row open at its full width; a `minWidth` still holds |
 | `scrollbar` | `ScrollbarStyle`: `width`, `hoverWidth`, `margin`, `minThumb`, `thumbColor`, `thumbHoverColor`, `trackColor`, and `radius` for the corners of the thumb and track (fully round when unset, `0` for square corners) |
 | `selectionMode` | `"text" \| "unified"` |
-| `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...) |
+| `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...). Text under a span with a `link` always shows `"pointer"` |
 | `pointerEvents` | `"auto" \| "none"`, inherited. `"none"` lets the pointer pass through the node and its children; a child can set `"auto"` to take it again |
 
 `Color` = `[r, g, b, a] \| [r, g, b] \| "#rgb" \| "#rgba" \| "#rrggbb" \| "#rrggbbaa"`. There is no `minHeight`.
