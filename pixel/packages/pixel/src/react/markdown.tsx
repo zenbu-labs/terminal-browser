@@ -10,7 +10,7 @@ import {
   type MarkdownSpan,
 } from "./native";
 import type { Color, FontFamily } from "./styles";
-import type { ClickEvent, TextSpan } from "./reconciler-config";
+import type { ClickEvent, ContextMenuEvent, TextSpan } from "./reconciler-config";
 
 export interface MarkdownTheme {
   fg: Color;
@@ -30,6 +30,7 @@ export interface MarkdownProps {
   streaming?: boolean;
   /** The family code blocks draw in. */
   codeFamily?: FontFamily;
+  onLinkContextMenu?: (href: string, event: ContextMenuEvent) => void;
   onLinkClick?: (href: string) => void;
   linkMark?: (href: string) => ReactNode | null;
   onCopyCode?: (code: string) => void;
@@ -47,6 +48,7 @@ type Anchors = MutableRefObject<Map<string, NodeHandle>>;
 
 interface Nav {
   anchors: Anchors;
+  context: React.RefObject<MarkdownProps["onLinkContextMenu"]>;
   follow: (href: string) => void;
   linkMark: (href: string) => ReactNode | null;
   copy: (code: string) => void;
@@ -60,6 +62,7 @@ export function Markdown({
   streaming,
   codeFamily,
   onLinkClick,
+  onLinkContextMenu,
   linkMark,
   onCopyCode,
   onImageClick,
@@ -70,6 +73,8 @@ export function Markdown({
   const groups = useMemo(() => groupQuotes(blocks), [blocks]);
   const slugs = useMemo(() => headingSlugs(blocks), [blocks]);
   const anchors = useRef(new Map<string, NodeHandle>());
+  const context = useRef(onLinkContextMenu);
+  context.current = onLinkContextMenu;
   const external = useRef(onLinkClick);
   external.current = onLinkClick;
   const copyCode = useRef(onCopyCode);
@@ -80,6 +85,7 @@ export function Markdown({
   mark.current = linkMark;
   const nav = useRef<Nav>({
     anchors,
+    context,
     follow: (href) => {
       if (href.startsWith("#")) {
         anchors.current.get(href.slice(1))?.scrollIntoView(true); // bad api
@@ -334,7 +340,7 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
           }}
           style={{ fontSize: rem * scale, color: theme.fg }}
           spans={styledSpans(block.text, block.spans, theme, { bold: true, cover: true })}
-          onClick={linkClick(block.spans, nav)}
+          {...linkHandlers(block.spans, nav)}
         >
           {block.text}
         </Text>
@@ -389,7 +395,7 @@ function Paragraph({
         id={blockId(index)}
         style={{ color: theme.fg }}
         spans={styledSpans(text, spans, theme, opts)}
-        onClick={linkClick(spans, nav)}
+        {...linkHandlers(spans, nav)}
       >
         {text}
       </Text>
@@ -418,7 +424,7 @@ function Paragraph({
           </Box>
         ) : null;
       }}
-      onClick={linkClick(marked.spans, nav)}
+      {...linkHandlers(marked.spans, nav)}
     />
   );
 }
@@ -456,16 +462,22 @@ function withLinkMarks(text: string, spans: MarkdownSpan[], nav: Nav) {
   };
 }
 
-function linkClick(spans: MarkdownSpan[], nav?: Nav) {
+function linkHandlers(spans: MarkdownSpan[], nav?: Nav) {
   if (!nav || !spans.some((s) => s.link)) return undefined;
-  return (event: ClickEvent) => {
+  const handle = (event: ClickEvent, follow: (href: string) => void) => {
     if (event.offset == null) return;
     const hit = spans.find(
       (s) => s.link && s.start <= event.offset! && event.offset! < s.end
     );
     if (!hit?.link) return;
     event.stopPropagation();
-    nav.follow(hit.link);
+    follow(hit.link);
+  };
+  return {
+    onClick: (event: ClickEvent) => handle(event, nav.follow),
+    onContextMenu: nav.context.current
+      ? (event: ContextMenuEvent) => handle(event, (href) => nav.context.current?.(href, event))
+      : undefined,
   };
 }
 

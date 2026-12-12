@@ -18,6 +18,7 @@ export interface ClickEvent extends PropagatingEvent {
 }
 
 export interface ContextMenuEvent extends PropagatingEvent {
+  offset?: number;
   x: number;
   y: number;
 }

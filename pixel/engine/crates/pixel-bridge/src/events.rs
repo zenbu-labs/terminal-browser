@@ -99,8 +99,9 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::RightClick { view, path, x, y } => json!({
+        EngineEvent::RightClick { view, path, x, y, offset } => json!({
             "type": "rightClick",
+            "offset": offset,
             "view": view,
             "targets": ids.get(*view)?.exts(path),
             "x": x,

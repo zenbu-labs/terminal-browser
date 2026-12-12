@@ -90,6 +90,7 @@ pub enum EngineEvent {
         y: f32,
     },
     RightClick {
+        offset: Option<usize>,
         view: usize,
         path: Vec<NodeId>,
         x: f32,
