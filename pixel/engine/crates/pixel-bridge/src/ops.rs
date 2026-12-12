@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 
 use pixel_core::{
-    Align, Axis, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
+    Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
     CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
@@ -695,6 +695,37 @@ impl CornerRadiusDto {
     }
 }
 
+fn blend_mode(name: &str) -> BlendMode {
+    match name {
+        "copy" => BlendMode::Source,
+        "source-in" => BlendMode::SourceIn,
+        "source-out" => BlendMode::SourceOut,
+        "source-atop" => BlendMode::SourceAtop,
+        "destination-over" => BlendMode::DestinationOver,
+        "destination-in" => BlendMode::DestinationIn,
+        "destination-out" => BlendMode::DestinationOut,
+        "destination-atop" => BlendMode::DestinationAtop,
+        "xor" => BlendMode::Xor,
+        "lighter" => BlendMode::Plus,
+        "multiply" => BlendMode::Multiply,
+        "screen" => BlendMode::Screen,
+        "overlay" => BlendMode::Overlay,
+        "darken" => BlendMode::Darken,
+        "lighten" => BlendMode::Lighten,
+        "color-dodge" => BlendMode::ColorDodge,
+        "color-burn" => BlendMode::ColorBurn,
+        "hard-light" => BlendMode::HardLight,
+        "soft-light" => BlendMode::SoftLight,
+        "difference" => BlendMode::Difference,
+        "exclusion" => BlendMode::Exclusion,
+        "hue" => BlendMode::Hue,
+        "saturation" => BlendMode::Saturation,
+        "color" => BlendMode::Color,
+        "luminosity" => BlendMode::Luminosity,
+        _ => BlendMode::SourceOver,
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct StyleDto {
@@ -722,6 +753,7 @@ struct StyleDto {
     justify_content: Option<String>,
     align_items: Option<String>,
     background: Option<PaintDto>,
+    background_blend: Option<String>,
     mask: Option<MaskDto>,
     backdrop_filter: Option<Vec<FilterDto>>,
     corner_radius: Option<CornerRadiusDto>,
@@ -867,6 +899,7 @@ impl StyleDto {
                 _ => None,
             }),
             background: self.background.map(PaintDto::into_paint),
+            background_blend: self.background_blend.as_deref().map_or(BlendMode::SourceOver, blend_mode),
             mask: self.mask.map(MaskDto::into_mask),
             backdrop_filter: self.backdrop_filter.unwrap_or_default().into_iter().filter_map(FilterDto::into_filter).collect(),
             corner_radius: self.corner_radius.map_or([0.0; 4], CornerRadiusDto::into_radii),
@@ -1849,7 +1882,7 @@ mod key_ack_tests {
 #[cfg(test)]
 mod effect_style_tests {
     use super::StyleDto;
-    use pixel_core::{CutAt, Ellipsis, Filter, StopAt};
+    use pixel_core::{BlendMode, CutAt, Ellipsis, Filter, StopAt};
 
     #[test]
     fn mask_stops_read_fractions_and_pixel_distances_and_backdrop_filters_drop_empty_blurs() {
@@ -1863,6 +1896,10 @@ mod effect_style_tests {
         let mask = style.mask.unwrap();
         assert_eq!(mask.stops, vec![(StopAt::Fraction(0.0), 0.0), (StopAt::Px(48.0), 1.0)]);
         assert_eq!(style.backdrop_filter, vec![Filter::Blur(6.0)]);
+        let mut blend = |json: &str| serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts).background_blend;
+        assert_eq!(blend(r#"{"backgroundBlend":"copy"}"#), BlendMode::Source);
+        assert_eq!(blend(r#"{"backgroundBlend":"destination-out"}"#), BlendMode::DestinationOut);
+        assert_eq!(blend("{}"), BlendMode::SourceOver);
         let mut ellipsis = |json: &str| serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts).ellipsis;
         assert_eq!(ellipsis(r#"{"ellipsis":false}"#), None);
         assert_eq!(ellipsis(r#"{"ellipsis":true}"#), Some(Ellipsis::default()));

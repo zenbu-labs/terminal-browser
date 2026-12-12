@@ -114,6 +114,14 @@ fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, 
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
     let mut pixels = shown.canvas.pixels.clone();
+    if !shown.premultiplied {
+        for px in pixels.chunks_exact_mut(4) {
+            let a = u32::from(px[3]);
+            for c in &mut px[..3] {
+                *c = ((u32::from(*c) * a + 127) / 255) as u8;
+            }
+        }
+    }
     let stride = size.0 as usize * 4;
     for layer in shown.layers {
         let area = layer.area;
@@ -496,6 +504,9 @@ impl Model {
         if rng.chance(20) {
             style.hover_background = Some(rng.color());
         }
+        if rng.chance(10) {
+            style.background_blend = BlendMode::Source;
+        }
         match rng.below(6) {
             0 => style.overflow = Overflow::Hidden,
             1 => {
@@ -673,6 +684,10 @@ fn transcript_row(i: usize, rng: &mut Rng) -> Desc {
         style.position = Position::Sticky;
         style.inset = Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() };
         style.background = solid([40, 40, 60, 255]);
+        if rng.chance(25) {
+            style.background = solid([40, 40, 60, 120]);
+            style.background_blend = BlendMode::Source;
+        }
     }
     let mut children = vec![body];
     if rng.chance(15) {

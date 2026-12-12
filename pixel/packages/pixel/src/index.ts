@@ -112,6 +112,7 @@ export type {
   MaskStop,
   InsetEdges,
   InsetValue,
+  BlendMode,
   PointerShape,
   ScrollbarStyle,
   Style,

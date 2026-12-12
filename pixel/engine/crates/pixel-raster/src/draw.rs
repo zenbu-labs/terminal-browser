@@ -132,6 +132,7 @@ impl Painter<'_> {
                 canvas.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, [0.0; 4], *color)
             }
             Op::Gradient { rect, radius, gradient } => canvas.fill_rounded_rect_gradient(rect.x, rect.y, rect.w, rect.h, *radius, gradient),
+            Op::Blend { rect, radius, paint, mode } => canvas.fill_rounded_rect_blended(rect.x, rect.y, rect.w, rect.h, *radius, paint, *mode),
             Op::Border { rect, radius, width, color } => canvas.stroke_rounded_rect(rect.x, rect.y, rect.w, rect.h, *radius, *width, *color),
             Op::Text(text) => self.text(text),
             Op::Caret(caret) => self.caret(caret),

@@ -871,6 +871,63 @@ fn a_scrolled_list_is_described_as_content_that_moves_with_what_is_drawn_over_it
 }
 
 #[test]
+fn a_copy_blended_background_replaces_the_content_under_it() {
+    let cover = |blend: BlendMode| Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), background: Some(Paint::Solid([200, 0, 0, 255])), ..Style::default() },
+        children: vec![Desc {
+            style: Style { width: Dimension::Px(20.0), height: Dimension::Px(20.0), background: Some(Paint::Solid([0, 0, 255, 128])), background_blend: blend, ..Style::default() },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 40.0), vec![cover(BlendMode::Source)]);
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 10, 10), [0, 0, 128, 128], "the red under the box is gone");
+    assert_eq!(pixel(&canvas, 30, 30), [200, 0, 0, 255]);
+    let mut tree = tree_of((40.0, 40.0), vec![cover(BlendMode::SourceOver)]);
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 10, 10)[3], 255, "the default blend keeps the red showing through");
+}
+
+#[test]
+fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opaque_area_under_it() {
+    let page = Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), background: Some(Paint::Solid([200, 0, 0, 255])), opaque: true, ..Style::default() },
+        children: vec![Desc {
+            style: Style { width: Dimension::Px(20.0), height: Dimension::Px(20.0), background: Some(Paint::Solid([255, 255, 255, 128])), background_blend: BlendMode::Source, ..Style::default() },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    };
+    let tree = tree_of((40.0, 40.0), vec![page]);
+    let scene = record_scene(&tree, &[font()]);
+    let covered = pixel_core::surfaces::Rect { x: 0, y: 0, w: 20, h: 20 };
+    assert!(crate::opaque_areas(&scene.root).areas.iter().all(|area| !area.rect.intersects(covered)), "the page is no longer opaque where the fill replaced it");
+    let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 40), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
+    let frame = pixel_core::scene::Frame { window: (40, 40), fonts: &[font()], views: &views, divider: None, overlay: &[], relayout: false };
+    let mut raster = crate::Raster::new();
+    let shown = raster.render(&frame, crate::RasterOptions::default());
+    assert!(!shown.premultiplied);
+    assert_eq!(pixel(shown.canvas, 10, 10), [255, 255, 255, 128], "straight alpha, not darkened by its own alpha");
+}
+
+#[test]
+fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
+    let mut list = sections(10);
+    list[0].style.height = Dimension::Px(100.0);
+    for section in &mut list[0].children {
+        section.children[0].style.background = Some(Paint::Solid([200, 0, 0, 120]));
+        section.children[0].style.background_blend = BlendMode::Source;
+    }
+    let mut tree = tree_of((40.0, 100.0), list);
+    scroll_list(&mut tree, 230.0);
+    let scene = record_scene(&tree, &[font()]);
+    assert!(crate::scroll_layers(&scene.root).is_empty(), "the terminal can only stack the header over the content, which would show through");
+    let canvas = painted(&mut tree, (40, 100), None);
+    assert_eq!(pixel(&canvas, 20, 5), [94, 0, 0, 120], "the header shows no content through its translucent fill");
+}
+
+#[test]
 fn a_list_taller_than_the_window_is_shown_as_a_layer_inside_the_window() {
     let mut list = list_of(300, |_| 20.0, Style::default());
     list[0].style.height = Dimension::Px(250.0);

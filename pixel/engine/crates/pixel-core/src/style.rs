@@ -1,5 +1,7 @@
 pub type Color = [u8; 4];
 
+pub use tiny_skia::BlendMode;
+
 pub const DEFAULT_SELECTION_COLOR: Color = [90, 90, 140, 255];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -305,6 +307,7 @@ pub struct Style {
     pub justify_content: Option<Justify>,
     pub align_items: Option<Align>,
     pub background: Option<Paint>,
+    pub background_blend: BlendMode,
     pub mask: Option<Mask>,
     pub backdrop_filter: Vec<Filter>,
     pub corner_radius: [f32; 4], // i dont love this, maybe deconstruct into sepearte api's
@@ -354,6 +357,7 @@ impl Default for Style {
             justify_content: None,
             align_items: None,
             background: None,
+            background_blend: BlendMode::SourceOver,
             mask: None,
             backdrop_filter: Vec::new(),
             corner_radius: [0.0; 4],

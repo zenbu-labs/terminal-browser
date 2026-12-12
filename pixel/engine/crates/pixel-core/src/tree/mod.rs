@@ -477,6 +477,7 @@ impl RNode {
 
     fn paints(&self) -> bool {
         let background = match &self.style.background {
+            Some(_) if self.style.background_blend != crate::style::BlendMode::SourceOver => true,
             Some(crate::style::Paint::Solid(color)) => color[3] > 0,
             Some(crate::style::Paint::Gradient(_)) => true,
             None => false,

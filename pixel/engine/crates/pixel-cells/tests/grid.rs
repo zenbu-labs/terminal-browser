@@ -99,6 +99,31 @@ fn thin_rules_become_line_glyphs() {
 }
 
 #[test]
+fn a_copy_blended_box_hides_the_text_under_it() {
+    let cover = |blend: pixel_core::BlendMode| Desc {
+        style: Style {
+            position: pixel_core::Position::Absolute,
+            inset: pixel_core::Inset { top: Some(pixel_core::InsetValue::Px(0.0)), left: Some(pixel_core::InsetValue::Px(0.0)), ..Default::default() },
+            width: Dimension::Px(80.0),
+            height: Dimension::Px(20.0),
+            background: Some(Paint::Solid([60, 60, 60, 100])),
+            background_blend: blend,
+            ..Style::default()
+        },
+        ..Desc::default()
+    };
+    let (mut engine, handle) = engine(8, 2, ColorTier::TrueColor);
+    show(&mut engine, column(vec![text("under"), text("beside"), cover(pixel_core::BlendMode::SourceOver)]));
+    assert_eq!(handle.snapshot(), "under\nbeside\n", "a translucent fill keeps the text under it");
+    show(&mut engine, column(vec![text("under"), text("beside"), cover(pixel_core::BlendMode::Source)]));
+    assert_eq!(handle.snapshot(), "\nbeside\n");
+    let mut fade = cover(pixel_core::BlendMode::Source);
+    fade.style.background = Some(Paint::Gradient(pixel_core::LinearGradient { from: (0.0, 0.0), to: (1.0, 0.0), stops: vec![(0.0, [60, 60, 60, 100]), (1.0, [60, 60, 60, 0])] }));
+    show(&mut engine, column(vec![text("under"), text("beside"), fade]));
+    assert_eq!(handle.snapshot(), "\nbeside\n", "a gradient hides the text even where it fades to nothing");
+}
+
+#[test]
 fn a_box_nearly_a_cell_tall_fills_its_row_instead_of_becoming_a_rule() {
     let (mut engine, handle) = engine(8, 2, ColorTier::TrueColor);
     let chip = Desc {

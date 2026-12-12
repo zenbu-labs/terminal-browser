@@ -216,7 +216,7 @@ impl Raster {
             for view in frame.views {
                 let size = view.size;
                 let origin = view.origin_x;
-                let straighten = view.clear[3] < 255;
+                let straighten = view.clear[3] < 255 || effects::has_blend(&view.scene.root);
                 let Some(pixels) = self.views.get(view.view) else { continue };
                 if everything {
                     blit(&mut self.frame, &pixels.canvas, origin, Rect::sized(size.0, size.1), straighten);
