@@ -208,6 +208,7 @@ pub enum EngineEvent {
     MouseMove {
         view: usize,
         path: Vec<NodeId>,
+        offset: Option<usize>,
         x: f32,
         y: f32,
     },

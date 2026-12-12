@@ -218,9 +218,11 @@ impl Engine {
                 let tree = &self.comp.views[view].tree;
                 let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.move_events);
                 if !path.is_empty() {
+                    let offset = path.iter().find_map(|&id| tree.character_at_point(id, local, &self.fonts));
                     out.push(EngineEvent::MouseMove {
                         view,
                         path,
+                        offset,
                         x: local.0,
                         y: local.1,
                     });

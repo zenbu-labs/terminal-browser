@@ -681,7 +681,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "mouseMove": {
-        const move = propagatingEvent({ x: event.x!, y: event.y! });
+        const move = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
         propagate(propsOf(view), event.targets ?? [], "onMouseMove", move);
         break;
       }

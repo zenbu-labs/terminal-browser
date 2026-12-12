@@ -627,3 +627,21 @@ fn focus_that_arrives_as_the_pointer_enters_does_not_click() {
     let (mut engine, _) = clickable_engine(true);
     assert!(clicked(&return_to_pane_over(&mut engine, 10, 10, Duration::ZERO)).is_empty());
 }
+
+#[test]
+fn a_mouse_move_over_text_reports_the_character_under_the_pointer() {
+    let mut engine = engine();
+    add(&mut engine, None, Props { style: sized(200.0, 40.0), text: Some("hello world".into()), move_events: true, ..Props::default() });
+    pump(&mut engine);
+    let offset_at = |engine: &mut Engine, x: i32| {
+        move_to(engine, x, 5).iter().find_map(|event| match event {
+            EngineEvent::MouseMove { offset, .. } => Some(*offset),
+            _ => None,
+        })
+    };
+    let first = offset_at(&mut engine, 2).unwrap().unwrap();
+    let later = offset_at(&mut engine, 60).unwrap().unwrap();
+    assert_eq!(first, 0);
+    assert!(later > first && later < "hello world".len());
+    assert_eq!(offset_at(&mut engine, 190), Some(None));
+}
