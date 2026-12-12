@@ -7,6 +7,7 @@ import {
   parseMarkdown,
   type MarkdownBlock,
   type MarkdownRow,
+  type MarkdownCell,
   type MarkdownSpan,
 } from "./native";
 import type { Color, FontFamily } from "./styles";
@@ -306,7 +307,7 @@ function rowEqual(a: MarkdownRow, b: MarkdownRow): boolean {
         cell.text === b.cells[i].text &&
         spansEqual(cell.spans, b.cells[i].spans) &&
         cell.images.length === b.cells[i].images.length &&
-        cell.images.every((image, j) => image.src === b.cells[i].images[j].src)
+        cell.images.every((image, j) => image.src === b.cells[i].images[j].src && image.at === b.cells[i].images[j].at)
     )
   );
 }
@@ -565,7 +566,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                   flexGrow: weights[c],
                   flexBasis: 0,
                   ...(cell?.images.length
-                    ? { flexDirection: "column" as const, alignItems: CELL_JUSTIFY[align], gap: rem * 0.35 }
+                    ? { flexDirection: "column" as const, alignItems: CELL_JUSTIFY[align], gap: rem * 0.35, minWidth: 0 }
                     : { justifyContent: CELL_JUSTIFY[align] }),
                   border: c > 0 ? { left: [theme.separatorWidth ?? 1, theme.separator] } : undefined,
                   padding: {
@@ -576,17 +577,22 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                   },
                 }}
               >
-                {cell && (cell.images.length === 0 || cell.text.trim()) && (
-                  <Paragraph
-                    text={cell.text}
-                    spans={cell.spans}
-                    theme={theme}
-                    nav={nav}
-                    index={index}
-                    opts={{ bold: r === 0, cover: r === 0 }}
-                  />
-                )}
-                {cell?.images.map((image, i) => <ImageView key={i} src={image.src} theme={theme} rem={rem} nav={nav} />)}
+                {cell &&
+                  cellRuns(cell).map((run, i) =>
+                    "src" in run ? (
+                      <ImageView key={i} src={run.src} theme={theme} rem={rem} nav={nav} />
+                    ) : (
+                      <Paragraph
+                        key={i}
+                        text={run.text}
+                        spans={run.spans}
+                        theme={theme}
+                        nav={nav}
+                        index={index}
+                        opts={{ bold: r === 0, cover: r === 0 }}
+                      />
+                    )
+                  )}
               </Box>
             );
           })}
@@ -594,6 +600,32 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
       ))}
     </Box>
   );
+}
+
+type CellRun = { text: string; spans: MarkdownSpan[] } | { src: string };
+
+function cellRuns(cell: MarkdownCell): CellRun[] {
+  if (cell.images.length === 0) return [{ text: cell.text, spans: cell.spans }];
+  const bytes = Buffer.from(cell.text);
+  const runs: CellRun[] = [];
+  const pushText = (start: number, end: number) => {
+    while (start < end && bytes[start] === 32) start++;
+    while (end > start && bytes[end - 1] === 32) end--;
+    if (start === end) return;
+    const text = bytes.subarray(start, end).toString();
+    const spans = cell.spans
+      .filter((span) => span.end > start && span.start < end)
+      .map((span) => ({ ...span, start: Math.max(span.start, start) - start, end: Math.min(span.end, end) - start }));
+    runs.push({ text, spans });
+  };
+  let at = 0;
+  for (const image of cell.images) {
+    pushText(at, image.at);
+    runs.push({ src: image.src });
+    at = image.at;
+  }
+  pushText(at, bytes.length);
+  return runs;
 }
 
 function CodeBlock({ block, theme, rem, codeFamily, copyable, nav, index }: BlockProps) {

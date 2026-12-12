@@ -144,6 +144,7 @@ export interface MarkdownSpan {
 export interface MarkdownImage {
   src: string;
   alt: string;
+  at: number;
 }
 
 export interface MarkdownCell {

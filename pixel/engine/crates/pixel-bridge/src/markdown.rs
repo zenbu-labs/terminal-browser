@@ -35,6 +35,7 @@ pub struct MarkdownCell {
 pub struct MarkdownImage {
     pub src: String,
     pub alt: String,
+    pub at: u32,
 }
 
 #[cfg_attr(feature = "napi", napi_derive::napi(object))]
@@ -359,7 +360,10 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                     if let Some(src) = b.image.take() {
                         let alt = std::mem::take(&mut b.image_alt);
                         match b.row.is_some() {
-                            true => b.cell_images.push(MarkdownImage { src, alt }),
+                            true => {
+                                let at = b.text.len() as u32;
+                                b.cell_images.push(MarkdownImage { src, alt, at })
+                            }
                             false => b.emit_image(src, alt, &range),
                         }
                     }
@@ -534,9 +538,17 @@ mod tests {
             ["table", "paragraph"]
         );
         let row = &blocks[0].rows[1];
-        assert_eq!(row.cells[0].images, [MarkdownImage { src: "/a.png".into(), alt: "old".into() }]);
-        assert_eq!(row.cells[1].images, [MarkdownImage { src: "/b.png".into(), alt: "new".into() }]);
+        assert_eq!(row.cells[0].images, [MarkdownImage { src: "/a.png".into(), alt: "old".into(), at: 0 }]);
+        assert_eq!(row.cells[1].images, [MarkdownImage { src: "/b.png".into(), alt: "new".into(), at: 0 }]);
         assert_eq!(row.cells[0].text, "");
+    }
+
+    #[test]
+    fn table_cell_images_record_where_they_sit_in_the_text() {
+        let blocks = parse("| a |\n|---|\n| ![x](/x.png) first ![y](/y.png) second |");
+        let cell = &blocks[0].rows[1].cells[0];
+        assert_eq!(cell.text, " first  second");
+        assert_eq!(cell.images.iter().map(|i| i.at).collect::<Vec<_>>(), [0, 7]);
     }
 
     #[test]
