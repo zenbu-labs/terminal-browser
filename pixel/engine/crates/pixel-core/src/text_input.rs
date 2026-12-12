@@ -54,6 +54,7 @@ pub struct InputGeometry {
     pub px: f32,
     pub caret: CaretShape,
     pub max_width: Option<f32>,
+    pub height: f32,
 }
 
 impl InputGeometry {
@@ -103,7 +104,7 @@ impl InputGeometry {
         fonts: &[crate::fonts::Font],
     ) -> PxRect {
         let font = &fonts[self.font.min(fonts.len() - 1)];
-        let (x, y) = caret_point(self.caret, text, cursor, font, self.px, self.max_width, marks);
+        let (x, y) = caret_point(self.caret, text, cursor, font, self.px, self.max_width, self.height, marks);
         PxRect {
             x: self.origin.0 + x,
             y: self.origin.1 + y,
@@ -142,15 +143,17 @@ pub(crate) fn caret_point(
     font: &crate::fonts::Font,
     px: f32,
     wrap: Option<f32>,
+    height: f32,
     marks: &[Mark],
 ) -> (f32, f32) {
     let (x, y) = offset_to_point(text, cursor, font, px, wrap, marks);
     let width = caret_width(shape, text, cursor, font, px, marks);
+    let line = line_height(font, px);
     match wrap {
         Some(room) if shape == CaretShape::Bar => (x.min(room - crate::wrap::WRAP_SLACK - width).max(0.0), y),
         Some(room) if x + width > room => {
-            if cursor >= text.len() {
-                (0.0, y + line_height(font, px))
+            if cursor >= text.len() && y + 2.0 * line <= height + 0.5 {
+                (0.0, y + line)
             } else {
                 (x.min(room - width).max(0.0), y)
             }
@@ -1534,6 +1537,7 @@ mod tests {
             px: 16.0,
             caret: CaretShape::Bar,
             max_width: None,
+            height: f32::INFINITY,
         };
         let text = "hello world";
         let mut i = input(text, 0);

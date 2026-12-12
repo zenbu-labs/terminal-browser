@@ -40,7 +40,6 @@ pub(super) fn measure(
             cell_caret,
             ..
         }) => measure_wrapped_text(
-            known,
             available,
             text,
             *px,
@@ -93,7 +92,6 @@ fn measure_image(
 
 #[allow(clippy::too_many_arguments)]
 fn measure_wrapped_text(
-    known: taffy::Size<Option<f32>>,
     available: taffy::Size<taffy::AvailableSpace>,
     text: &str,
     px: f32,
@@ -108,16 +106,15 @@ fn measure_wrapped_text(
         .horizontal_line_metrics(px)
         .map_or(px, |m| m.new_line_size);
     let max_width = if wrap {
-        match (known.width, available.width) {
-            (Some(w), _) => Some(w),
-            (None, taffy::AvailableSpace::Definite(w)) => Some(w),
-            (None, taffy::AvailableSpace::MinContent) => Some(0.0),
-            (None, taffy::AvailableSpace::MaxContent) => None,
+        match available.width {
+            taffy::AvailableSpace::Definite(w) => Some(w),
+            taffy::AvailableSpace::MinContent => Some(0.0),
+            taffy::AvailableSpace::MaxContent => None,
         }
     } else {
         None
     };
-    let lines = wrap_lines(text, font, px, max_width, marks);
+    let lines = wrap_lines(text, font, px, max_width.map(|w| w + crate::wrap::WRAP_SLACK), marks);
     let widest = lines
         .iter()
         .map(|r| {
