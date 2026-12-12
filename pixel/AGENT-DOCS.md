@@ -39,7 +39,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `engine/crates/pixel-kitty/` | the pixel kitty renderer: kitty graphics frames for kitty, Ghostty, iTerm2, rex, tmux and herdr, the frame transports (shared memory, files, inline), macOS native scroll |
 | `engine/crates/pixel-bridge/` | the JSON op/event protocol between JS and the engine, shared by every host |
 | `engine/crates/pixel-node/` | the node addon; `register_backend` adds backends, `PixelEngine.withBackend` makes one |
-| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), info and stills, and `Videos`, which the engine thread ticks |
+| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), the GIF player (every platform, `src/gif/`), info and stills, and `Videos`, which the engine thread ticks |
 
 ## Examples
 
@@ -287,7 +287,7 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 
 `packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
 
-`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
+`<Video>` plays a video file or an animated GIF the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
 
 ```tsx
 const video = useRef<VideoHandle>(null);
@@ -334,7 +334,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 
 ### Files without a player
 
-`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
 
 ### How a frame travels
 
@@ -343,8 +343,9 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 - While a video plays the engine wakes about twice per source frame; when paused it sleeps. On macOS AVPlayer owns the clock, the sound and A/V sync; on Linux the player keeps the clock itself (`src/linux/player.rs`).
 - On Linux there are no system libraries: `mp4parse` reads the container and `openh264`, compiled from source into `pixel.node`, decodes, in the process (`src/linux/`). Each playback has one decoder on its own thread, which decodes a few frames ahead of the playhead into a small ring, already scaled and converted to BGRA at the drawn size in one bilinear pass (BT.709 or BT.601, limited or full range, from the stream's VUI) and turned by the file's rotation. An exact seek decodes from the keyframe before the target and drops frames up to it; a fast seek lands on the nearest keyframe; a step forward to a frame already decoded is free. `videoInfo` and `videoStill` use their own parser and decoder, and stills decode at the requested size.
 - What Linux plays: 8-bit 4:2:0 progressive H.264 (Baseline, Main and High profiles, CABAC and B-frames included) in MP4, MOV and M4V files, with rotation. It plays them silently. Anything else (HEVC, VP8/9, AV1, ProRes, Matroska/WebM and other containers, 10-bit, 4:2:2, 4:4:4, interlaced) fails to open with an error naming what the file is and what is supported; the list is at the top of `src/linux/mod.rs`.
+- GIFs play the same on macOS and Linux (`src/gif/`). A file is a GIF when it starts with the GIF signature, whatever its name. Opening one reads where each frame starts and how long it shows (a delay under 20 ms counts as 100 ms, as in browsers); the duration is the sum of the delays and `frameRate` is the average. One thread per playback draws each frame over what the earlier frames left, following the file's disposal methods, and scales the result to the drawn size. It keeps a copy of the picture every few frames, at most 48 MB per playback, so a seek or a step backwards redraws from the nearest copy. Every seek is exact. See-through pixels stay see-through: the box's background shows behind a playing GIF and a still is a PNG with alpha. A file cut short plays the frames that are whole. `<Image src="clip.gif">` still shows the first frame.
 - Build: nothing extra on macOS or Linux. Other platforms don't build.
-- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
+- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `src/gif/tests.rs` encodes small GIFs and checks delays, disposal, scaling, seeks, steps and playback. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
 
 ## WebView
 
@@ -430,7 +431,7 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 The job names its frames with exactly one of:
 
 - `captureDir`: a folder of frames pixel recorded.
-- `sourceFile`: an image (png, jpg, gif's first frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v), read at its full size, turned upright, at the times its frames show.
+- `sourceFile`: an image (png, jpg, a gif with one frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v, an animated gif), read at its full size, turned upright, at the times its frames show.
 
 `crops[]` and `shots[]` take an optional `frame`, an index into the source's frames; without it the frame on screen at `tMs` is used. Everything else (`markup`, `region`, `trim`, `pointer`, `clicks`, `links`, `stage: "stills" | "video"`) works the same for both.
 
