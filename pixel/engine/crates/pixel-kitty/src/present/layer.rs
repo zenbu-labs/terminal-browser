@@ -163,6 +163,18 @@ impl Layer {
         self
     }
 
+    pub(super) fn same_columns(&self, area: Rect) -> bool {
+        (self.area.x, self.area.w) == (area.x, area.w)
+    }
+
+    pub(super) fn shown_in(mut self, area: Rect) -> Self {
+        if self.area != area {
+            self.area = area;
+            self.compared = None;
+        }
+        self
+    }
+
     pub(super) fn watch_see_through_over(&mut self, others: Vec<Rect>) {
         self.see_through_over = others;
     }

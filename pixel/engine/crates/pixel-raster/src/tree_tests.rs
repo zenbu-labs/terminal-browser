@@ -912,7 +912,7 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
 }
 
 #[test]
-fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
+fn a_list_under_a_stuck_header_with_a_blended_background_is_a_layer_that_starts_below_the_header() {
     let mut list = sections(10);
     list[0].style.height = Dimension::Px(100.0);
     for section in &mut list[0].children {
@@ -922,9 +922,74 @@ fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
     let mut tree = tree_of((40.0, 100.0), list);
     scroll_list(&mut tree, 230.0);
     let scene = record_scene(&tree, &[font()]);
-    assert!(crate::scroll_layers(&scene.root).is_empty(), "the terminal can only stack the header over the content, which would show through");
+    let layers = crate::scroll_layers(&scene.root);
+    let layer = layers.first().expect("the rows below the header still move as a layer");
+    assert_eq!((layer.area.y, layer.area.h), (10, 90), "the terminal can only stack the header over the content, which would show through, so the rows its fill replaces stay out of the layer");
+    assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 10, w: 40, h: 2 }], "only the edge pixels below the fill are drawn over the content");
     let canvas = painted(&mut tree, (40, 100), None);
     assert_eq!(pixel(&canvas, 20, 5), [94, 0, 0, 120], "the header shows no content through its translucent fill");
+}
+
+#[test]
+fn a_blended_box_over_the_middle_of_a_list_leaves_no_layer() {
+    let mut list = list_of(300, |_| 20.0, Style::default());
+    list[0].style.height = Dimension::Px(200.0);
+    let cover = |top: f32, height: f32| Desc {
+        style: Style {
+            position: Position::Absolute,
+            inset: Inset { top: Some(InsetValue::Px(top)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(height),
+            background: Some(Paint::Solid([0, 0, 0, 0])),
+            background_blend: BlendMode::Source,
+            ..Style::default()
+        },
+        ..Desc::default()
+    };
+    let layers_under = |top: f32, height: f32| {
+        let mut nodes = list.clone();
+        nodes.push(cover(top, height));
+        let tree = tree_of((40.0, 200.0), nodes);
+        let scene = record_scene(&tree, &[font()]);
+        crate::scroll_layers(&scene.root).iter().map(|layer| (layer.area.y, layer.area.h)).collect::<Vec<_>>()
+    };
+    assert_eq!(layers_under(90.0, 20.0), vec![], "rows above and below the box would have to move as two images");
+    assert_eq!(layers_under(180.0, 20.0), vec![(0, 180)], "a box along the bottom edge only shortens the layer");
+    assert_eq!(layers_under(0.0, 20.0), vec![(20, 180)]);
+    assert_eq!(layers_under(0.0, 200.0), vec![], "a box over every row leaves nothing to move");
+}
+
+#[test]
+fn a_list_partly_under_a_list_with_a_blended_header_is_drawn_again_when_the_header_rows_change() {
+    let at_left = |left: f32| Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(left)), ..Inset::default() };
+    let over = |blend: BlendMode| {
+        let mut list = sections(10).remove(0);
+        list.key = Some("over".into());
+        list.style = Style { position: Position::Absolute, inset: at_left(0.0), width: Dimension::Px(150.0), height: Dimension::Px(200.0), ..list.style };
+        for section in &mut list.children {
+            section.children[0].style.width = Dimension::Px(90.0);
+            section.children[0].style.background_blend = blend;
+            section.children[1].style.background = Some(Paint::Solid([0, 0, 100, 200]));
+        }
+        list
+    };
+    let scrolled = |blend: BlendMode| {
+        let under = keyed_list("under", 100, (50.0, 200.0), Style { position: Position::Absolute, inset: at_left(100.0), ..Style::default() });
+        let mut tree = tree_of((200.0, 200.0), vec![under, over(blend)]);
+        scroll_key(&mut tree, "over", 230.0);
+        let before = record_scene(&tree, &[font()]);
+        scroll_key(&mut tree, "over", 260.0);
+        (before, record_scene(&tree, &[font()]))
+    };
+    let (before, after) = scrolled(BlendMode::SourceOver);
+    let plans = crate::scroll_layers(&after.root);
+    assert_eq!(plans.iter().map(|plan| plan.area).collect::<Vec<_>>(), vec![px(100, 0, 50, 200), px(0, 0, 150, 200)]);
+    assert!(plans[0].drawn_the_same(&before.root, &after.root), "the list on top shows everything that scrolled in its own layer");
+
+    let (before, after) = scrolled(BlendMode::Source);
+    let plans = crate::scroll_layers(&after.root);
+    assert_eq!(plans.iter().map(|plan| plan.area).collect::<Vec<_>>(), vec![px(100, 0, 50, 200), px(0, 10, 150, 190)], "the header's rows are left out of the top list's layer");
+    assert!(!plans[0].drawn_the_same(&before.root, &after.root), "the list underneath draws the top list's header rows over itself, so it is drawn again when they scroll");
 }
 
 #[test]
