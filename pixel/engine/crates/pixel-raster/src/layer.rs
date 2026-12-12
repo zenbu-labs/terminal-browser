@@ -129,7 +129,8 @@ fn plans_for<'a>(root: &'a Item, lists: &[List<'a>], chosen: &[(usize, Rect)]) -
             let List { item: list, scroll, .. } = lists[at];
             let later = &chosen[i + 1..];
             let above = later.iter().map(|&(_, a)| a).filter(|a| a.intersects(area)).collect();
-            let later = later.iter().all(|&(at, _)| whole(lists[at].visible)).then(|| later.iter().map(|&(at, _)| lists[at].item.node).collect());
+            let own_layer_covers = |&(at, layer): &(usize, Rect)| whole(lists[at].visible) && inner_pixels(lists[at].visible).is_some_and(|shown| shown == layer || !shown.intersects(area));
+            let later = later.iter().all(own_layer_covers).then(|| later.iter().map(|&(at, _)| lists[at].item.node).collect());
             let mut plan = LayerPlan { list, scroll, area, origin_y: (list.bounds.y - scroll.offset).round() as i64 + scroll.anchored, drawn: Vec::new(), skip: HashSet::new(), above, later };
             let mut after = false;
             collect(root, None, &mut after, &mut plan);
@@ -167,7 +168,7 @@ fn rows_between(area: Rect, bands: &[Rect]) -> Option<Rect> {
         }
     }
     let clear = bands.iter().all(|band| band.y >= bottom || band.y + band.h <= top);
-    (clear && bottom > top && (bottom - top) as f32 >= MIN_HEIGHT).then_some(Rect { y: top, h: bottom - top, ..area })
+    (clear && bottom > top && (bottom - top) as f32 >= MIN_HEIGHT).then(|| Rect { y: top, h: bottom - top, ..area })
 }
 
 fn whole(r: PxRect) -> bool {
