@@ -2889,6 +2889,17 @@ fn scrolling_sideways_moves_children_clips_them_and_hit_tests_where_they_are_dra
 }
 
 #[test]
+fn context_menu_hits_the_whole_character_but_not_the_space_after_the_line() {
+    let tree = tree_of((300.0, 200.0), sideways(vec![line("a", "xx")]));
+    let id = tree.find("a").unwrap();
+    let rect = tree.rect(id).unwrap();
+    assert_eq!(tree.character_at_point(id, (rect.x + 1.0, rect.y + rect.h + 1.0), &[font()]), None);
+    let hit = |x| tree.character_at_point(id, (rect.x + x, rect.y + 1.0), &[font()]);
+    assert_eq!(hit(15.0), Some(1));
+    assert_eq!(hit(99.0), None);
+}
+
+#[test]
 fn sideways_scroll_clamps_when_content_narrows() {
     let long = "x".repeat(60);
     let mut tree = tree_of((300.0, 200.0), sideways(vec![line("long", &long)]));

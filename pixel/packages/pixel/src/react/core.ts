@@ -740,7 +740,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "rightClick": {
         const nodes = event.targets ?? [];
-        if (nodes.length > 0) propagate(propsOf(view), nodes, "onContextMenu", propagatingEvent({ x: event.x!, y: event.y! }));
+        if (nodes.length > 0) propagate(propsOf(view), nodes, "onContextMenu", propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined }));
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
