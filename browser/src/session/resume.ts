@@ -8,6 +8,7 @@ export interface SavedTab {
   url: string;
   title: string;
   customTitle: string | null;
+  key: string | null;
 }
 
 export interface SavedSession {
@@ -29,6 +30,7 @@ function savedTab(value: unknown): SavedTab | null {
     url: tab.url,
     title: typeof tab.title === "string" ? tab.title : "",
     customTitle: typeof tab.customTitle === "string" ? tab.customTitle : null,
+    key: typeof tab.key === "string" ? tab.key : null,
   };
 }
 
