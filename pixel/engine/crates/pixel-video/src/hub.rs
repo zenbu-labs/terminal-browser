@@ -138,6 +138,7 @@ struct Video {
     player: Result<Box<dyn Player>, String>,
     surface: u32,
     info: Option<Info>,
+    last_frame: Option<f64>,
     wants_playing: bool,
     ended: bool,
     looping: bool,
@@ -162,6 +163,7 @@ impl Video {
             player,
             surface,
             info: None,
+            last_frame: None,
             wants_playing: false,
             ended: false,
             looping: false,
@@ -196,7 +198,12 @@ impl Video {
     }
 
     fn last_frame_ms(&self) -> f64 {
-        self.info.map_or(f64::MAX, |info| (info.duration_ms - 500.0 / self.frame_rate()).max(0.0))
+        self.last_frame.unwrap_or_else(|| self.info.map_or(f64::MAX, |info| (info.duration_ms - 500.0 / self.frame_rate()).max(0.0)))
+    }
+
+    fn playback_end(&self) -> f64 {
+        let (_, end) = self.bounds();
+        if self.last_frame.is_some() { end } else { end.min(self.last_frame_ms()) }
     }
 
     fn within_frames(&self, ms: f64) -> f64 {
@@ -234,8 +241,8 @@ impl Video {
             | Command::Stats { .. } => {}
             Command::Play { .. } => {
                 let (start, end) = self.bounds();
-                let frame = 1000.0 / self.frame_rate();
-                if self.ended || self.position_ms >= end - frame || self.position_ms < start {
+                let restart_from = if self.last_frame.is_some() { end } else { end - 1000.0 / self.frame_rate() };
+                if self.ended || self.position_ms >= restart_from || self.position_ms < start {
                     self.seek(start, true);
                 }
                 self.set_playing(true);
@@ -311,6 +318,7 @@ impl Video {
             && let Some(info) = status.info
         {
             self.info = Some(info);
+            self.last_frame = self.player.as_ref().ok().and_then(|player| player.last_frame_ms());
             out.push(Event::Ready { id, info });
             if let Some((ms, exact)) = self.early_seek.take() {
                 self.seek(ms, exact);
@@ -321,7 +329,7 @@ impl Video {
         }
         if self.wants_playing && self.info.is_some() {
             let (start, end) = self.bounds();
-            let past_end = status.playback == Playback::Ended || !self.seeking && self.position_ms >= end.min(self.last_frame_ms());
+            let past_end = status.playback == Playback::Ended || !self.seeking && self.position_ms >= self.playback_end();
             if past_end && self.looping {
                 self.seek(start, true);
                 self.set_playing(true);

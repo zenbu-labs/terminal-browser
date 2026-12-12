@@ -1,5 +1,6 @@
 use std::path::Path;
 
+mod gif;
 mod hub;
 mod rotate;
 mod still;
@@ -71,31 +72,43 @@ pub trait Player {
     fn set_muted(&mut self, muted: bool);
     fn set_frame_size(&mut self, size: Option<(u32, u32)>);
     fn take_frame(&mut self, read: &mut dyn FnMut(Frame<'_>)) -> bool;
+    fn last_frame_ms(&self) -> Option<f64> {
+        None
+    }
 }
 
 pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     if !path.exists() {
         return Err(format!("video file not found: {}", path.display()));
     }
-    platform::open(path)
+    if gif::is_gif(path) { gif::open(path) } else { platform::open(path) }
 }
 
 pub fn info(path: &Path) -> Result<Info, String> {
     if !path.exists() {
         return Err(format!("video file not found: {}", path.display()));
     }
-    platform::info(path)
+    if gif::is_gif(path) { gif::info(path) } else { platform::info(path) }
 }
 
 pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool) -> Result<Still, String> {
     if !path.exists() {
         return Err(format!("video file not found: {}", path.display()));
     }
-    platform::still(path, ms.max(0.0), max_width.max(1), max_height.max(1), exact)
+    let (ms, max_width, max_height) = (ms.max(0.0), max_width.max(1), max_height.max(1));
+    if gif::is_gif(path) {
+        return gif::still(path, ms, max_width, max_height);
+    }
+    platform::still(path, ms, max_width, max_height, exact)
+}
+
+enum Source {
+    Gif(Box<gif::Frames>),
+    Video(platform::Frames),
 }
 
 pub struct Frames {
-    frames: platform::Frames,
+    frames: Source,
     from_ms: f64,
 }
 
@@ -104,7 +117,11 @@ impl Iterator for Frames {
 
     fn next(&mut self) -> Option<Self::Item> {
         let from_ms = self.from_ms;
-        self.frames.next().map(|frame| frame.map(|(ms, still)| (ms.max(from_ms), still)))
+        let frame = match &mut self.frames {
+            Source::Gif(frames) => frames.next(),
+            Source::Video(frames) => frames.next(),
+        };
+        frame.map(|frame| frame.map(|(ms, still)| (ms.max(from_ms), still)))
     }
 }
 
@@ -113,14 +130,15 @@ pub fn frames(path: &Path, from_ms: f64) -> Result<Frames, String> {
         return Err(format!("video file not found: {}", path.display()));
     }
     let from_ms = from_ms.max(0.0);
-    platform::frames(path, from_ms).map(|frames| Frames { frames, from_ms })
+    let frames = if gif::is_gif(path) { Source::Gif(Box::new(gif::frames(path, from_ms)?)) } else { Source::Video(platform::frames(path, from_ms)?) };
+    Ok(Frames { frames, from_ms })
 }
 
 pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
     if !path.exists() {
         return Err(format!("video file not found: {}", path.display()));
     }
-    platform::frame_times(path)
+    if gif::is_gif(path) { gif::frame_times(path) } else { platform::frame_times(path) }
 }
 
 pub fn fit_inside(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {

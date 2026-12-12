@@ -1112,6 +1112,7 @@ dependencies = [
 name = "pixel-video"
 version = "0.1.0"
 dependencies = [
+ "gif",
  "mp4parse",
  "objc2",
  "objc2-av-foundation",

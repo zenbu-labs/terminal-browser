@@ -251,6 +251,25 @@ fn each_crop_shows_the_frame_on_screen_at_its_time_in_any_order() {
 }
 
 #[test]
+fn an_animated_gif_is_read_frame_by_frame() {
+    let dir = Scratch::new("animated-gif");
+    let clip = dir.path("numbered.gif");
+    let lum = format!("if(lt(Y,60),if(mod(floor(N/pow(2,floor(X/{BLOCK}))),2),235,16),128)");
+    let filter = format!("format=yuv420p,geq=lum='{lum}':cb=128:cr=128");
+    if !ffmpeg(&["-f", "lavfi", "-i", "color=black:s=320x240:r=10:d=2", "-vf", &filter, clip.to_str().unwrap()]) {
+        return;
+    }
+    let times = [1950, 0, 150, 1000, 99];
+    let crops: Vec<Value> = times.iter().enumerate().map(|(i, t)| crop(*t, &dir.path(&format!("edit/frames/{i}.png")), [0.0, 0.0, 320.0, 60.0])).collect();
+    let shot = json!({ "tMs": 700, "file": dir.path("edit/shots/seventh.png"), "url": "numbered.gif", "takenAt": "now" });
+    run(&video_job(&dir, &clip, json!(crops), json!([shot])).to_string(), &|_| {}).unwrap();
+    let shown: Vec<u32> = (0..times.len()).map(|i| frame_number(&open_png(&dir.path(&format!("edit/frames/{i}.png"))), 0)).collect();
+    assert_eq!(shown, [19, 0, 1, 10, 0], "frames shown at {times:?}");
+    let image = open_png(&dir.path("edit/shots/seventh.png"));
+    assert_eq!(frame_number(&image, image.height() - 240), 7);
+}
+
+#[test]
 fn an_explicit_frame_index_wins_over_the_time() {
     let dir = Scratch::new("explicit-frame");
     let Some(clip) = numbered_clip(&dir, 4) else { return };

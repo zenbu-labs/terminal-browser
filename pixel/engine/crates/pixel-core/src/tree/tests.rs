@@ -3086,3 +3086,41 @@ fn aspect_ratio_with_max_sizes_fits_wide_and_tall_media_inside_its_frame() {
     assert_eq!((rect.x, rect.y, rect.w, rect.h), (75.0, 0.0, 150.0, 300.0));
 }
 
+
+#[test]
+fn an_image_with_frames_draws_its_still_until_the_first_frame_arrives() {
+    const FRAMES: u32 = 987_001;
+    let mut tree = Tree::new((300.0, 200.0));
+    let image = tree.create(Props {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), ..Style::default() },
+        image: Some(ImageProps { src: "/nonexistent/clip.gif".into(), equal_to: Vec::new(), glyph: None }),
+        surface: Some(FRAMES),
+        ..Props::default()
+    });
+    tree.append(tree.root(), image);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+
+    fn drawn(item: &crate::scene::Item, out: &mut Vec<&'static str>) {
+        for op in item.ops.iter().chain(&item.inner).chain(&item.after) {
+            match op {
+                crate::scene::Op::Image(_) => out.push("still"),
+                crate::scene::Op::Surface(_) => out.push("frames"),
+                _ => {}
+            }
+        }
+        for child in &item.children {
+            drawn(child, out);
+        }
+    }
+    let fonts = [font()];
+    let record = |tree: &Tree| {
+        let mut out = Vec::new();
+        drawn(&crate::record::record_scene(tree, &fonts).root, &mut out);
+        out
+    };
+    assert_eq!(record(&tree), ["frames", "still"]);
+    crate::surfaces::write(FRAMES, 1, 1, None, &[0, 0, 0, 255], 4);
+    assert_eq!(record(&tree), ["frames"]);
+    crate::surfaces::remove(FRAMES);
+    assert_eq!(record(&tree), ["frames", "still"]);
+}

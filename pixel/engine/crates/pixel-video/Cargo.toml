@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+gif = "0.14"
 pixel-core = { workspace = true }
 png = "0.18.1"
 serde = { version = "1", features = ["derive"] }
