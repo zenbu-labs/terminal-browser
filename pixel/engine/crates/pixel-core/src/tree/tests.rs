@@ -2289,6 +2289,21 @@ fn a_list_at_its_top_shows_a_row_added_before_its_first_row() {
 }
 
 #[test]
+fn a_padded_list_at_its_top_stays_there_when_its_first_row_is_replaced() {
+    let rows = |first: &str| {
+        let mut list = list_of(10, |_| 40.0, Style { padding: Edges { top: 12.0, left: 0.0, right: 0.0, bottom: 0.0 }, ..Style::default() });
+        list[0].children[0].key = Some(first.into());
+        list
+    };
+    let mut tree = tree_of((40.0, 100.0), rows("before"));
+    let list = tree.find("list").unwrap();
+    tree.reconcile(Desc { children: rows("after"), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 0.0);
+    assert_eq!(tree.rect(tree.find("after").unwrap()).unwrap().y, 12.0);
+}
+
+#[test]
 fn a_list_following_its_end_stays_there_while_rows_are_added_above() {
     let height = |i: usize| 10.0 + (i % 3) as f32 * 10.0;
     let style = Style { scroll_anchor: ScrollAnchor::End, ..Style::default() };
