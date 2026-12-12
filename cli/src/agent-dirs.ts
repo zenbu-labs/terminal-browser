@@ -6,6 +6,10 @@ const CONFIG_DIR_VARIABLES: Record<string, string> = {
   codex: "CODEX_HOME",
 };
 
+export function hasConfigDirOverride(agent: string): boolean {
+  return !!process.env[CONFIG_DIR_VARIABLES[agent] ?? ""];
+}
+
 export function agentSkillsDir(agent: string, location: string): string {
   const [configDir, ...rest] = location.split("/");
   const override = process.env[CONFIG_DIR_VARIABLES[agent] ?? ""];

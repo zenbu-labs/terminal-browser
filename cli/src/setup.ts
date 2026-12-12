@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { agentSkillsDir } from "./agent-dirs";
+import { agentSkillsDir, hasConfigDirOverride } from "./agent-dirs";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -81,7 +81,8 @@ export function linkSkills(): SkillLinks {
 
   for (const agent of manifest.agents) {
     const dir = agentSkillsDir(agent.name, agent.location);
-    if (!exists(path.dirname(dir))) continue;
+    // An explicit override may name a profile that doesn't exist yet; place() creates it.
+    if (!hasConfigDirOverride(agent.name) && !exists(path.dirname(dir))) continue;
     let made = false;
     for (const skill of manifest.skills) {
       const target = path.join(root, "skills", agent.variant, skill);
