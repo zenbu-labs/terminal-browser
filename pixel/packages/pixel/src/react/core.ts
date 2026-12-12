@@ -116,6 +116,7 @@ export type {
   HostOptions,
   MarkdownBlock,
   MarkdownCell,
+  MarkdownImage,
   MarkdownRow,
   MarkdownSpan,
   Rgba,

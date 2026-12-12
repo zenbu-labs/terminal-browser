@@ -141,9 +141,16 @@ export interface MarkdownSpan {
   incompleteLink: boolean;
 }
 
+export interface MarkdownImage {
+  src: string;
+  alt: string;
+  at: number;
+}
+
 export interface MarkdownCell {
   text: string;
   spans: MarkdownSpan[];
+  images: MarkdownImage[];
 }
 
 export interface MarkdownRow {
