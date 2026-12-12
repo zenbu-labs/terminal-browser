@@ -34,6 +34,7 @@ export interface MarkdownProps {
   onLinkContextMenu?: (href: string, event: ContextMenuEvent) => void;
   onLinkClick?: (href: string) => void;
   linkMark?: (href: string) => ReactNode | null;
+  underlineMarkedLink?: (href: string) => boolean;
   onCopyCode?: (code: string) => void;
   onImageClick?: (src: string) => void;
   renderImage?: (src: string, alt: string) => ReactNode | null;
@@ -54,6 +55,7 @@ interface Nav {
   context: React.RefObject<MarkdownProps["onLinkContextMenu"]>;
   follow: (href: string) => void;
   linkMark: (href: string) => ReactNode | null;
+  underlineMarked: (href: string) => boolean;
   copy: (code: string) => void;
   imageClick: MutableRefObject<((src: string) => void) | undefined>;
   renderImage: (src: string, alt: string) => ReactNode | null;
@@ -68,6 +70,7 @@ export function Markdown({
   onLinkClick,
   onLinkContextMenu,
   linkMark,
+  underlineMarkedLink,
   onCopyCode,
   onImageClick,
   renderImage,
@@ -88,6 +91,8 @@ export function Markdown({
   imageClick.current = onImageClick;
   const mark = useRef(linkMark);
   mark.current = linkMark;
+  const underlineMarked = useRef(underlineMarkedLink);
+  underlineMarked.current = underlineMarkedLink;
   const contextEnabled = Boolean(onLinkContextMenu);
   const nav = useMemo<Nav>(() => ({
     contextEnabled,
@@ -101,6 +106,7 @@ export function Markdown({
       }
     },
     linkMark: (href) => mark.current?.(href) ?? null,
+    underlineMarked: (href) => underlineMarked.current?.(href) ?? false,
     copy: (code) => copyCode.current?.(code),
     imageClick,
     renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
@@ -423,7 +429,7 @@ function Paragraph({
     );
   }
   const styled = styledSpans(marked.text, marked.spans, theme, opts)?.map((span) =>
-    span.link && marked.marked.has(span.link) ? { ...span, underline: false } : span
+    span.link && marked.marked.has(span.link) ? { ...span, underline: nav.underlineMarked(span.link) } : span
   );
   return (
     <MarkedText
