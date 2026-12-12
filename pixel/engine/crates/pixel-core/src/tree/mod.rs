@@ -2707,6 +2707,19 @@ impl Tree {
         self.nodes_at(x, y).into_iter().next()
     }
 
+    pub fn over_link(&self, x: f32, y: f32, fonts: &[crate::fonts::Font]) -> bool {
+        let Some(id) = self.hit_any(x, y).filter(|&id| !self.inert(id)) else {
+            return false;
+        };
+        let Some(node) = self.get(id) else {
+            return false;
+        };
+        !node.links.is_empty()
+            && self
+                .character_at_point(id, (x, y), fonts)
+                .is_some_and(|at| node.links.iter().any(|link| link.start <= at && at < link.end))
+    }
+
     pub fn pointer_shape_at(&self, x: f32, y: f32) -> &str {
         let mut current = self.hit_any(x, y).filter(|&id| !self.inert(id));
         let mut over_text = false;
