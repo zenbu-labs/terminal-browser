@@ -47,6 +47,18 @@ test("creates a missing config dir named by CLAUDE_CONFIG_DIR", () => {
   assert.equal(fs.lstatSync(skillLink(profile)).isSymbolicLink(), true);
 });
 
+test("does not create a relative CLAUDE_CONFIG_DIR under the working directory", () => {
+  const cwd = process.cwd();
+  process.chdir(tmp);
+  try {
+    process.env.CLAUDE_CONFIG_DIR = "~/.claude-work";
+    assert.deepEqual(linkSkills().linkedAgents, []);
+    assert.equal(fs.existsSync(path.join(tmp, "~")), false);
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
 test("keeps a link reached through an alias of a recorded path", () => {
   const real = path.join(home, "profiles", "work");
   fs.mkdirSync(path.join(real, "skills"), { recursive: true });

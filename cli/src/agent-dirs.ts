@@ -7,7 +7,8 @@ const CONFIG_DIR_VARIABLES: Record<string, string> = {
 };
 
 export function hasConfigDirOverride(agent: string): boolean {
-  return !!process.env[CONFIG_DIR_VARIABLES[agent] ?? ""];
+  const value = process.env[CONFIG_DIR_VARIABLES[agent] ?? ""];
+  return !!value && path.isAbsolute(value);
 }
 
 export function agentSkillsDir(agent: string, location: string): string {
