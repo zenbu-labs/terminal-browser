@@ -1734,6 +1734,8 @@ impl Tree {
         };
         let anchor = if follow_end { rows.len().saturating_sub(1) } else { top_row };
         let anchor_y = rows.get(anchor).map_or(0.0, |&row| self.node(row).list_y);
+        let placed_y = |tree: &Self, index: usize| rows.get(index).filter(|&&row| tree.node(row).list_placed).map(|&row| tree.node(row).list_y);
+        let (anchor_was, top_was) = (placed_y(self, anchor), placed_y(self, top_row));
         let text_anchor = (!follow_end && node.list_width != width)
             .then(|| {
                 let kept = node.width_anchor.filter(|kept| {
@@ -1747,7 +1749,6 @@ impl Tree {
                 })
             })
             .flatten();
-        let top_y = rows.get(top_row).map_or(0.0, |&row| self.node(row).list_y);
         let mut first_changed = usize::MAX;
         let mut measure = |tree: &mut Self, index: usize| {
             let row = rows[index];
@@ -1871,10 +1872,10 @@ impl Tree {
             self.node_mut(id).width_anchor = Some(WidthAnchor { leaf, start, into, row, into_row: shown - cover });
             self.node(row).list_y + shown - cover
         } else {
-            rows.get(anchor).map_or(position, |&row| position + self.node(row).list_y - anchor_y)
+            anchor_was.map_or(position, |was| position + self.node(rows[anchor]).list_y - was)
         }
         .max(0.0);
-        let shift = rows.get(top_row).map_or(0.0, |&row| self.node(row).list_y - top_y);
+        let shift = top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;
         if new_position != position {
