@@ -25,6 +25,16 @@ pub struct MarkdownSpan {
 pub struct MarkdownCell {
     pub text: String,
     pub spans: Vec<MarkdownSpan>,
+    pub images: Vec<MarkdownImage>,
+}
+
+#[cfg_attr(feature = "napi", napi_derive::napi(object))]
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkdownImage {
+    pub src: String,
+    pub alt: String,
 }
 
 #[cfg_attr(feature = "napi", napi_derive::napi(object))]
@@ -88,6 +98,7 @@ struct Builder {
     image_alt: String,
     rows: Vec<MarkdownRow>,
     row: Option<Vec<MarkdownCell>>,
+    cell_images: Vec<MarkdownImage>,
     aligns: Vec<String>,
 }
 
@@ -332,6 +343,7 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                     let cell = MarkdownCell {
                         text: std::mem::take(&mut b.text),
                         spans: std::mem::take(&mut b.spans),
+                        images: std::mem::take(&mut b.cell_images),
                     };
                     if let Some(row) = b.row.as_mut() {
                         row.push(cell);
@@ -346,7 +358,10 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                 TagEnd::Image => {
                     if let Some(src) = b.image.take() {
                         let alt = std::mem::take(&mut b.image_alt);
-                        b.emit_image(src, alt, &range);
+                        match b.row.is_some() {
+                            true => b.cell_images.push(MarkdownImage { src, alt }),
+                            false => b.emit_image(src, alt, &range),
+                        }
                     }
                 }
                 _ => {}
@@ -509,6 +524,19 @@ mod tests {
         assert_eq!(table.rows[0].cells[0].text, "Name");
         assert_eq!(table.rows[1].cells[1].text, "42");
         assert!(table.rows[1].cells[0].spans[0].bold);
+    }
+
+    #[test]
+    fn images_in_table_cells_stay_in_the_table() {
+        let blocks = parse("| Before | After |\n|---|---|\n| ![old](/a.png) | ![new](/b.png) |\n\nend");
+        assert_eq!(
+            blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(),
+            ["table", "paragraph"]
+        );
+        let row = &blocks[0].rows[1];
+        assert_eq!(row.cells[0].images, [MarkdownImage { src: "/a.png".into(), alt: "old".into() }]);
+        assert_eq!(row.cells[1].images, [MarkdownImage { src: "/b.png".into(), alt: "new".into() }]);
+        assert_eq!(row.cells[0].text, "");
     }
 
     #[test]

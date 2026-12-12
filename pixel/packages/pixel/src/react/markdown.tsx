@@ -302,7 +302,11 @@ function rowEqual(a: MarkdownRow, b: MarkdownRow): boolean {
   return (
     a.cells.length === b.cells.length &&
     a.cells.every(
-      (cell, i) => cell.text === b.cells[i].text && spansEqual(cell.spans, b.cells[i].spans)
+      (cell, i) =>
+        cell.text === b.cells[i].text &&
+        spansEqual(cell.spans, b.cells[i].spans) &&
+        cell.images.length === b.cells[i].images.length &&
+        cell.images.every((image, j) => image.src === b.cells[i].images[j].src)
     )
   );
 }
@@ -359,12 +363,7 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
     case "image":
       return (
         <Box style={{ flexDirection: "column", alignItems: "start" }}>
-          <Image
-            src={block.src}
-            style={{ maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
-            onClick={nav?.imageClick.current ? () => nav.imageClick.current?.(block.src) : undefined}
-            placeholder={<Box style={{ background: theme.codeBg }} />}
-          />
+          <ImageView src={block.src} theme={theme} rem={rem} nav={nav} />
         </Box>
       );
     case "table":
@@ -372,6 +371,17 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
     default:
       return <Paragraph text={block.text} spans={block.spans} theme={theme} nav={nav} index={index} />;
   }
+}
+
+function ImageView({ src, theme, rem, nav }: { src: string; theme: MarkdownTheme; rem: number; nav?: Nav }) {
+  return (
+    <Image
+      src={src}
+      style={{ maxWidth: "100%", maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
+      onClick={nav?.imageClick.current ? () => nav.imageClick.current?.(src) : undefined}
+      placeholder={<Box style={{ background: theme.codeBg }} />}
+    />
+  );
 }
 
 const MARK_CHAR = "\uFFFC";
@@ -524,7 +534,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
   const weights = Array.from({ length: columns }, (_, c) =>
     Math.min(
       42,
-      Math.max(3, ...block.rows.map((row) => row.cells[c]?.text.length ?? 0))
+      Math.max(3, ...block.rows.map((row) => (row.cells[c]?.images.length ? 42 : row.cells[c]?.text.length ?? 0)))
     )
   );
   if (columns === 0) return null;
@@ -554,7 +564,9 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                 style={{
                   flexGrow: weights[c],
                   flexBasis: 0,
-                  justifyContent: CELL_JUSTIFY[align],
+                  ...(cell?.images.length
+                    ? { flexDirection: "column" as const, alignItems: CELL_JUSTIFY[align], gap: rem * 0.35 }
+                    : { justifyContent: CELL_JUSTIFY[align] }),
                   border: c > 0 ? { left: [theme.separatorWidth ?? 1, theme.separator] } : undefined,
                   padding: {
                     left: rem * 0.6,
@@ -564,7 +576,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                   },
                 }}
               >
-                {cell && (
+                {cell && (cell.images.length === 0 || cell.text.trim()) && (
                   <Paragraph
                     text={cell.text}
                     spans={cell.spans}
@@ -574,6 +586,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                     opts={{ bold: r === 0, cover: r === 0 }}
                   />
                 )}
+                {cell?.images.map((image, i) => <ImageView key={i} src={image.src} theme={theme} rem={rem} nav={nav} />)}
               </Box>
             );
           })}
