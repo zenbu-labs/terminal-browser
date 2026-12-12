@@ -533,6 +533,27 @@ fn a_block_caret_stays_on_the_line_when_the_input_is_only_as_wide_as_its_text() 
 }
 
 #[test]
+fn a_bar_caret_after_text_that_fills_its_row_stays_inside_the_input() {
+    let fonts = [font()];
+    let advance = crate::text_metrics::measure_text(&fonts[0], "a", 16.0);
+    for nudge in [0.0, 0.2, 0.4] {
+        let width = 8.0 + (12.0 * advance).floor() + nudge;
+        let mut desc = editor_with_caret("", CaretShape::Bar);
+        desc[0].style.width = Dimension::Px(width);
+        desc[0].children[0].style.width = Dimension::Px(width);
+        let tree = tree_of((400.0, 300.0), desc);
+        let id = tree.find("in").unwrap();
+        let rect = tree.rect(id).unwrap();
+        let geometry = tree.input_geometry(id).unwrap();
+        let text = "a".repeat(12);
+        assert_eq!(geometry.caret_rect(&text, &[], 11, &fonts).y, geometry.origin.1, "the row holds all 12 characters at width {width}");
+        let end = geometry.caret_rect(&text, &[], 12, &fonts);
+        assert_eq!(end.y, geometry.origin.1);
+        assert!(end.x + end.w <= rect.x + rect.w - 4.0, "caret {end:?} stays inside {rect:?}");
+    }
+}
+
+#[test]
 fn styled_runs_leave_room_for_a_mark_and_carry_it() {
     let fonts = [font()];
     let text = format!("ab{MARK_CHAR}cd");

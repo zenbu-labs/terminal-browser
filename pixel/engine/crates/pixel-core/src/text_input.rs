@@ -147,7 +147,8 @@ pub(crate) fn caret_point(
     let (x, y) = offset_to_point(text, cursor, font, px, wrap, marks);
     let width = caret_width(shape, text, cursor, font, px, marks);
     match wrap {
-        Some(room) if shape != CaretShape::Bar && x + width > room => {
+        Some(room) if shape == CaretShape::Bar => (x.min(room - crate::wrap::WRAP_SLACK - width).max(0.0), y),
+        Some(room) if x + width > room => {
             if cursor >= text.len() {
                 (0.0, y + line_height(font, px))
             } else {
