@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { agentSkillsDir, hasConfigDirOverride } from "./agent-dirs";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -49,6 +50,15 @@ function isSymlink(file: string): boolean {
   return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 }
 
+// Same link reached through aliased parent dirs gets the same key; the link itself is not resolved.
+function linkKey(link: string): string {
+  try {
+    return path.join(fs.realpathSync(path.dirname(link)), path.basename(link));
+  } catch {
+    return link;
+  }
+}
+
 function exists(file: string): boolean {
   return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 }
@@ -66,6 +76,7 @@ export function linkSkills(): SkillLinks {
   if (!manifest) return result;
 
   const wrote = new Set<string>();
+  const wroteKeys = new Set<string>();
   const place = (target: string, link: string): boolean => {
     if (exists(link) && !isSymlink(link)) {
       result.left.push(link);
@@ -75,12 +86,14 @@ export function linkSkills(): SkillLinks {
     fs.rmSync(link, { force: true });
     fs.symlinkSync(target, link);
     wrote.add(link);
+    wroteKeys.add(linkKey(link));
     return true;
   };
 
   for (const agent of manifest.agents) {
-    const dir = path.join(os.homedir(), agent.location);
-    if (!exists(path.dirname(dir))) continue;
+    const dir = agentSkillsDir(agent.name, agent.location);
+    // An explicit override may name a profile that doesn't exist yet; place() creates it.
+    if (!hasConfigDirOverride(agent.name) && !exists(path.dirname(dir))) continue;
     let made = false;
     for (const skill of manifest.skills) {
       const target = path.join(root, "skills", agent.variant, skill);
@@ -105,7 +118,7 @@ export function linkSkills(): SkillLinks {
   }
 
   for (const link of recordedLinks()) {
-    if (wrote.has(link) || !isSymlink(link)) continue;
+    if (wrote.has(link) || wroteKeys.has(linkKey(link)) || !isSymlink(link)) continue;
     const target = fs.readlinkSync(link);
     if (target.startsWith(root + path.sep) || !fs.existsSync(target)) fs.rmSync(link, { force: true });
   }
