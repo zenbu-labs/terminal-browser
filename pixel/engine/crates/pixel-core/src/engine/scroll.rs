@@ -530,6 +530,36 @@ mod tests {
     }
 
     #[test]
+    fn a_scroll_box_reports_its_extent_changing_under_a_still_offset() {
+        let mut tree = crate::tree::Tree::new((40.0, 100.0));
+        let row = |i: usize| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };
+        let rows = |count: usize| Desc {
+            children: vec![Desc {
+                style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, flex_direction: crate::style::FlexDirection::Column, ..Style::default() },
+                key: Some("box".into()),
+                scroll_events: true,
+                children: (0..count).map(row).collect(),
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        };
+        let mut fonts = crate::fonts::FontRegistry::bundled();
+        tree.reconcile(rows(3));
+        tree.flush_layout(&mut fonts, 16.0);
+        let scroller = tree.find("box").unwrap();
+        assert!(tree.take_scroll_emit(scroller).is_none(), "content that fits reports nothing");
+        tree.reconcile(rows(8));
+        tree.flush_layout(&mut fonts, 16.0);
+        let grown = tree.take_scroll_emit(scroller).expect("growing past the viewport is reported");
+        assert_eq!((grown.offset, grown.max), (0.0, 60.0));
+        assert!(tree.take_scroll_emit(scroller).is_none(), "an unchanged extent is reported once");
+        tree.reconcile(rows(3));
+        tree.flush_layout(&mut fonts, 16.0);
+        let shrunk = tree.take_scroll_emit(scroller).expect("shrinking back inside the viewport is reported");
+        assert_eq!((shrunk.offset, shrunk.max), (0.0, 0.0));
+    }
+
+    #[test]
     fn a_wheel_tick_that_lands_the_running_animation_records_the_new_offset() {
         let mut tree = crate::tree::Tree::new((40.0, 100.0));
         let row = |i: usize| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };

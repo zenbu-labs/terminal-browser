@@ -356,7 +356,7 @@ pub(crate) struct RNode {
     pub mouse_down_cancel: bool,
     pub spans: Vec<TextSpan>,
     pub links: Vec<TextLink>,
-    pub last_scroll_emit: (f32, f32),
+    pub last_scroll_emit: [f32; 4],
     pub bar: BarState,
     pub bar_x: BarState,
     pub resolved: Resolved,
@@ -773,7 +773,7 @@ impl Tree {
             mouse_down_cancel: props.mouse_down_cancel,
             spans: props.spans,
             links: props.links,
-            last_scroll_emit: (0.0, 0.0),
+            last_scroll_emit: [0.0; 4],
             bar: BarState::default(),
             bar_x: BarState::default(),
             resolved: DEFAULT_RESOLVED,
@@ -1311,19 +1311,18 @@ impl Tree {
         if !node.scroll_events {
             return None;
         }
-        let offset = (node.scroll.position, node.scroll_x.position);
-        let (last_y, last_x) = node.last_scroll_emit;
-        if (offset.0 - last_y).abs() < 0.5 && (offset.1 - last_x).abs() < 0.5 {
+        let now = [node.scroll.position, node.scroll_x.position, node.scroll_max, node.scroll_max_x];
+        if now.iter().zip(node.last_scroll_emit).all(|(now, last)| (now - last).abs() < 0.5) {
             return None;
         }
         let emit = ScrollEmit {
             key: node.key.clone(),
-            offset: offset.0,
-            max: node.scroll_max,
-            offset_x: offset.1,
-            max_x: node.scroll_max_x,
+            offset: now[0],
+            max: now[2],
+            offset_x: now[1],
+            max_x: now[3],
         };
-        self.get_mut(id)?.last_scroll_emit = offset;
+        self.get_mut(id)?.last_scroll_emit = now;
         Some(emit)
     }
 
