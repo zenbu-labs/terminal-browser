@@ -198,6 +198,17 @@ test("cancelling before the app starts drawing", async () => {
   terminal.close();
 });
 
+test("cancelling before the transfer begins doesn't start the handshake", async () => {
+  const cancel = new AbortController();
+  cancel.abort();
+  const terminal = pty();
+  const sent = [];
+  const remote = transferToLocalRendering({ send: (message) => sent.push(message), tty: await terminal.ready, signal: cancel.signal });
+  assert.deepEqual(sent, []);
+  assert.deepEqual(await remote.done, { started: false, error: { kind: "cancelled" } });
+  terminal.close();
+});
+
 test("a program that doesn't exist is refused, and the screen side keeps running", async () => {
   const r = await rig({ start: () => ({ command: "/nonexistent/pixel-app", args: [] }) });
   assert.deepEqual((await r.result).result, { started: false, error: { kind: "refused", message: "the app exited with code 127 before it started" } });
