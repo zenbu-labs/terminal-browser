@@ -88,8 +88,6 @@ export function Markdown({
   imageClick.current = onImageClick;
   const mark = useRef(linkMark);
   mark.current = linkMark;
-  const imageRender = useRef(renderImage);
-  imageRender.current = renderImage;
   const contextEnabled = Boolean(onLinkContextMenu);
   const nav = useMemo<Nav>(() => ({
     contextEnabled,
@@ -105,8 +103,8 @@ export function Markdown({
     linkMark: (href) => mark.current?.(href) ?? null,
     copy: (code) => copyCode.current?.(code),
     imageClick,
-    renderImage: (src, alt) => imageRender.current?.(src, alt) ?? null,
-  }), [contextEnabled]);
+    renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
+  }), [contextEnabled, renderImage]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
   const firstHighlighted = useRef<NodeHandle | null>(null);
@@ -313,7 +311,7 @@ function rowEqual(a: MarkdownRow, b: MarkdownRow): boolean {
         cell.text === b.cells[i].text &&
         spansEqual(cell.spans, b.cells[i].spans) &&
         cell.images.length === b.cells[i].images.length &&
-        cell.images.every((image, j) => image.src === b.cells[i].images[j].src && image.at === b.cells[i].images[j].at)
+        cell.images.every((image, j) => image.src === b.cells[i].images[j].src && image.alt === b.cells[i].images[j].alt && image.at === b.cells[i].images[j].at)
     )
   );
 }
