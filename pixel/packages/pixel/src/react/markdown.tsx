@@ -36,6 +36,7 @@ export interface MarkdownProps {
   linkMark?: (href: string) => ReactNode | null;
   onCopyCode?: (code: string) => void;
   onImageClick?: (src: string) => void;
+  renderImage?: (src: string, alt: string) => ReactNode | null;
   highlight?: { start: number; end: number } | null;
   highlightBg?: Color;
 }
@@ -55,6 +56,7 @@ interface Nav {
   linkMark: (href: string) => ReactNode | null;
   copy: (code: string) => void;
   imageClick: MutableRefObject<((src: string) => void) | undefined>;
+  renderImage: (src: string, alt: string) => ReactNode | null;
 }
 
 export function Markdown({
@@ -68,6 +70,7 @@ export function Markdown({
   linkMark,
   onCopyCode,
   onImageClick,
+  renderImage,
   highlight,
   highlightBg,
 }: MarkdownProps) {
@@ -85,6 +88,8 @@ export function Markdown({
   imageClick.current = onImageClick;
   const mark = useRef(linkMark);
   mark.current = linkMark;
+  const imageRender = useRef(renderImage);
+  imageRender.current = renderImage;
   const contextEnabled = Boolean(onLinkContextMenu);
   const nav = useMemo<Nav>(() => ({
     contextEnabled,
@@ -100,6 +105,7 @@ export function Markdown({
     linkMark: (href) => mark.current?.(href) ?? null,
     copy: (code) => copyCode.current?.(code),
     imageClick,
+    renderImage: (src, alt) => imageRender.current?.(src, alt) ?? null,
   }), [contextEnabled]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
@@ -364,7 +370,7 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
     case "image":
       return (
         <Box style={{ flexDirection: "column", alignItems: "start" }}>
-          <ImageView src={block.src} theme={theme} rem={rem} nav={nav} />
+          <ImageView src={block.src} alt={block.text} theme={theme} rem={rem} nav={nav} />
         </Box>
       );
     case "table":
@@ -374,7 +380,9 @@ function BlockBody({ block, theme, rem, codeFamily, copyable, slug, nav, index }
   }
 }
 
-function ImageView({ src, theme, rem, nav }: { src: string; theme: MarkdownTheme; rem: number; nav?: Nav }) {
+function ImageView({ src, alt, theme, rem, nav }: { src: string; alt: string; theme: MarkdownTheme; rem: number; nav?: Nav }) {
+  const custom = nav?.renderImage(src, alt);
+  if (custom != null) return <>{custom}</>;
   return (
     <Image
       src={src}
@@ -580,7 +588,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
                 {cell &&
                   cellRuns(cell).map((run, i) =>
                     "src" in run ? (
-                      <ImageView key={i} src={run.src} theme={theme} rem={rem} nav={nav} />
+                      <ImageView key={i} src={run.src} alt={run.alt} theme={theme} rem={rem} nav={nav} />
                     ) : (
                       <Paragraph
                         key={i}
@@ -602,7 +610,7 @@ function Table({ block, theme, rem, nav, index }: BlockProps) {
   );
 }
 
-type CellRun = { text: string; spans: MarkdownSpan[] } | { src: string };
+type CellRun = { text: string; spans: MarkdownSpan[] } | { src: string; alt: string };
 
 function cellRuns(cell: MarkdownCell): CellRun[] {
   if (cell.images.length === 0) return [{ text: cell.text, spans: cell.spans }];
@@ -621,7 +629,7 @@ function cellRuns(cell: MarkdownCell): CellRun[] {
   let at = 0;
   for (const image of cell.images) {
     pushText(at, image.at);
-    runs.push({ src: image.src });
+    runs.push({ src: image.src, alt: image.alt });
     at = image.at;
   }
   pushText(at, bytes.length);
