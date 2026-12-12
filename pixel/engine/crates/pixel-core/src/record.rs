@@ -398,8 +398,8 @@ impl Recorder<'_> {
         let padding = tree
             .taffy
             .layout(node.taffy)
-            .map(|l| (l.padding.left + l.border.left, l.padding.top + l.border.top, l.padding.right + l.border.right))
-            .unwrap_or((0.0, 0.0, 0.0));
+            .map(|l| (l.padding.left + l.border.left, l.padding.top + l.border.top, l.padding.right + l.border.right, l.padding.bottom + l.border.bottom))
+            .unwrap_or((0.0, 0.0, 0.0, 0.0));
         let scroll_x = node.input.as_ref().map_or(0.0, |state| state.input.scroll_x());
         let clips_text = node.input.is_some() && !node.style.wrap && !clips_children;
         if clips_text {
@@ -578,7 +578,8 @@ impl Recorder<'_> {
         {
             let cursor = state.input.cursor();
             let shape = state.caret_shape;
-            let (x, y) = caret_point(shape, text, cursor, font, px, wrap, marks);
+            let height = rect.h - padding.1 - padding.3 - node.text_offset_y;
+            let (x, y) = caret_point(shape, text, cursor, font, px, wrap, height, marks);
             out.push(Op::Caret(Caret {
                 rect: rect_of(origin.0 + x, origin.1 + y, caret_width(shape, text, cursor, font, px, marks), line_h),
                 shape,

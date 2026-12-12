@@ -3034,6 +3034,7 @@ impl Tree {
                 (layout.size.width - layout.padding.left - layout.padding.right - layout.border.left - layout.border.right).max(0.0)
                     + crate::wrap::WRAP_SLACK
             }),
+            height: rect.h - layout.padding.top - layout.padding.bottom - layout.border.top - layout.border.bottom - node.text_offset_y,
         })
     }
 

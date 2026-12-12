@@ -554,6 +554,46 @@ fn a_bar_caret_after_text_that_fills_its_row_stays_inside_the_input() {
 }
 
 #[test]
+fn a_block_caret_at_the_end_of_a_full_row_stays_inside_a_padded_input() {
+    let fonts = [font()];
+    let full = "yeah make a pr so that errors will show properly thats first step, okay";
+    for step in 0..40 {
+        let width = 150.0 + step as f32 * 1.37;
+        for n in 1..=full.len() {
+            let text = &full[..n];
+            let mut desc = editor_with_caret(text, CaretShape::Block);
+            desc[0].style.width = Dimension::Px(width);
+            desc[0].style.height = Dimension::Auto;
+            desc[0].style.flex_direction = FlexDirection::Column;
+            let tree = tree_of((400.0, 300.0), desc);
+            let id = tree.find("in").unwrap();
+            let rect = tree.rect(id).unwrap();
+            let caret = tree.input_geometry(id).unwrap().caret_rect(text, &[], n, &fonts);
+            assert!(caret.y + caret.h <= rect.y + rect.h - 4.0 + 0.5, "caret after {text:?} at width {width} falls below the input: {caret:?} in {rect:?}");
+        }
+    }
+}
+
+#[test]
+fn a_block_caret_with_no_reserved_row_stays_at_the_end_of_its_row() {
+    let fonts = [font()];
+    let text = "aaaa";
+    let advance = crate::text_metrics::measure_text(&fonts[0], "a", 16.0);
+    let room = 5.0 * advance - 0.5;
+    let geometry = InputGeometry {
+        origin: (0.0, 0.0),
+        font: 0,
+        px: 16.0,
+        caret: CaretShape::Block,
+        max_width: Some(room),
+        height: line_height(&fonts[0], 16.0),
+    };
+    let caret = geometry.caret_rect(text, &[], text.len(), &fonts);
+    assert_eq!(caret.y, 0.0);
+    assert!(caret.x + caret.w <= room, "{caret:?} fits in {room}");
+}
+
+#[test]
 fn styled_runs_leave_room_for_a_mark_and_carry_it() {
     let fonts = [font()];
     let text = format!("ab{MARK_CHAR}cd");
@@ -623,6 +663,7 @@ fn a_block_caret_on_a_mark_is_as_wide_as_the_mark() {
         px: 16.0,
         caret: CaretShape::Block,
         max_width: None,
+        height: f32::INFINITY,
     };
     assert_eq!(geometry.caret_rect(&text, &marks, 1, &fonts).w, 40.0);
 }
@@ -3044,3 +3085,4 @@ fn aspect_ratio_with_max_sizes_fits_wide_and_tall_media_inside_its_frame() {
     let rect = tall.rect(tall.find("media").unwrap()).unwrap();
     assert_eq!((rect.x, rect.y, rect.w, rect.h), (75.0, 0.0, 150.0, 300.0));
 }
+
