@@ -111,7 +111,7 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
             plan
         })
         .collect::<Vec<_>>();
-    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
+    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item) || crate::effects::has_blend(d.item))) {
         return Vec::new();
     }
     plans

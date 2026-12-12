@@ -496,6 +496,9 @@ impl Model {
         if rng.chance(20) {
             style.hover_background = Some(rng.color());
         }
+        if rng.chance(10) {
+            style.background_blend = BlendMode::Source;
+        }
         match rng.below(6) {
             0 => style.overflow = Overflow::Hidden,
             1 => {
@@ -673,6 +676,10 @@ fn transcript_row(i: usize, rng: &mut Rng) -> Desc {
         style.position = Position::Sticky;
         style.inset = Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() };
         style.background = solid([40, 40, 60, 255]);
+        if rng.chance(25) {
+            style.background = solid([40, 40, 60, 120]);
+            style.background_blend = BlendMode::Source;
+        }
     }
     let mut children = vec![body];
     if rng.chance(15) {

@@ -47,6 +47,12 @@ export type PointerShape =
   | "e-resize" | "n-resize" | "ne-resize" | "nw-resize" | "s-resize" | "se-resize"
   | "sw-resize" | "w-resize" | "ns-resize" | "ew-resize" | "nesw-resize" | "nwse-resize";
 
+export type BlendMode =
+  | "source-over" | "copy" | "source-in" | "source-out" | "source-atop"
+  | "destination-over" | "destination-in" | "destination-out" | "destination-atop" | "xor" | "lighter"
+  | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn"
+  | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
+
 export interface GradientStop {
   at: number;
   color: Color;
@@ -106,6 +112,13 @@ export interface Style {
   justifyContent?: "start" | "center" | "end" | "space-between";
   alignItems?: "start" | "center" | "end" | "stretch";
   background?: Color | LinearGradient;
+  // fixme: placeholder copy
+  /**
+   * How the background combines with what is already painted beneath it, named like canvas `globalCompositeOperation`.
+   *
+   * Only pixels inside the box's shape are affected. `"copy"` replaces them, so a translucent background shows the terminal instead of the content under the box.
+   */
+  backgroundBlend?: BlendMode;
   mask?: Mask;
   backdropFilter?: Filter[];
   cornerRadius?:
@@ -200,6 +213,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     background: style.background === undefined ? undefined : serializePaint(style.background),
+    backgroundBlend: style.backgroundBlend,
     mask: style.mask,
     backdropFilter: style.backdropFilter,
     cornerRadius: style.cornerRadius,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::image_cache::ImageStatus;
 use crate::scroll::Axis;
 use crate::shape::ShapeProps;
-use crate::style::{Color, Filter, LinearGradient, Mask};
+use crate::style::{BlendMode, Color, Filter, LinearGradient, Mask, Paint};
 use crate::text_input::{CaretShape, Mark};
 use crate::tree::PxRect;
 
@@ -70,6 +70,7 @@ pub struct BarState {
 pub enum Op {
     Rect { rect: PxRect, radius: [f32; 4], color: Color },
     Gradient { rect: PxRect, radius: [f32; 4], gradient: LinearGradient },
+    Blend { rect: PxRect, radius: [f32; 4], paint: Paint, mode: BlendMode },
     Border { rect: PxRect, radius: [f32; 4], width: f32, color: Color },
     Rule { rect: PxRect, color: Color },
     Text(Text),
@@ -208,7 +209,7 @@ impl Text {
 impl Op {
     pub fn reach(&self) -> Option<PxRect> {
         let rect = match self {
-            Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => *rect,
+            Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => *rect,
             Op::Border { rect, width, .. } => rect.outset(*width),
             Op::Text(text) => text.reach(),
             Op::Image(image) => image.rect,

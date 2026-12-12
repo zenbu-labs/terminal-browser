@@ -314,6 +314,20 @@ fn solid_paint(color: [u8; 4]) -> tiny_skia::Paint<'static> {
     paint
 }
 
+fn gradient_paint(x: f32, y: f32, w: f32, h: f32, gradient: &pixel_core::LinearGradient) -> Option<tiny_skia::Paint<'static>> {
+    let point = |(fx, fy): (f32, f32)| tiny_skia::Point::from_xy(x + fx * w, y + fy * h);
+    let stops = gradient
+        .stops
+        .iter()
+        .map(|&(at, c)| tiny_skia::GradientStop::new(at.clamp(0.0, 1.0), tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3])))
+        .collect();
+    let shader = tiny_skia::LinearGradient::new(point(gradient.from), point(gradient.to), stops, tiny_skia::SpreadMode::Pad, tiny_skia::Transform::identity())?;
+    let mut paint = tiny_skia::Paint::default();
+    paint.shader = shader;
+    paint.anti_alias = true;
+    Some(paint)
+}
+
 fn blend_pixel(dst: &mut [u8], src: &[u8], alpha: u8) {
     let inv = 255 - u32::from(alpha);
     for (d, &s) in dst.iter_mut().zip(src) {
@@ -974,32 +988,47 @@ impl Canvas {
         if self.clipped_out(x, y, w, h) || self.occluded(x, y, w, h) {
             return;
         }
-        let point = |(fx, fy): (f32, f32)| tiny_skia::Point::from_xy(x + fx * w, y + fy * h);
-        let stops = gradient
-            .stops
-            .iter()
-            .map(|&(at, c)| {
-                tiny_skia::GradientStop::new(
-                    at.clamp(0.0, 1.0),
-                    tiny_skia::Color::from_rgba8(c[0], c[1], c[2], c[3]),
-                )
-            })
-            .collect();
-        let Some(shader) = tiny_skia::LinearGradient::new(
-            point(gradient.from),
-            point(gradient.to),
-            stops,
-            tiny_skia::SpreadMode::Pad,
-            tiny_skia::Transform::identity(),
-        ) else {
+        let (Some(paint), Some(path)) = (gradient_paint(x, y, w, h, gradient), rounded_rect_path(x, y, w, h, radius)) else {
             return;
         };
-        let Some(path) = rounded_rect_path(x, y, w, h, radius) else {
+        self.paint_path_with(&path, paint, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_rounded_rect_blended(
+        &mut self,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        radius: [f32; 4],
+        fill: &pixel_core::Paint,
+        mode: pixel_core::BlendMode,
+    ) {
+        if w <= 0.0 || h <= 0.0 || self.clipped_out(x, y, w, h) || self.occluded(x, y, w, h) {
+            return;
+        }
+        let square = radius.iter().all(|r| *r < 0.5) && [x, y, w, h].iter().all(|v| (v - v.round()).abs() < 0.01);
+        if let (pixel_core::Paint::Solid(color), pixel_core::BlendMode::Source, true) = (fill, mode, square) {
+            let alpha = u32::from(color[3]);
+            let premultiplied = [
+                ((u32::from(color[0]) * alpha + 127) / 255) as u8,
+                ((u32::from(color[1]) * alpha + 127) / 255) as u8,
+                ((u32::from(color[2]) * alpha + 127) / 255) as u8,
+                color[3],
+            ];
+            let (x1, y1) = (x.round().max(0.0) as u32, y.round().max(0.0) as u32);
+            let (x2, y2) = ((x + w).round().max(0.0) as u32, (y + h).round().max(0.0) as u32);
+            return self.fill_rect(x1, y1, x2.saturating_sub(x1), y2.saturating_sub(y1), premultiplied);
+        }
+        let paint = match fill {
+            pixel_core::Paint::Solid(color) => Some(solid_paint(*color)),
+            pixel_core::Paint::Gradient(gradient) => gradient_paint(x, y, w, h, gradient),
+        };
+        let (Some(mut paint), Some(path)) = (paint, rounded_rect_path(x, y, w, h, radius)) else {
             return;
         };
-        let mut paint = tiny_skia::Paint::default();
-        paint.shader = shader;
-        paint.anti_alias = true;
+        paint.blend_mode = mode;
         self.paint_path_with(&path, paint, None);
     }
 
@@ -1754,6 +1783,39 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn a_copied_fill_replaces_what_is_beneath_with_its_own_translucent_color() {
+        let mut canvas = Canvas::new(20, 20);
+        canvas.fill([200, 0, 0, 255]);
+        canvas.fill_rounded_rect_blended(5.0, 5.0, 10.0, 10.0, [0.0; 4], &pixel_core::Paint::Solid([0, 0, 255, 128]), pixel_core::BlendMode::Source);
+        let at = |x: usize, y: usize| canvas.pixels[(y * 20 + x) * 4..][..4].to_vec();
+        assert_eq!(at(10, 10), [0, 0, 128, 128], "the fill's own colour and alpha, premultiplied");
+        assert_eq!(at(2, 2), [200, 0, 0, 255], "pixels outside the fill are untouched");
+        let mut rounded = Canvas::new(20, 20);
+        rounded.fill([200, 0, 0, 255]);
+        rounded.fill_rounded_rect_blended(5.0, 5.0, 10.0, 10.0, [4.0; 4], &pixel_core::Paint::Solid([0, 0, 255, 128]), pixel_core::BlendMode::Source);
+        let at = |x: usize, y: usize| rounded.pixels[(y * 20 + x) * 4..][..4].to_vec();
+        assert_eq!(at(10, 10), [0, 0, 128, 128]);
+        assert_eq!(at(5, 5), [200, 0, 0, 255], "the corner outside the rounded shape keeps what was beneath");
+    }
+
+    #[test]
+    fn a_copied_rounded_fill_cut_through_its_corner_matches_the_same_rows_of_an_uncut_one() {
+        let draw = |clip: Option<(f32, f32, f32, f32)>| {
+            let mut canvas = Canvas::new(100, 80);
+            canvas.fill([30, 30, 30, 255]);
+            if let Some((x, y, w, h)) = clip {
+                canvas.push_clip(x, y, w, h);
+            }
+            canvas.fill_rounded_rect_blended(10.0, 10.0, 70.0, 60.0, [12.0; 4], &pixel_core::Paint::Solid([230, 230, 230, 40]), pixel_core::BlendMode::Source);
+            canvas
+        };
+        let uncut = draw(None);
+        let cut = draw(Some((0.0, 13.0, 100.0, 20.0)));
+        let rows = 13 * 100 * 4..33 * 100 * 4;
+        assert_eq!(cut.pixels[rows.clone()], uncut.pixels[rows]);
+    }
+
     #[test]
     fn borrowed_glyphs_follow_the_cell_grid() {
         let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(), fontdue::FontSettings::default()).unwrap());

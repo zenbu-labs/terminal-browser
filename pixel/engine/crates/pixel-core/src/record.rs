@@ -7,7 +7,7 @@ mod moved;
 use crate::fonts::Font;
 use crate::scene::{BarState, Caret, Fills, Icon, Image, Item, LayerKind, Op, Scene, Scroll, Scrollbar, Shift, Surface, Text, TextStyle};
 use crate::scroll::Axis;
-use crate::style::{Color, Layout, Paint, Position};
+use crate::style::{BlendMode, Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
 use crate::text_metrics::{measure_marked, measure_text};
 use crate::tree::{NodeId, PaintedSelection, PxRect, SlotKind, TextSpan, Tree};
@@ -311,7 +311,9 @@ impl Recorder<'_> {
             _ => node.style.background.clone(),
         };
         let radius = node.style.corner_radius;
+        let blend = node.style.background_blend;
         match (&background, thin(tree, id)) {
+            (Some(paint), _) if blend != BlendMode::SourceOver => item.ops.push(Op::Blend { rect, radius, paint: paint.clone(), mode: blend }),
             (Some(Paint::Solid(bg)), Some(line)) => item.ops.push(Op::Rule { rect: line, color: *bg }),
             (Some(Paint::Solid(bg)), None) => item.ops.push(Op::Rect { rect, radius, color: *bg }),
             (Some(Paint::Gradient(gradient)), _) => item.ops.push(Op::Gradient { rect, radius, gradient: gradient.clone() }),
@@ -630,7 +632,9 @@ fn rebased(marks: &[Mark], line: Range<usize>) -> Vec<Mark> {
 
 fn fills(tree: &Tree, id: NodeId) -> Fills {
     let Some(node) = tree.get(id) else { return Fills::default() };
+    let blend = node.style.background_blend;
     let content = match &node.style.background {
+        Some(_) if blend != BlendMode::SourceOver => true,
         Some(Paint::Solid(color)) => color[3] > 0,
         Some(Paint::Gradient(_)) => true,
         None => false,
@@ -643,7 +647,7 @@ fn fills(tree: &Tree, id: NodeId) -> Fills {
         || node.input.is_some();
     let side = |s: Option<crate::style::BorderSide>| s.filter(|s| s.width > 0.0 && s.color[3] > 0).map_or(0.0, |s| s.width);
     let sides = node.style.border.map_or([0.0; 4], |b| [side(b.top), side(b.right), side(b.bottom), side(b.left)]);
-    let solid = matches!(node.style.background, Some(Paint::Solid(color)) if color[3] == 255);
+    let solid = matches!(node.style.background, Some(Paint::Solid(color)) if color[3] == 255) && matches!(blend, BlendMode::SourceOver | BlendMode::Source);
     Fills { content, solid, hover: node.style.hover_background.is_some(), border: node.style.border.is_some(), sides }
 }
 

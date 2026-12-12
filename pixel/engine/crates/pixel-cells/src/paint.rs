@@ -1,7 +1,7 @@
 use pixel_core::CaretShape;
 use pixel_core::image_cache::ImageStatus;
 use pixel_core::scene::{Item, Op, Scrollbar, Text, TextStyle, ViewFrame};
-use pixel_core::{Axis, LinearGradient, MARK_CHAR, PxRect};
+use pixel_core::{Axis, BlendMode, LinearGradient, MARK_CHAR, Paint, PxRect};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::color::{ColorTier, Palette, blend, distance};
@@ -62,6 +62,7 @@ pub struct ScenePainter<'a> {
     origin: (i32, i32),
     clips: Vec<Area>,
     caret: Option<Caret>,
+    base: Rgb,
 }
 
 struct Run<'a> {
@@ -81,8 +82,8 @@ pub fn paint_view(grid: &mut CellGrid, palette: &Palette, cell: (f32, f32), view
         x1: (origin.0 + (view.size.0 as f32 / cell.0).round() as i32).min(grid.width as i32),
         y1: (origin.1 + (view.size.1 as f32 / cell.1).round() as i32).min(grid.height as i32),
     };
-    let mut painter = ScenePainter { grid, palette, cell, origin, clips: vec![bounds], caret: None };
     let clear = if view.clear[3] == 0 { [palette.background[0], palette.background[1], palette.background[2], 255] } else { view.clear };
+    let mut painter = ScenePainter { grid, palette, cell, origin, clips: vec![bounds], caret: None, base: blend(clear, palette.background) };
     painter.fill(bounds, clear, false);
     painter.item(&view.scene.root);
     painter.caret
@@ -235,6 +236,9 @@ impl ScenePainter<'_> {
             Op::Selection { rect, color } => self.fill_rect(*rect, *color, true),
             Op::Rule { rect, color } => self.rule(*rect, *color),
             Op::Gradient { rect, gradient, .. } => self.gradient(*rect, gradient),
+            Op::Blend { rect, paint: Paint::Solid(color), mode: BlendMode::Source, .. } => self.replace(*rect, *color),
+            Op::Blend { rect, paint: Paint::Solid(color), .. } => self.fill_rect(*rect, *color, false),
+            Op::Blend { rect, paint: Paint::Gradient(gradient), .. } => self.gradient(*rect, gradient),
             Op::Border { rect, radius, color, .. } => self.border(*rect, radius.iter().any(|r| *r > 0.0), *color),
             Op::Text(text) => self.text_op(text),
             Op::Caret(caret) => {
@@ -303,6 +307,23 @@ impl ScenePainter<'_> {
         };
         let clip = self.clip().intersect(inner);
         self.clips.push(clip);
+    }
+
+    fn replace(&mut self, rect: PxRect, color: [u8; 4]) {
+        let area = self.area(rect);
+        if area.x1 <= area.x0 || area.y1 <= area.y0 || rect.w < self.cell.0 * 0.5 || rect.h < self.cell.1 * 0.5 {
+            return self.fill_rect(rect, color, false);
+        }
+        let area = area.intersect(self.clip());
+        let bg = blend(color, self.base);
+        for y in area.y0..area.y1 {
+            for x in area.x0..area.x1 {
+                let Some(i) = self.at(x, y) else { continue };
+                self.grid.blank(i);
+                self.grid.bg_rgb[i] = bg;
+                self.grid.attrs[i] = 0;
+            }
+        }
     }
 
     fn fill_rect(&mut self, rect: PxRect, color: [u8; 4], selection: bool) {
