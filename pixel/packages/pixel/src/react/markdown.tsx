@@ -349,20 +349,34 @@ function blockId(index: number | undefined): string | undefined {
   return index != null ? `md:${index}` : undefined;
 }
 
+function linkRuns(spans: { start: number; end: number; link?: string | null }[]): (number | null)[] {
+  let run: { href: string; end: number; start: number } | null = null;
+  return spans.map((span) => {
+    if (!span.link) return null;
+    const start = run !== null && run.href === span.link && run.end === span.start ? run.start : span.start;
+    run = { href: span.link, end: span.end, start };
+    return start;
+  });
+}
+
 function useLinkHover(nav?: Nav) {
-  const [over, setOver] = useState<string | null>(null);
+  const [over, setOver] = useState<number | null>(null);
   const handlers = (spans: MarkdownSpan[]) => {
     if (!nav?.hoverUnderline || !spans.some((s) => s.link)) return undefined;
+    const runs = linkRuns(spans);
     return {
       onMouseMove: (event: MouseMoveEvent) => {
-        const hit = event.offset == null ? undefined : spans.find((s) => s.link && s.start <= event.offset! && event.offset! < s.end);
-        setOver(hit?.link ?? null);
+        const hit = event.offset == null ? -1 : spans.findIndex((s) => s.link && s.start <= event.offset! && event.offset! < s.end);
+        setOver(hit < 0 ? null : runs[hit]);
       },
       onMouseLeave: () => setOver(null),
     };
   };
-  const underlined = (styled: TextSpan[] | undefined) =>
-    nav?.hoverUnderline ? styled?.map((span) => (span.link ? { ...span, underline: span.underline && span.link === over } : span)) : styled;
+  const underlined = (styled: TextSpan[] | undefined) => {
+    if (!nav?.hoverUnderline || !styled) return styled;
+    const runs = linkRuns(styled);
+    return styled.map((span, at) => (span.link ? { ...span, underline: span.underline && runs[at] === over } : span));
+  };
   return { handlers, underlined };
 }
 

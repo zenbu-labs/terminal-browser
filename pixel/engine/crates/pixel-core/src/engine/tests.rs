@@ -645,3 +645,19 @@ fn a_mouse_move_over_text_reports_the_character_under_the_pointer() {
     assert!(later > first && later < "hello world".len());
     assert_eq!(offset_at(&mut engine, 190), Some(None));
 }
+
+#[test]
+fn a_mouse_move_reports_the_character_to_a_listening_parent_of_plain_text() {
+    let mut engine = engine();
+    let parent = add(&mut engine, None, Props { style: sized(200.0, 40.0), move_events: true, ..Props::default() });
+    add(&mut engine, Some(parent), Props { style: sized(200.0, 40.0), text: Some("hello world".into()), ..Props::default() });
+    pump(&mut engine);
+    let offsets: Vec<_> = move_to(&mut engine, 2, 5)
+        .iter()
+        .filter_map(|event| match event {
+            EngineEvent::MouseMove { offset, path, .. } => Some((*offset, path.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(offsets, vec![(Some(0), vec![parent])]);
+}
