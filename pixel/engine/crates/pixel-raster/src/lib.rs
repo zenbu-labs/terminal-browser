@@ -139,9 +139,10 @@ impl Raster {
                         }
                     };
                     layer.serial = serial;
-                    layer.moved = shift.filter(|s| s.rect == layer.area).map(|s| Moved {
+                    let area = layer.area;
+                    layer.moved = shift.filter(|s| intersect(s.rect, area) == area).map(|s| Moved {
                         dy: s.dy,
-                        changed: parts.iter().copied().chain(layer.under.iter().map(|u| u.rect)).map(|p| intersect(p, s.rect)).filter(|p| !p.is_empty()).collect(),
+                        changed: parts.iter().copied().chain(layer.under.iter().map(|u| u.rect)).chain(entered(s.rect, area, s.dy)).map(|p| intersect(p, area)).filter(|p| !p.is_empty()).collect(),
                     });
                     layer
                 })
@@ -320,6 +321,15 @@ fn surface_items(item: &Item, clip: Option<pixel_core::PxRect>, out: &mut Vec<(u
     for child in &item.children {
         surface_items(child, inner, out);
     }
+}
+
+fn entered(moved: Rect, area: Rect, dy: i32) -> Option<Rect> {
+    let rows = dy.unsigned_abs().min(area.h);
+    if moved == area || rows == 0 {
+        return None;
+    }
+    let y = if dy > 0 { area.y } else { area.y + area.h - rows };
+    Some(Rect { y, h: rows, ..area })
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {

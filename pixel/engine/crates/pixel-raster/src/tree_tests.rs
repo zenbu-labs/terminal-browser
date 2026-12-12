@@ -912,7 +912,7 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
 }
 
 #[test]
-fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
+fn a_list_under_a_stuck_header_with_a_blended_background_is_a_layer_that_starts_below_the_header() {
     let mut list = sections(10);
     list[0].style.height = Dimension::Px(100.0);
     for section in &mut list[0].children {
@@ -922,9 +922,40 @@ fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
     let mut tree = tree_of((40.0, 100.0), list);
     scroll_list(&mut tree, 230.0);
     let scene = record_scene(&tree, &[font()]);
-    assert!(crate::scroll_layers(&scene.root).is_empty(), "the terminal can only stack the header over the content, which would show through");
+    let layers = crate::scroll_layers(&scene.root);
+    let layer = layers.first().expect("the rows below the header still move as a layer");
+    assert_eq!((layer.area.y, layer.area.h), (10, 90), "the terminal can only stack the header over the content, which would show through, so the rows its fill replaces stay out of the layer");
+    assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 10, w: 40, h: 2 }], "only the edge pixels below the fill are drawn over the content");
     let canvas = painted(&mut tree, (40, 100), None);
     assert_eq!(pixel(&canvas, 20, 5), [94, 0, 0, 120], "the header shows no content through its translucent fill");
+}
+
+#[test]
+fn a_blended_box_over_the_middle_of_a_list_leaves_no_layer() {
+    let mut list = list_of(300, |_| 20.0, Style::default());
+    list[0].style.height = Dimension::Px(200.0);
+    let cover = |top: f32| Desc {
+        style: Style {
+            position: Position::Absolute,
+            inset: Inset { top: Some(InsetValue::Px(top)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(20.0),
+            background: Some(Paint::Solid([0, 0, 0, 0])),
+            background_blend: BlendMode::Source,
+            ..Style::default()
+        },
+        ..Desc::default()
+    };
+    let layers_under = |top: f32| {
+        let mut nodes = list.clone();
+        nodes.push(cover(top));
+        let tree = tree_of((40.0, 200.0), nodes);
+        let scene = record_scene(&tree, &[font()]);
+        crate::scroll_layers(&scene.root).iter().map(|layer| (layer.area.y, layer.area.h)).collect::<Vec<_>>()
+    };
+    assert_eq!(layers_under(90.0), vec![], "rows above and below the box would have to move as two images");
+    assert_eq!(layers_under(180.0), vec![(0, 180)], "a box along the bottom edge only shortens the layer");
+    assert_eq!(layers_under(0.0), vec![(20, 180)]);
 }
 
 #[test]

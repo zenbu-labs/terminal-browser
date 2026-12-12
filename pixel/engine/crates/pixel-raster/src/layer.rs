@@ -98,7 +98,32 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
         }
     }
     chosen.sort_by_key(|&(at, _)| at);
-    let plans = (0..chosen.len())
+    loop {
+        let plans = plans_for(root, &lists, &chosen);
+        if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item))) {
+            return Vec::new();
+        }
+        let mut narrowed = false;
+        for (plan, (_, area)) in plans.iter().zip(&mut chosen) {
+            let mut blended = Vec::new();
+            for drawn in &plan.drawn {
+                blend_rects(drawn.item, drawn.clip, *area, &mut blended);
+            }
+            if blended.is_empty() {
+                continue;
+            }
+            let Some(between) = rows_between(*area, &blended) else { return Vec::new() };
+            *area = between;
+            narrowed = true;
+        }
+        if !narrowed {
+            return plans;
+        }
+    }
+}
+
+fn plans_for<'a>(root: &'a Item, lists: &[List<'a>], chosen: &[(usize, Rect)]) -> Vec<LayerPlan<'a>> {
+    (0..chosen.len())
         .map(|i| {
             let (at, area) = chosen[i];
             let List { item: list, scroll, .. } = lists[at];
@@ -110,11 +135,39 @@ pub fn scroll_layers(root: &Item) -> Vec<LayerPlan<'_>> {
             collect(root, None, &mut after, &mut plan);
             plan
         })
-        .collect::<Vec<_>>();
-    if plans.iter().any(|plan| plan.drawn.iter().any(|d| crate::effects::has_backdrop(d.item) || crate::effects::has_blend(d.item))) {
-        return Vec::new();
+        .collect()
+}
+
+fn blend_rects(item: &Item, clip: Option<PxRect>, area: Rect, out: &mut Vec<Rect>) {
+    for op in &item.ops {
+        if let Op::Blend { rect, .. } = op {
+            let reach = clip.map_or(*rect, |c| rect.intersect(c));
+            out.extend(Some(reach).filter(|r| r.w > 0.0 && r.h > 0.0).and_then(|r| outer_pixels(r, area)));
+        }
     }
-    plans
+    let inner = child_clip(item, clip);
+    for child in &item.children {
+        blend_rects(child, inner, area, out);
+    }
+}
+
+fn rows_between(area: Rect, bands: &[Rect]) -> Option<Rect> {
+    let (mut top, mut bottom) = (area.y, area.y + area.h);
+    let mut bands = bands.to_vec();
+    bands.sort_by_key(|band| band.y);
+    for band in &bands {
+        if band.y <= top {
+            top = top.max(band.y + band.h);
+        }
+    }
+    bands.sort_by_key(|band| std::cmp::Reverse(band.y + band.h));
+    for band in &bands {
+        if band.y + band.h >= bottom {
+            bottom = bottom.min(band.y);
+        }
+    }
+    let clear = bands.iter().all(|band| band.y >= bottom || band.y + band.h <= top);
+    (clear && bottom > top && (bottom - top) as f32 >= MIN_HEIGHT).then_some(Rect { y: top, h: bottom - top, ..area })
 }
 
 fn whole(r: PxRect) -> bool {
