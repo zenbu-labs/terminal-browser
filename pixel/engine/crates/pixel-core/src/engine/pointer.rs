@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Instant;
 
-use super::{DragPhase, Engine, EngineEvent};
+use super::{DragPhase, Engine, EngineEvent, FOCUS_CLICK_POINTER_WINDOW};
 use crate::backend::Event;
 use crate::menu::MenuClick;
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
@@ -25,6 +25,13 @@ impl Engine {
         let point = (mouse.x as f32, mouse.y as f32);
         self.cursor = Some(point);
         let now = Instant::now();
+        if self
+            .last_pointer_activity
+            .is_none_or(|at| now.duration_since(at) > FOCUS_CLICK_POINTER_WINDOW)
+        {
+            self.hover_started = Some(now);
+        }
+        self.hover_started.get_or_insert(now);
         self.last_pointer_activity = Some(now);
         if matches!(mouse.kind, MouseKind::Down | MouseKind::Up) {
             self.focus_click = None;
