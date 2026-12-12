@@ -301,6 +301,7 @@ interface EngineEventJson {
   key?: string;
   mods?: KeyMods;
   offset?: number | null;
+  character?: number | null;
   max?: number;
   offsetX?: number;
   maxX?: number;
@@ -523,7 +524,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     switch (event.type) {
       case "click": {
         try {
-          const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
+          const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined, character: event.character ?? undefined });
           reconciler.flushSyncFromReconciler(() => propagate(propsOf(view), event.targets ?? [], "onClick", click));
         } finally {
           if (typeof event.token === "number") {

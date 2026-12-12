@@ -532,20 +532,18 @@ function withLinkMarks(text: string, spans: MarkdownSpan[], nav: Nav) {
 
 function linkHandlers(spans: MarkdownSpan[], nav?: Nav) {
   if (!nav || !spans.some((s) => s.link)) return undefined;
-  const handle = (event: ClickEvent, follow: (href: string) => void) => {
-    if (event.offset == null) return;
-    const hit = spans.find(
-      (s) => s.link && s.start <= event.offset! && event.offset! < s.end
-    );
+  const handle = (event: ClickEvent | ContextMenuEvent, at: number | undefined, follow: (href: string) => void) => {
+    if (at == null) return;
+    const hit = spans.find((s) => s.link && s.start <= at && at < s.end);
     if (!hit?.link) return;
     event.stopPropagation();
     follow(hit.link);
   };
   return {
-    onClick: (event: ClickEvent) => handle(event, nav.follow),
+    onClick: (event: ClickEvent) => handle(event, event.character, nav.follow),
     linkMenuOnly: true,
     onContextMenu: nav.contextEnabled
-      ? (event: ContextMenuEvent) => handle(event, (href) => nav.context.current?.(href, event))
+      ? (event: ContextMenuEvent) => handle(event, event.offset, (href) => nav.context.current?.(href, event))
       : undefined,
   };
 }

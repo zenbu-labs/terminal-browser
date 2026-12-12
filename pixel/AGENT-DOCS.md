@@ -235,7 +235,7 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 ```ts
 PropagatingEvent { defaultPrevented, stopPropagation(), preventDefault() } // events.ts:19
-ClickEvent       extends PropagatingEvent { x, y, offset? }              // :12
+ClickEvent       extends PropagatingEvent { x, y, offset?, character? }              // :12
 ContextMenuEvent extends PropagatingEvent { x, y }                       // :18
 ScrollEvent      { offset, max, offsetX, maxX }                          // :23
 WheelEvent       extends PropagatingEvent { x, y, deltaX, deltaY, precise, mods } // :39
