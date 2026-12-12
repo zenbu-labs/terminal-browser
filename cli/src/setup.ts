@@ -50,6 +50,15 @@ function isSymlink(file: string): boolean {
   return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
 }
 
+// Same link reached through aliased parent dirs gets the same key; the link itself is not resolved.
+function linkKey(link: string): string {
+  try {
+    return path.join(fs.realpathSync(path.dirname(link)), path.basename(link));
+  } catch {
+    return link;
+  }
+}
+
 function exists(file: string): boolean {
   return fs.lstatSync(file, { throwIfNoEntry: false }) !== undefined;
 }
@@ -67,6 +76,7 @@ export function linkSkills(): SkillLinks {
   if (!manifest) return result;
 
   const wrote = new Set<string>();
+  const wroteKeys = new Set<string>();
   const place = (target: string, link: string): boolean => {
     if (exists(link) && !isSymlink(link)) {
       result.left.push(link);
@@ -76,6 +86,7 @@ export function linkSkills(): SkillLinks {
     fs.rmSync(link, { force: true });
     fs.symlinkSync(target, link);
     wrote.add(link);
+    wroteKeys.add(linkKey(link));
     return true;
   };
 
@@ -107,7 +118,7 @@ export function linkSkills(): SkillLinks {
   }
 
   for (const link of recordedLinks()) {
-    if (wrote.has(link) || !isSymlink(link)) continue;
+    if (wrote.has(link) || wroteKeys.has(linkKey(link)) || !isSymlink(link)) continue;
     const target = fs.readlinkSync(link);
     if (target.startsWith(root + path.sep) || !fs.existsSync(target)) fs.rmSync(link, { force: true });
   }

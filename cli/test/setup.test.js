@@ -46,3 +46,17 @@ test("creates a missing config dir named by CLAUDE_CONFIG_DIR", () => {
   assert.deepEqual(linkSkills().linkedAgents, ["claude"]);
   assert.equal(fs.lstatSync(skillLink(profile)).isSymbolicLink(), true);
 });
+
+test("keeps a link reached through an alias of a recorded path", () => {
+  const real = path.join(home, "profiles", "work");
+  fs.mkdirSync(path.join(real, "skills"), { recursive: true });
+  fs.symlinkSync(real, path.join(home, ".claude"));
+  const state = path.join(tmp, "state", "terminal-browser");
+  fs.mkdirSync(state, { recursive: true });
+  fs.writeFileSync(path.join(state, "skills.links"), skillLink(path.join(home, ".claude")) + "\n");
+  fs.symlinkSync(path.join(tmp, "dist", "skills", "default", "terminal-browser"), skillLink(real));
+
+  process.env.CLAUDE_CONFIG_DIR = real;
+  linkSkills();
+  assert.equal(fs.lstatSync(skillLink(real)).isSymbolicLink(), true);
+});
