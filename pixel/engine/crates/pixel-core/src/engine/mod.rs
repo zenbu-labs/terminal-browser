@@ -637,6 +637,7 @@ impl Engine {
     ) -> io::Result<Option<Event>> {
         self.frame()?;
         self.sync_pointer_shape();
+        self.emit_scroll_events(out);
         self.emit_input_lines(out);
         let out_empty = out.is_empty();
         let mut first_wait = if !self.host_visible {

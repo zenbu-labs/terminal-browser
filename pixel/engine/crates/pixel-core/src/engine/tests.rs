@@ -34,13 +34,38 @@ impl Backend for StillBackend {
     }
 }
 
+struct WaitLog(std::sync::Arc<std::sync::Mutex<Vec<Option<Duration>>>>);
+
+impl Backend for WaitLog {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        StillBackend.start()
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, timeout: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        self.0.lock().unwrap().push(timeout);
+        Ok(None)
+    }
+
+    fn present(&mut self, _frame: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
 fn engine() -> Engine {
+    engine_on(Box::new(StillBackend))
+}
+
+fn engine_on(backend: Box<dyn Backend>) -> Engine {
     let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
     );
-    Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend: Box::new(StillBackend) }).unwrap()
+    Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap()
 }
 
 fn block(key: &str, height: f32, hover: bool) -> Desc {
@@ -117,6 +142,25 @@ fn paints_hover(item: &Item) -> bool {
 
 fn hover_painted(engine: &Engine) -> bool {
     paints_hover(&engine.comp.views[0].scene.root)
+}
+
+#[test]
+fn content_growing_in_a_still_scroll_box_is_reported_before_the_engine_waits_for_input() {
+    let waits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut engine = engine_on(Box::new(WaitLog(waits.clone())));
+    engine.comp.views[0].tree.reconcile(Desc {
+        key: Some("box".into()),
+        scroll_events: true,
+        style: Style { height: Dimension::Px(100.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() },
+        children: vec![block("spacer", 60.0, false)],
+        ..Desc::default()
+    });
+    pump(&mut engine);
+    set_spacer(&mut engine, 160.0);
+    waits.lock().unwrap().clear();
+    let events = engine.pump(None).unwrap();
+    assert!(events.iter().any(|event| matches!(event, EngineEvent::Scroll { offset, max, .. } if *offset == 0.0 && *max > 0.0)));
+    assert!(waits.lock().unwrap().iter().all(Option::is_some), "the engine did not block with the new extent unreported");
 }
 
 #[test]
