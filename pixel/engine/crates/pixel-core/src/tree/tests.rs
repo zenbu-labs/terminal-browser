@@ -2274,6 +2274,21 @@ fn a_list_keeps_its_place_when_many_rows_are_added_between_the_screen_and_the_la
 }
 
 #[test]
+fn a_list_at_its_top_shows_a_row_added_before_its_first_row() {
+    let rows = |from: usize| {
+        let mut list = list_of(11, |_| 40.0, Style::default());
+        list[0].children.drain(..from);
+        list
+    };
+    let mut tree = tree_of((40.0, 100.0), rows(1));
+    let list = tree.find("list").unwrap();
+    tree.reconcile(Desc { children: rows(0), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 0.0);
+    assert_eq!(tree.rect(tree.find("row0").unwrap()).unwrap().y, 0.0);
+}
+
+#[test]
 fn a_list_following_its_end_stays_there_while_rows_are_added_above() {
     let height = |i: usize| 10.0 + (i % 3) as f32 * 10.0;
     let style = Style { scroll_anchor: ScrollAnchor::End, ..Style::default() };

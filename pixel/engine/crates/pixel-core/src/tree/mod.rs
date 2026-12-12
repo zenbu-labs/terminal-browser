@@ -1723,11 +1723,15 @@ impl Tree {
             }
         };
         let placed: Vec<usize> = (0..rows.len()).filter(|&index| self.node(rows[index]).list_placed).collect();
-        let top_row = placed
-            .get(placed.partition_point(|&index| self.node(rows[index]).list_y + height(self, rows[index]) <= position))
-            .or(placed.last())
-            .copied()
-            .unwrap_or(0);
+        let top_row = if position <= 0.0 {
+            0
+        } else {
+            placed
+                .get(placed.partition_point(|&index| self.node(rows[index]).list_y + height(self, rows[index]) <= position))
+                .or(placed.last())
+                .copied()
+                .unwrap_or(0)
+        };
         let anchor = if follow_end { rows.len().saturating_sub(1) } else { top_row };
         let anchor_y = rows.get(anchor).map_or(0.0, |&row| self.node(row).list_y);
         let text_anchor = (!follow_end && node.list_width != width)
