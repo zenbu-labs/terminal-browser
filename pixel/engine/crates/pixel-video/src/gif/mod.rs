@@ -93,18 +93,15 @@ impl Index {
         let describe = |problem: &str| format!("{}: {problem}", path.display());
         let file = File::open(path).map_err(|error| describe(&error.to_string()))?;
         let mut scan = Scan { reader: BufReader::new(file), at: 0 };
-        // fixme: placeholder copy
         let screen: [u8; 13] = scan.bytes().ok_or_else(|| describe("this GIF file is cut short"))?;
         let palette = palette_bytes(screen[10]);
         let mut header = screen.to_vec();
         header.resize(screen.len() + palette as usize, 0);
-        // fixme: placeholder copy
         scan.reader.read_exact(&mut header[screen.len()..]).map_err(|_| describe("this GIF file is cut short"))?;
         scan.at += palette;
         let width = u32::from(u16::from_le_bytes([screen[6], screen[7]]));
         let height = u32::from(u16::from_le_bytes([screen[8], screen[9]]));
         if width == 0 || height == 0 || u64::from(width) * u64::from(height) * 4 > MAX_CANVAS_BYTES {
-            // fixme: placeholder copy
             return Err(describe(&format!("this GIF is {width} by {height} pixels, which pixel can't play")));
         }
         let mut offsets = Vec::new();
@@ -116,7 +113,6 @@ impl Index {
             duration_us += u64::from(if delay < SHORTEST_DELAY { DEFAULT_DELAY } else { delay }) * 10_000;
         }
         if offsets.is_empty() {
-            // fixme: placeholder copy
             return Err(describe("this GIF file has no frames"));
         }
         Ok(Self { width, height, duration_us, header, offsets, starts_us })
@@ -206,7 +202,6 @@ impl Reader {
 
     pub fn advance(&mut self) -> Result<(), String> {
         self.before_next();
-        // fixme: placeholder copy
         let frame = match self.decoder.read_next_frame() {
             Ok(Some(frame)) => frame,
             Ok(None) => return Err(format!("frame {} of this GIF could not be read", self.next)),
