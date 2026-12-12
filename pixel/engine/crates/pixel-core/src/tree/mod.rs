@@ -3068,7 +3068,13 @@ impl Tree {
         if fonts.is_empty() || point.0 < geometry.origin.0 || point.1 < geometry.origin.1 {
             return None;
         }
-        let range = geometry.char_at(text, self.get(id)?.marks(), point, fonts);
+        let marks = self.get(id)?.marks();
+        let font = &fonts[geometry.font.min(fonts.len() - 1)];
+        let line = ((point.1 - geometry.origin.1) / crate::text_input::line_height(font, geometry.px)).floor() as usize;
+        if line > 0 && line >= crate::wrap::wrap_lines(text, font, geometry.px, geometry.max_width, marks).len() {
+            return None;
+        }
+        let range = geometry.char_at(text, marks, point, fonts);
         (!range.is_empty()).then_some(range.start)
     }
 

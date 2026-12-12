@@ -2893,8 +2893,7 @@ fn context_menu_hits_the_whole_character_but_not_the_space_after_the_line() {
     let tree = tree_of((300.0, 200.0), sideways(vec![line("a", "xx")]));
     let id = tree.find("a").unwrap();
     let rect = tree.rect(id).unwrap();
-    let width = tree.offset_at_point(id, (rect.x + 99.0, rect.y + 1.0), &[font()]).unwrap();
-    assert_eq!(width, 2);
+    assert_eq!(tree.character_at_point(id, (rect.x + 1.0, rect.y + rect.h + 1.0), &[font()]), None);
     let hit = |x| tree.character_at_point(id, (rect.x + x, rect.y + 1.0), &[font()]);
     assert_eq!(hit(15.0), Some(1));
     assert_eq!(hit(99.0), None);
