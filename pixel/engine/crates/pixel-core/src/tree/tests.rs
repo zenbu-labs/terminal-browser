@@ -1526,6 +1526,29 @@ fn appended_text_keeps_the_doc_selection() {
 }
 
 #[test]
+fn appended_text_inside_a_selection_drops_it() {
+    let fonts = [font()];
+    for backward in [false, true] {
+        let mut tree = tree_of((400.0, 200.0), labels("first", "second"));
+        let a = tree.find("a").unwrap();
+        let b = tree.find("b").unwrap();
+        let (from, to) = if backward { ((b, 3), (a, 1)) } else { ((a, 1), (b, 3)) };
+        tree.doc_select_down(point_at(&tree, from.0, from.1, &fonts), Pointer::Precise, &fonts);
+        tree.doc_select_drag(point_at(&tree, to.0, to.1, &fonts), &fonts);
+        tree.doc_select_up();
+        tree.update(
+            a,
+            Props {
+                key: Some("a".into()),
+                text: Some("first words".into()),
+                ..Props::default()
+            },
+        );
+        assert!(tree.doc_selection().is_none(), "backward: {backward}");
+    }
+}
+
+#[test]
 fn appended_text_keeps_a_drag_going() {
     let fonts = [font()];
     let mut tree = tree_of((400.0, 200.0), labels("first", "x"));

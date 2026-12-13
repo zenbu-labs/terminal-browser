@@ -1150,11 +1150,14 @@ impl Tree {
             changed = true;
             self.needs_layout = true;
             match kept {
-                Some((old, new)) => self.doc.retext(
-                    id,
-                    old.as_deref().unwrap_or_default(),
-                    new.as_deref().unwrap_or_default(),
-                ),
+                Some((old, new)) => self.with_doc(|doc, tree| {
+                    doc.retext(
+                        tree,
+                        id,
+                        old.as_deref().unwrap_or_default(),
+                        new.as_deref().unwrap_or_default(),
+                    )
+                }),
                 None => self.doc.invalidate(id),
             }
         }
