@@ -201,6 +201,7 @@ export interface RootOptions {
   onHostClosed?: () => void;
   keyEventTypes?: boolean;
   focusClick?: boolean;
+  unfocusedHover?: boolean;
   devtools?: boolean;
   cwd?: string;
   tty?: string;
@@ -260,6 +261,7 @@ export interface PixelRoot {
   setRender(settings: RenderSettings): void;
   setLogFile(path: string | null): void;
   setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean | null): void;
   highlightTransmits(): boolean;
   // nudge resize is a ridiculous api
   nudgeResize(): void;
@@ -411,6 +413,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   applyColors(info.colors);
   bridge.engine.setKeyEventTypes(!!options.keyEventTypes);
   if (options.focusClick !== undefined) bridge.engine.setFocusClick(options.focusClick);
+  if (options.unfocusedHover !== undefined) bridge.engine.setUnfocusedHover(options.unfocusedHover);
   const askLayout = (ids?: number[]) => {
     if (ids?.length !== 0) bridge.push(APP_VIEW, { op: "queryLayout", ids });
   };
@@ -991,6 +994,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     setFocusClick(enabled: boolean) {
       bridge.push(APP_VIEW, { op: "setFocusClick", on: enabled });
+      bridge.flush();
+    },
+    setUnfocusedHover(enabled: boolean | null) {
+      bridge.push(APP_VIEW, { op: "setUnfocusedHover", on: enabled });
       bridge.flush();
     },
     highlightTransmits() {
