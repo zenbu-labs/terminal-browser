@@ -1113,6 +1113,7 @@ impl Tree {
         }
         let node = self.node_mut(id);
         let mut text_changed = false;
+        let mut previous = None;
         if node.input.is_none() {
             let (text, mut static_marks) = match props.text {
                 Some(text) if !props.marks.is_empty() => {
@@ -1122,7 +1123,7 @@ impl Tree {
                 text => (text, Vec::new()),
             };
             if node.text != text {
-                node.text = text;
+                previous = Some(std::mem::replace(&mut node.text, text));
                 text_changed = true;
             }
             let same_marks = node.static_marks.len() == static_marks.len()
@@ -1140,13 +1141,25 @@ impl Tree {
                 node.static_marks = static_marks;
                 changed = true;
                 text_changed = true;
+                previous = None;
             }
         }
+        let kept = previous.map(|old| (old, node.text.clone()));
         let old_key = node.key.clone();
         if text_changed {
             changed = true;
             self.needs_layout = true;
-            self.doc.invalidate(id);
+            match kept {
+                Some((old, new)) => self.with_doc(|doc, tree| {
+                    doc.retext(
+                        tree,
+                        id,
+                        old.as_deref().unwrap_or_default(),
+                        new.as_deref().unwrap_or_default(),
+                    )
+                }),
+                None => self.doc.invalidate(id),
+            }
         }
         if old_key != props.key {
             self.node_mut(id).key = props.key.clone();
