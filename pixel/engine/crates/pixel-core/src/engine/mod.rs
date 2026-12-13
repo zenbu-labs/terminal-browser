@@ -308,6 +308,7 @@ pub struct Engine {
     pub profile: std::sync::Arc<dyn ScrollProfile>,
     default_menu: bool,
     copy_on_select: bool,
+    shader_fps: f32,
     menu: MenuController,
     inspect_mode: bool,
     inspect_view: usize,
@@ -414,6 +415,7 @@ impl Engine {
             profile: info.device.scroll.clone(),
             default_menu: false,
             copy_on_select: false,
+            shader_fps: 0.0,
             menu: MenuController::default(),
             inspect_mode: false,
             inspect_view: 0,
@@ -543,6 +545,10 @@ impl Engine {
 
     pub fn set_copy_on_select(&mut self, enabled: bool) {
         self.copy_on_select = enabled;
+    }
+
+    pub fn set_shader_fps(&mut self, fps: f32) {
+        self.shader_fps = if fps.is_finite() { fps.max(0.0) } else { 0.0 };
     }
 
     pub fn set_inspect_mode(&mut self, enabled: bool) {

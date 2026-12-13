@@ -197,6 +197,7 @@ export interface RootOptions {
   onPaste?: (event: PasteEvent) => void;
   onCopy?: (event: CopyEvent) => void;
   copyOnSelect?: boolean;
+  shaderFps?: number;
   onFocus?: (focused: boolean) => void;
   onVisible?: (visible: boolean) => void;
   onEngineExit?: (error: string | null) => void;
@@ -275,6 +276,7 @@ export interface PixelRoot {
   measureBeforePaint(done: () => void): void;
   setClearColor(color: Rgba): void;
   setCopyOnSelect(on: boolean): void;
+  setShaderFps(fps: number): void;
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
@@ -893,6 +895,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     bridge.push(APP_VIEW, { op: "setCopyOnSelect", on: true });
     bridge.flush();
   }
+  if (options.shaderFps) {
+    bridge.push(APP_VIEW, { op: "setShaderFps", fps: options.shaderFps });
+    bridge.flush();
+  }
 
   /**
    * 
@@ -1045,6 +1051,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     setCopyOnSelect(on: boolean) {
       bridge.push(APP_VIEW, { op: "setCopyOnSelect", on });
+      bridge.flush();
+    },
+    setShaderFps(fps: number) {
+      bridge.push(APP_VIEW, { op: "setShaderFps", fps });
       bridge.flush();
     },
     requestClipboardImage() {

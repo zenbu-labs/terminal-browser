@@ -114,6 +114,7 @@ function createRoot(options?: RootOptions): Root
 | `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
 | `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd/ctrl+c or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
 | `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd/ctrl+c does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
+| `shaderFps?: number` | default `0`, no cap. When above 0, every running shader steps its time `t` in whole frames of `1 / shaderFps` seconds and the engine repaints a shader only when its frame changes, so shaders animate at most that many times a second while everything else keeps the frame rate cap from `setRender`. A shader still ends at its real end time. Change it at runtime with `root.setShaderFps(fps)` |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
@@ -144,6 +145,7 @@ function createRoot(options?: RootOptions): Root
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
 | `setCopyOnSelect(on)` | turns `copyOnSelect` on or off |
+| `setShaderFps(fps)` | sets `shaderFps`; `0` removes the cap |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
 | `createSurface(): Surface` | creates a pixel surface for `<Box surface>` |
 | `setRender({ maxFps?, highlightTransmits?, frameEvents?, tiles? })` | frame rate cap and render debug options; `tiles` (`"auto"`, `"on"`, `"off"`) sends image updates as non overlapping tiles instead of overlaid patches; `"auto"` tiles in rex |

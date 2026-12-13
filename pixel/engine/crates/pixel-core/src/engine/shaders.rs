@@ -11,6 +11,7 @@ impl Engine {
 
     pub(super) fn tick_shaders(&mut self) {
         let now = Instant::now();
+        let fps = self.shader_fps;
         for index in self.comp.active_views() {
             let view = &mut self.comp.views[index];
             if !view.shaders {
@@ -21,14 +22,22 @@ impl Engine {
             let mut ended = Vec::new();
             let mut damage = Vec::new();
             let mut running = false;
+            let mut advanced = false;
             std::sync::Arc::make_mut(&mut view.scene.root).shader_runs_mut(&mut |run| {
                 if run.ended {
                     return;
                 }
+                let before = run.t;
+                let mut frame = run.frame();
                 if let Some(start) = run.start {
-                    run.t = now.saturating_duration_since(start).as_secs_f32() * 1000.0;
+                    let elapsed = now.saturating_duration_since(start).as_secs_f32();
+                    run.t = elapsed * 1000.0;
+                    frame = run.frame();
+                    if fps > 0.0 && !frame.ended() {
+                        run.t = (elapsed * fps).floor() / fps * 1000.0;
+                        frame = run.frame();
+                    }
                 }
-                let frame = run.frame();
                 let finished = frame.ended();
                 if finished {
                     ended.push((run.node, run.id.clone()));
@@ -37,6 +46,7 @@ impl Engine {
                 if run.start.is_none() || !run.program.0.is_animated() || (empty && !finished && frame.duration().is_none()) {
                     return;
                 }
+                advanced |= finished || run.t != before;
                 if finished {
                     run.ended = true;
                 } else {
@@ -48,7 +58,7 @@ impl Engine {
                 damage.push(Rect { x: x as u32, y: y as u32, w: (r.x + r.w - x).max(0.0) as u32, h: (r.y + r.h - y).max(0.0) as u32 }.clamped(width, height));
             });
             view.shaders_running = running;
-            view.shader_pass |= running;
+            view.shader_pass |= advanced;
             for rect in damage.into_iter().filter(|r| !r.is_empty()) {
                 view.add_damage(rect);
             }

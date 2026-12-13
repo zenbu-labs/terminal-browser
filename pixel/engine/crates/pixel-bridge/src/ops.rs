@@ -152,6 +152,9 @@ enum Op {
     SetCopyOnSelect {
         on: bool,
     },
+    SetShaderFps {
+        fps: f32,
+    },
     Highlight {
         view: usize,
         id: Option<u32>,
@@ -1239,6 +1242,7 @@ fn apply_op(
         Op::SetFocusClick { on } => engine.set_focus_click(on),
         Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
         Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),
+        Op::SetShaderFps { fps } => engine.set_shader_fps(fps),
         Op::Highlight {
             view: target_view,
             id,
