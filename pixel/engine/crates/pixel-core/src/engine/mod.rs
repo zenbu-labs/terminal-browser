@@ -768,6 +768,7 @@ impl Engine {
         self.emit_scroll_events(&mut out);
         self.emit_input_lines(&mut out);
         self.drain_images();
+        self.replay_held_input(&mut out)?;
         out.append(&mut self.pending);
         if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {
             self.frame()?;
@@ -960,8 +961,17 @@ impl Engine {
             }
             Event::Mouse(mouse) => crate::profiler::span("input.mouse", || self.handle_mouse(mouse, out))?,
             Event::ClipboardData { items, ok } => {
+                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok) {
+                    self.paste(text, out)?;
+                }
+                self.replay_held_input(out)?;
+            }
+            Event::ClipboardPaste { mimes, password, primary } => {
+                let (view, node) = self
+                    .live_focus()
+                    .unwrap_or_else(|| (self.active_view, self.comp.views[self.active_view].tree.root()));
                 self.clipboard
-                    .handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    .paste_from_terminal(self.backend.as_mut(), view, node, &mimes, password.as_deref(), primary);
             }
             Event::Colors(colors) => self.apply_colors(colors, out),
             Event::Device(device) => self.apply_device(device),
@@ -982,12 +992,15 @@ impl Engine {
     fn holds(&self, event: &Event) -> bool {
         let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_));
         let wheel = matches!(event, Event::Wheel { .. } | Event::Pinch { .. });
-        (self.key_ack.is_awaiting() && input) || (self.defaults.is_held() && (input || wheel))
+        (self.key_ack.is_awaiting() && input)
+            || (self.defaults.is_held() && (input || wheel))
+            || (self.clipboard.holds_input() && input)
     }
 
     fn replay_held_input(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         while !self.defaults.is_held()
             && !self.key_ack.is_awaiting()
+            && !self.clipboard.holds_input()
             && let Some(event) = self.held_input.pop_front()
         {
             self.handle_event(event, out)?;

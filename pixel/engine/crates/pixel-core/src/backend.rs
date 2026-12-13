@@ -83,6 +83,11 @@ pub enum Event {
         items: Vec<(String, Vec<u8>)>,
         ok: bool,
     },
+    ClipboardPaste {
+        mimes: Vec<String>,
+        password: Option<String>,
+        primary: bool,
+    },
     Message(serde_json::Value),
 }
 
@@ -102,7 +107,11 @@ pub trait SystemClipboard: Send + Sync {
 pub enum ClipboardRead<'a> {
     Text,
     Types,
-    Item(&'a str),
+    Item {
+        mime: &'a str,
+        password: Option<&'a str>,
+        primary: bool,
+    },
 }
 
 pub trait Backend: Any + Send {
