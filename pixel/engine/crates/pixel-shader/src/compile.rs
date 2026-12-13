@@ -128,7 +128,6 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
         match item {
             Item::Param { name, pos, default } => {
                 if params.len() == MAX_PARAMS {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::TooLarge, *pos, format!("a program has at most {MAX_PARAMS} params")));
                 }
                 let ty = default.ty();
@@ -142,14 +141,12 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
             }
             Item::Setting(Named { name, pos, expr }) => {
                 if settings.contains(&name.as_str()) {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::Redefined, *pos, format!("'{name}' is already set")));
                 }
                 settings.push(name);
                 let val = c.expr(expr)?;
                 if let Some(target) = picture_output(name) {
                     if val.ty != Type::Vec2 {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::TypeMismatch, expr.pos, format!("'{name}' must be a vec2, not a {}", type_name(val.ty))));
                     }
                     c.push(Op::Mov(target, val.regs[0]), *pos)?;
@@ -158,11 +155,9 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
                     continue;
                 }
                 if val.ty != Type::Num {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::TypeMismatch, expr.pos, format!("'{name}' must be a num, not a {}", type_name(val.ty))));
                 }
                 if val.timed {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::DependsOnTime, *pos, format!("'{name}' cannot depend on t, origin or view")));
                 }
                 let (target, op) = if name == "block" { (vm::BLOCK, Op::BlockSize(vm::BLOCK, val.regs[0])) } else { (vm::DUR, Op::Mov(vm::DUR, val.regs[0])) };
@@ -172,7 +167,6 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
             }
             Item::Sprite { name, pos, palette, frames } => {
                 if sprites.len() == MAX_SPRITES {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::TooLarge, *pos, format!("a program has at most {MAX_SPRITES} sprites")));
                 }
                 let sprite = c.sprite(name, palette, frames)?;
@@ -183,7 +177,6 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
             Item::Blocks { pos, .. } | Item::Emit { pos, .. } => {
                 let section = if matches!(item, Item::Blocks { .. }) { Section::Blocks } else { Section::Emit };
                 if stages.iter().any(|(_, s, _)| *s == section) {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::Redefined, *pos, "a program has at most one stage of each kind"));
                 }
                 stages.push((item, section, c.names.clone()));
@@ -203,7 +196,6 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
             Item::Blocks { body, .. } => blocks = Some(c.stage(Section::Blocks, body)?),
             Item::Emit { count, count_text, count_pos, body, .. } => {
                 if count_text.contains('.') || *count < 1.0 || *count > MAX_EMIT {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::BadCount, *count_pos, format!("the emit count must be a whole number from 1 to {MAX_EMIT}")));
                 }
                 emit_count = *count as u32;
@@ -216,7 +208,6 @@ pub fn compile(items: Vec<Item>) -> Result<Program> {
     let mut top = top;
     top.extend(c.hoist.iter().map(|&op| relocate(op, offset)));
     if top.len() > MAX_CODE {
-        // fixme: placeholder copy
         return Err(CompileError::new(ErrorKind::TooLarge, Pos { line: 1, col: 1 }, format!("the top level compiles to more than {MAX_CODE} instructions")));
     }
     let animated = has_dur || c.reads_t;
@@ -264,7 +255,6 @@ impl Compiler {
 
     fn define(&mut self, name: &str, pos: Pos, value: Name) -> Result<()> {
         if self.names.contains_key(name) || BUILTINS.contains(&name) || name == "block" || name == "dur" {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::Redefined, pos, format!("'{name}' is already defined")));
         }
         self.names.insert(name.into(), value);
@@ -272,7 +262,6 @@ impl Compiler {
     }
 
     fn too_many_registers(pos: Pos) -> CompileError {
-        // fixme: placeholder copy
         CompileError::new(ErrorKind::TooLarge, pos, format!("program needs more than {REGS} registers"))
     }
 
@@ -328,7 +317,6 @@ impl Compiler {
 
     fn push(&mut self, op: Op, pos: Pos) -> Result<()> {
         if self.code.len() >= MAX_CODE {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::TooLarge, pos, format!("a section compiles to more than {MAX_CODE} instructions")));
         }
         self.code.push(op);
@@ -370,16 +358,13 @@ impl Compiler {
                 }
                 Stmt::Assign(Named { name, pos, expr }) => {
                     let Some(slot) = outputs.iter().position(|(o, _)| o == name) else {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::NotAllowedHere, *pos, format!("'{name}' is not an output of this stage")));
                     };
                     if assigned[slot].is_some() {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::Redefined, *pos, format!("'{name}' is already assigned")));
                     }
                     let val = self.expr(expr)?;
                     if val.ty != outputs[slot].1 {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::TypeMismatch, expr.pos, format!("'{name}' must be a {}, not a {}", type_name(outputs[slot].1), type_name(val.ty))));
                     }
                     assigned[slot] = Some(val);
@@ -420,16 +405,13 @@ impl Compiler {
         for entry in palette {
             let key = entry.name.as_bytes();
             if key.len() != 1 || !key[0].is_ascii_alphabetic() {
-                // fixme: placeholder copy
                 return Err(bad(entry.pos, format!("palette key '{}' must be a single letter", entry.name)));
             }
             if keys.contains(&key[0]) {
-                // fixme: placeholder copy
                 return Err(bad(entry.pos, format!("palette key '{}' is used twice", entry.name)));
             }
             let val = self.expr(&entry.expr)?;
             if val.ty != Type::Color {
-                // fixme: placeholder copy
                 return Err(bad(entry.pos, format!("palette entry '{}' must be a color", entry.name)));
             }
             keys.push(key[0]);
@@ -438,31 +420,25 @@ impl Compiler {
         let width = frames[0][0].text.len();
         let height = frames[0].len();
         if frames.len() > MAX_FRAMES {
-            // fixme: placeholder copy
             return Err(bad(frames[MAX_FRAMES][0].pos, format!("a sprite has at most {MAX_FRAMES} frames")));
         }
         let mut pixels = Vec::new();
         for frame in frames {
             if frame.len() != height {
-                // fixme: placeholder copy
                 return Err(bad(frame[0].pos, format!("every frame of '{name}' must have {height} rows")));
             }
             if height > MAX_SPRITE_SIDE {
-                // fixme: placeholder copy
                 return Err(bad(frame[MAX_SPRITE_SIDE].pos, format!("a sprite has at most {MAX_SPRITE_SIDE} rows")));
             }
             let mut indexes = Vec::with_capacity(width * height);
             for row in frame {
                 if row.text.is_empty() {
-                    // fixme: placeholder copy
                     return Err(bad(row.pos, "a sprite row cannot be empty".into()));
                 }
                 if row.text.len() != width {
-                    // fixme: placeholder copy
                     return Err(bad(row.pos, format!("every row of '{name}' must be {width} characters long")));
                 }
                 if width > MAX_SPRITE_SIDE {
-                    // fixme: placeholder copy
                     return Err(bad(row.pos, format!("a sprite has at most {MAX_SPRITE_SIDE} columns")));
                 }
                 for ch in row.text.bytes() {
@@ -471,7 +447,6 @@ impl Compiler {
                     } else if let Some(k) = keys.iter().position(|&key| key == ch) {
                         indexes.push(k as u8 + 1);
                     } else {
-                        // fixme: placeholder copy
                         return Err(bad(row.pos, format!("'{}' is not in the palette of '{name}'", ch as char)));
                     }
                 }
@@ -520,7 +495,6 @@ impl Compiler {
                     (Type::Vec2, "y") | (Type::Color, "g") => 1,
                     (Type::Color, "b") => 2,
                     (Type::Color, "a") => 3,
-                    // fixme: placeholder copy
                     _ => return Err(CompileError::new(ErrorKind::TypeMismatch, e.pos, format!("a {} has no field '{field}'", type_name(val.ty)))),
                 };
                 Ok(Val::new(Type::Num, &[val.regs[index]], val.timed))
@@ -529,7 +503,6 @@ impl Compiler {
                 let val = self.expr(inner)?;
                 let ok = val.ty == Type::Num || (*op == "-" && val.ty == Type::Vec2);
                 if !ok {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::TypeMismatch, e.pos, format!("'{op}' does not apply to a {}", type_name(val.ty))));
                 }
                 let make = if *op == "-" { Op::Neg } else { Op::Not };
@@ -550,13 +523,9 @@ impl Compiler {
         match self.names.get(name) {
             Some(Name::Val(val)) => Ok(*val),
             Some(Name::Input(section, val)) if *section == self.section => Ok(*val),
-            // fixme: placeholder copy
             Some(Name::Input(..)) => Err(CompileError::new(ErrorKind::NotAllowedHere, pos, format!("'{name}' is only available in its stage"))),
-            // fixme: placeholder copy
             Some(Name::Output) => Err(CompileError::new(ErrorKind::NotAllowedHere, pos, format!("'{name}' is an output and cannot be read"))),
-            // fixme: placeholder copy
             None if name == "block" || name == "dur" => Err(CompileError::new(ErrorKind::UnknownName, pos, format!("'{name}' is used before it is set"))),
-            // fixme: placeholder copy
             None => Err(CompileError::new(ErrorKind::UnknownName, pos, format!("unknown name '{name}'"))),
         }
     }
@@ -587,7 +556,6 @@ impl Compiler {
 
     fn binary(&mut self, op: &str, a: Val, b: Val, pos: Pos) -> Result<Val> {
         let mismatch = || {
-            // fixme: placeholder copy
             CompileError::new(ErrorKind::TypeMismatch, pos, format!("'{op}' does not apply to {} and {}", type_name(a.ty), type_name(b.ty)))
         };
         let arithmetic = matches!(op, "+" | "-" | "*" | "/");
@@ -615,12 +583,10 @@ impl Compiler {
     fn if_expr(&mut self, cond: &Expr, then: &Expr, otherwise: &Expr, pos: Pos) -> Result<Val> {
         let c = self.expr(cond)?;
         if c.ty != Type::Num {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::TypeMismatch, cond.pos, format!("a condition must be a num, not a {}", type_name(c.ty))));
         }
         let c_reg = c.regs[0];
         let branch_mismatch = |a: Type, b: Type| {
-            // fixme: placeholder copy
             CompileError::new(ErrorKind::TypeMismatch, pos, format!("the branches of 'if' must have the same type, not {} and {}", type_name(a), type_name(b)))
         };
         if self.is_const(c_reg) {
@@ -678,11 +644,9 @@ impl Compiler {
 
     fn call(&mut self, name: &str, args: &[Expr], pos: Pos) -> Result<Val> {
         if matches!(name, "rand" | "sample" | "smooth") && self.section == Section::Top {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::NotAllowedHere, pos, format!("'{name}' is only available in a stage")));
         }
         if !BUILTINS.contains(&name) {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::BadCall, pos, format!("unknown function '{name}'")));
         }
         let vals = args.iter().map(|a| self.expr(a)).collect::<Result<Vec<_>>>()?;
@@ -690,7 +654,6 @@ impl Compiler {
         let timed = vals.iter().any(|v| v.timed);
         let bad = || {
             let got = types.iter().map(|&t| type_name(t)).collect::<Vec<_>>().join(", ");
-            // fixme: placeholder copy
             CompileError::new(ErrorKind::BadCall, pos, format!("'{name}' does not take ({got})"))
         };
         use Type::{Color, Num, Vec2};

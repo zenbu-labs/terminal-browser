@@ -42,15 +42,12 @@ export interface MarkdownProps {
   renderImage?: (src: string, alt: string) => ReactNode | null;
   highlight?: { start: number; end: number } | null;
   highlightBg?: Color;
-  // fixme: placeholder copy
   /** Starts the key of every text node this renders, so selection parts name this instance. Defaults to an id unique to it. */
   id?: string;
-  // fixme: placeholder copy
   /** Span shaders on ranges of the rendered text, in the same keys and byte ranges selection parts report. */
   shaders?: MarkdownShader[];
 }
 
-// fixme: placeholder copy
 /** A span shader on bytes `start`..`end` of the text node `key`, as a selection part names them. */
 export interface MarkdownShader {
   key: string;

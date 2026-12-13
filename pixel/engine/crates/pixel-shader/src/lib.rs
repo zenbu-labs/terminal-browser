@@ -62,7 +62,6 @@ pub struct Sprite {
     pub name: String,
     pub width: usize,
     pub height: usize,
-    // fixme: placeholder copy
     /// One entry per pixel, row by row: 0 is transparent, k is palette entry k - 1.
     pub frames: Vec<Vec<u8>>,
     palette: Vec<[u16; 4]>,
@@ -99,12 +98,10 @@ pub struct Source<'a> {
     pub t: f32,
     pub size: [f32; 2],
     pub font: f32,
-    // fixme: placeholder copy
     /// Where the region's top-left pixel is in the view, and the view's size, both in device pixels.
     pub origin: [f32; 2],
     pub view: [f32; 2],
     pub cells: &'a [Cell],
-    // fixme: placeholder copy
     /// One value per param, in declaration order; see `Program::params`.
     pub params: &'a [Value],
     pub pixels: Option<Pixels<'a>>,
@@ -182,7 +179,6 @@ impl Pixels<'_> {
         [0, 1, 2, 3].map(|c| BYTE_UNIT[px[c] as usize])
     }
 
-    // fixme: placeholder copy
     /// Draws `picture` over the area `(x, y, w, h)` of a region of `size` into `out`: one premultiplied RGBA pixel per
     /// picture pixel, mixed from the four source pixels around its source point as SPEC.md section 9.4 sets out.
     pub fn draw_picture(&self, picture: &Picture, size: [f32; 2], area: (i32, i32, u32, u32), out: &mut Vec<u8>) {
@@ -192,7 +188,6 @@ impl Pixels<'_> {
         self.draw_picture_rows(&self.premultiplied(), picture, size, area, 0..h, out);
     }
 
-    // fixme: placeholder copy
     /// Every pixel premultiplied to bytes as a picture mixes it, packed little-endian RGBA, row by row with one clear
     /// pixel after each row; kept by a host while its source stays the same.
     pub fn premultiplied(&self) -> Vec<u32> {
@@ -209,7 +204,6 @@ impl Pixels<'_> {
         out
     }
 
-    // fixme: placeholder copy
     /// The rows `rows` of what `draw_picture` draws, into `out`, which holds just those rows. Bands of rows can be
     /// drawn apart and give the same bytes.
     pub fn draw_picture_rows(&self, premultiplied: &[u32], picture: &Picture, size: [f32; 2], area: (i32, i32, u32, u32), rows: std::ops::Range<u32>, out: &mut [u8]) {
@@ -288,7 +282,6 @@ pub struct BlockInput {
     pub char: i32,
 }
 
-// fixme: placeholder copy
 /// A frame's picture: the source scaled by `scale` about `pivot`, with the blocks stage run only where `home · across` is in `band`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Picture {
@@ -299,14 +292,12 @@ pub struct Picture {
 }
 
 impl Picture {
-    // fixme: placeholder copy
     /// Whether the block whose top-left corner is `home` runs the blocks stage.
     pub fn in_band(&self, home: [f32; 2]) -> bool {
         let v = home[0] * self.across[0] + home[1] * self.across[1];
         v >= self.band[0] && v < self.band[1]
     }
 
-    // fixme: placeholder copy
     /// The first of the two source pixels a source point falls between, and the second one's weight in 256ths, or
     /// `None` when the point is not finite.
     pub fn weight(&self, p: f32) -> Option<(i32, u16)> {
@@ -318,7 +309,6 @@ impl Picture {
         Some((x0 as i32, ((q - x0) * 256.0) as u16))
     }
 
-    // fixme: placeholder copy
     /// The point the picture's pixel at column `x` (or row, with `axis` 1) reads, as `smooth` would be given it.
     pub fn source_point(&self, at: f32, axis: usize) -> f32 {
         self.pivot[axis] + (at + 0.5 - self.pivot[axis]) / self.scale[axis]
@@ -363,7 +353,6 @@ impl Program {
         self.blocks.is_some()
     }
 
-    // fixme: placeholder copy
     /// Whether the program sets `scale`, `pivot`, `band` or `across`, and so draws a picture of its source.
     pub fn has_picture(&self) -> bool {
         self.has_picture
@@ -377,7 +366,6 @@ impl Program {
         &self.sprites
     }
 
-    // fixme: placeholder copy
     /// Whether the output can change while nothing but `t` does: the program reads `t` or has a `dur`.
     pub fn is_animated(&self) -> bool {
         self.animated
@@ -387,7 +375,6 @@ impl Program {
         self.has_dur
     }
 
-    // fixme: placeholder copy
     /// Evaluates the top level for one frame. `source.params` must hold one value of the right type per param.
     pub fn frame<'a>(&'a self, source: &Source<'a>) -> Frame<'a> {
         let mut regs = self.init.clone();
@@ -444,7 +431,6 @@ impl Frame<'_> {
         self.program.has_dur.then(|| self.regs[vm::DUR as usize])
     }
 
-    // fixme: placeholder copy
     /// The picture this frame draws when the program sets `scale`, `pivot`, `band` or `across`.
     pub fn picture(&self) -> Option<Picture> {
         let pair = |at: vm::Reg| [self.regs[at as usize], self.regs[at as usize + 1]];

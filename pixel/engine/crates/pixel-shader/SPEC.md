@@ -1,4 +1,3 @@
-<!-- fixme: placeholder copy -->
 # pxs 1
 
 pxs is a small language for programs that move and recolour the pixels of one rectangular region of a picture, frame by frame. A program runs once per frame for every block of the region and, optionally, for a fixed number of extra particles. This document is the normative definition of version 1 of the language. The reference implementation is the crate this file lives in.

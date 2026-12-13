@@ -94,7 +94,6 @@ impl Parser {
     }
 
     fn unexpected(&self, wanted: &str) -> CompileError {
-        // fixme: placeholder copy
         CompileError::new(ErrorKind::UnexpectedToken, self.pos(), format!("expected {wanted}, found {}", describe(self.peek())))
     }
 
@@ -123,7 +122,6 @@ impl Parser {
     fn name(&mut self) -> Result<(String, Pos)> {
         match self.peek().clone() {
             Tok::Ident(name) if !KEYWORDS.contains(&name.as_str()) => Ok((name, self.next().pos)),
-            // fixme: placeholder copy
             _ => Err(self.unexpected("a name")),
         }
     }
@@ -131,7 +129,6 @@ impl Parser {
     fn header(&mut self) -> Result<()> {
         let pos = self.pos();
         if !is_ident(self.peek(), "pxs") {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::BadVersion, pos, "a program starts with 'pxs 1'"));
         }
         self.next();
@@ -140,9 +137,7 @@ impl Parser {
                 self.next();
                 Ok(())
             }
-            // fixme: placeholder copy
             Tok::Number { text, .. } => Err(CompileError::new(ErrorKind::BadVersion, self.pos(), format!("pxs {text} is not supported, only pxs 1"))),
-            // fixme: placeholder copy
             _ => Err(CompileError::new(ErrorKind::BadVersion, self.pos(), "a program starts with 'pxs 1'")),
         }
     }
@@ -167,7 +162,6 @@ impl Parser {
                 self.next();
                 let count_pos = self.pos();
                 let Tok::Number { value, text } = self.peek().clone() else {
-                    // fixme: placeholder copy
                     return Err(self.unexpected("a particle count"));
                 };
                 self.next();
@@ -175,14 +169,12 @@ impl Parser {
             }
             Tok::Ident(word) if !KEYWORDS.contains(&word.as_str()) && self.peek_at(1) == &Tok::Sym("=") => {
                 if !matches!(word.as_str(), "block" | "dur" | "scale" | "pivot" | "band" | "across") {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::UnexpectedToken, pos, format!("only 'block', 'dur', 'scale', 'pivot', 'band' and 'across' can be set at the top level, not '{word}'; use 'let'")));
                 }
                 let (name, pos) = self.name()?;
                 self.symbol("=")?;
                 Ok(Item::Setting(Named { name, pos, expr: self.expr()? }))
             }
-            // fixme: placeholder copy
             _ => Err(self.unexpected("'param', 'let', 'block', 'dur', 'sprite', 'blocks' or 'emit'")),
         }
     }
@@ -202,7 +194,6 @@ impl Parser {
                     p.next();
                     Ok(if negative { -value } else { value })
                 }
-                // fixme: placeholder copy
                 _ => Err(p.unexpected("a number")),
             }
         };
@@ -221,7 +212,6 @@ impl Parser {
                 Ok(Value::Vec2([x, y]))
             }
             Tok::Number { .. } | Tok::Sym("-") => Ok(Value::Num(number(self)?)),
-            // fixme: placeholder copy
             _ => Err(self.unexpected("a number, a colour or vec2(…)")),
         }
     }
@@ -243,7 +233,6 @@ impl Parser {
                 rows.push(Row { text, pos: self.next().pos });
             }
             if rows.is_empty() {
-                // fixme: placeholder copy
                 return Err(self.unexpected("a row string"));
             }
             frames.push(rows);
@@ -266,7 +255,6 @@ impl Parser {
                 self.symbol("=")?;
                 body.push(Stmt::Assign(Named { name, pos, expr: self.expr()? }));
             } else {
-                // fixme: placeholder copy
                 return Err(self.unexpected("'let', an output assignment or '}'"));
             }
         }
@@ -289,7 +277,6 @@ impl Parser {
     }
 
     fn too_deep(&self, pos: Pos) -> CompileError {
-        // fixme: placeholder copy
         CompileError::new(ErrorKind::TooLarge, pos, format!("expression is nested more than {MAX_DEPTH} levels deep"))
     }
 
@@ -332,7 +319,6 @@ impl Parser {
         let pos = self.next().pos;
         let right = self.sum()?;
         if let Tok::Sym("<" | "<=" | ">" | ">=" | "==" | "!=") = self.peek() {
-            // fixme: placeholder copy
             return Err(CompileError::new(ErrorKind::UnexpectedToken, self.pos(), "comparisons do not chain; use && to combine them"));
         }
         self.node(ExprKind::Binary(op, Box::new(left), Box::new(right)), pos)
@@ -374,7 +360,6 @@ impl Parser {
             self.next();
             let (field, pos) = match self.peek().clone() {
                 Tok::Ident(field) => (field, self.next().pos),
-                // fixme: placeholder copy
                 _ => return Err(self.unexpected("a field name")),
             };
             expr = self.node(ExprKind::Field(Box::new(expr), field), pos)?;
@@ -420,7 +405,6 @@ impl Parser {
                 }
                 self.node(ExprKind::Call(name, args), pos)
             }
-            // fixme: placeholder copy
             _ => Err(self.unexpected("an expression")),
         }
     }

@@ -26,7 +26,6 @@ const SYMBOLS: [&str; 20] = [
 
 pub fn lex(source: &str) -> Result<Vec<Token>> {
     if source.len() > MAX_SOURCE {
-        // fixme: placeholder copy
         return Err(CompileError::new(ErrorKind::TooLarge, Pos { line: 1, col: 1 }, format!("program is longer than {MAX_SOURCE} bytes")));
     }
     let chars: Vec<char> = source.chars().collect();
@@ -72,7 +71,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             }
             if at < chars.len() && chars[at] == '.' {
                 if !chars.get(at + 1).is_some_and(char::is_ascii_digit) {
-                    // fixme: placeholder copy
                     return Err(CompileError::new(ErrorKind::BadNumber, start, format!("number '{text}.' needs digits after the '.'")));
                 }
                 text.push('.');
@@ -84,7 +82,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             }
             let value: f32 = text.parse().unwrap_or(f32::INFINITY);
             if value.is_infinite() {
-                // fixme: placeholder copy
                 return Err(CompileError::new(ErrorKind::BadNumber, start, format!("number {text} is too large")));
             }
             tokens.push(Token { tok: Tok::Number { value, text }, pos: start });
@@ -99,7 +96,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             }
             let continues = at < chars.len() && (chars[at].is_ascii_alphanumeric() || chars[at] == '_');
             if continues || !(digits.len() == 6 || digits.len() == 8) {
-                // fixme: placeholder copy
                 return Err(CompileError::new(ErrorKind::BadColor, start, "a colour is # followed by 6 or 8 hex digits"));
             }
             if digits.len() == 6 {
@@ -115,7 +111,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
             loop {
                 match chars.get(at) {
                     None | Some('\n') => {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::UnterminatedString, start, "string is not closed on its line"));
                     }
                     Some('"') => {
@@ -123,7 +118,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                         break;
                     }
                     Some(&ch) if !ch.is_ascii() => {
-                        // fixme: placeholder copy
                         return Err(CompileError::new(ErrorKind::UnexpectedCharacter, pos, format!("'{ch}' is not ASCII")));
                     }
                     Some(&ch) => {
@@ -147,7 +141,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
                 }
                 tokens.push(Token { tok: Tok::Sym(s), pos: start });
             }
-            // fixme: placeholder copy
             None => return Err(CompileError::new(ErrorKind::UnexpectedCharacter, start, format!("unexpected character '{c}'"))),
         }
     }
@@ -155,7 +148,6 @@ pub fn lex(source: &str) -> Result<Vec<Token>> {
     Ok(tokens)
 }
 
-// fixme: placeholder copy
 pub fn describe(tok: &Tok) -> String {
     match tok {
         Tok::Ident(name) => format!("'{name}'"),
