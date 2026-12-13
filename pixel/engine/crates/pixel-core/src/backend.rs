@@ -86,6 +86,7 @@ pub enum Event {
     ClipboardPaste {
         mimes: Vec<String>,
         password: Option<String>,
+        primary: bool,
     },
     Message(serde_json::Value),
 }
@@ -109,6 +110,7 @@ pub enum ClipboardRead<'a> {
     Item {
         mime: &'a str,
         password: Option<&'a str>,
+        primary: bool,
     },
 }
 

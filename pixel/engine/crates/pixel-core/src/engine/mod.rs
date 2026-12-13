@@ -966,12 +966,12 @@ impl Engine {
                 }
                 self.replay_held_input(out)?;
             }
-            Event::ClipboardPaste { mimes, password } => {
+            Event::ClipboardPaste { mimes, password, primary } => {
                 let (view, node) = self
                     .live_focus()
                     .unwrap_or_else(|| (self.active_view, self.comp.views[self.active_view].tree.root()));
                 self.clipboard
-                    .paste_from_terminal(self.backend.as_mut(), view, node, &mimes, password.as_deref());
+                    .paste_from_terminal(self.backend.as_mut(), view, node, &mimes, password.as_deref(), primary);
             }
             Event::Colors(colors) => self.apply_colors(colors, out),
             Event::Device(device) => self.apply_device(device),

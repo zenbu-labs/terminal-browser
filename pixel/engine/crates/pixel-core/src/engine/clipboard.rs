@@ -230,6 +230,7 @@ impl ClipboardFlows {
         node: NodeId,
         mimes: &[String],
         password: Option<&str>,
+        primary: bool,
     ) {
         let offered = |mime: &str| mimes.iter().any(|offered| offered == mime);
         let image = PASTE_IMAGE_MIMES.iter().find(|(mime, _)| offered(mime));
@@ -238,7 +239,7 @@ impl ClipboardFlows {
             Some(&(mime, ext)) => (mime, TypedPasteStage::Data { ext }, 20),
             None => return,
         };
-        match host.read_clipboard(ClipboardRead::Item { mime, password }) {
+        match host.read_clipboard(ClipboardRead::Item { mime, password, primary }) {
             Ok(()) => {
                 self.typed_paste = Some(TypedPaste {
                     view,
@@ -289,7 +290,7 @@ impl ClipboardFlows {
                     .iter()
                     .find(|(mime, _)| offered.split_whitespace().any(|o| o == *mime));
                 match pick {
-                    Some(&(mime, ext)) if host.read_clipboard(ClipboardRead::Item { mime, password: None }).is_ok() => {
+                    Some(&(mime, ext)) if host.read_clipboard(ClipboardRead::Item { mime, password: None, primary: false }).is_ok() => {
                         self.typed_paste = Some(TypedPaste {
                             stage: TypedPasteStage::Data { ext },
                             deadline: Instant::now() + Duration::from_secs(20),

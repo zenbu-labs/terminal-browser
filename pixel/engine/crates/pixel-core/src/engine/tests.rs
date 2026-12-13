@@ -767,7 +767,7 @@ impl Backend for ClipBackend {
     }
 
     fn read_clipboard(&mut self, read: crate::backend::ClipboardRead<'_>) -> io::Result<()> {
-        if let crate::backend::ClipboardRead::Item { mime, password } = read {
+        if let crate::backend::ClipboardRead::Item { mime, password, .. } = read {
             self.0.lock().unwrap().push((mime.to_string(), password.map(str::to_string)));
         }
         Ok(())
@@ -778,6 +778,7 @@ fn pasted_by_terminal(mimes: &[&str]) -> crate::backend::Event {
     crate::backend::Event::ClipboardPaste {
         mimes: mimes.iter().map(|mime| mime.to_string()).collect(),
         password: Some("once".into()),
+        primary: false,
     }
 }
 

@@ -335,7 +335,7 @@ impl TerminalBackend {
                 self.resized.take().map(Event::Resize)
             }
             terminal::Event::ClipboardData { items, ok } => Some(Event::ClipboardData { items, ok }),
-            terminal::Event::ClipboardPaste { mimes, password } => Some(Event::ClipboardPaste { mimes, password }),
+            terminal::Event::ClipboardPaste { mimes, password, primary } => Some(Event::ClipboardPaste { mimes, password, primary }),
             terminal::Event::ColorSchemeChanged => {
                 self.schedule_color_request(COLOR_SETTLE_DELAY);
                 None
@@ -503,7 +503,7 @@ impl Backend for TerminalBackend {
         match read {
             ClipboardRead::Text => self.term.request_clipboard(),
             ClipboardRead::Types => self.term.request_clipboard_types(),
-            ClipboardRead::Item { mime, password } => self.term.request_clipboard_data(mime, password),
+            ClipboardRead::Item { mime, password, primary } => self.term.request_clipboard_data(mime, password, primary),
         }
     }
 
