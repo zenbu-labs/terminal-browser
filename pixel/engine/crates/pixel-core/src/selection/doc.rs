@@ -291,6 +291,23 @@ impl DocSelectionState {
         (had, changed)
     }
 
+    pub(crate) fn retext(&mut self, id: NodeId, old: &str, new: &str) {
+        let same = |pos: &DocPos| {
+            pos.node != id
+                || (new.is_char_boundary(pos.offset)
+                    && old.get(..pos.offset).is_some_and(|before| new.starts_with(before)))
+        };
+        let selection = self
+            .selection
+            .is_none_or(|sel| same(&sel.anchor) && same(&sel.focus));
+        let press = self.cell_press.is_none_or(|press| {
+            same(&press.at) && same(&press.cell.start) && same(&press.cell.end)
+        });
+        if !(selection && press) {
+            self.invalidate(id);
+        }
+    }
+
     pub(crate) fn invalidate(&mut self, id: NodeId) {
         let pressed = self.cell_press.is_some_and(|press| press.at.node == id);
         let endpoint = self

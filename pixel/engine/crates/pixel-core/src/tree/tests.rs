@@ -1506,6 +1506,47 @@ fn structural_changes_drop_the_doc_selection() {
 }
 
 #[test]
+fn appended_text_keeps_the_doc_selection() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("first", "second"));
+    let a = tree.find("a").unwrap();
+    let b = tree.find("b").unwrap();
+    tree.doc_select_down(point_at(&tree, a, 1, &fonts), Pointer::Precise, &fonts);
+    tree.doc_select_drag(point_at(&tree, b, 3, &fonts), &fonts);
+    tree.doc_select_up();
+    tree.update(
+        b,
+        Props {
+            key: Some("b".into()),
+            text: Some("second and more".into()),
+            ..Props::default()
+        },
+    );
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("irst\nsec"));
+}
+
+#[test]
+fn appended_text_keeps_a_drag_going() {
+    let fonts = [font()];
+    let mut tree = tree_of((400.0, 200.0), labels("first", "x"));
+    let a = tree.find("a").unwrap();
+    tree.doc_select_down(point_at(&tree, a, 0, &fonts), Pointer::Precise, &fonts);
+    tree.doc_select_drag(point_at(&tree, a, 2, &fonts), &fonts);
+    tree.update(
+        a,
+        Props {
+            key: Some("a".into()),
+            text: Some("first words".into()),
+            ..Props::default()
+        },
+    );
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(tree.doc_selecting());
+    tree.doc_select_drag(point_at(&tree, a, 4, &fonts), &fonts);
+    assert_eq!(tree.doc_selected_text().as_deref(), Some("firs"));
+}
+
+#[test]
 fn a_text_change_under_a_cell_drag_ends_the_drag() {
     let fonts = [font()];
     let mut tree = tree_of((400.0, 200.0), labels("abc", "x"));
