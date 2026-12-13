@@ -523,6 +523,9 @@ impl Backend for TerminalBackend {
         info.insert("kittyKeyboard".into(), self.term.kitty_keyboard().into());
         info.insert("hosted".into(), self.term.is_hosted().into());
         info.insert("renderer".into(), self.presenter.name().into());
+        if let Some(terminal) = self.presenter.terminal() {
+            info.insert("terminal".into(), terminal.into());
+        }
         info
     }
 }

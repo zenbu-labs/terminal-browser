@@ -243,6 +243,10 @@ impl Kitty {
         self.native.wake_due()
     }
 
+    pub fn terminal(&self) -> &'static str {
+        self.identity.name()
+    }
+
     pub fn pointer_shape<'a>(&self, shape: &'a str) -> &'a str {
         if cfg!(target_os = "macos") && self.identity.is_ghostty() {
             nearest_shape_ghostty_macos_draws(shape)

@@ -77,6 +77,7 @@ export interface EngineInfo {
   basePx: number;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";
+  terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";
   kittyKeyboard: boolean;
   hosted: boolean;
   colors: TerminalColors;

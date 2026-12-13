@@ -59,6 +59,17 @@ pub(crate) enum Identity {
 }
 
 impl Identity {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Identity::Ghostty { .. } => "ghostty",
+            Identity::LibGhostty => "libghostty",
+            Identity::Kitty { .. } => "kitty",
+            Identity::Monstar => "monstar",
+            Identity::Rex => "rex",
+            Identity::Unknown => "unknown",
+        }
+    }
+
     // not sure if i want this
     fn animates_frames(self) -> bool {
         !matches!(self, Identity::Kitty { .. })
