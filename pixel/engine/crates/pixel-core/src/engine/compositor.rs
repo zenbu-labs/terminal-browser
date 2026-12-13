@@ -16,6 +16,11 @@ pub struct View {
     pub damage_parts: Vec<Rect>,
     pub scene: crate::scene::Scene,
     pub scene_size: (u32, u32),
+    pub shaders: bool,
+    pub shaders_running: bool,
+    // A running shader needs its next frame worked out even when nothing under it changed; the raster decides what
+    // to repaint from what the shader draws.
+    pub shader_pass: bool,
 }
 
 impl View {
@@ -28,6 +33,9 @@ impl View {
             damage_parts: Vec::new(),
             scene: crate::scene::Scene::default(),
             scene_size: (0, 0),
+            shaders: false,
+            shaders_running: false,
+            shader_pass: false,
         }
     }
 

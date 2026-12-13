@@ -242,6 +242,10 @@ fn moved_op(op: &Op, dy: f32) -> Op {
         }
         Op::Clip(rect) => shift(rect),
         Op::Unclip => {}
+        Op::Shader(run) => {
+            shift(&mut run.region);
+            run.source = run.source.iter().map(|op| moved_op(op, dy)).collect();
+        }
     }
     op
 }

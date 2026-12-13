@@ -16,6 +16,7 @@ mod shape;
 mod scroll;
 mod scrollbar;
 mod selection;
+pub mod shader;
 mod style;
 pub mod surfaces;
 pub mod verify;
@@ -29,7 +30,7 @@ pub use text_metrics::{FontMetrics, TextMetrics, measure_text};
 pub use device::{ColorDepth, Device, Pointer};
 pub use desc::Desc;
 pub use engine::{
-    ChangeSource, DragPhase, Engine, EngineConfig, EngineEvent, FrameStats, HighlightArea, KEY_ACK_TIMEOUT,
+    ChangeSource, CopyPart, DragPhase, Engine, EngineConfig, EngineEvent, FrameStats, HighlightArea, KEY_ACK_TIMEOUT,
     MarkRef, px_for_cell_height,
 };
 pub use logging::{LogEntry, LogLevel};

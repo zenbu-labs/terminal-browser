@@ -15,6 +15,11 @@ export interface NativeBinding {
   videoStill?(path: string, ms: number, width: number, height: number, exact: boolean): Promise<string>;
   videoInfo?(path: string): Promise<string>;
   removeVideoStills?(): void;
+  compileShader?(source: string): {
+    program?: number;
+    params: { name: string; kind: string }[];
+    error?: { kind: string; line: number; column: number; message: string };
+  };
 }
 
 let installed: NativeBinding | null = null;

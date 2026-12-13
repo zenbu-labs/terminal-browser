@@ -14,11 +14,11 @@ pub(crate) fn enabled() -> bool {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn check(view: usize, drawn: &Canvas, root: &Item, fonts: &[Font], host_surfaces: bool, clear: Color, damage: &[Rect], shift: Option<&Shift>) {
+pub(crate) fn check(view: usize, drawn: &Canvas, root: &Item, fonts: &[Font], host_surfaces: bool, clear: Color, damage: &[Rect], shift: Option<&Shift>, shaders: &crate::shader::Shaders) {
     let Some(settings) = pixel_core::verify::settings() else { return };
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed);
     let mut fresh = Canvas::new(drawn.width, drawn.height);
-    crate::draw::paint_scene(&mut fresh, root, fonts, host_surfaces, &[Rect::sized(drawn.width, drawn.height)], Some(clear), None);
+    crate::draw::paint_scene(&mut fresh, root, fonts, host_surfaces, &[Rect::sized(drawn.width, drawn.height)], Some(clear), None, Some(shaders));
     let mut wrong = 0u64;
     let mut bounds = Rect::default();
     for (i, (a, b)) in drawn.pixels.chunks_exact(4).zip(fresh.pixels.chunks_exact(4)).enumerate() {
@@ -93,7 +93,7 @@ pub(crate) fn check_layers(view: usize, drawn: &Canvas, layers: &[crate::ScrollL
         }
     }
     let mut fresh = Canvas::new(drawn.width, drawn.height);
-    crate::draw::paint_scene(&mut fresh, root, fonts, host_surfaces, &[Rect::sized(drawn.width, drawn.height)], Some(clear), None);
+    crate::draw::paint_scene(&mut fresh, root, fonts, host_surfaces, &[Rect::sized(drawn.width, drawn.height)], Some(clear), None, None);
     let (mut wrong, mut bounds) = (0u64, Rect::default());
     for (i, (a, b)) in shown.chunks_exact(4).zip(fresh.pixels.chunks_exact(4)).enumerate() {
         if a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > 2) {

@@ -17,6 +17,10 @@ fn caret_json(caret: &PxRect) -> serde_json::Value {
     json!({ "x": caret.x, "y": caret.y, "w": caret.w, "h": caret.h })
 }
 
+fn selection_json(selection: &Option<std::ops::Range<usize>>) -> serde_json::Value {
+    selection.as_ref().map_or(serde_json::Value::Null, |range| json!({ "start": range.start, "end": range.end }))
+}
+
 fn marks_json(marks: &[MarkRef]) -> serde_json::Value {
     json!(
         marks
@@ -116,6 +120,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             marks,
             cursor,
             caret,
+            selection,
             source,
         } => json!({
             "type": "change",
@@ -126,6 +131,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "marks": marks_json(marks),
             "cursor": cursor,
             "caret": caret_json(caret),
+            "selection": selection_json(selection),
             "source": source.as_str(),
         }),
         EngineEvent::Caret {
@@ -134,6 +140,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             key,
             cursor,
             caret,
+            selection,
         } => json!({
             "type": "caret",
             "view": view,
@@ -141,6 +148,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "key": key,
             "cursor": cursor,
             "caret": caret_json(caret),
+            "selection": selection_json(selection),
         }),
         EngineEvent::Lines {
             view,
@@ -153,6 +161,13 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "node": ids.get(*view)?.ext(*node)?,
             "key": key,
             "lines": lines.iter().map(|line| json!({ "start": line.start, "end": line.end })).collect::<Vec<_>>(),
+        }),
+        EngineEvent::ShaderEnd { view, node, key, shader } => json!({
+            "type": "shaderEnd",
+            "view": view,
+            "node": ids.get(*view)?.ext(*node)?,
+            "key": key,
+            "shader": shader,
         }),
         EngineEvent::Submit {
             view,
@@ -350,6 +365,21 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
             "mods": mods_json(mods),
+        }),
+        EngineEvent::Copy { view, path, text, parts } => json!({
+            "type": "copy",
+            "view": view,
+            "targets": nodes_json(ids.get(*view)?, path)?,
+            "text": text,
+            "parts": parts
+                .iter()
+                .map(|part| json!({
+                    "key": part.key,
+                    "start": part.start,
+                    "end": part.end,
+                    "rects": part.rects.iter().map(|r| json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
         }),
         EngineEvent::Selection {
             view,

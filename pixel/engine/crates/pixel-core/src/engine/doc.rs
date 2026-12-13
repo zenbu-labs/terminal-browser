@@ -22,6 +22,7 @@ impl Engine {
             InputAction::Copy => {
                 if let Some(text) = self.comp.views[view].tree.doc_selected_text() {
                     self.backend.write_clipboard(&text)?;
+                    self.push_doc_copy(view, text);
                 }
             }
             InputAction::SelectAll => {
@@ -30,6 +31,36 @@ impl Engine {
             _ => {}
         }
         Ok(())
+    }
+
+    pub(super) fn copy_doc_selection(&mut self, view: usize) -> io::Result<bool> {
+        let Some(rich) = self.comp.views[view].tree.doc_selected_rich() else {
+            return Ok(false);
+        };
+        let marks = rich
+            .marks
+            .into_iter()
+            .map(|(node, id, offset, data)| (node, crate::text_input::Mark { id, offset, advance: 0.0, data }))
+            .collect();
+        self.begin_rich_capture(view, rich.text.clone(), marks)?;
+        self.push_doc_copy(view, rich.text);
+        Ok(true)
+    }
+
+    // The copy goes to the innermost node holding every selected text, then up through its ancestors.
+    fn push_doc_copy(&mut self, view: usize, text: String) {
+        let tree = &self.comp.views[view].tree;
+        let ancestors = |id: NodeId| std::iter::successors(Some(id), |&at| tree.parent(at)).collect::<Vec<_>>();
+        let selected: Vec<NodeId> = tree.doc_selection_ranges().into_iter().map(|(id, _)| id).collect();
+        let Some((&first, rest)) = selected.split_first() else { return };
+        let mut holder = ancestors(first);
+        for &id in rest {
+            let theirs = ancestors(id);
+            holder.retain(|at| theirs.contains(at));
+        }
+        let Some(&from) = holder.first() else { return };
+        let ranges = tree.doc_selection_ranges();
+        self.push_copy(view, from, text, ranges);
     }
 
     pub(super) fn emit_selection_change(&mut self, out: &mut Vec<EngineEvent>) {
@@ -129,30 +160,7 @@ impl Engine {
             Char
         };
         let handled = match key.key {
-            crate::input::Key::Char('c') if combo => {
-                match self.comp.views[view].tree.doc_selected_rich() {
-                    Some(rich) => {
-                        let marks = rich
-                            .marks
-                            .into_iter()
-                            .map(|(node, id, offset, data)| {
-                                (
-                                    node,
-                                    crate::text_input::Mark {
-                                        id,
-                                        offset,
-                                        advance: 0.0,
-                                        data,
-                                    },
-                                )
-                            })
-                            .collect();
-                        self.begin_rich_capture(view, rich.text, marks)?;
-                        true
-                    }
-                    None => false,
-                }
-            }
+            crate::input::Key::Char('c') if combo => self.copy_doc_selection(view)?,
             crate::input::Key::Char('a') if m.sup => self.comp.views[view].tree.doc_select_all(),
             crate::input::Key::Escape => self.comp.views[view].tree.doc_collapse(),
             crate::input::Key::Left if m.shift => {
