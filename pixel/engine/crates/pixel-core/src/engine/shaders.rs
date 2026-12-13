@@ -11,7 +11,7 @@ impl Engine {
 
     pub(super) fn tick_shaders(&mut self) {
         let now = Instant::now();
-        let fps = self.shader_fps;
+        let shared = self.shader_fps;
         for index in self.comp.active_views() {
             let view = &mut self.comp.views[index];
             if !view.shaders {
@@ -33,6 +33,7 @@ impl Engine {
                     let elapsed = now.saturating_duration_since(start).as_secs_f32();
                     run.t = elapsed * 1000.0;
                     frame = run.frame();
+                    let fps = run.fps.unwrap_or(shared);
                     if fps > 0.0 && !frame.ended() {
                         run.t = (elapsed * fps).floor() / fps * 1000.0;
                         frame = run.frame();

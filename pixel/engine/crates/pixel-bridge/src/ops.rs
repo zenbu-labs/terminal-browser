@@ -369,6 +369,8 @@ struct ShaderDto {
     #[serde(default)]
     time: Option<f32>,
     #[serde(default)]
+    fps: Option<f32>,
+    #[serde(default)]
     overflow: Option<String>,
     #[serde(default)]
     source: Option<String>,
@@ -410,7 +412,7 @@ impl ShaderDto {
                 }
             })
             .collect();
-        Some(ShaderProps { id: self.id, program, params, time: self.time, unclipped: self.overflow.as_deref() == Some("visible"), source: if self.source.as_deref() == Some("cells") { pixel_core::shader::ShaderSource::Cells } else { pixel_core::shader::ShaderSource::Ink }, margin: self.margin.filter(|m| m.is_finite()).unwrap_or(0.0) })
+        Some(ShaderProps { id: self.id, program, params, time: self.time, fps: self.fps.filter(|f| f.is_finite()).map(|f| f.max(0.0)), unclipped: self.overflow.as_deref() == Some("visible"), source: if self.source.as_deref() == Some("cells") { pixel_core::shader::ShaderSource::Cells } else { pixel_core::shader::ShaderSource::Ink }, margin: self.margin.filter(|m| m.is_finite()).unwrap_or(0.0) })
     }
 }
 

@@ -16,6 +16,8 @@ export interface ShaderUse {
   id: string;
   params?: Record<string, ShaderParam>;
   time?: number;
+  /** Frames a second this shader animates at most; 0 removes the cap. Unset follows the root's shaderFps. */
+  fps?: number;
   overflow?: "clip" | "visible";
   /** What a span shader reads: "ink" is the span's glyphs alone, "cells" is everything drawn in its cells (background, selection, glyphs), and its output replaces those cells. */
   source?: "ink" | "cells";
@@ -75,6 +77,7 @@ export function serializeShader(use: ShaderUse) {
     program: program.program,
     params: program.params.map((p) => (p.name in given ? paramValue(p.name, p.type, given[p.name]) : null)),
     time: use.time,
+    fps: use.fps,
     overflow: use.overflow,
     source: use.source,
     margin: use.margin,

@@ -46,6 +46,7 @@ pub struct ShaderRun {
     pub font: f32,
     pub t: f32,
     pub start: Option<std::time::Instant>,
+    pub fps: Option<f32>,
     pub ended: bool,
     pub unclipped: bool,
     pub reads: crate::shader::ShaderSource,

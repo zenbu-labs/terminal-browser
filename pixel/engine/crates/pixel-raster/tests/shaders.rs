@@ -993,3 +993,28 @@ fn a_scaled_picture_over_a_selected_multi_line_span_leaves_no_highlight_outside_
     }
     assert!(checked > 5000);
 }
+
+fn frames_over(shared_fps: f32, own_fps: Option<f32>) -> usize {
+    let cycle = program("pxs 1\ndur = 400\nblocks { tint = hsl(t, 1, 0.5) }");
+    let (mut engine, log) = engine();
+    engine.set_shader_fps(shared_fps);
+    let shader = ShaderProps { fps: own_fps, ..ShaderProps::new("cycle", cycle) };
+    engine.comp.views[0].tree.reconcile(root(vec![line(TEXT, 300.0, vec![span(0, 13, WHITE)], vec![shaded(0, 13, shader)])]));
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(500) {
+        engine.pump(Some(Duration::from_millis(2))).unwrap();
+    }
+    log.lock().unwrap().frames.len()
+}
+
+#[test]
+fn a_shader_with_its_own_fps_animates_at_that_rate_whatever_the_shared_cap() {
+    let capped = frames_over(0.0, Some(10.0));
+    let free = frames_over(0.0, None);
+    assert!(capped <= 7, "10 fps over 400 ms draws about 5 frames, drew {capped}");
+    assert!(free > capped * 2, "without a cap it draws far more often: {free} against {capped}");
+    let uncapped_here = frames_over(10.0, Some(0.0));
+    assert!(uncapped_here > capped * 2, "fps 0 lifts the shared cap for this shader: {uncapped_here} against {capped}");
+    let shared = frames_over(10.0, None);
+    assert!(shared <= 7, "without its own fps a shader follows the shared cap, drew {shared}");
+}

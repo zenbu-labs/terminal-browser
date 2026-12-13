@@ -28,6 +28,7 @@ pub struct ShaderProps {
     pub program: ShaderProgram,
     pub params: Vec<ShaderValue>,
     pub time: Option<f32>,
+    pub fps: Option<f32>,
     pub unclipped: bool,
     pub source: ShaderSource,
     pub margin: f32,
@@ -75,7 +76,7 @@ pub fn shader_program(handle: u32) -> Option<ShaderProgram> {
 impl ShaderProps {
     pub fn new(id: impl Into<String>, program: ShaderProgram) -> Self {
         let params = program.0.defaults();
-        ShaderProps { id: id.into(), program, params, time: None, unclipped: false, source: ShaderSource::Ink, margin: 0.0 }
+        ShaderProps { id: id.into(), program, params, time: None, fps: None, unclipped: false, source: ShaderSource::Ink, margin: 0.0 }
     }
 
     pub fn grown(mut self, margin: f32) -> Self {
