@@ -1121,7 +1121,7 @@ impl Terminal {
         let encode = |value: &str| base64::engine::general_purpose::STANDARD.encode(value);
         self.clip_read = None;
         self.clip_requested = true;
-        self.paste_read = password.is_some();
+        self.paste_read = password.is_some() && !primary;
         let place = if primary { ":loc=primary" } else { "" };
         let grant = password
             .map(|password| format!(":pw={}:name={}", encode(password), encode(PASTE_EVENT_NAME)))
@@ -2977,6 +2977,8 @@ mod tty_tests {
                     Some(b"\x1b[<0;5523;1M".to_vec())
                 } else if seen.ends_with(b"\x1b]5522;type=read:loc=primary:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\x1b\\") {
                     Some(b"\x1b]5522;type=read:status=EPERM\x1b\\".to_vec())
+                } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\x1b\\") {
+                    Some(b"\x1b]5522;type=read:status=EPERM\x1b\\".to_vec())
                 } else if seen.ends_with(b"\x1b[?2031$p") {
                     Some(b"\x1b[?2031;0$y".to_vec())
                 } else if seen.ends_with(b"\x1b[>0q") {
@@ -3072,7 +3074,7 @@ mod tty_tests {
     }
 
     #[test]
-    fn a_refused_read_behind_a_paste_goes_back_to_plain_pastes() {
+    fn a_refused_clipboard_read_behind_a_paste_goes_back_to_plain_pastes() {
         let (mut master, _slave, path) = open_pty();
         let _terminal = fake_terminal_answering(&master, Some(b"\x1b[?1016;0$y"), Duration::ZERO, Some(b"\x1b[?5522;2$y"));
         let mut term = open(&path, Wrapper::None);
@@ -3086,6 +3088,10 @@ mod tty_tests {
         term.request_clipboard_data("text/plain", Some("secret123"), true).unwrap();
         let refused = mode_5522_switch(&mut term);
         assert!(matches!(&refused, Some(Event::ClipboardData { ok: false, .. })), "{refused:?}");
+
+        term.request_clipboard_data("text/plain", Some("secret123"), false).unwrap();
+        let refused = mode_5522_switch(&mut term);
+        assert!(matches!(&refused, Some(Event::ClipboardData { ok: false, .. })), "a refused primary selection keeps paste events on: {refused:?}");
         let off = switched_at(&mode_5522_switch(&mut term));
         assert!(off > on, "paste events were turned on again instead of off");
     }
