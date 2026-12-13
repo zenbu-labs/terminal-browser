@@ -912,6 +912,21 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
 }
 
 #[test]
+fn an_opaque_box_is_an_opaque_area_only_when_its_copy_fill_is_solid() {
+    let areas = |color: [u8; 4]| {
+        let filled = Desc {
+            style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(color)), background_blend: BlendMode::Source, opaque: true, ..Style::default() },
+            ..Desc::default()
+        };
+        let tree = tree_of((40.0, 40.0), vec![filled]);
+        crate::opaque_areas(&record_scene(&tree, &[font()]).root).areas
+    };
+    assert!(areas([0, 0, 0, 0]).is_empty(), "a see-through fill shows the terminal, so nothing can be patched over it");
+    assert!(areas([255, 255, 255, 128]).is_empty());
+    assert_eq!(areas([20, 20, 20, 255]).iter().map(|area| area.rect).collect::<Vec<_>>(), vec![pixel_core::surfaces::Rect { x: 0, y: 0, w: 40, h: 40 }]);
+}
+
+#[test]
 fn a_list_under_a_stuck_header_with_a_blended_background_is_a_layer_that_starts_below_the_header() {
     let mut list = sections(10);
     list[0].style.height = Dimension::Px(100.0);
