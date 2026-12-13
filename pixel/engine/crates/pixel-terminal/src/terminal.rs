@@ -29,6 +29,10 @@ pub enum Event {
         items: Vec<(String, Vec<u8>)>,
         ok: bool,
     },
+    ClipboardPaste {
+        mimes: Vec<String>,
+        password: Option<String>,
+    },
     ColorSchemeChanged,
     Colors(HostColors),
     Devtools,
@@ -184,6 +188,7 @@ pub struct Terminal {
     // if the terminal supports https://sw.kovidgoyal.net/kitty/clipboard/
     clipboard_data: bool,
     clip_read: Option<ClipRead>,
+    clip_requested: bool,
     // if the terminal tells us when its palette changes (DEC private mode 2031)
     color_scheme_updates: bool,
     color_query: Option<ColorQuery>,
@@ -193,12 +198,14 @@ pub struct Terminal {
 
 #[derive(Default)]
 struct ClipRead {
+    password: Option<String>,
     items: Vec<(String, Vec<u8>)>,
     total: usize,
     overflow: bool,
 }
 
 const CLIP_READ_MAX_BYTES: usize = 64 * 1024 * 1024;
+const PASTE_EVENT_NAME: &str = "Paste event";
 
 const LONE_ESCAPE_WAIT: Duration = Duration::from_millis(50);
 
@@ -404,6 +411,10 @@ impl Terminal {
             terminal.io.out().flush()?;
         }
         terminal.clipboard_data = !wrapper.relayed() && terminal.probe_clipboard_data()?;
+        if terminal.clipboard_data {
+            terminal.io.out().write_all(b"\x1b[?5522h")?;
+            terminal.io.out().flush()?;
+        }
         terminal.color_scheme_updates = terminal.probe_color_scheme()?;
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
@@ -437,6 +448,7 @@ impl Terminal {
             resize_slot: None,
             clipboard_data: false,
             clip_read: None,
+            clip_requested: false,
             color_scheme_updates: false,
             color_query: None,
             kitty_keyboard: false,
@@ -1062,33 +1074,40 @@ impl Terminal {
     }
 
     pub fn request_clipboard_types(&mut self) -> io::Result<()> {
-        self.request_clipboard_mimes(".")
+        self.request_clipboard_mimes(".", None)
     }
 
-    pub fn request_clipboard_data(&mut self, mime: &str) -> io::Result<()> {
-        self.request_clipboard_mimes(mime)
+    pub fn request_clipboard_data(&mut self, mime: &str, password: Option<&str>) -> io::Result<()> {
+        self.request_clipboard_mimes(mime, password)
     }
 
-    fn request_clipboard_mimes(&mut self, mimes: &str) -> io::Result<()> {
+    fn request_clipboard_mimes(&mut self, mimes: &str, password: Option<&str>) -> io::Result<()> {
         if self.hosted.is_some() {
             return Ok(());
         }
         use base64::Engine as _;
+        let encode = |value: &str| base64::engine::general_purpose::STANDARD.encode(value);
         self.clip_read = None;
-        let payload = base64::engine::general_purpose::STANDARD.encode(mimes);
+        self.clip_requested = true;
+        let grant = password
+            .map(|password| format!(":pw={}:name={}", encode(password), encode(PASTE_EVENT_NAME)))
+            .unwrap_or_default();
         self.io.out()
-            .write_all(format!("\x1b]5522;type=read;{payload}\x1b\\").as_bytes())?;
+            .write_all(format!("\x1b]5522;type=read{grant};{}\x1b\\", encode(mimes)).as_bytes())?;
         self.io.out().flush()
     }
 
     fn apply_clip_packet(&mut self, packet: ClipPacket) -> Option<Event> {
         match packet.status {
             ClipStatus::Ok => {
-                self.clip_read = Some(ClipRead::default());
+                self.clip_read = Some(ClipRead { password: packet.password, ..ClipRead::default() });
                 None
             }
             ClipStatus::Data => {
                 let read = self.clip_read.get_or_insert_with(ClipRead::default);
+                if read.password.is_none() {
+                    read.password = packet.password;
+                }
                 if read.total + packet.payload.len() > CLIP_READ_MAX_BYTES {
                     read.overflow = true;
                     return None;
@@ -1103,6 +1122,17 @@ impl Terminal {
             }
             ClipStatus::Done => {
                 let read = self.clip_read.take().unwrap_or_default();
+                let password = read.password.or(packet.password);
+                let listing = read.items.iter().all(|(mime, _)| mime == ".");
+                if listing && (password.is_some() || !self.clip_requested) {
+                    let mimes = read
+                        .items
+                        .iter()
+                        .flat_map(|(_, data)| String::from_utf8_lossy(data).split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                        .collect();
+                    return Some(Event::ClipboardPaste { mimes, password });
+                }
+                self.clip_requested = false;
                 Some(Event::ClipboardData {
                     items: read.items,
                     ok: !read.overflow,
@@ -1110,6 +1140,7 @@ impl Terminal {
             }
             ClipStatus::Error => {
                 self.clip_read = None;
+                self.clip_requested = false;
                 Some(Event::ClipboardData {
                     items: Vec::new(),
                     ok: false,
@@ -1255,6 +1286,9 @@ impl Drop for Terminal {
         if self.color_scheme_updates {
             let _ = self.io.out().write_all(b"\x1b[?2031l");
         }
+        if self.clipboard_data {
+            let _ = self.io.out().write_all(b"\x1b[?5522l");
+        }
         self.restore_pointer_shape();
         if self.status_written {
             let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
@@ -1299,6 +1333,7 @@ enum ClipStatus {
 struct ClipPacket {
     status: ClipStatus,
     mime: Option<String>,
+    password: Option<String>,
     payload: Vec<u8>,
 }
 
@@ -1323,6 +1358,7 @@ fn parse_clip_packet(seq: &[u8]) -> Option<ClipPacket> {
     };
     let mut status = None;
     let mut mime = None;
+    let mut password = None;
     for field in meta.split(|&b| b == b':') {
         let eq = field.iter().position(|&b| b == b'=')?;
         let (key, value) = (&field[..eq], &field[eq + 1..]);
@@ -1338,12 +1374,16 @@ fn parse_clip_packet(seq: &[u8]) -> Option<ClipPacket> {
             b"mime" => {
                 mime = decode_b64(value).map(|m| String::from_utf8_lossy(&m).into_owned());
             }
+            b"pw" => {
+                password = decode_b64(value).map(|p| String::from_utf8_lossy(&p).into_owned());
+            }
             _ => {}
         }
     }
     Some(ClipPacket {
         status: status?,
         mime,
+        password,
         payload: if payload.is_empty() {
             Vec::new()
         } else {
@@ -2685,6 +2725,8 @@ mod tests {
         assert_eq!(done.status, ClipStatus::Done);
         let denied = parse_clip_packet(b"\x1b]5522;type=read:status=EPERM\x1b\\").unwrap();
         assert_eq!(denied.status, ClipStatus::Error);
+        let offered = parse_clip_packet(b"\x1b]5522;type=read:status=OK:pw=c2VjcmV0MTIz\x1b\\").unwrap();
+        assert_eq!(offered.password.as_deref(), Some("secret123"));
         assert!(parse_clip_packet(b"\x1b]52;c;?\x1b\\").is_none(), "osc52 untouched");
     }
 
@@ -2873,6 +2915,10 @@ mod tty_tests {
                     Some(b"\x1b[?2031;0$y".to_vec())
                 } else if seen.ends_with(b"\x1b[>0q") {
                     Some(b"\x1bP>|fake 0.0\x1b\\".to_vec())
+                } else if seen.ends_with(b"\x1b]5522;type=read;Lg==\x1b\\") {
+                    Some(clip_reply("", ".", b"text/plain\n"))
+                } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;aW1hZ2UvcG5n\x1b\\") {
+                    Some(clip_reply("", "image/png", b"png-bytes"))
                 } else if seen.ends_with(b"\x1b[5n") {
                     Some(if pixels { b"\x1b[<0;485;329M".to_vec() } else { b"\x1b[<0;61;21M".to_vec() })
                 } else if seen.ends_with(b"\x1b\\") {
@@ -2886,6 +2932,49 @@ mod tty_tests {
                 }
             }
         })
+    }
+
+    fn clip_reply(grant: &str, mime: &str, data: &[u8]) -> Vec<u8> {
+        use base64::Engine as _;
+        let b64 = |value: &[u8]| base64::engine::general_purpose::STANDARD.encode(value);
+        format!(
+            "\x1b]5522;type=read:status=OK{grant}\x1b\\\x1b]5522;type=read:status=DATA:mime={}{grant};{}\x1b\\\x1b]5522;type=read:status=DONE{grant}\x1b\\",
+            b64(mime.as_bytes()),
+            b64(data),
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_paste_event_lists_the_clipboard_and_its_password_unlocks_the_read() {
+        let (mut master, _slave, path) = open_pty();
+        let _terminal = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        let wait = Some(Duration::from_millis(500));
+
+        master.write_all(&clip_reply(":pw=c2VjcmV0MTIz", ".", b"image/png text/plain\n")).unwrap();
+        let pasted = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&pasted, Some(Event::ClipboardPaste { mimes, password })
+                if mimes == &["image/png", "text/plain"] && password.as_deref() == Some("secret123")),
+            "{pasted:?}"
+        );
+
+        term.request_clipboard_data("image/png", Some("secret123")).unwrap();
+        let read = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&read, Some(Event::ClipboardData { items, ok: true })
+                if items == &[("image/png".to_string(), b"png-bytes".to_vec())]),
+            "{read:?}"
+        );
+
+        term.request_clipboard_types().unwrap();
+        let listed = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&listed, Some(Event::ClipboardData { items, ok: true })
+                if items == &[(".".to_string(), b"text/plain\n".to_vec())]),
+            "a listing the program asked for is not a paste: {listed:?}"
+        );
     }
 
     fn graphics_error(seen: &[u8]) -> Option<Vec<u8>> {

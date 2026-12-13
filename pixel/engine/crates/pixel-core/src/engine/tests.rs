@@ -744,3 +744,77 @@ fn a_click_reports_the_character_under_the_pointer_wherever_it_lands_on_that_cha
     assert!(on_first.iter().any(|(_, offset)| *offset == Some(0)));
     assert!(on_first.iter().any(|(_, offset)| *offset == Some(1)));
 }
+
+type ClipReads = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+struct ClipBackend(ClipReads);
+
+impl Backend for ClipBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        StillBackend.start()
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _timeout: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _frame: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn read_clipboard(&mut self, read: crate::backend::ClipboardRead<'_>) -> io::Result<()> {
+        if let crate::backend::ClipboardRead::Item { mime, password } = read {
+            self.0.lock().unwrap().push((mime.to_string(), password.map(str::to_string)));
+        }
+        Ok(())
+    }
+}
+
+fn pasted_by_terminal(mimes: &[&str]) -> crate::backend::Event {
+    crate::backend::Event::ClipboardPaste {
+        mimes: mimes.iter().map(|mime| mime.to_string()).collect(),
+        password: Some("once".into()),
+    }
+}
+
+#[test]
+fn text_from_a_terminal_paste_event_lands_before_keys_typed_after_it() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    send(&mut engine, pasted_by_terminal(&["text/html", "image/png", "text/plain"]));
+    assert_eq!(*reads.lock().unwrap(), [("text/plain".to_string(), Some("once".to_string()))]);
+
+    send(&mut engine, typed('!'));
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some(""));
+
+    let data = crate::backend::Event::ClipboardData { items: vec![("text/plain".into(), b"one\r\ntwo".to_vec())], ok: true };
+    send(&mut engine, data);
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("one\ntwo!"));
+}
+
+#[test]
+fn an_image_from_a_terminal_paste_event_is_read_with_the_password_of_the_event() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    send(&mut engine, pasted_by_terminal(&["image/tiff", "image/png"]));
+    assert_eq!(*reads.lock().unwrap(), [("image/png".to_string(), Some("once".to_string()))]);
+
+    send(&mut engine, typed('a'));
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("a"));
+
+    let denied = crate::backend::Event::ClipboardData { items: Vec::new(), ok: false };
+    send(&mut engine, denied);
+    assert_eq!(reads.lock().unwrap().len(), 1);
+}
