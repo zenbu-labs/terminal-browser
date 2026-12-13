@@ -755,6 +755,7 @@ fn shader_run(id: NodeId, clocks: &HashMap<String, ShaderClock>, props: &ShaderP
         font,
         t,
         start,
+        fps: props.fps,
         ended: start.is_some() && clock.is_some_and(|c| c.ended),
         unclipped: props.unclipped,
         reads: props.source,
