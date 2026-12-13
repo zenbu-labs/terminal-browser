@@ -37,6 +37,15 @@ impl Engine {
             self.focus_click = None;
             self.last_pointer_click = Some(now);
         }
+        self.route_mouse(mouse, out)
+    }
+
+    pub(super) fn route_mouse(&mut self, mouse: Mouse, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        let point = (mouse.x as f32, mouse.y as f32);
+        if mouse.kind == MouseKind::Move && self.hover_ignored() {
+            self.clear_hover(out);
+            return Ok(());
+        }
         if matches!(
             mouse.kind,
             MouseKind::Down | MouseKind::Up | MouseKind::Cancel | MouseKind::Move
@@ -343,18 +352,43 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) fn hover_ignored(&self) -> bool {
+        !self.host_focused
+            && !self.unfocused_hover.unwrap_or(self.focus_click_enabled)
+            && !self.pointer_held()
+    }
+
+    fn pointer_held(&self) -> bool {
+        self.drag.is_some()
+            || self.pointer_capture.is_some()
+            || self.bar_drag.is_some()
+            || self.comp.divider_drag
+    }
+
+    pub(super) fn clear_hover(&mut self, out: &mut Vec<EngineEvent>) {
+        if let Some((view, hovered)) = self.hover.take() {
+            self.leave_hover(view, &hovered, out);
+            self.sync_hover();
+        }
+        if let Some((view, bar, _)) = self.bar_hover.take() {
+            self.comp.views[view].tree.invalidate(bar, crate::tree::Invalidation::Paint);
+        }
+        self.comp.set_divider_hover(false);
+        if self.inspect_hover.take().is_some() {
+            self.comp.dirty = true;
+        }
+    }
+
     pub(super) fn sync_pointer_shape(&mut self) {
         let Some(point) = self.cursor else {
             return;
         };
-        if self.drag.is_some()
-            || self.pointer_capture.is_some()
-            || self.bar_drag.is_some()
-            || self.comp.divider_drag
-        {
+        if self.pointer_held() {
             return;
         }
-        let shape = if self.comp.on_divider(point.0) {
+        let shape = if self.hover_ignored() {
+            "default"
+        } else if self.comp.on_divider(point.0) {
             "ew-resize"
         } else {
             let view = self.comp.view_at(point.0);

@@ -20,6 +20,9 @@ function loadCreateRootWithFakeEngine(calls) {
     setFocusClick(enabled) {
       calls.push(`setFocusClick:${enabled}`);
     }
+    setUnfocusedHover(enabled) {
+      calls.push(`setUnfocusedHover:${enabled}`);
+    }
     start() {
       calls.push("start");
     }
@@ -59,6 +62,28 @@ test("focus click on reaches the engine before it starts", () => {
   const root = createRoot({ focusClick: true, devtools: false });
   try {
     assert.deepEqual(calls, ["setFocusClick:true", "start"]);
+  } finally {
+    root.stop();
+  }
+});
+
+test("an explicit unfocused hover setting reaches the engine before it starts", () => {
+  const calls = [];
+  const createRoot = loadCreateRootWithFakeEngine(calls);
+  const root = createRoot({ unfocusedHover: true, devtools: false });
+  try {
+    assert.deepEqual(calls, ["setUnfocusedHover:true", "start"]);
+  } finally {
+    root.stop();
+  }
+});
+
+test("without an unfocused hover setting the engine keeps following focus click", () => {
+  const calls = [];
+  const createRoot = loadCreateRootWithFakeEngine(calls);
+  const root = createRoot({ devtools: false });
+  try {
+    assert.deepEqual(calls, ["start"]);
   } finally {
     root.stop();
   }

@@ -329,6 +329,7 @@ pub struct Engine {
     held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
     focus_click_enabled: bool,
+    unfocused_hover: Option<bool>,
     last_pointer_activity: Option<Instant>,
     hover_started: Option<Instant>,
     last_pointer_click: Option<Instant>,
@@ -428,6 +429,7 @@ impl Engine {
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
             focus_click_enabled: false,
+            unfocused_hover: None,
             last_pointer_activity: None,
             hover_started: None,
             last_pointer_click: None,
@@ -505,6 +507,20 @@ impl Engine {
         self.focus_click_enabled = enabled;
         if !enabled {
             self.focus_click = None;
+        }
+        self.drop_ignored_hover();
+    }
+
+    pub fn set_unfocused_hover(&mut self, enabled: Option<bool>) {
+        self.unfocused_hover = enabled;
+        self.drop_ignored_hover();
+    }
+
+    fn drop_ignored_hover(&mut self) {
+        if self.hover_ignored() {
+            let mut out = std::mem::take(&mut self.pending);
+            self.clear_hover(&mut out);
+            self.pending = out;
         }
     }
 
@@ -909,21 +925,36 @@ impl Engine {
             }
             Event::Focus(focused) => {
                 let gained = focused && !self.host_focused;
+                let hover_was_ignored = self.hover_ignored();
                 self.host_focused = focused;
                 if !focused {
                     self.focus_click = None;
                     self.hover_started = None;
-                } else if gained
-                    && let Some(point) = self.cursor
-                    && focus_click_arms(
+                    if self.hover_ignored() {
+                        self.clear_hover(out);
+                    }
+                } else if gained && let Some(point) = self.cursor {
+                    if focus_click_arms(
                         self.focus_click_enabled,
                         self.hover_started,
                         self.last_pointer_activity,
                         self.last_pointer_click,
                         Instant::now(),
-                    )
-                {
-                    self.focus_click = Some((Instant::now() + FOCUS_CLICK_DELAY, point));
+                    ) {
+                        self.focus_click = Some((Instant::now() + FOCUS_CLICK_DELAY, point));
+                    }
+                    if hover_was_ignored {
+                        self.route_mouse(
+                            Mouse {
+                                kind: MouseKind::Move,
+                                button: MouseButton::None,
+                                mods: Mods::default(),
+                                x: point.0 as i32,
+                                y: point.1 as i32,
+                            },
+                            out,
+                        )?;
+                    }
                 }
                 out.push(EngineEvent::Focus { focused });
             }

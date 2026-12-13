@@ -629,6 +629,56 @@ fn focus_that_arrives_as_the_pointer_enters_does_not_click() {
 }
 
 #[test]
+fn hover_is_ignored_while_the_host_is_unfocused() {
+    let mut engine = card_setup();
+    send(&mut engine, crate::backend::Event::Focus(false));
+    assert!(hover_events(&move_to(&mut engine, 50, 110)).is_empty());
+    assert_eq!(hovered(&engine), None);
+    assert!(!hover_painted(&engine));
+}
+
+#[test]
+fn hover_ends_when_the_host_loses_focus_and_returns_under_the_pointer_when_focus_comes_back() {
+    let mut engine = card_setup();
+    move_to(&mut engine, 50, 110);
+    assert_eq!(hovered(&engine).as_deref(), Some("card"));
+    let lost = send(&mut engine, crate::backend::Event::Focus(false));
+    assert_eq!(hover_events(&lost), vec![("leave", Some("card".into()))]);
+    assert!(!hover_painted(&engine));
+    let gained = send(&mut engine, crate::backend::Event::Focus(true));
+    assert_eq!(hover_events(&gained), vec![("enter", Some("card".into()))]);
+    assert!(hover_painted(&engine));
+}
+
+#[test]
+fn with_focus_click_on_hover_follows_the_pointer_while_the_host_is_unfocused() {
+    let mut engine = card_setup();
+    engine.set_focus_click(true);
+    send(&mut engine, crate::backend::Event::Focus(false));
+    assert_eq!(hover_events(&move_to(&mut engine, 50, 110)), vec![("enter", Some("card".into()))]);
+    assert!(hover_painted(&engine));
+}
+
+#[test]
+fn an_explicit_unfocused_hover_setting_wins_over_focus_click() {
+    let mut engine = card_setup();
+    engine.set_unfocused_hover(Some(true));
+    send(&mut engine, crate::backend::Event::Focus(false));
+    move_to(&mut engine, 50, 110);
+    assert_eq!(hovered(&engine).as_deref(), Some("card"));
+
+    engine.set_focus_click(true);
+    engine.set_unfocused_hover(Some(false));
+    assert_eq!(hover_events(&pump(&mut engine)), vec![("leave", Some("card".into()))]);
+    move_to(&mut engine, 51, 110);
+    assert_eq!(hovered(&engine), None);
+
+    engine.set_unfocused_hover(None);
+    move_to(&mut engine, 52, 110);
+    assert_eq!(hovered(&engine).as_deref(), Some("card"));
+}
+
+#[test]
 fn a_mouse_move_over_text_reports_the_character_under_the_pointer() {
     let mut engine = engine();
     add(&mut engine, None, Props { style: sized(200.0, 40.0), text: Some("hello world".into()), move_events: true, ..Props::default() });

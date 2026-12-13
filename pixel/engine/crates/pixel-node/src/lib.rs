@@ -708,6 +708,17 @@ impl PixelEngine {
     }
 
     #[napi]
+    pub fn set_unfocused_hover(&mut self, enabled: bool) -> Result<()> {
+        let engine = self
+            .engine
+            .as_mut()
+            // fixme: placeholder copy
+            .ok_or_else(|| Error::from_reason("unfocused hover must be configured before start"))?;
+        engine.set_unfocused_hover(Some(enabled));
+        Ok(())
+    }
+
+    #[napi]
     pub fn start(&mut self, callback: JsFunction) -> Result<()> {
         let dispatch_to_node: ThreadsafeFunction<String> = callback
             .create_threadsafe_function(0, |ctx: ThreadSafeCallContext<String>| {

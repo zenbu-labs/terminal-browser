@@ -53,6 +53,7 @@ export interface NativeEngine {
   releaseCapture(captureId: number): void;
   setKeyEventTypes(enabled: boolean): void;
   setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean): void;
   start(callback: (err: unknown, event: string) => void): void;
   stop(): void;
 }

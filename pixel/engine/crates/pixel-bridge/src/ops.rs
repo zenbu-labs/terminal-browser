@@ -146,6 +146,9 @@ enum Op {
     SetFocusClick {
         on: bool,
     },
+    SetUnfocusedHover {
+        on: Option<bool>,
+    },
     Highlight {
         view: usize,
         id: Option<u32>,
@@ -1169,6 +1172,7 @@ fn apply_op(
         }
         Op::SetDefaultMenu { on } => engine.set_default_menu(on),
         Op::SetFocusClick { on } => engine.set_focus_click(on),
+        Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
         Op::Highlight {
             view: target_view,
             id,
