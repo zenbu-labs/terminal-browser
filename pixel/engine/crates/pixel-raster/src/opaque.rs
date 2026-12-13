@@ -136,11 +136,12 @@ fn collect_opaque_areas(item: &Item, clip: Option<PxRect>, areas: &mut Vec<(Opti
             ui_over_surfaces.push(cut);
         }
     }
-    if item.ops.iter().any(|op| matches!(op, Op::Blend { .. })) {
+    let blended = item.ops.iter().any(|op| matches!(op, Op::Blend { .. }));
+    if blended {
         let hole = clip.map_or(rect, |c| rect.intersect(c));
         *areas = std::mem::take(areas).into_iter().flat_map(|(surface, area, covered)| without(vec![area], hole).into_iter().map(move |piece| (surface, piece, covered))).collect();
     }
-    if item.surface.is_none() && item.opaque {
+    if item.surface.is_none() && item.opaque && (!blended || item.fills.solid) {
         let mut area = rect;
         if let Some(clip) = clip {
             area = area.intersect(clip);
