@@ -6,10 +6,6 @@ use crate::tree::NodeId;
 
 impl Engine {
     pub(super) fn paste(&mut self, text: String, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        if text.is_empty() {
-            self.paste_clipboard_image();
-            return Ok(());
-        }
         let path = crate::clipboard_image::pasted_path(&text);
         let Some((view, focus)) = self.live_focus() else {
             out.push(EngineEvent::Paste { view: self.active_view, node: None, key: None, token: None, text, path });
@@ -35,7 +31,7 @@ impl Engine {
         Ok(())
     }
 
-    fn paste_clipboard_image(&mut self) {
+    pub(super) fn paste_clipboard_image(&mut self) {
         match self.live_focus() {
             Some((view, focus)) if self.comp.views[view].tree.input(focus).is_some() => {
                 self.clipboard.request_paste(self.backend.as_ref(), view, focus)

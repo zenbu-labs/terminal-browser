@@ -949,7 +949,11 @@ impl Engine {
                 crate::profiler::mark("paste", self.active_view as u32, || {
                     format!("paste ({} chars)", text.chars().count())
                 });
-                self.paste(text, out)?;
+                if text.is_empty() {
+                    self.paste_clipboard_image();
+                } else {
+                    self.paste(text, out)?;
+                }
             }
             Event::Focus(focused) => {
                 let gained = focused && !self.host_focused;

@@ -1794,7 +1794,7 @@ fn parse_osc52_reply(seq: &[u8]) -> Option<String> {
         .position(|&b| b == 0x07 || b == 0x1b)
         .unwrap_or(payload.len());
     let payload = &payload[..end];
-    if payload == b"?" {
+    if payload == b"?" || payload.is_empty() {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD
@@ -2698,6 +2698,11 @@ mod tests {
             parse_event(b"\x1b]52;c;!!!\x1b\\"),
             Some((RawEvent::LateReply, 12)),
             "garbage payload swallowed silently"
+        );
+        assert_eq!(
+            parse_event(b"\x1b]52;c;\x1b\\"),
+            Some((RawEvent::LateReply, 9)),
+            "an empty clipboard is not a paste"
         );
     }
 
