@@ -21,6 +21,7 @@ pub enum Event {
     Key(KeyEvent),
     Mouse(Mouse),
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     Visible(bool),
     WindowSize(WindowSize),
@@ -520,6 +521,7 @@ impl Terminal {
                 return Ok(Some(match raw {
                     RawEvent::Key(key) => Event::Key(key),
                     RawEvent::Paste(text) => Event::Paste(text),
+                    RawEvent::ClipboardText(text) => Event::ClipboardText(text),
                     RawEvent::Focus(focused) => {
                         self.focused = focused;
                         Event::Focus(focused)
@@ -1326,6 +1328,7 @@ enum RawEvent {
     Key(KeyEvent),
     Mouse(MouseKind, MouseButton, Mods, i32, i32),
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     WindowSize(WindowSize),
     CellSize((u32, u32)),
@@ -1432,7 +1435,7 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
                 return Some((RawEvent::Clip(packet), end));
             }
             consume_string_sequence(buf).map(|end| match parse_osc52_reply(&buf[..end]) {
-                Some(text) => (RawEvent::Paste(text), end),
+                Some(text) => (RawEvent::ClipboardText(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
                     Some((slot, rgba)) => (RawEvent::Color(slot, rgba), end),
                     None => (RawEvent::LateReply, end),
@@ -2678,15 +2681,15 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_read_replies_become_paste_events() {
+    fn clipboard_read_replies_become_clipboard_text_events() {
         assert_eq!(
             parse_event(b"\x1b]52;c;aGkNdGhlcmU=\x1b\\"),
-            Some((RawEvent::Paste("hi\nthere".into()), 21)),
+            Some((RawEvent::ClipboardText("hi\nthere".into()), 21)),
             "base64 decoded, newlines normalized"
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;aGVsbG8=\x07x"),
-            Some((RawEvent::Paste("hello".into()), 16)),
+            Some((RawEvent::ClipboardText("hello".into()), 16)),
             "BEL-terminated"
         );
         assert_eq!(

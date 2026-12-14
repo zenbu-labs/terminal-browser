@@ -7,21 +7,34 @@ use crate::tree::NodeId;
 
 impl Engine {
     pub(super) fn bracketed_paste(&mut self, text: String, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        if self.defaults.replaying().is_some() {
+            return self.paste(text, out);
+        }
         let files = if text.is_empty() || could_be_file_names(&text) { self.copied_files() } else { Vec::new() };
         if !text.is_empty() && !names_the_files(&text, &files) {
             return self.paste(text, out);
         }
-        match escaped_paths_unless_all_images(&files) {
-            Some(paths) => self.paste(paths, out),
-            None => {
-                self.paste_clipboard_image();
-                Ok(())
-            }
+        if files.iter().all(|file| is_image(file)) {
+            self.paste_clipboard_image();
+            return Ok(());
         }
+        self.paste_files(&files, out)
     }
 
-    pub(super) fn copied_non_image_files(&self) -> Option<String> {
-        escaped_paths_unless_all_images(&self.copied_files())
+    pub(super) fn copied_non_image_files(&self) -> Option<Vec<PathBuf>> {
+        let files = self.copied_files();
+        (!files.iter().all(|file| is_image(file))).then_some(files)
+    }
+
+    pub(super) fn paste_files(&mut self, files: &[PathBuf], out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        for (i, file) in files.iter().enumerate() {
+            let mut text = escape_path(&file.to_string_lossy());
+            if i + 1 < files.len() {
+                text.push(' ');
+            }
+            self.paste(text, out)?;
+        }
+        Ok(())
     }
 
     fn copied_files(&self) -> Vec<PathBuf> {
@@ -90,15 +103,10 @@ fn names_the_files(text: &str, files: &[PathBuf]) -> bool {
     !names.is_empty() && text.trim().lines().map(str::trim).eq(names.iter().copied())
 }
 
-fn escaped_paths_unless_all_images(files: &[PathBuf]) -> Option<String> {
-    if files.iter().all(|file| is_image(file)) {
-        return None;
-    }
-    Some(files.iter().map(|file| escape_path(&file.to_string_lossy())).collect::<Vec<_>>().join(" "))
-}
-
 fn is_image(file: &Path) -> bool {
-    image::ImageFormat::from_path(file).is_ok()
+    image::ImageReader::open(file)
+        .and_then(|reader| reader.with_guessed_format())
+        .is_ok_and(|reader| reader.format().is_some())
 }
 
 fn escape_path(path: &str) -> String {

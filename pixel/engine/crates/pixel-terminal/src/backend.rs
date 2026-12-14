@@ -302,6 +302,7 @@ impl TerminalBackend {
                 Some(Event::Mouse(mouse))
             }
             terminal::Event::Paste(text) => Some(Event::Paste(text)),
+            terminal::Event::ClipboardText(text) => Some(Event::ClipboardText(text)),
             terminal::Event::Focus(focused) => {
                 if focused {
                     self.presenter.focused(&mut self.term)?;
