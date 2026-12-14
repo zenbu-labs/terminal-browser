@@ -770,9 +770,9 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
     }
 }
 
-// Only widgets drawn by their ops alone, with no mask, layer, surface, backdrop or shader of their own, flatten without losing anything.
+// Only widgets drawn by their ops alone, with no mask, layer, surface, backdrop, blend or shader of their own, flatten without losing anything.
 fn plain(item: &Item) -> bool {
-    let ops_plain = item.ops.iter().chain(&item.inner).chain(&item.after).all(|op| !matches!(op, Op::Shader(_)));
+    let ops_plain = item.ops.iter().chain(&item.inner).chain(&item.after).all(|op| !matches!(op, Op::Shader(_) | Op::Blend { .. }));
     ops_plain && item.mask.is_none() && item.shader.is_none() && item.layer.is_none() && item.surface.is_none() && item.backdrop.is_empty() && item.children.iter().all(|child| plain(child))
 }
 
@@ -781,9 +781,9 @@ fn painted(item: &Item) -> Option<PxRect> {
     let union = |a: Option<PxRect>, b: PxRect| Some(a.map_or(b, |a| a.union(b)));
     let ink = |op: &Op| match op {
         Op::Text(text) => Some(PxRect { x: text.x, y: text.top, w: text.width, h: text.ascent + text.px * 0.25 }),
-        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => Some(*rect),
-        Op::Border { rect, width, .. } => Some(rect.outset(*width)),
+        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } | Op::Border { rect, .. } => Some(*rect),
         Op::Image(image) => Some(image.rect),
+        Op::Icon(icon) => Some(icon.rect),
         op => op.reach(),
     };
     let own = item.ops.iter().filter_map(ink).fold(None, union);

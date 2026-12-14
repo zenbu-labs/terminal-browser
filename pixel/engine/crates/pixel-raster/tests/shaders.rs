@@ -1107,3 +1107,14 @@ fn a_mark_whose_label_paints_past_the_region_or_has_its_own_shader_keeps_drawing
     assert!(differing(&own, &plain) > 0, "the label's own shader changes it");
     assert_eq!(differing(&own, &marked_line_around(identity(), tall, Some(shaded()))), 0, "the label keeps its own effect");
 }
+
+#[test]
+fn a_bordered_mark_is_part_of_a_cells_source_and_a_blended_mark_keeps_drawing_by_itself() {
+    let tint = || Some(ShaderProps::new("g", program("pxs 1\nblocks { tint = #00ff00 }")).reading_cells().at(0.0));
+    let bordered = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), border: Some(pixel_core::Border::all(1.0, WHITE)), ..Style::default() };
+    assert!(painted_area(&marked_line_with(None, bordered.clone()), RED).is_some());
+    assert_eq!(painted_area(&marked_line_with(tint(), bordered), RED), None, "the bordered widget is tinted with the text");
+    let blended = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), background_blend: pixel_core::BlendMode::Multiply, ..Style::default() };
+    let identity = Some(ShaderProps::new("i", program("pxs 1\nblocks { tint = sample(home) }")).grown(8.0).at(0.0));
+    assert_eq!(differing(&marked_line_with(None, blended.clone()), &marked_line_with(identity, blended)), 0, "the blended widget still blends with what is under it");
+}
