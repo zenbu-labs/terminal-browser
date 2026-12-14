@@ -121,8 +121,11 @@ impl Builder {
         let Some(kind) = self.kind.take() else {
             return;
         };
-        let text = std::mem::take(&mut self.text);
-        let spans = std::mem::take(&mut self.spans);
+        let mut text = std::mem::take(&mut self.text);
+        let mut spans = std::mem::take(&mut self.spans);
+        if kind == "paragraph" || kind == "heading" {
+            drop_trailing_newlines(&mut text, &mut spans);
+        }
         let level = std::mem::take(&mut self.level);
         let language = std::mem::take(&mut self.language);
         let item_start = std::mem::take(&mut self.item_start);
@@ -226,6 +229,43 @@ impl Builder {
             source_end: source.1,
         });
     }
+}
+
+fn drop_trailing_newlines(text: &mut String, spans: &mut Vec<MarkdownSpan>) {
+    let kept = text.trim_end_matches('\n').len();
+    text.truncate(kept);
+    let kept = kept as u32;
+    spans.retain(|span| span.start < kept);
+    for span in spans.iter_mut() {
+        span.end = span.end.min(kept);
+    }
+}
+
+fn is_line_break_tag(tag: &str) -> bool {
+    let inside = tag[1..tag.len() - 1].trim_end().trim_end_matches('/').trim_end();
+    inside.eq_ignore_ascii_case("br")
+}
+
+fn line_break_tags_to_newlines(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let tag = rest.find('>').map(|end| &rest[..=end]);
+        match tag {
+            Some(tag) if is_line_break_tag(tag) => {
+                out.push('\n');
+                rest = &rest[tag.len()..];
+            }
+            _ => {
+                out.push('<');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn heading_level(level: HeadingLevel) -> u32 {
@@ -374,7 +414,13 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
             Event::Code(t) => b.push_text(&t, true, &range),
             Event::SoftBreak => b.push_text(" ", false, &range),
             Event::HardBreak => b.push_text("\n", false, &range),
-            Event::Html(t) | Event::InlineHtml(t) => b.push_text(&t, false, &range),
+            Event::Html(t) => {
+                let html = line_break_tags_to_newlines(&t);
+                if !html.trim().is_empty() {
+                    b.push_text(&html, false, &range);
+                }
+            }
+            Event::InlineHtml(t) => b.push_text(&line_break_tags_to_newlines(&t), false, &range),
             Event::Rule => {
                 b.close();
                 b.open("rule", &range);
@@ -468,6 +514,53 @@ mod tests {
         assert_eq!(done.task, Some(true));
         let todo = blocks.iter().find(|b| b.text == "todo").unwrap();
         assert_eq!(todo.task, Some(false));
+    }
+
+    #[test]
+    fn br_tag_on_its_own_line_draws_nothing() {
+        let blocks = parse("I'll report as each file finishes ( ・ω・)\n\n<br>");
+        assert_eq!(
+            blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+            ["I'll report as each file finishes ( ・ω・)"]
+        );
+    }
+
+    #[test]
+    fn br_tag_between_paragraphs_draws_nothing() {
+        let blocks = parse("first\n\n<br>\n<br/>\n\nsecond");
+        assert_eq!(
+            blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+    }
+
+    #[test]
+    fn inline_br_tags_become_line_breaks() {
+        for tag in ["<br>", "<br/>", "<br />", "<BR>"] {
+            let blocks = parse(&format!("first{tag}second"));
+            assert_eq!(blocks[0].text, "first\nsecond", "{tag}");
+        }
+    }
+
+    #[test]
+    fn br_tag_ending_a_paragraph_adds_no_empty_line() {
+        let blocks = parse("**done**<br>");
+        assert_eq!(blocks[0].text, "done");
+        assert_eq!((blocks[0].spans[0].start, blocks[0].spans[0].end), (0, 4));
+    }
+
+    #[test]
+    fn br_tag_in_a_table_cell_breaks_the_cell() {
+        let blocks = parse("| a |\n| - |\n| one<br>two |");
+        assert_eq!(blocks[0].rows[1].cells[0].text, "one\ntwo");
+    }
+
+    #[test]
+    fn other_html_and_code_keep_their_text() {
+        let blocks = parse("a <kbd>x</kbd> b `<br>`\n\n```html\n<br>\n```\n\n<div>hi</div>");
+        assert_eq!(blocks[0].text, "a <kbd>x</kbd> b <br>");
+        assert_eq!(blocks[1].text, "<br>");
+        assert_eq!(blocks[2].text.trim_end(), "<div>hi</div>");
     }
 
     #[test]
