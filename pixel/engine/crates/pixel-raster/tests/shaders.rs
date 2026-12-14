@@ -1032,6 +1032,10 @@ fn marked_line_holding(shader: Option<ShaderProps>, widget: Style, inside: Optio
 }
 
 fn marked_line_around(shader: Option<ShaderProps>, widget: Style, inside: Option<pixel_core::Props>) -> Vec<u8> {
+    marked_line_of(shader, pixel_core::Props { style: widget, ..pixel_core::Props::default() }, inside)
+}
+
+fn marked_line_of(shader: Option<ShaderProps>, widget: pixel_core::Props, inside: Option<pixel_core::Props>) -> Vec<u8> {
     let (mut engine, log) = engine();
     let text = "\u{FFFC} copy me".to_string();
     let tree = &mut engine.comp.views[0].tree;
@@ -1040,7 +1044,7 @@ fn marked_line_around(shader: Option<ShaderProps>, widget: Style, inside: Option
     let shaders = shader.into_iter().map(|shader| shaded(0, text.len(), shader)).collect();
     let row = tree.create(pixel_core::Props { style: Style { width: Dimension::Px(300.0), color: Some(WHITE), ..Style::default() }, text: Some(text), marks: vec![(1, 0)], shaders, ..pixel_core::Props::default() });
     tree.append(page, row);
-    let pill = tree.create(pixel_core::Props { style: widget, mark: Some(1), ..pixel_core::Props::default() });
+    let pill = tree.create(pixel_core::Props { mark: Some(1), ..widget });
     tree.append(row, pill);
     if let Some(props) = inside {
         let child = tree.create(props);
@@ -1117,4 +1121,14 @@ fn a_bordered_mark_is_part_of_a_cells_source_and_a_blended_mark_keeps_drawing_by
     let blended = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), background_blend: pixel_core::BlendMode::Multiply, ..Style::default() };
     let identity = Some(ShaderProps::new("i", program("pxs 1\nblocks { tint = sample(home) }")).grown(8.0).at(0.0));
     assert_eq!(differing(&marked_line_with(None, blended.clone()), &marked_line_with(identity, blended)), 0, "the blended widget still blends with what is under it");
+}
+
+#[test]
+fn a_mark_icon_whose_stroke_reaches_past_its_cell_keeps_drawing_by_itself() {
+    let stroke = pixel_core::ShapeStroke { width: 6.0, color: RED, cap: pixel_core::LineCap::Round, join: pixel_core::LineJoin::Round };
+    let icon = || pixel_core::Props { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, shape: Some(pixel_core::ShapeProps { cmds: pixel_core::parse_path_data("M 2 5 L 20 5"), stroke, view_box: None, glyph: None }), ..pixel_core::Props::default() };
+    let plain = marked_line_of(None, icon(), None);
+    assert!(painted_area(&plain, RED).is_some_and(|(_, _, x1, _)| x1 > 20), "the stroke's cap reaches past the widget");
+    let copied = marked_line_of(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)), icon(), None);
+    assert_eq!(differing(&plain, &copied), 0);
 }

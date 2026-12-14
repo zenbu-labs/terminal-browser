@@ -783,7 +783,11 @@ fn painted(item: &Item) -> Option<PxRect> {
         Op::Text(text) => Some(PxRect { x: text.x, y: text.top, w: text.width, h: text.ascent + text.px * 0.25 }),
         Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } | Op::Border { rect, .. } => Some(*rect),
         Op::Image(image) => Some(image.rect),
-        Op::Icon(icon) => Some(icon.rect),
+        Op::Icon(icon) => {
+            let scale = icon.path.view_box.filter(|&v| v > 0.0).map_or(1.0, |v| icon.rect.w.min(icon.rect.h) / v);
+            let path = crate::build_path(&icon.path.cmds).map(|path| path.bounds()).map(|b| PxRect { x: icon.rect.x + b.left() * scale, y: icon.rect.y + b.top() * scale, w: b.width() * scale, h: b.height() * scale });
+            Some(path.unwrap_or(icon.rect).outset(icon.path.stroke.width * scale))
+        }
         op => op.reach(),
     };
     let own = item.ops.iter().filter_map(ink).fold(None, union);
