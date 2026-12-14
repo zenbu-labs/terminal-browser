@@ -1028,6 +1028,10 @@ fn marked_line_with(shader: Option<ShaderProps>, widget: Style) -> Vec<u8> {
 }
 
 fn marked_line_holding(shader: Option<ShaderProps>, widget: Style, inside: Option<Style>) -> Vec<u8> {
+    marked_line_around(shader, widget, inside.map(|style| pixel_core::Props { style, ..pixel_core::Props::default() }))
+}
+
+fn marked_line_around(shader: Option<ShaderProps>, widget: Style, inside: Option<pixel_core::Props>) -> Vec<u8> {
     let (mut engine, log) = engine();
     let text = "\u{FFFC} copy me".to_string();
     let tree = &mut engine.comp.views[0].tree;
@@ -1038,8 +1042,8 @@ fn marked_line_holding(shader: Option<ShaderProps>, widget: Style, inside: Optio
     tree.append(page, row);
     let pill = tree.create(pixel_core::Props { style: widget, mark: Some(1), ..pixel_core::Props::default() });
     tree.append(row, pill);
-    if let Some(style) = inside {
-        let child = tree.create(pixel_core::Props { style, ..pixel_core::Props::default() });
+    if let Some(props) = inside {
+        let child = tree.create(props);
         tree.append(pill, child);
     }
     settle(&mut engine);
@@ -1088,4 +1092,18 @@ fn a_tall_mark_inside_an_ink_shader_s_margin_and_a_mark_that_crops_a_wider_child
     assert!(painted_area(&plain, RED).is_some());
     let cells = marked_line_holding(Some(ShaderProps::new("c", tint()).reading_cells().at(0.0)), cropping, Some(wide));
     assert_eq!(painted_area(&cells, RED), None, "the cropped child is tinted with the text");
+}
+
+#[test]
+fn a_mark_whose_label_paints_past_the_region_or_has_its_own_shader_keeps_drawing_by_itself() {
+    let identity = || Some(ShaderProps::new("i", program("pxs 1\nblocks { tint = sample(home) }")).grown(32.0).at(0.0));
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let label = || pixel_core::Props { style: Style { width: Dimension::Px(20.0), wrap: false, flex_shrink: 0.0, color: Some(WHITE), ..Style::default() }, text: Some("a label far wider than its box".into()), ..pixel_core::Props::default() };
+    let plain = marked_line_around(None, tall.clone(), Some(label()));
+    assert_eq!(differing(&plain, &marked_line_around(identity(), tall.clone(), Some(label()))), 0, "the overflowing label is drawn in full");
+    let pulse = ShaderProps::new("p", program("pxs 1\nblocks { tint = #00ff00 }")).at(0.0);
+    let shaded = || pixel_core::Props { shaders: vec![shaded(0, 7, pulse.clone())], ..label() };
+    let own = marked_line_around(None, tall.clone(), Some(shaded()));
+    assert!(differing(&own, &plain) > 0, "the label's own shader changes it");
+    assert_eq!(differing(&own, &marked_line_around(identity(), tall, Some(shaded()))), 0, "the label keeps its own effect");
 }

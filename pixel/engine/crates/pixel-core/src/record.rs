@@ -760,7 +760,7 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
     });
     for (shader, child) in carried {
         let run = item.inner.iter_mut().find_map(|op| match op {
-            Op::Shader(run) if run.id == shader && plain(&child) && fits(run, boxes(&child)) => Some(run),
+            Op::Shader(run) if run.id == shader && plain(&child) && painted(&child).is_none_or(|paint| fits(run, paint)) => Some(run),
             _ => None,
         });
         match run {
@@ -772,15 +772,30 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
 
 // Only widgets drawn by their ops alone, with no mask, layer, surface, backdrop or shader of their own, flatten without losing anything.
 fn plain(item: &Item) -> bool {
-    item.mask.is_none() && item.shader.is_none() && item.layer.is_none() && item.surface.is_none() && item.backdrop.is_empty() && item.children.iter().all(|child| plain(child))
+    let ops_plain = item.ops.iter().chain(&item.inner).chain(&item.after).all(|op| !matches!(op, Op::Shader(_)));
+    ops_plain && item.mask.is_none() && item.shader.is_none() && item.layer.is_none() && item.surface.is_none() && item.backdrop.is_empty() && item.children.iter().all(|child| plain(child))
 }
 
-fn boxes(item: &Item) -> PxRect {
-    let all = item.children.iter().map(|child| boxes(child)).fold(item.bounds, PxRect::union);
-    if item.clips { all.intersect(item.bounds) } else { all }
+// What a widget paints, with each glyph run taken as its advance and line rather than its damage reach, cut by the boxes that clip it.
+fn painted(item: &Item) -> Option<PxRect> {
+    let union = |a: Option<PxRect>, b: PxRect| Some(a.map_or(b, |a| a.union(b)));
+    let ink = |op: &Op| match op {
+        Op::Text(text) => Some(PxRect { x: text.x, y: text.top, w: text.width, h: text.ascent + text.px * 0.25 }),
+        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => Some(*rect),
+        Op::Border { rect, width, .. } => Some(rect.outset(*width)),
+        Op::Image(image) => Some(image.rect),
+        op => op.reach(),
+    };
+    let own = item.ops.iter().filter_map(ink).fold(None, union);
+    let within = item.inner.iter().chain(&item.after).filter_map(ink).chain(item.children.iter().filter_map(|child| painted(child))).fold(None, union);
+    let within = if item.clips { within.map(|r| r.intersect(item.bounds)).filter(|r| !r.is_empty()) } else { within };
+    match (own, within) {
+        (Some(a), Some(b)) => Some(a.union(b)),
+        (a, b) => a.or(b),
+    }
 }
 
-// A cells source keeps only the pixels inside the span's cells and an ink source those inside its region, so a widget whose boxes reach past them would be cropped.
+// A cells source keeps only the pixels inside the span's cells and an ink source those inside its region, so a widget painting past them would be cropped.
 fn fits(run: &ShaderRun, boxes: PxRect) -> bool {
     let slack = 0.5;
     let inside = |x: f32, y: f32, w: f32, h: f32| boxes.x >= x - slack && boxes.y >= y - slack && boxes.x + boxes.w <= x + w + slack && boxes.y + boxes.h <= y + h + slack;
