@@ -1024,6 +1024,10 @@ fn marked_line(shader: Option<ShaderProps>) -> Vec<u8> {
 }
 
 fn marked_line_with(shader: Option<ShaderProps>, widget: Style) -> Vec<u8> {
+    marked_line_holding(shader, widget, None)
+}
+
+fn marked_line_holding(shader: Option<ShaderProps>, widget: Style, inside: Option<Style>) -> Vec<u8> {
     let (mut engine, log) = engine();
     let text = "\u{FFFC} copy me".to_string();
     let tree = &mut engine.comp.views[0].tree;
@@ -1034,6 +1038,10 @@ fn marked_line_with(shader: Option<ShaderProps>, widget: Style) -> Vec<u8> {
     tree.append(page, row);
     let pill = tree.create(pixel_core::Props { style: widget, mark: Some(1), ..pixel_core::Props::default() });
     tree.append(row, pill);
+    if let Some(style) = inside {
+        let child = tree.create(pixel_core::Props { style, ..pixel_core::Props::default() });
+        tree.append(pill, child);
+    }
     settle(&mut engine);
     last(&log)
 }
@@ -1064,4 +1072,20 @@ fn a_mark_that_reaches_past_its_line_or_has_its_own_mask_keeps_drawing_by_itself
         let identity = marked_line_with(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)), widget);
         assert_eq!(differing(&plain, &identity), 0);
     }
+}
+
+#[test]
+fn a_tall_mark_inside_an_ink_shader_s_margin_and_a_mark_that_crops_a_wider_child_are_part_of_the_source() {
+    let tint = || program("pxs 1\nblocks { tint = #00ff00 }");
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let plain = marked_line_with(None, tall.clone());
+    assert!(painted_area(&plain, RED).is_some());
+    let inked = marked_line_with(Some(ShaderProps::new("i", tint()).grown(32.0).at(0.0)), tall);
+    assert_eq!(painted_area(&inked, RED), None, "the tall widget is tinted with the text");
+    let cropping = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), overflow: Overflow::Hidden, ..Style::default() };
+    let wide = Style { width: Dimension::Px(40.0), height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid(RED)), ..Style::default() };
+    let plain = marked_line_holding(None, cropping.clone(), Some(wide.clone()));
+    assert!(painted_area(&plain, RED).is_some());
+    let cells = marked_line_holding(Some(ShaderProps::new("c", tint()).reading_cells().at(0.0)), cropping, Some(wide));
+    assert_eq!(painted_area(&cells, RED), None, "the cropped child is tinted with the text");
 }

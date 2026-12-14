@@ -760,7 +760,7 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
     });
     for (shader, child) in carried {
         let run = item.inner.iter_mut().find_map(|op| match op {
-            Op::Shader(run) if run.id == shader && plain(&child) && within_cells(run, boxes(&child)) => Some(run),
+            Op::Shader(run) if run.id == shader && plain(&child) && fits(run, boxes(&child)) => Some(run),
             _ => None,
         });
         match run {
@@ -776,16 +776,18 @@ fn plain(item: &Item) -> bool {
 }
 
 fn boxes(item: &Item) -> PxRect {
-    item.children.iter().map(|child| boxes(child)).fold(item.bounds, PxRect::union)
+    let all = item.children.iter().map(|child| boxes(child)).fold(item.bounds, PxRect::union);
+    if item.clips { all.intersect(item.bounds) } else { all }
 }
 
-// A cells source keeps only the pixels inside the span's cells, so a widget whose boxes reach past them would be cropped.
-fn within_cells(run: &ShaderRun, boxes: PxRect) -> bool {
+// A cells source keeps only the pixels inside the span's cells and an ink source those inside its region, so a widget whose boxes reach past them would be cropped.
+fn fits(run: &ShaderRun, boxes: PxRect) -> bool {
     let slack = 0.5;
-    run.cells.iter().chain(&run.breaks).any(|cell| {
-        let (x, y) = (run.region.x + cell.x, run.region.y + cell.y);
-        boxes.x >= x - slack && boxes.y >= y - slack && boxes.x + boxes.w <= x + cell.w + slack && boxes.y + boxes.h <= y + cell.h + slack
-    })
+    let inside = |x: f32, y: f32, w: f32, h: f32| boxes.x >= x - slack && boxes.y >= y - slack && boxes.x + boxes.w <= x + w + slack && boxes.y + boxes.h <= y + h + slack;
+    match run.reads {
+        crate::shader::ShaderSource::Cells => run.cells.iter().chain(&run.breaks).any(|cell| inside(run.region.x + cell.x, run.region.y + cell.y, cell.w, cell.h)),
+        _ => inside(run.region.x, run.region.y, run.region.w, run.region.h),
+    }
 }
 
 fn flatten(item: &Item, out: &mut Vec<Op>) {
