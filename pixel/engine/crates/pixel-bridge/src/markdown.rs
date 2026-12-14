@@ -250,6 +250,11 @@ fn is_line_break_tag(tag: &str) -> bool {
 
 fn html_comment_len(html: &str) -> Option<usize> {
     let body = html.strip_prefix("<!--")?;
+    for empty in ["<!-->", "<!--->"] {
+        if html.starts_with(empty) {
+            return Some(empty.len());
+        }
+    }
     Some(body.find("-->").map_or(html.len(), |end| 4 + end + 3))
 }
 
@@ -597,6 +602,12 @@ mod tests {
         );
         let inline = parse("a <span title='<br>'>b</span> c<br>d");
         assert_eq!(inline[0].text, "a <span title='<br>'>b</span> c\nd");
+    }
+
+    #[test]
+    fn empty_comments_end_where_they_start() {
+        let blocks = parse("<div>\n<!--> <br> <!---> <br>\n</div>");
+        assert_eq!(blocks[0].text, "<div>\n<!--> \n <!---> \n\n</div>");
     }
 
     #[test]
