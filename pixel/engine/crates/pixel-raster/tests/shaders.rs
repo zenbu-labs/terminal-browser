@@ -1020,6 +1020,10 @@ fn a_shader_with_its_own_fps_animates_at_that_rate_whatever_the_shared_cap() {
 }
 
 fn marked_line(shader: Option<ShaderProps>) -> Vec<u8> {
+    marked_line_with(shader, Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), ..Style::default() })
+}
+
+fn marked_line_with(shader: Option<ShaderProps>, widget: Style) -> Vec<u8> {
     let (mut engine, log) = engine();
     let text = "\u{FFFC} copy me".to_string();
     let tree = &mut engine.comp.views[0].tree;
@@ -1028,7 +1032,7 @@ fn marked_line(shader: Option<ShaderProps>) -> Vec<u8> {
     let shaders = shader.into_iter().map(|shader| shaded(0, text.len(), shader)).collect();
     let row = tree.create(pixel_core::Props { style: Style { width: Dimension::Px(300.0), color: Some(WHITE), ..Style::default() }, text: Some(text), marks: vec![(1, 0)], shaders, ..pixel_core::Props::default() });
     tree.append(page, row);
-    let pill = tree.create(pixel_core::Props { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), ..Style::default() }, mark: Some(1), ..pixel_core::Props::default() });
+    let pill = tree.create(pixel_core::Props { style: widget, mark: Some(1), ..pixel_core::Props::default() });
     tree.append(row, pill);
     settle(&mut engine);
     last(&log)
@@ -1048,4 +1052,16 @@ fn a_mark_inside_a_span_shader_s_range_is_part_of_its_source() {
     assert_eq!(differing(&plain, &identity), 0, "a shader that copies its source draws the widget where it was");
     let ended = marked_line(Some(ShaderProps::new("burst", program(include_str!("../../pixel-shader/tests/programs/bomb.pxs"))).param("old", ShaderValue::Num(3.0)).reading_cells().at(380.0)));
     assert_eq!(differing(&plain, &ended), 0, "once the shader ends the widget draws as before");
+}
+
+#[test]
+fn a_mark_that_reaches_past_its_line_or_has_its_own_mask_keeps_drawing_by_itself() {
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let fade = pixel_core::Mask { from: (0.0, 0.0), to: (1.0, 0.0), stops: vec![(pixel_core::StopAt::Fraction(0.0), 1.0), (pixel_core::StopAt::Fraction(1.0), 0.0)] };
+    let masked = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), mask: Some(fade), ..Style::default() };
+    for widget in [tall, masked] {
+        let plain = marked_line_with(None, widget.clone());
+        let identity = marked_line_with(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)), widget);
+        assert_eq!(differing(&plain, &identity), 0);
+    }
 }

@@ -760,7 +760,7 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
     });
     for (shader, child) in carried {
         let run = item.inner.iter_mut().find_map(|op| match op {
-            Op::Shader(run) if run.id == shader => Some(run),
+            Op::Shader(run) if run.id == shader && plain(&child) && within_cells(run, boxes(&child)) => Some(run),
             _ => None,
         });
         match run {
@@ -768,6 +768,24 @@ fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
             None => item.children.push(child),
         }
     }
+}
+
+// Only widgets drawn by their ops alone, with no mask, layer, surface, backdrop or shader of their own, flatten without losing anything.
+fn plain(item: &Item) -> bool {
+    item.mask.is_none() && item.shader.is_none() && item.layer.is_none() && item.surface.is_none() && item.backdrop.is_empty() && item.children.iter().all(|child| plain(child))
+}
+
+fn boxes(item: &Item) -> PxRect {
+    item.children.iter().map(|child| boxes(child)).fold(item.bounds, PxRect::union)
+}
+
+// A cells source keeps only the pixels inside the span's cells, so a widget whose boxes reach past them would be cropped.
+fn within_cells(run: &ShaderRun, boxes: PxRect) -> bool {
+    let slack = 0.5;
+    run.cells.iter().chain(&run.breaks).any(|cell| {
+        let (x, y) = (run.region.x + cell.x, run.region.y + cell.y);
+        boxes.x >= x - slack && boxes.y >= y - slack && boxes.x + boxes.w <= x + cell.w + slack && boxes.y + boxes.h <= y + cell.h + slack
+    })
 }
 
 fn flatten(item: &Item, out: &mut Vec<Op>) {
