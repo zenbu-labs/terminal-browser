@@ -365,7 +365,7 @@ In pixel, the view is the app's pane and its coordinates are the ones `useRect` 
 
 ### 9.3 Sources in pixel
 
-A span shader reads its ink or its cells (`source` `"ink"` or `"cells"`); a box shader reads its box. A span's region may be grown by a `margin` of device pixels on every side, rounded up to a whole pixel.
+A span shader reads its ink or its cells (`source` `"ink"` or `"cells"`); a box shader reads its box. The widget of an inline mark inside the span is drawn as part of the span's ink. A span's region may be grown by a `margin` of device pixels on every side, rounded up to a whole pixel.
 
 For a source of cells the picture is what is drawn in the span's cells up to and including its glyphs, over a transparent base; every pixel of the region outside the cells (the margin, and the parts of its bounding box that are not cells) is transparent. Every block position of the region is a block, transparent ones included, so a program can gather into the margin. When it draws, each pixel of the span's cells that an output lands on is first set back to the view's clear colour and the output is composited over it; a pixel of the cells nothing lands on keeps what was drawn under the span without its glyphs. Here and below, the cells include the line-break slots (section 9.2), which hold no character. Outside the cells, output is composited over what is already there. With `overflow: "clip"` (the default) output outside the cells is dropped; with `overflow: "visible"` it is clipped only to the view.
 

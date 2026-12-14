@@ -200,6 +200,7 @@ impl Recorder<'_> {
             }
             item.children.push(recorded);
         }
+        carry_marks(tree, id, &mut item);
         for axis in Axis::BOTH {
             if let Some(bar) = scrollbar(tree, id, axis) {
                 item.after.push(Op::Scrollbar(bar));
@@ -735,6 +736,53 @@ impl<'a> TextRuns<'a> {
         }
         out
     }
+}
+
+// A mark widget inside a span shader's range draws into that shader's source, so the effect moves it with the text around it.
+fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
+    let Some(node) = tree.get(id) else { return };
+    if node.shaders.is_empty() || node.marks().is_empty() {
+        return;
+    }
+    let owner = |child: &Arc<Item>| {
+        let mark = tree.get(NodeId::from_bits(child.node))?.mark?;
+        let offset = node.marks().iter().find(|m| m.id == mark)?.offset;
+        let shader = node.shaders.iter().find(|s| (s.start..s.end).contains(&offset))?;
+        Some(shader.shader.id.clone())
+    };
+    let mut carried: Vec<(String, Arc<Item>)> = Vec::new();
+    item.children.retain(|child| match owner(child) {
+        Some(shader) => {
+            carried.push((shader, child.clone()));
+            false
+        }
+        None => true,
+    });
+    for (shader, child) in carried {
+        let run = item.inner.iter_mut().find_map(|op| match op {
+            Op::Shader(run) if run.id == shader => Some(run),
+            _ => None,
+        });
+        match run {
+            Some(run) => flatten(&child, &mut run.source),
+            None => item.children.push(child),
+        }
+    }
+}
+
+fn flatten(item: &Item, out: &mut Vec<Op>) {
+    out.extend(item.ops.iter().cloned());
+    if item.clips {
+        out.push(Op::Clip(item.bounds));
+    }
+    out.extend(item.inner.iter().cloned());
+    for child in &item.children {
+        flatten(child, out);
+    }
+    if item.clips {
+        out.push(Op::Unclip);
+    }
+    out.extend(item.after.iter().cloned());
 }
 
 fn shader_run(id: NodeId, clocks: &HashMap<String, ShaderClock>, props: &ShaderProps, region: PxRect, cells: Vec<ShaderCell>, font: f32, source: Vec<Op>) -> ShaderRun {
