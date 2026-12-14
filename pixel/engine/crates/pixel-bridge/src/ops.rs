@@ -1564,7 +1564,7 @@ mod paste_tests {
     use std::time::Duration;
 
     use pixel_core::backend::{ClipboardImage, Frame, HostInfo, Metrics, SystemClipboard};
-    use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
+    use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Mods, Waker};
 
     use super::{IdMap, NoHostOps, apply_ops};
 
@@ -1739,6 +1739,129 @@ mod paste_tests {
         };
         assert_eq!(image, (1, 1));
         assert_eq!(prompt.text(), "");
+    }
+
+    struct CopiedFile(Vec<std::path::PathBuf>);
+
+    impl SystemClipboard for CopiedFile {
+        fn files(&self) -> Vec<std::path::PathBuf> {
+            self.0.clone()
+        }
+        fn image(&self) -> Option<ClipboardImage> {
+            None
+        }
+    }
+
+    fn copied_file(dir: &str, name: &str, contents: &[u8]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pixel-copied-{}-{dir}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(name);
+        std::fs::write(&file, contents).unwrap();
+        file
+    }
+
+    fn copied_video(dir: &str) -> std::path::PathBuf {
+        copied_file(dir, "my clip.mp4", b"frames")
+    }
+
+    const ONE_PIXEL_PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 96, 248, 95, 15, 0, 2, 135, 1, 128, 235, 71, 186, 146, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+    fn pasted_paths(events: &[EngineEvent]) -> Vec<String> {
+        events.iter().filter_map(|event| match event {
+            EngineEvent::Paste { path, .. } => path.clone(),
+            _ => None,
+        }).collect()
+    }
+
+    fn pasted_path(events: &[EngineEvent]) -> Option<String> {
+        events.iter().find_map(|event| match event {
+            EngineEvent::Paste { path, .. } => path.clone(),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_empty_paste_with_a_copied_video_pastes_its_path() {
+        let file = copied_video("empty");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let events = prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn a_paste_of_the_copied_video_name_pastes_its_path() {
+        let file = copied_video("named");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let events = prompt.send(vec![Event::Paste("my clip.mp4".into())]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn ctrl_v_with_a_copied_video_pastes_its_path() {
+        let file = copied_video("ctrl-v");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let ctrl_v = Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
+        let events = prompt.send(vec![ctrl_v]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn other_text_pastes_as_typed_while_a_file_is_copied() {
+        let file = copied_video("other");
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![file]))));
+        prompt.send(vec![Event::Paste("hello".into())]);
+        assert_eq!(prompt.text(), "hello");
+    }
+
+    #[test]
+    fn two_copied_videos_paste_one_path_each() {
+        let first = copied_video("two-first");
+        let second = copied_video("two-second");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![first.clone(), second.clone()]))));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        let mut paths = Vec::new();
+        while let Some(token) = paste_token(&events) {
+            paths.extend(pasted_paths(&events));
+            prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
+            events = prompt.pump();
+        }
+        assert_eq!(paths, [first.to_string_lossy(), second.to_string_lossy()]);
+        let escaped = |file: &std::path::Path| file.to_string_lossy().replace(' ', "\\ ");
+        assert_eq!(prompt.text(), format!("{} {}", escaped(&first), escaped(&second)));
+    }
+
+    #[test]
+    fn a_copied_image_without_an_extension_is_read_as_an_image() {
+        let file = copied_file("no-extension", "Screenshot", ONE_PIXEL_PNG);
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file]))));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        assert!(pasted_paths(&events).is_empty(), "an image is not pasted as a path");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !events.iter().any(|event| matches!(event, EngineEvent::PasteImage { .. })) {
+            assert!(std::time::Instant::now() < deadline, "the copied image never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+            events = prompt.pump();
+        }
+    }
+
+    #[test]
+    fn a_copied_named_pipe_pastes_its_path_without_opening_it() {
+        let dir = std::env::temp_dir().join(format!("pixel-copied-{}-pipe", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("build-output");
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![pipe.clone()]))));
+        prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(prompt.text(), pipe.to_string_lossy());
+    }
+
+    #[test]
+    fn clipboard_text_from_the_terminal_pastes_as_text_even_when_it_names_a_copied_file() {
+        let file = copied_file("reply", "broken.png", b"not an image");
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![file]))));
+        prompt.send(vec![Event::ClipboardText("broken.png".into())]);
+        assert_eq!(prompt.text(), "broken.png");
     }
 }
 

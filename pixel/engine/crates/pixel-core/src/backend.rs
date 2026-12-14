@@ -72,6 +72,7 @@ pub enum Event {
         magnification: f32,
     },
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     Resize(Metrics),
     Colors(HostColors),

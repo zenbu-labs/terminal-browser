@@ -921,7 +921,7 @@ impl Engine {
         self.push_resizes(resized);
     }
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Wheel { .. }) {
+        if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();
         }
         if self.holds(&event) {
@@ -949,8 +949,10 @@ impl Engine {
                 crate::profiler::mark("paste", self.active_view as u32, || {
                     format!("paste ({} chars)", text.chars().count())
                 });
-                self.paste(text, out)?;
+                self.bracketed_paste(text, out)?;
             }
+            Event::ClipboardText(text) if !text.is_empty() => self.paste(text, out)?,
+            Event::ClipboardText(_) => {}
             Event::Focus(focused) => {
                 let gained = focused && !self.host_focused;
                 let hover_was_ignored = self.hover_ignored();
@@ -988,7 +990,9 @@ impl Engine {
             }
             Event::Mouse(mouse) => crate::profiler::span("input.mouse", || self.handle_mouse(mouse, out))?,
             Event::ClipboardData { items, ok } => {
-                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok) {
+                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    && !text.is_empty()
+                {
                     self.paste(text, out)?;
                 }
                 self.replay_held_input(out)?;
@@ -1017,7 +1021,7 @@ impl Engine {
     }
 
     fn holds(&self, event: &Event) -> bool {
-        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_));
+        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_));
         let wheel = matches!(event, Event::Wheel { .. } | Event::Pinch { .. });
         (self.key_ack.is_awaiting() && input)
             || (self.defaults.is_held() && (input || wheel))
