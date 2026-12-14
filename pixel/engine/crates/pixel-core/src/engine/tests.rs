@@ -820,6 +820,23 @@ fn an_image_from_a_terminal_paste_event_is_read_with_the_password_of_the_event()
     assert_eq!(reads.lock().unwrap().len(), 1);
 }
 
+#[test]
+fn an_empty_text_reply_from_a_terminal_paste_event_keeps_the_selection() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    for c in "kept".chars() {
+        send(&mut engine, typed(c));
+    }
+    send(&mut engine, crate::backend::Event::Key(KeyEvent { mods: crate::input::Mods { sup: true, ..Default::default() }, ..KeyEvent::plain(Key::Char('a')) }));
+
+    send(&mut engine, pasted_by_terminal(&["text/plain"]));
+    send(&mut engine, crate::backend::Event::ClipboardData { items: vec![("text/plain".into(), Vec::new())], ok: true });
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some("kept"));
+}
+
 struct ClipboardBackend(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
 impl Backend for ClipboardBackend {

@@ -992,7 +992,9 @@ impl Engine {
             }
             Event::Mouse(mouse) => crate::profiler::span("input.mouse", || self.handle_mouse(mouse, out))?,
             Event::ClipboardData { items, ok } => {
-                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok) {
+                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    && !text.is_empty()
+                {
                     self.paste(text, out)?;
                 }
                 self.replay_held_input(out)?;
