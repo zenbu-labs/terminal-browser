@@ -32,7 +32,7 @@ impl Engine {
             if i + 1 < files.len() {
                 text.push(' ');
             }
-            self.paste(text, out)?;
+            self.handle_event(crate::backend::Event::ClipboardText(text), out)?;
         }
         Ok(())
     }
@@ -104,7 +104,8 @@ fn names_the_files(text: &str, files: &[PathBuf]) -> bool {
 }
 
 fn is_image(file: &Path) -> bool {
-    image::ImageReader::open(file)
+    file.is_file()
+        && image::ImageReader::open(file)
         .and_then(|reader| reader.with_guessed_format())
         .is_ok_and(|reader| reader.format().is_some())
 }

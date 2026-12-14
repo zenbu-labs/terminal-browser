@@ -1818,18 +1818,16 @@ mod paste_tests {
         let first = copied_video("two-first");
         let second = copied_video("two-second");
         let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![first.clone(), second.clone()]))));
-        let events = prompt.send(vec![Event::Paste(String::new())]);
-        let mut paths = pasted_paths(&events);
-        while paths.len() < 2 {
-            let token = events.iter().find_map(|event| match event {
-                EngineEvent::Paste { token, .. } => *token,
-                _ => None,
-            });
-            let Some(token) = token else { break };
-            prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":true}}"#));
-            paths.extend(pasted_paths(&prompt.pump()));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        let mut paths = Vec::new();
+        while let Some(token) = paste_token(&events) {
+            paths.extend(pasted_paths(&events));
+            prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
+            events = prompt.pump();
         }
         assert_eq!(paths, [first.to_string_lossy(), second.to_string_lossy()]);
+        let escaped = |file: &std::path::Path| file.to_string_lossy().replace(' ', "\\ ");
+        assert_eq!(prompt.text(), format!("{} {}", escaped(&first), escaped(&second)));
     }
 
     #[test]
@@ -1844,6 +1842,18 @@ mod paste_tests {
             std::thread::sleep(Duration::from_millis(10));
             events = prompt.pump();
         }
+    }
+
+    #[test]
+    fn a_copied_named_pipe_pastes_its_path_without_opening_it() {
+        let dir = std::env::temp_dir().join(format!("pixel-copied-{}-pipe", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("build-output");
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![pipe.clone()]))));
+        prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(prompt.text(), pipe.to_string_lossy());
     }
 
     #[test]
