@@ -248,23 +248,41 @@ fn is_line_break_tag(tag: &str) -> bool {
     name.eq_ignore_ascii_case("br") && after_name.starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
 }
 
+fn html_comment_len(html: &str) -> Option<usize> {
+    let body = html.strip_prefix("<!--")?;
+    Some(body.find("-->").map_or(html.len(), |end| 4 + end + 3))
+}
+
+fn tag_len(html: &str) -> Option<usize> {
+    let first = html[1..].chars().next()?;
+    if !(first.is_ascii_alphabetic() || first == '/') {
+        return None;
+    }
+    let mut quote = None;
+    for (at, c) in html.char_indices().skip(1) {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '>') => return Some(at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
 fn line_break_tags_to_newlines(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(at) = rest.find('<') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let tag = rest.find('>').map(|end| &rest[..=end]);
-        match tag {
-            Some(tag) if is_line_break_tag(tag) => {
-                out.push('\n');
-                rest = &rest[tag.len()..];
-            }
-            _ => {
-                out.push('<');
-                rest = &rest[1..];
-            }
+        let len = html_comment_len(rest).or_else(|| tag_len(rest)).unwrap_or(1);
+        let piece = &rest[..len];
+        match len > 1 && is_line_break_tag(piece) {
+            true => out.push('\n'),
+            false => out.push_str(piece),
         }
+        rest = &rest[len..];
     }
     out.push_str(rest);
     out
@@ -562,6 +580,23 @@ mod tests {
     fn br_tag_in_a_table_cell_breaks_the_cell() {
         let blocks = parse("| a |\n| - |\n| one<br>two |");
         assert_eq!(blocks[0].rows[1].cells[0].text, "one\ntwo");
+    }
+
+    #[test]
+    fn br_tag_with_a_quoted_greater_than_is_one_tag() {
+        let blocks = parse("first<br title=\"a>b\">second");
+        assert_eq!(blocks[0].text, "first\nsecond");
+    }
+
+    #[test]
+    fn br_text_inside_comments_and_other_tags_is_left_alone() {
+        let blocks = parse("<div title=\"<br class=x>\">\n<!-- <br class=x> -->\n</div>");
+        assert_eq!(
+            blocks[0].text,
+            "<div title=\"<br class=x>\">\n<!-- <br class=x> -->\n</div>"
+        );
+        let inline = parse("a <span title='<br>'>b</span> c<br>d");
+        assert_eq!(inline[0].text, "a <span title='<br>'>b</span> c\nd");
     }
 
     #[test]
