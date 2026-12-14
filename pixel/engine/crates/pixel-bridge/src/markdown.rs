@@ -101,6 +101,7 @@ struct Builder {
     row: Option<Vec<MarkdownCell>>,
     cell_images: Vec<MarkdownImage>,
     aligns: Vec<String>,
+    html_block: Option<(String, std::ops::Range<usize>)>,
 }
 
 impl Builder {
@@ -242,8 +243,9 @@ fn drop_trailing_newlines(text: &mut String, spans: &mut Vec<MarkdownSpan>) {
 }
 
 fn is_line_break_tag(tag: &str) -> bool {
-    let inside = tag[1..tag.len() - 1].trim_end().trim_end_matches('/').trim_end();
-    inside.eq_ignore_ascii_case("br")
+    let after_name = tag[1..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    let name = &tag[1..tag.len() - after_name.len()];
+    name.eq_ignore_ascii_case("br") && after_name.starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
 }
 
 fn line_break_tags_to_newlines(html: &str) -> String {
@@ -349,6 +351,7 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                 Tag::Strikethrough => b.strike += 1,
                 Tag::Link { dest_url, .. } => b.links.push(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => b.image = Some(dest_url.to_string()),
+                Tag::HtmlBlock => b.html_block = Some((String::new(), range.clone())),
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -396,6 +399,14 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                 TagEnd::Link => {
                     b.links.pop();
                 }
+                TagEnd::HtmlBlock => {
+                    if let Some((html, range)) = b.html_block.take() {
+                        let html = line_break_tags_to_newlines(&html);
+                        if !html.trim().is_empty() {
+                            b.push_text(&html, false, &range);
+                        }
+                    }
+                }
                 TagEnd::Image => {
                     if let Some(src) = b.image.take() {
                         let alt = std::mem::take(&mut b.image_alt);
@@ -414,12 +425,10 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
             Event::Code(t) => b.push_text(&t, true, &range),
             Event::SoftBreak => b.push_text(" ", false, &range),
             Event::HardBreak => b.push_text("\n", false, &range),
-            Event::Html(t) => {
-                let html = line_break_tags_to_newlines(&t);
-                if !html.trim().is_empty() {
-                    b.push_text(&html, false, &range);
-                }
-            }
+            Event::Html(t) => match b.html_block.as_mut() {
+                Some((html, _)) => html.push_str(&t),
+                None => b.push_text(&line_break_tags_to_newlines(&t), false, &range),
+            },
             Event::InlineHtml(t) => b.push_text(&line_break_tags_to_newlines(&t), false, &range),
             Event::Rule => {
                 b.close();
@@ -536,7 +545,7 @@ mod tests {
 
     #[test]
     fn inline_br_tags_become_line_breaks() {
-        for tag in ["<br>", "<br/>", "<br />", "<BR>"] {
+        for tag in ["<br>", "<br/>", "<br />", "<BR>", "<br class=\"wrap\">"] {
             let blocks = parse(&format!("first{tag}second"));
             assert_eq!(blocks[0].text, "first\nsecond", "{tag}");
         }
@@ -553,6 +562,20 @@ mod tests {
     fn br_tag_in_a_table_cell_breaks_the_cell() {
         let blocks = parse("| a |\n| - |\n| one<br>two |");
         assert_eq!(blocks[0].rows[1].cells[0].text, "one\ntwo");
+    }
+
+    #[test]
+    fn tags_that_only_start_with_br_keep_their_text() {
+        let blocks = parse("a <bracket>x</br> b");
+        assert_eq!(blocks[0].text, "a <bracket>x</br> b");
+    }
+
+    #[test]
+    fn html_blocks_keep_their_line_breaks() {
+        let crlf = parse("<div>\r\nFirst\r\nSecond\r\n</div>");
+        assert_eq!(crlf[0].text.replace('\r', ""), "<div>\nFirst\nSecond\n</div>");
+        let pre = parse("<pre>\nfirst\n\nsecond\n</pre>");
+        assert_eq!(pre[0].text, "<pre>\nfirst\n\nsecond\n</pre>");
     }
 
     #[test]
