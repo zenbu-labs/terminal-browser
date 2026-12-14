@@ -1563,12 +1563,12 @@ mod paste_tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::backend::{ClipboardImage, Frame, HostInfo, Metrics, SystemClipboard};
     use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
 
     use super::{IdMap, NoHostOps, apply_ops};
 
-    struct Scripted(Arc<Mutex<VecDeque<Event>>>);
+    struct Scripted(Arc<Mutex<VecDeque<Event>>>, Option<Arc<dyn SystemClipboard>>);
 
     impl Backend for Scripted {
         fn start(&mut self) -> io::Result<HostInfo> {
@@ -1583,6 +1583,20 @@ mod paste_tests {
         fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
             Ok(0)
         }
+        fn system_clipboard(&self) -> Option<Arc<dyn SystemClipboard>> {
+            self.1.clone()
+        }
+    }
+
+    struct RedPixel;
+
+    impl SystemClipboard for RedPixel {
+        fn files(&self) -> Vec<std::path::PathBuf> {
+            Vec::new()
+        }
+        fn image(&self) -> Option<ClipboardImage> {
+            Some(ClipboardImage { width: 1, height: 1, rgba: vec![255, 0, 0, 255] })
+        }
     }
 
     struct Prompt {
@@ -1593,8 +1607,12 @@ mod paste_tests {
 
     impl Prompt {
         fn new(handles_pastes: bool) -> Self {
+            Self::with_clipboard(handles_pastes, None)
+        }
+
+        fn with_clipboard(handles_pastes: bool, clipboard: Option<Arc<dyn SystemClipboard>>) -> Self {
             let host = Arc::new(Mutex::new(VecDeque::new()));
-            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone())) }).unwrap();
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone(), clipboard)) }).unwrap();
             let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
             let mut prompt = Self { engine, ids, host };
             prompt.ops(&format!(r#"{{"op":"create","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"pastes":{handles_pastes},"pasteCancel":{handles_pastes}}}}}}},{{"op":"insertBefore","parent":0,"child":1}},{{"op":"focus","id":1}}"#));
@@ -1700,6 +1718,27 @@ mod paste_tests {
             _ => None,
         });
         assert_eq!(path.as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn an_empty_paste_pastes_the_clipboard_image_into_the_focused_input() {
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(RedPixel)));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(paste_token(&events), None, "an empty paste has no text for the app to answer about");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let image = loop {
+            if let Some(image) = events.iter().find_map(|event| match event {
+                EngineEvent::PasteImage { width, height, .. } => Some((*width, *height)),
+                _ => None,
+            }) {
+                break image;
+            }
+            assert!(std::time::Instant::now() < deadline, "the clipboard image never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+            events = prompt.pump();
+        };
+        assert_eq!(image, (1, 1));
+        assert_eq!(prompt.text(), "");
     }
 }
 
