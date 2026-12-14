@@ -307,6 +307,7 @@ class Session {
   private readonly recentUrls: RecentUrls;
   private readonly savedZoom: SavedZoom;
   private readonly siteZoom: SiteZoom;
+  private readonly stopZoomSync: () => void;
   private appliedZoom: number;
   private readonly socksPort: number | null;
   private readonly browserPreload: string;
@@ -488,6 +489,8 @@ class Session {
         ? savedZoomAt(browsingSession(this.partition).storagePath)
         : new SavedZoom(null);
     this.siteZoom = this.savedZoom.siteZoom(() => this.defaultZoom());
+    // each page has its own zoom, so a site zoomed in another browser on this profile needs a refresh here
+    this.stopZoomSync = this.savedZoom.onChange(() => this.refreshZoom());
     this.appliedZoom = this.defaultZoom();
     this.applyRecentSettings();
     watchVisits();
@@ -649,6 +652,7 @@ class Session {
 
   private rootExited(code: number) {
     if (this.shuttingDown || !this.ctx.headless) {
+      this.stopZoomSync();
       this.view.onClose(code);
       if (this.view !== this.ctx) this.ctx.onClose(code);
       return;
@@ -976,6 +980,7 @@ class Session {
     this.registry?.dispose();
     this.registry = null;
     this.settings.dispose();
+    this.stopZoomSync();
     try {
       this.recentUrls.flush();
       this.savedZoom.flush();
@@ -1702,6 +1707,10 @@ class Session {
     const zoom = this.defaultZoom();
     if (zoom === this.appliedZoom) return;
     this.appliedZoom = zoom;
+    this.refreshZoom();
+  }
+
+  private refreshZoom() {
     for (const tab of this.tabs.all()) tabHandle(tab)?.refreshZoom();
   }
 

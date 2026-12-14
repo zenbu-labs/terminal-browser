@@ -10,6 +10,7 @@ const SAVE_DELAY_MS = 1000;
 export class SavedZoom {
   private zoomed = new Map<string, number>();
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly listeners = new Set<(site: string) => void>();
 
   constructor(private readonly file: string | null) {
     if (file) this.load(file);
@@ -26,7 +27,13 @@ export class SavedZoom {
       if (this.zoomed.get(site) === factor) return;
       this.zoomed.set(site, factor);
     }
+    for (const listener of this.listeners) listener(site);
     this.scheduleSave();
+  }
+
+  onChange(listener: (site: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   siteZoom(defaultZoom: () => number): SiteZoom {
