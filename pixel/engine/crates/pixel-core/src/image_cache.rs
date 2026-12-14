@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,6 +50,8 @@ enum Job {
         fit: Option<(u32, u32)>,
         queued: Instant,
         seq: u64,
+        tried: u32,
+        started: Option<Instant>,
     },
     Clipboard {
         queued: Instant,
@@ -212,18 +214,31 @@ const RETRY_DELAYS: [Duration; 3] = if cfg!(test) {
     ]
 };
 
-type Decoded = Option<(tiny_skia::Pixmap, (u32, u32))>;
+struct Retry {
+    due: Instant,
+    job: Job,
+}
 
-fn decode_with_retries(src: &str, fit: Option<(u32, u32)>) -> (Decoded, u32) {
-    let mut attempts = 0;
-    for delay in RETRY_DELAYS {
-        attempts += 1;
-        if let Some(decoded) = decode(src, fit) {
-            return (Some(decoded), attempts);
+fn next_job(jobs: &Receiver<Job>, waiting: &mut Vec<Retry>) -> Option<Job> {
+    loop {
+        let Some((index, due)) = waiting
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, retry)| retry.due)
+            .map(|(index, retry)| (index, retry.due))
+        else {
+            return jobs.recv().ok();
+        };
+        let now = Instant::now();
+        if due <= now {
+            return Some(waiting.swap_remove(index).job);
         }
-        std::thread::sleep(delay);
+        match jobs.recv_timeout(due - now) {
+            Ok(job) => return Some(job),
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return None,
+        }
     }
-    (decode(src, fit), attempts + 1)
 }
 
 fn decode_worker(jobs: Receiver<Job>, results: Sender<Done>, waker: Arc<Mutex<Option<WakerFn>>>) {
@@ -233,11 +248,22 @@ fn decode_worker(jobs: Receiver<Job>, results: Sender<Done>, waker: Arc<Mutex<Op
         }
     };
     let send = |done: Done| results.send(done).is_ok();
-    for job in jobs {
+    let mut waiting = Vec::new();
+    while let Some(job) = next_job(&jobs, &mut waiting) {
         match job {
-            Job::Decode { src, fit, queued, seq } => {
-                let started = Instant::now();
-                let (decoded, attempts) = decode_with_retries(&src, fit);
+            Job::Decode { src, fit, queued, seq, tried, started } => {
+                let started = started.unwrap_or_else(Instant::now);
+                let decoded = decode(&src, fit);
+                let attempts = tried + 1;
+                if decoded.is_none()
+                    && let Some(delay) = RETRY_DELAYS.get(tried as usize)
+                {
+                    waiting.push(Retry {
+                        due: Instant::now() + *delay,
+                        job: Job::Decode { src, fit, queued, seq, tried: attempts, started: Some(started) },
+                    });
+                    continue;
+                }
                 let full = decoded.as_ref().map(|(_, full)| *full);
                 let sent = send(Done::Pixels(DecodeResult {
                     src,
@@ -433,6 +459,8 @@ fn request_pixels(cache: &mut Cache, src: &str, fit: Option<(u32, u32)>) {
         fit,
         queued,
         seq,
+        tried: 0,
+        started: None,
     });
     if let Some(entry) = cache.entries.get_mut(src) {
         entry.decoding = Some(Decoding { queued, seq });
@@ -921,6 +949,24 @@ mod tests {
         drain_until_landed();
         assert_eq!(status(src, &[]), ImageStatus::Failed);
         assert_eq!(image_size(src, &[]), None);
+    }
+
+    #[test]
+    fn a_failing_image_does_not_hold_up_the_images_queued_after_it() {
+        let missing = "/nonexistent/queued-first.png";
+        let path = temp_png("queued-second.png", &checker(4, 2));
+        let found = path.to_string_lossy().to_string();
+        assert_eq!(drawn_status(missing, &[], 4, 2), ImageStatus::Pending);
+        assert_eq!(drawn_status(&found, &[], 4, 2), ImageStatus::Pending);
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while status(&found, &[]) != ImageStatus::Ready {
+            assert!(std::time::Instant::now() < deadline, "decode never completed");
+            drain_completed();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(status(missing, &[]), ImageStatus::Pending, "the missing image is still waiting to retry");
+        drain_until_landed();
+        assert_eq!(status(missing, &[]), ImageStatus::Failed);
     }
 
     #[test]
