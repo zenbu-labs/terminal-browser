@@ -124,9 +124,10 @@ impl Engine {
                 self.reveal = true;
                 self.push_change(view, id, source, out);
             }
-            InputReply::RequestPaste => {
-                self.clipboard.request_paste(self.backend.as_ref(), view, id);
-            }
+            InputReply::RequestPaste => match self.copied_non_image_files() {
+                Some(paths) => self.paste(paths, out)?,
+                None => self.clipboard.request_paste(self.backend.as_ref(), view, id),
+            },
         }
         Ok(())
     }

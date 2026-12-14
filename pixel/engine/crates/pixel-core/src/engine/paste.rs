@@ -1,10 +1,33 @@
 use std::io;
+use std::path::{Path, PathBuf};
 
 use super::{clipboard, Engine, EngineEvent};
 use crate::text_input::InputReply;
 use crate::tree::NodeId;
 
 impl Engine {
+    pub(super) fn bracketed_paste(&mut self, text: String, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        let files = if text.is_empty() || could_be_file_names(&text) { self.copied_files() } else { Vec::new() };
+        if !text.is_empty() && !names_the_files(&text, &files) {
+            return self.paste(text, out);
+        }
+        match escaped_paths_unless_all_images(&files) {
+            Some(paths) => self.paste(paths, out),
+            None => {
+                self.paste_clipboard_image();
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn copied_non_image_files(&self) -> Option<String> {
+        escaped_paths_unless_all_images(&self.copied_files())
+    }
+
+    fn copied_files(&self) -> Vec<PathBuf> {
+        self.backend.system_clipboard().map(|clipboard| clipboard.files()).unwrap_or_default()
+    }
+
     pub(super) fn paste(&mut self, text: String, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         let path = crate::clipboard_image::pasted_path(&text);
         let Some((view, focus)) = self.live_focus() else {
@@ -56,4 +79,35 @@ impl Engine {
         }
         self.finish_reply(view, node, InputReply::Edited, super::ChangeSource::Paste, out)
     }
+}
+
+fn could_be_file_names(text: &str) -> bool {
+    text.len() < 16 * 1024 && !text.contains('/')
+}
+
+fn names_the_files(text: &str, files: &[PathBuf]) -> bool {
+    let names: Vec<_> = files.iter().filter_map(|file| file.file_name()?.to_str()).collect();
+    !names.is_empty() && text.trim().lines().map(str::trim).eq(names.iter().copied())
+}
+
+fn escaped_paths_unless_all_images(files: &[PathBuf]) -> Option<String> {
+    if files.iter().all(|file| is_image(file)) {
+        return None;
+    }
+    Some(files.iter().map(|file| escape_path(&file.to_string_lossy())).collect::<Vec<_>>().join(" "))
+}
+
+fn is_image(file: &Path) -> bool {
+    image::ImageFormat::from_path(file).is_ok()
+}
+
+fn escape_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if c.is_whitespace() || "\\'\"()[]{}&;|<>*?$`!#".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
