@@ -455,7 +455,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
 | `clipboardRead` | allows the page to read the clipboard |
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |
-| `siteZoom: SiteZoom` | `{ zoomFor(site), setZoom(site, factor \| null) }`: the zoom for each site (`zoomSite(url)`), without the display correction. The view sets `zoomFor(site)` times the page zoom on each navigation, after a display move or terminal font size change, and on `refreshZoom()`; `zoom()` writes through `setZoom` (`null` on reset). Chromium's own saved zoom is ignored, because it saves the display correction too. Default: `memorySiteZoom()`, one per partition, in memory |
+| `siteZoom: SiteZoom` | `{ zoomFor(site), setZoom(site, factor \| null) }`: the zoom for each site (`zoomSite(url)`), without the display correction. The view sets `zoomFor(site)` times the page zoom on each navigation, after a display move or terminal font size change, and on `refreshZoom()`; `zoom()` writes through `setZoom` (`null` on reset). Pages use Chromium's isolated zoom mode, so Chromium does not share zoom between pages on a site or save it. Default: `memorySiteZoom()`, one per partition, in memory |
 | `autoFocus` | focuses on mount |
 | `devtools: boolean \| "bottom" \| "right"` | opens Chrome DevTools |
 | `hidden` | hides without unloading |
@@ -482,7 +482,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 | `loadURL(url)` | navigates |
 | `back()`, `forward()`, `reload()` | history navigation |
 | `focus()`, `blur()` | keyboard focus |
-| `zoom(1 \| -1 \| 0): number` | zoom in, out, reset the page's site; every view on that site follows; returns the site zoom |
+| `zoom(1 \| -1 \| 0): number` | zoom in, out, reset the page's site; every view on that site in this root follows; returns the site zoom. Views in other roots that share the `siteZoom` follow on their `refreshZoom()` |
 | `refreshZoom()` | applies `siteZoom.zoomFor` again, e.g. after the app's default changed |
 | `find(text)`, `findNext(forward)`, `stopFind()` | find in page |
 | `cdp(method, params?)` | sends a Chrome DevTools Protocol command |

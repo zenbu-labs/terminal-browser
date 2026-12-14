@@ -176,6 +176,8 @@ export class PageHost {
     this.window = new BrowserWindow(
       windowOptions(this.browserWindowOptions, size, offscreenPreferences(this.renderScale)),
     );
+    // Chromium's default mode shares zoom between pages on one site and saves it to disk.
+    this.window.webContents.setZoomMode("isolated");
     prepareSession(this.window.webContents.session);
     const proxied = options.proxy ? routeThroughProxy(this.window.webContents.session, options.proxy) : null;
     if (options.proxy) this.window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");

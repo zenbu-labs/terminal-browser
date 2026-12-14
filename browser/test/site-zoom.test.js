@@ -57,3 +57,16 @@ test("browsers on one profile share its saved zoom", () => {
   assert.equal(savedZoomAt(dir), savedZoomAt(dir));
   assert.notEqual(savedZoomAt(null), savedZoomAt(null));
 });
+
+test("a change to a site's zoom is reported, and a change to the same value is not", () => {
+  const zoom = new SavedZoom(null);
+  const changed = [];
+  const stop = zoom.onChange((site) => changed.push(site));
+  zoom.set("example.com", 1.5);
+  zoom.set("example.com", 1.5);
+  zoom.set("example.org", null);
+  zoom.set("example.com", null);
+  stop();
+  zoom.set("localhost", 2);
+  assert.deepEqual(changed, ["example.com", "example.com"]);
+});

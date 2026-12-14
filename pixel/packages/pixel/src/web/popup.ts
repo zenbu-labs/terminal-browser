@@ -58,6 +58,7 @@ export class PopupWindow {
       cdp: (method, params) => this.cdp(method, params),
     });
     const contents = window.webContents;
+    contents.setZoomMode("isolated");
     contents.on("page-title-updated", (_event, title) => this.update({ title }));
     contents.on("did-navigate", (_event, url) => {
       this.applyZoom();
