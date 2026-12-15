@@ -119,13 +119,27 @@ jobs:
           name: perf-${{ matrix.platform }}
           path: |
             out/perf/report.md
-            out/perf/report-body.md
+            out/perf/digest.json
             out/perf/results.json
             out/perf/run.json
             out/perf/succeeded
             out/perf/head
             out/perf/base
           retention-days: 14
+
+  clear:
+    needs: scope
+    if: needs.scope.outputs.run == 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pixel-bench -->"))) | .id'); do
+            gh api --method DELETE "repos/${{ github.repository }}/issues/comments/$id"
+          done
 
   publish:
     needs: [scope, perf]
