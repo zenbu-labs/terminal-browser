@@ -1,5 +1,4 @@
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 const zlib = require("node:zlib");
 
@@ -47,7 +46,7 @@ function start(App, options = {}) {
 }
 
 function cacheFile(name, make) {
-  const dir = path.join(os.tmpdir(), "pixel-bench-assets");
+  const dir = path.join(__dirname, "../out/assets");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, name);
   if (!fs.existsSync(file)) {

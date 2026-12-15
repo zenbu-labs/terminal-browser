@@ -71,7 +71,7 @@ export function frameStats(file, window, inputs) {
   const from = window.start - profile.meta.startEpochMs;
   const to = window.end - profile.meta.startEpochMs;
   const inside = (at) => at >= from && at <= to;
-  const samples = (name) => profile.counters.filter((counter) => counter.name === name && inside(counter.at));
+  const samples = (name) => profile.counters.filter((counter) => counter.name === name && inside(counter.at) && (name !== "bytes" || counter.value > 0));
   const values = (name) => samples(name).map((counter) => counter.value);
   const sum = (list) => list.reduce((total, value) => total + value, 0);
   const builds = profile.spans.filter((span) => span.name === "frame" && inside(span.start)).map((span) => span.dur);
@@ -79,7 +79,7 @@ export function frameStats(file, window, inputs) {
   const bytes = values("bytes");
   const pixels = values("present.pixels");
   const duration = to - from;
-  const late = profile.counters.filter((counter) => counter.name === "bytes" && counter.at >= from && counter.at <= to + LATE_MS).map((counter) => counter.at - from).sort((a, b) => a - b);
+  const late = profile.counters.filter((counter) => counter.name === "bytes" && counter.value > 0 && counter.at >= from && counter.at <= to + LATE_MS).map((counter) => counter.at - from).sort((a, b) => a - b);
   const responses = inputs.map((at) => at - window.start).map((at) => {
     const next = late.find((present) => present >= at);
     return next === undefined ? null : next - at;

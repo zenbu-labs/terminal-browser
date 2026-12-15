@@ -27,7 +27,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/../cargo-target
       CASES: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full')) && 'shm/patched,shm/full,shm/animation,inline/patched,inline/full,inline/animation' || 'shm/patched,inline/full' }}
     steps:
       - uses: actions/checkout@v4
@@ -52,9 +51,16 @@ jobs:
 
       - uses: actions/cache@v4
         with:
-          path: ${{ github.workspace }}/../cargo-target
-          key: perf-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**') }}
-          restore-keys: perf-cargo-${{ runner.os }}-${{ runner.arch }}-
+          path: ${{ github.workspace }}/../cargo-head
+          key: perf-cargo-head-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**') }}
+          restore-keys: perf-cargo-head-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: actions/cache@v4
+        if: github.event_name == 'pull_request'
+        with:
+          path: ${{ github.workspace }}/../cargo-base
+          key: perf-cargo-base-${{ runner.os }}-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: perf-cargo-base-${{ runner.os }}-${{ runner.arch }}-
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -73,9 +79,9 @@ jobs:
 
       - name: build
         run: |
-          for dir in . ${{ github.event_name == 'pull_request' && '../base' || '' }}; do
-            (cd "$dir" && pnpm install --frozen-lockfile && pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter @zenbu-labs/pixel build)
-          done
+          build() { (cd "$1" && export CARGO_TARGET_DIR="$2" && pnpm install --frozen-lockfile && pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter @zenbu-labs/pixel build); }
+          build . "$GITHUB_WORKSPACE/../cargo-head"
+          if [ -d ../base ]; then build ../base "$GITHUB_WORKSPACE/../cargo-base"; fi
 
       - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "GitHub ${{ matrix.os }} runner" ${{ github.event_name == 'pull_request' && '--base ../base' || '' }}
 
@@ -120,7 +126,7 @@ jobs:
           pattern: perf-*
           path: artifacts
 
-      - run: node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux
+      - run: node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux --link "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
 
       - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -128,7 +134,13 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --edit-last --create-if-none --body-file out/perf/report.md
+        run: |
+          id="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pixel-bench -->"))) | .id' | tail -1)"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/$id" -F body=@out/perf/comment.md > /dev/null
+          else
+            gh api --method POST "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" -F body=@out/perf/comment.md > /dev/null
+          fi
 
       - name: history
         if: github.event_name != 'pull_request'

@@ -1,7 +1,6 @@
-import os from "node:os";
 import path from "node:path";
 
-export const VIDEO = path.join(os.tmpdir(), "pixel-bench-assets", "video-1080p.mp4");
+export const VIDEO = path.join(import.meta.dirname, "out/assets/video-1080p.mp4");
 export const VIDEO_FPS = 30;
 export const WINDOW_MS = 5_000;
 

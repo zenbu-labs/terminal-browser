@@ -20,6 +20,7 @@ const { values } = parseArgs({
     machine: { type: "string" },
     "report-only": { type: "boolean", default: false },
     combine: { type: "string", multiple: true },
+    link: { type: "string" },
   },
 });
 
@@ -286,15 +287,32 @@ function summary(run) {
   return { ...run, cells: result };
 }
 
+const MARKER = "<!-- pixel-bench -->";
+const COMMENT_LIMIT = 60_000;
+
+function brief(body) {
+  return body.replace(/\n<details>\n<summary>Every metric<\/summary>[\s\S]*?<\/details>\n/, "\n");
+}
+
+function headline(body) {
+  return body.split("\n#### ")[0];
+}
+
 if (values.combine) {
-  const sections = values.combine.flatMap((entry) => {
+  const platforms = values.combine.map((entry) => {
     const [label, dir] = entry.split("=");
-    const body = path.join(dir, "report-body.md");
-    // fixme: placeholder copy
-    return [`### ${label}`, "", fs.existsSync(body) ? fs.readFileSync(body, "utf8") : `The ${label} run did not produce a report. Its job log has the details.`, ""];
+    const file = path.join(dir, "report-body.md");
+    return { label, body: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null };
   });
+  // fixme: placeholder copy
+  const missing = (label) => `The ${label} run did not produce a report. Its job log has the details.`;
+  // fixme: placeholder copy
+  const more = values.link ? [`Every table, chart and metric is in the [workflow summary](${values.link}).`, ""] : [];
+  const render = (shape) => [MARKER, ...HEADING, ...more, ...platforms.flatMap(({ label, body }) => [`### ${label}`, "", body ? shape(body) : missing(label), ""])].join("\n");
   fs.mkdirSync(OUT, { recursive: true });
-  fs.writeFileSync(path.join(OUT, "report.md"), [...HEADING, ...sections].join("\n"));
+  fs.writeFileSync(path.join(OUT, "report.md"), render((body) => body));
+  const comment = [brief, headline].map(render).find((text) => text.length <= COMMENT_LIMIT) ?? render(() => "");
+  fs.writeFileSync(path.join(OUT, "comment.md"), comment);
   process.exit(0);
 }
 
