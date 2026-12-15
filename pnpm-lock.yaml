@@ -131,6 +131,19 @@ importers:
 
   native: {}
 
+  pixel/bench:
+    dependencies:
+      '@zenbu-labs/pixel':
+        specifier: workspace:*
+        version: link:../packages/pixel
+      react:
+        specifier: ~19.2.0
+        version: 19.2.9
+    devDependencies:
+      testingterm:
+        specifier: 0.0.43
+        version: 0.0.43
+
   pixel/examples/activity:
     dependencies:
       '@zenbu-labs/pixel':
@@ -471,6 +484,15 @@ importers:
         version: 5.9.3
 
 packages:
+
+  '@agentclientprotocol/sdk@2.12.1':
+    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.316':
     resolution: {integrity: sha512-1I1oJ/YGqq4pFQvJqycD2e8pbsUQLLR+DwEzG9jQAGCoSKkxP1TBfHpjSik/0byCixyzpYObrYXPC0PKBIR91g==}
@@ -1069,6 +1091,26 @@ packages:
   '@xmldom/xmldom@0.9.12':
     resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
     engines: {node: '>=14.6'}
+
+  '@zenbu-labs/testingterm-darwin-arm64@0.0.43':
+    resolution: {integrity: sha512-01qUheO80AFBMWpH3CFxfweszdxU4yq5zN+h3NyHI9TiMpwSpdytTZPElrulrHeb3jKfjJ9w8vxIMm3ylfkTgw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@zenbu-labs/testingterm-darwin-x64@0.0.43':
+    resolution: {integrity: sha512-lcQ3TjgR/+zwx569+q7bmqJsGYtEaotIpOZmEkrlJCjB8nguH1mJxF7kV0400+F9C7gaOnYJ+xJiaEKgrsD8BQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@zenbu-labs/testingterm-linux-arm64@0.0.43':
+    resolution: {integrity: sha512-XuSOYjQRhMaoO6V/RjqXMbs8eQ9tr+KvucsdQeUmSFYhriunnpAJj2jF36WInxxp6zuT3rAZiH0BRtEW9SPq3A==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@zenbu-labs/testingterm-linux-x64@0.0.43':
+    resolution: {integrity: sha512-z7TPPcpt3J6WyH2xdx62LGJN4wHTQkWV/pMk6p9GFARMc7Cc7ZJCDsVPA0HXnpuocm0biaKQtdEwpVeGVfNodQ==}
+    cpu: [x64]
+    os: [linux]
 
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
@@ -2127,6 +2169,11 @@ packages:
     resolution: {integrity: sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==}
     engines: {node: '>=6'}
 
+  testingterm@0.0.43:
+    resolution: {integrity: sha512-sQO6EmpXP+h6eqzeipPMJke+QVH4hTEnpZv9UGVkSfR1nYOD6dpKtuauDkfUTCQyIPcKN0GNou/mufjQiSBWqQ==}
+    engines: {node: '>=22.15'}
+    hasBin: true
+
   tinyexec@1.3.0:
     resolution: {integrity: sha512-QKAl9m8gWWGHV8jZcPeym6j+XULi6tOf1mT83WYJ4Lk2ytW/uwAWkrP0uFsdoYMdueVJ0qs26wZ+23xeB4ibNQ==}
     engines: {node: '>=18'}
@@ -2241,10 +2288,17 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.12.1(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.316':
     optional: true
@@ -2633,6 +2687,18 @@ snapshots:
   '@ungap/structured-clone@1.4.0': {}
 
   '@xmldom/xmldom@0.9.12': {}
+
+  '@zenbu-labs/testingterm-darwin-arm64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-darwin-x64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-linux-arm64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-linux-x64@0.0.43':
+    optional: true
 
   accepts@2.0.0:
     dependencies:
@@ -4047,6 +4113,18 @@ snapshots:
       readable-stream: 3.6.2
     optional: true
 
+  testingterm@0.0.43:
+    dependencies:
+      '@agentclientprotocol/sdk': 2.12.1(zod@4.6.7)
+      zod: 4.6.7
+    optionalDependencies:
+      '@zenbu-labs/testingterm-darwin-arm64': 0.0.43
+      '@zenbu-labs/testingterm-darwin-x64': 0.0.43
+      '@zenbu-labs/testingterm-linux-arm64': 0.0.43
+      '@zenbu-labs/testingterm-linux-x64': 0.0.43
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/server'
+
   tinyexec@1.3.0: {}
 
   toidentifier@1.0.1: {}
@@ -4159,5 +4237,7 @@ snapshots:
       zod: 4.4.3
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}
 
   zwitch@2.0.4: {}

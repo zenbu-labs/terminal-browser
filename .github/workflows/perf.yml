@@ -1,0 +1,149 @@
+name: perf
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: perf-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macOS
+          - os: ubuntu-24.04
+            platform: Linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../cargo-target
+      CASES: ${{ (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full')) && 'shm/patched,shm/full,shm/animation,inline/patched,inline/full,inline/animation' || 'shm/patched,inline/full' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - id: versions
+        run: echo "electron=$(node -p 'require("./pixel/packages/pixel/package.json").config.electron')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: pixel/packages/pixel/electron
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../cargo-target
+          key: perf-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**') }}
+          restore-keys: perf-cargo-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if: runner.os == 'Linux'
+
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+        if: runner.os == 'Linux'
+
+      - run: command -v ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+        if: runner.os == 'macOS'
+
+      - name: base
+        if: github.event_name == 'pull_request'
+        run: git worktree add ../base ${{ github.event.pull_request.base.sha }}
+
+      - name: build
+        run: |
+          for dir in . ${{ github.event_name == 'pull_request' && '../base' || '' }}; do
+            (cd "$dir" && pnpm install --frozen-lockfile && pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter @zenbu-labs/pixel build)
+          done
+
+      - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "GitHub ${{ matrix.os }} runner" ${{ github.event_name == 'pull_request' && '--base ../base' || '' }}
+
+      - run: touch out/perf/succeeded
+
+      - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.platform }}
+          path: |
+            out/perf/report.md
+            out/perf/report-body.md
+            out/perf/results.json
+            out/perf/run.json
+            out/perf/succeeded
+            out/perf/head
+            out/perf/base
+          retention-days: 14
+
+  publish:
+    needs: perf
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: perf-*
+          path: artifacts
+
+      - run: node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux
+
+      - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --edit-last --create-if-none --body-file out/perf/report.md
+
+      - name: history
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote="https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git"
+          stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)-$(git rev-parse --short HEAD)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch "$remote" perf-data; then git switch -c perf-data FETCH_HEAD; else git switch --orphan perf-data; fi
+          for platform in macOS Linux; do
+            if [ -f "artifacts/perf-$platform/succeeded" ] && [ -f "artifacts/perf-$platform/results.json" ]; then
+              mkdir -p "results/$platform"
+              cp "artifacts/perf-$platform/results.json" "results/$platform/$stamp.json"
+            fi
+          done
+          if [ -d results ]; then git add results && git commit -m "Perf results for $(git rev-parse --short ${{ github.sha }})" && git push "$remote" perf-data; fi

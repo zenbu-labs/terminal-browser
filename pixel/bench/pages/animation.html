@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><script src="counter.js"></script>
+<style>
+body { margin: 0; background: #0d1117; color: #e6edf3; font: 16px sans-serif; overflow: hidden; }
+.grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 12px; padding: 16px; }
+.box { height: 60px; border-radius: 8px; background: #1f6feb; animation: spin 1.6s linear infinite; }
+.box:nth-child(3n) { background: #f78166; animation-duration: 2.2s; }
+@keyframes spin { from { transform: rotate(0deg) scale(0.8); } 50% { transform: rotate(180deg) scale(1); } to { transform: rotate(360deg) scale(0.8); } }
+canvas { display: block; margin: 0 16px; }
+</style></head>
+<body>
+<div class="grid"></div>
+<canvas width="900" height="220"></canvas>
+<script>
+const grid = document.querySelector(".grid");
+for (let i = 0; i < 32; i++) grid.appendChild(Object.assign(document.createElement("div"), { className: "box" }));
+const canvas = document.querySelector("canvas");
+const context = canvas.getContext("2d");
+const draw = (time) => {
+  context.fillStyle = "#0d1117";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < 60; i++) {
+    context.fillStyle = `hsl(${(i * 6 + time / 10) % 360} 70% 60%)`;
+    context.beginPath();
+    context.arc(15 + i * 15, 110 + Math.sin(time / 300 + i / 4) * 80, 6, 0, Math.PI * 2);
+    context.fill();
+  }
+  requestAnimationFrame(draw);
+};
+requestAnimationFrame(draw);
+</script>
+</body></html>
