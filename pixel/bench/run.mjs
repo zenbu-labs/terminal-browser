@@ -158,8 +158,7 @@ function compare(each, base, head) {
   const diff = head.median - base.median;
   const noise = Math.max(base.spread, head.spread);
   const relative = Math.abs(base.median) >= each.absolute ? Math.abs(diff / base.median) : Infinity;
-  const apart = Math.min(...head.values) > Math.max(...base.values) || Math.max(...head.values) < Math.min(...base.values);
-  const flagged = apart && Math.abs(diff) > Math.max(each.absolute, 2 * noise) && relative > each.relative;
+  const flagged = Math.abs(diff) > Math.max(each.absolute, 2 * noise) && relative > each.relative;
   return { base: base.median, head: head.median, flagged, worse: each.better === "lower" ? diff > 0 : diff < 0 };
 }
 
