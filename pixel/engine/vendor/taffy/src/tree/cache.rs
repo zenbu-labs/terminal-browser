@@ -19,29 +19,15 @@ pub(crate) struct CacheEntry<T> {
 }
 
 impl<T> CacheEntry<T> {
-    fn applies_to(&self, cached_size: Size<f32>, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> bool {
-        axis_applies(self.known_dimensions.width, self.available_space.width, cached_size.width, known.width, available.width)
-            && axis_applies(
-                self.known_dimensions.height,
-                self.available_space.height,
-                cached_size.height,
-                known.height,
-                available.height,
-            )
+    fn applies_to(&self, known: Size<Option<f32>>, available: Size<AvailableSpace>) -> bool {
+        axis_applies(self.known_dimensions.width, self.available_space.width, known.width, available.width)
+            && axis_applies(self.known_dimensions.height, self.available_space.height, known.height, available.height)
     }
 }
 
-fn axis_applies(
-    entry_known: Option<f32>,
-    entry_available: AvailableSpace,
-    cached: f32,
-    known: Option<f32>,
-    available: AvailableSpace,
-) -> bool {
+fn axis_applies(entry_known: Option<f32>, entry_available: AvailableSpace, known: Option<f32>, available: AvailableSpace) -> bool {
     match known {
-        Some(_) => {
-            known == entry_known || (known == Some(cached) && entry_available != AvailableSpace::MinContent)
-        }
+        Some(_) => known == entry_known,
         None => entry_known.is_none() && entry_available.is_roughly_equal(available),
     }
 }
@@ -143,11 +129,11 @@ impl Cache {
         match input.run_mode {
             RunMode::PerformLayout => self
                 .final_layout_entry
-                .filter(|entry| entry.applies_to(entry.content.size, known_dimensions, available_space))
+                .filter(|entry| entry.applies_to(known_dimensions, available_space))
                 .map(|e| e.content),
             RunMode::ComputeSize => {
                 for entry in self.measure_entries.iter().flatten() {
-                    if entry.applies_to(entry.content, known_dimensions, available_space) {
+                    if entry.applies_to(known_dimensions, available_space) {
                         return Some(LayoutOutput::from_outer_size(entry.content));
                     }
                 }
