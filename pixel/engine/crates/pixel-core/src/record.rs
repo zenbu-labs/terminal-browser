@@ -200,6 +200,7 @@ impl Recorder<'_> {
             }
             item.children.push(recorded);
         }
+        carry_marks(tree, id, &mut item);
         for axis in Axis::BOTH {
             if let Some(bar) = scrollbar(tree, id, axis) {
                 item.after.push(Op::Scrollbar(bar));
@@ -735,6 +736,92 @@ impl<'a> TextRuns<'a> {
         }
         out
     }
+}
+
+// A mark widget inside a span shader's range draws into that shader's source, so the effect moves it with the text around it.
+fn carry_marks(tree: &Tree, id: NodeId, item: &mut Item) {
+    let Some(node) = tree.get(id) else { return };
+    if node.shaders.is_empty() || node.marks().is_empty() {
+        return;
+    }
+    let owner = |child: &Arc<Item>| {
+        let mark = tree.get(NodeId::from_bits(child.node))?.mark?;
+        let offset = node.marks().iter().find(|m| m.id == mark)?.offset;
+        let shader = node.shaders.iter().find(|s| (s.start..s.end).contains(&offset))?;
+        Some(shader.shader.id.clone())
+    };
+    let mut carried: Vec<(String, Arc<Item>)> = Vec::new();
+    item.children.retain(|child| match owner(child) {
+        Some(shader) => {
+            carried.push((shader, child.clone()));
+            false
+        }
+        None => true,
+    });
+    for (shader, child) in carried {
+        let run = item.inner.iter_mut().find_map(|op| match op {
+            Op::Shader(run) if run.id == shader && plain(&child) && painted(&child).is_none_or(|paint| fits(run, paint)) => Some(run),
+            _ => None,
+        });
+        match run {
+            Some(run) => flatten(&child, &mut run.source),
+            None => item.children.push(child),
+        }
+    }
+}
+
+// Only widgets drawn by their ops alone, with no mask, layer, surface, backdrop, blend or shader of their own, flatten without losing anything.
+fn plain(item: &Item) -> bool {
+    let ops_plain = item.ops.iter().chain(&item.inner).chain(&item.after).all(|op| !matches!(op, Op::Shader(_) | Op::Blend { .. }));
+    ops_plain && item.mask.is_none() && item.shader.is_none() && item.layer.is_none() && item.surface.is_none() && item.backdrop.is_empty() && item.children.iter().all(|child| plain(child))
+}
+
+// What a widget paints, with each glyph run taken as its advance and line rather than its damage reach, cut by the boxes that clip it.
+fn painted(item: &Item) -> Option<PxRect> {
+    let union = |a: Option<PxRect>, b: PxRect| Some(a.map_or(b, |a| a.union(b)));
+    let ink = |op: &Op| match op {
+        Op::Text(text) => Some(PxRect { x: text.x, y: text.top, w: text.width, h: text.ascent + text.px * 0.25 }),
+        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } | Op::Border { rect, .. } => Some(*rect),
+        Op::Image(image) => Some(image.rect),
+        Op::Icon(icon) => {
+            let scale = icon.path.view_box.filter(|&v| v > 0.0).map_or(1.0, |v| icon.rect.w.min(icon.rect.h) / v);
+            let path = crate::build_path(&icon.path.cmds).map(|path| path.bounds()).map(|b| PxRect { x: icon.rect.x + b.left() * scale, y: icon.rect.y + b.top() * scale, w: b.width() * scale, h: b.height() * scale });
+            Some(path.unwrap_or(icon.rect).outset(icon.path.stroke.width * scale))
+        }
+        op => op.reach(),
+    };
+    let own = item.ops.iter().filter_map(ink).fold(None, union);
+    let within = item.inner.iter().chain(&item.after).filter_map(ink).chain(item.children.iter().filter_map(|child| painted(child))).fold(None, union);
+    let within = if item.clips { within.map(|r| r.intersect(item.bounds)).filter(|r| !r.is_empty()) } else { within };
+    match (own, within) {
+        (Some(a), Some(b)) => Some(a.union(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+// A cells source keeps only the pixels inside the span's cells and an ink source those inside its region, so a widget painting past them would be cropped.
+fn fits(run: &ShaderRun, boxes: PxRect) -> bool {
+    let slack = 0.5;
+    let inside = |x: f32, y: f32, w: f32, h: f32| boxes.x >= x - slack && boxes.y >= y - slack && boxes.x + boxes.w <= x + w + slack && boxes.y + boxes.h <= y + h + slack;
+    match run.reads {
+        crate::shader::ShaderSource::Cells => run.cells.iter().chain(&run.breaks).any(|cell| inside(run.region.x + cell.x, run.region.y + cell.y, cell.w, cell.h)),
+        _ => inside(run.region.x, run.region.y, run.region.w, run.region.h),
+    }
+}
+
+fn flatten(item: &Item, out: &mut Vec<Op>) {
+    out.extend(item.ops.iter().cloned());
+    if item.clips {
+        out.push(Op::Clip(item.bounds));
+    }
+    out.extend(item.inner.iter().cloned());
+    for child in &item.children {
+        flatten(child, out);
+    }
+    if item.clips {
+        out.push(Op::Unclip);
+    }
+    out.extend(item.after.iter().cloned());
 }
 
 fn shader_run(id: NodeId, clocks: &HashMap<String, ShaderClock>, props: &ShaderProps, region: PxRect, cells: Vec<ShaderCell>, font: f32, source: Vec<Op>) -> ShaderRun {
