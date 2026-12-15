@@ -28,7 +28,7 @@ jobs:
 
       - id: scope
         env:
-          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full') }}
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full') || contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
         run: |
           if [ "$FULL" = true ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }})"
@@ -98,13 +98,26 @@ jobs:
 
       - name: base
         if: github.event_name == 'pull_request'
-        run: git worktree add ../base ${{ github.event.pull_request.base.sha }}
+        env:
+          SAME: ${{ contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
+        run: git worktree add --detach ../base "$([ "$SAME" = true ] && git rev-parse HEAD || echo ${{ github.event.pull_request.base.sha }})"
 
       - name: build
         run: |
           build() { (cd "$1" && export CARGO_TARGET_DIR="$2" && pnpm install --frozen-lockfile && pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter @zenbu-labs/pixel build); }
           build . "$GITHUB_WORKSPACE/../cargo-head"
           if [ -d ../base ]; then build ../base "$GITHUB_WORKSPACE/../cargo-base"; fi
+
+      - name: sides
+        run: |
+          for dir in . ../base; do
+            [ -d "$dir" ] || continue
+            echo "### $dir"
+            echo "commit $(git -C "$dir" rev-parse HEAD)"
+            for file in "$dir"/pixel/packages/native/*/pixel.node; do echo "native $(shasum -a 256 "$file")"; done
+            find "$dir/pixel/packages/pixel/electron/dist" -maxdepth 7 -type f \( -name pixel -o -name "Electron Framework" \) -exec shasum -a 256 {} \;
+            echo "dist $(find "$dir/pixel/packages/pixel/dist" -type f -name '*.js' -print0 | sort -z | xargs -0 cat | shasum -a 256)"
+          done | tee out-sides.txt >> "$GITHUB_STEP_SUMMARY"
 
       - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "${{ matrix.os }}" ${{ github.event_name == 'pull_request' && '--base ../base' || '' }}
 

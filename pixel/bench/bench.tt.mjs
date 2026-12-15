@@ -61,7 +61,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
       fs.copyFileSync(app.profile, path.join(OUT, `${id}.pixel.json`));
       fs.writeFileSync(
         path.join(OUT, `${id}.json`),
-        JSON.stringify({ bench: bench.name, kind: bench.kind, source: bench.source ?? null, web: Boolean(bench.web), transport, presenter, window, program: programUsage(trace), terminal, frames, app: { sources: app.sources, elapsedMs: app.elapsedMs, sourceFps: app.sourceFps } }, null, 2),
+        JSON.stringify({ bench: bench.name, kind: bench.kind, source: bench.source ?? null, web: Boolean(bench.web), transport, presenter, window, program: programUsage(trace), terminal, frames, app: { sources: app.sources, elapsedMs: app.elapsedMs, sourceFps: app.sourceFps, runtime: app.runtime } }, null, 2),
       );
       await term.press("ctrl+c");
     }, { timeout: 240_000 });

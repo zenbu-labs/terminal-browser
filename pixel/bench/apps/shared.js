@@ -1,3 +1,4 @@
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const zlib = require("node:zlib");
@@ -6,6 +7,19 @@ const entry = process.env.BENCH_PIXEL || require.resolve("@zenbu-labs/pixel");
 const pixel = require(entry);
 const React = require(require.resolve("react", { paths: [path.dirname(entry)] }));
 const h = React.createElement;
+
+function runtime() {
+  const native = require.resolve(`@zenbu-labs/pixel-native-${process.platform}-${process.arch}/pixel.node`, { paths: [path.dirname(entry)] });
+  const react = require.resolve("react/package.json", { paths: [path.dirname(entry)] });
+  return {
+    electron: process.versions.electron ?? null,
+    execPath: process.execPath,
+    pixel: fs.realpathSync(entry),
+    native: fs.realpathSync(native),
+    nativeSha256: crypto.createHash("sha256").update(fs.readFileSync(native)).digest("hex"),
+    react: `${fs.realpathSync(react)}@${JSON.parse(fs.readFileSync(react, "utf8")).version}`,
+  };
+}
 
 function start(App, options = {}) {
   let root = null;
@@ -20,7 +34,7 @@ function start(App, options = {}) {
     const end = await counters();
     const profile = await root.stopProfile();
     const sources = Object.fromEntries(Object.entries(end).map(([key, value]) => [key, value - (begin.counters[key] ?? 0)]));
-    fs.writeFileSync(process.env.BENCH_OUT, JSON.stringify({ profile, sources, elapsedMs: Date.now() - begin.at, sourceFps: options.sourceFps ?? null }));
+    fs.writeFileSync(process.env.BENCH_OUT, JSON.stringify({ profile, sources, elapsedMs: Date.now() - begin.at, sourceFps: options.sourceFps ?? null, runtime: runtime() }));
     root.setTitle("bench:done");
   };
   root = pixel.createRoot({
