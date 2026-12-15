@@ -167,6 +167,7 @@ impl ScrollArea {
 pub struct InputProps {
     pub initial: String,
     pub value: Option<String>,
+    pub seen_change: u64,
     pub marks: Vec<(u64, usize)>,
     pub caret_color: Color,
     pub caret_shape: CaretShape,
@@ -191,6 +192,7 @@ impl Default for InputProps {
         Self {
             initial: String::new(),
             value: None,
+            seen_change: 0,
             marks: Vec::new(),
             caret_color: [255, 255, 255, 255],
             caret_shape: CaretShape::Bar,
@@ -289,6 +291,7 @@ pub(crate) struct InputState {
     pub reported_lines: Option<u64>,
     pub gutter: Option<Gutter>,
     pub active_line: Option<Color>,
+    pub changes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -756,6 +759,7 @@ impl Tree {
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
+                    changes: 0,
                 }
             }),
             image: props.image,
@@ -979,7 +983,7 @@ impl Tree {
     }
 
     pub fn update(&mut self, id: NodeId, props: Props) {
-        let controlled_text = props.input.as_ref().and_then(|p| p.value.clone());
+        let controlled_text = props.input.as_ref().and_then(|p| p.value.clone().map(|value| (value, p.seen_change)));
         let node = self.node_mut(id);
         let style_changed = node.style != props.style || node.hidden != props.hidden;
         let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll;
@@ -1129,6 +1133,7 @@ impl Tree {
                     reported_lines: None,
                     gutter: p.gutter,
                     active_line: p.active_line,
+                    changes: 0,
                 });
                 node.text = Some(p.initial);
                 changed = true;
@@ -1214,8 +1219,8 @@ impl Tree {
                 .expect("taffy style");
             self.needs_layout = true;
         }
-        if let Some(value) = controlled_text {
-            self.set_input_text(id, &value);
+        if let Some((value, seen)) = controlled_text {
+            self.set_controlled_text(id, &value, seen);
         }
         if let Some(surface) = swapped_surface {
             self.changed_surfaces.push(surface);
@@ -1285,6 +1290,21 @@ impl Tree {
             edit(input);
             self.sync_input_text(id);
         }
+    }
+
+    fn set_controlled_text(&mut self, id: NodeId, text: &str, seen: u64) {
+        if self.get(id).and_then(|node| node.input.as_ref()).is_some_and(|state| seen < state.changes) {
+            return;
+        }
+        self.set_input_text(id, text);
+    }
+
+    pub(crate) fn count_input_change(&mut self, id: NodeId) -> u64 {
+        let Some(state) = self.get_mut(id).and_then(|node| node.input.as_mut()) else {
+            return 0;
+        };
+        state.changes += 1;
+        state.changes
     }
 
     pub fn input_text(&self, id: NodeId) -> Option<&str> {

@@ -122,6 +122,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             caret,
             selection,
             source,
+            change,
         } => json!({
             "type": "change",
             "view": view,
@@ -133,6 +134,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "caret": caret_json(caret),
             "selection": selection_json(selection),
             "source": source.as_str(),
+            "change": change,
         }),
         EngineEvent::Caret {
             view,

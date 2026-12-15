@@ -108,6 +108,7 @@ pub enum EngineEvent {
         caret: PxRect,
         selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
+        change: u64,
     },
     Caret {
         view: usize,

@@ -345,6 +345,7 @@ export interface FlushSample {
 export class Bridge {
   engine: NativeEngine;
   propsById: Array<Map<number, AnyProps>> = [new Map(), new Map()];
+  seenChanges: Array<Map<number, number>> = [new Map(), new Map()];
   containers: Array<Container | null> = [null, null];
   onFlush: ((sample: FlushSample) => void) | null = null;
   onTreeMutation: ((view: number) => void) | null = null;
@@ -573,6 +574,8 @@ function pushPropsIfChanged(
   instance: Instance,
   serialized: Record<string, unknown>
 ): boolean {
+  const input = serialized.input as { value?: string; seenChange?: number } | undefined;
+  if (input?.value !== undefined) input.seenChange = instance.bridge.seenChanges[instance.view].get(instance.id) ?? 0;
   const json = JSON.stringify(serialized);
   if (json === instance.lastSent) return false;
   instance.lastSent = json;
@@ -747,6 +750,7 @@ const hostConfig = {
   detachDeletedInstance(instance: Instance) {
     const b = instance.bridge;
     b.propsById[instance.view].delete(instance.id);
+    b.seenChanges[instance.view].delete(instance.id);
     b.push(instance.view, { op: "forget", id: instance.id });
   },
 
