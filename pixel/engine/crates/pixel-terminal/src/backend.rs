@@ -353,6 +353,10 @@ impl TerminalBackend {
 }
 
 impl Backend for TerminalBackend {
+    fn frame_setup(&self) -> Vec<(&'static str, String)> {
+        self.presenter.frame_setup()
+    }
+
     fn start(&mut self) -> io::Result<HostInfo> {
         let colors = self.term.query_colors()?;
         let ws = self.term.size()?;

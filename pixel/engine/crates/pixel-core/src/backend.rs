@@ -125,6 +125,10 @@ pub trait Backend: Any + Send {
         Ok(None)
     }
 
+    fn frame_setup(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
+
     fn pending_present(&self) -> bool {
         false
     }

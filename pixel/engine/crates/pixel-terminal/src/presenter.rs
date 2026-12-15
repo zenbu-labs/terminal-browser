@@ -18,6 +18,9 @@ pub(crate) trait Presenter: Send {
         None
     }
     fn device(&self, cell: (u32, u32)) -> Device;
+    fn frame_setup(&self) -> Vec<(&'static str, String)> {
+        vec![("renderer", self.name().into())]
+    }
     fn whole_cells(&self) -> bool;
     fn close(&mut self, term: &mut Terminal);
 
@@ -122,6 +125,12 @@ impl Presenter for KittyPresenter {
 
     fn terminal(&self) -> Option<&'static str> {
         Some(self.kitty.terminal())
+    }
+
+    fn frame_setup(&self) -> Vec<(&'static str, String)> {
+        let mut setup = vec![("renderer", self.name().into())];
+        setup.extend(self.kitty.frame_setup());
+        setup
     }
 
     fn device(&self, _cell: (u32, u32)) -> Device {

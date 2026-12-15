@@ -612,7 +612,8 @@ impl Engine {
 
     fn stop_recording(&mut self) -> Option<ProfileData> {
         crate::image_cache::emit_pending_waits();
-        let data = crate::profiler::stop()?;
+        let mut data = crate::profiler::stop()?;
+        data.setup = self.backend.frame_setup().into_iter().collect();
         logging::info("profiler", format!("recording stopped, {} spans", data.spans.len()));
         Some(data)
     }

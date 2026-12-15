@@ -186,10 +186,7 @@ fn unanswered_tmux_transport_is_retried_on_focus() {
         term.retry_frame_transport(&mut tty, true).unwrap();
         assert_eq!(term.transport, expected);
         assert_eq!(term.transport_retry, TransportRetry::Settled);
-        assert_eq!(
-            pixel_core::profiler::setup().get("frames.transport").cloned(),
-            Some(format!("{expected:?}").to_lowercase())
-        );
+        assert!(term.frame_setup().contains(&("frames.transport", format!("{expected:?}").to_lowercase())));
         assert!(
             tty.pending.starts_with(b"x") && tty.pending.iter().all(|&b| b == b'x'),
             "keys typed beside the replies stay in the input: {:?}",
@@ -255,4 +252,23 @@ fn the_image_rate_env_var_reads_auto_uncapped_or_megabytes_and_ignores_the_rest(
         assert_eq!(forced(bad), None, "accepted {bad:?}");
     }
     assert_eq!(forced_image_rate(&Env::default()), None);
+}
+
+#[test]
+fn frame_setup_follows_the_route_frames_take() {
+    let (mut term, _tty, _client) = transport_terminal(Wrapper::None, true, true, true);
+    term.transport = FrameTransport::Shared;
+    term.present = present::Presenter::Patched;
+    let local = term.frame_setup();
+    assert!(local.contains(&("frames.route", "local".into())));
+    assert!(local.contains(&("frames.transport", "shared".into())));
+    assert!(local.contains(&("frames.present", "patched".into())));
+    term.hosted = true;
+    let hosted = term.frame_setup();
+    assert!(hosted.contains(&("frames.route", "host-stream".into())));
+    assert!(hosted.iter().all(|(key, _)| *key != "frames.present" && *key != "frames.transport"));
+    term.embedded = true;
+    let embedded = term.frame_setup();
+    assert!(embedded.contains(&("frames.route", "embedded".into())));
+    assert!(embedded.contains(&("frames.transport", "shared".into())));
 }

@@ -1,14 +1,11 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 thread_local! {
     static ACTIVE: RefCell<Option<Recording>> = const { RefCell::new(None) };
 }
-
-static SETUP: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpanRecord {
@@ -85,18 +82,8 @@ pub fn stop() -> Option<ProfileData> {
             spans: r.spans,
             counters: r.counters,
             marks: r.marks,
-            setup: setup(),
+            setup: BTreeMap::new(),
         })
-}
-
-pub fn describe(key: &'static str, value: impl Into<String>) {
-    if let Ok(mut setup) = SETUP.lock() {
-        setup.insert(key, value.into());
-    }
-}
-
-pub fn setup() -> BTreeMap<&'static str, String> {
-    SETUP.lock().map(|setup| setup.clone()).unwrap_or_default()
 }
 
 pub fn set_view(view: u32) {
@@ -383,16 +370,6 @@ mod tests {
         assert_eq!(data.counters[0].name, "items");
         assert!(data.epoch_ms > 0.0);
         assert_eq!(span("idle", || 7), 7);
-    }
-
-    #[test]
-    fn profiles_carry_the_setup_described_before_they_started() {
-        describe("test.setup", "before");
-        start();
-        describe("test.setup.late", "during");
-        let data = stop().unwrap();
-        assert_eq!(data.setup.get("test.setup").map(String::as_str), Some("before"));
-        assert_eq!(data.setup.get("test.setup.late").map(String::as_str), Some("during"));
     }
 
     #[test]
