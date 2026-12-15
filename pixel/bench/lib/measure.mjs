@@ -57,13 +57,11 @@ const quantile = (values, q) => {
 };
 
 function rates(presents, duration) {
-  if (duration < 1000) {
-    const fps = duration > 0 ? presents.length / (duration / 1000) : 0;
-    return { median: fps, worst: fps };
-  }
+  const fps = duration > 0 ? presents.length / (duration / 1000) : 0;
+  if (duration < 1000) return { median: fps, worst: fps };
   const counts = [];
   for (let from = 0; from + 1000 <= duration; from += 250) counts.push(presents.filter((at) => at >= from && at < from + 1000).length);
-  return { median: quantile(counts, 0.5), worst: Math.min(...counts) };
+  return { median: fps, worst: Math.min(...counts) };
 }
 
 export function frameStats(file, window, inputs) {

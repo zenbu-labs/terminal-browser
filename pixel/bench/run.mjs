@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { VIDEO, VIDEO_FPS } from "./benches.mjs";
+import { BENCHES, VIDEO, VIDEO_FPS } from "./benches.mjs";
 import { BUCKET_MS } from "./lib/measure.mjs";
 
 const HERE = import.meta.dirname;
@@ -20,6 +20,8 @@ const { values } = parseArgs({
     machine: { type: "string" },
     "report-only": { type: "boolean", default: false },
     combine: { type: "string", multiple: true },
+    calibration: { type: "string" },
+    "write-calibration": { type: "string" },
   },
 });
 
@@ -38,7 +40,7 @@ const paintFps = (cell) => (cell.web && appSeconds(cell) ? (cell.app.sources?.pa
 
 // fixme: placeholder copy
 const METRICS = [
-  { key: "fpsMedian", label: "median fps", unit: "", better: "higher", relative: 0.1, absolute: 3, read: (cell) => cell.frames.fpsMedian },
+  { key: "fpsMedian", label: "fps", unit: "", better: "higher", relative: 0.1, absolute: 3, read: (cell) => cell.frames.fpsMedian },
   { key: "fpsWorst", label: "worst 1s fps", unit: "", better: "higher", relative: 0.15, absolute: 5, read: (cell) => cell.frames.fpsWorst },
   { key: "sourceFps", label: "source fps", unit: "", better: "higher", relative: 0.1, absolute: 3, read: sourceFps },
   { key: "paintFps", label: "frames handed to pixel per second", unit: "", better: "higher", relative: 0.1, absolute: 3, read: paintFps },
@@ -64,6 +66,50 @@ const METRICS = [
   { key: "pixelsPerFrame", label: "pixels per frame", unit: "px", better: "lower", relative: 0.2, absolute: 1000, read: (cell) => cell.frames.pixelsPerFrame },
 ];
 const metric = (key) => METRICS.find((each) => each.key === key);
+
+const TICK_MS = 10;
+const RESOLUTION = {
+  fpsMedian: (cell) => 1 / seconds(cell),
+  fpsWorst: () => 1,
+  programCpu: (cell) => (TICK_MS / 1000 / seconds(cell)) * 100,
+  terminalCpu: (cell) => (TICK_MS / 1000 / seconds(cell)) * 100,
+  programCpuPerFrame: (cell) => (cell.frames.frames ? TICK_MS / cell.frames.frames : 0),
+  terminalCpuPerFrame: (cell) => (cell.frames.frames ? TICK_MS / cell.frames.frames : 0),
+  latencyP50: () => 1,
+  latencyP95: () => 1,
+  unanswered: () => 1,
+};
+const resolution = (each, cells) => (RESOLUTION[each.key] && cells?.length ? Math.max(...cells.map((cell) => RESOLUTION[each.key](cell))) : 0);
+
+const CALIBRATIONS = 14;
+const CALIBRATED = 5;
+
+function bands() {
+  if (!values.calibration || !fs.existsSync(values.calibration)) return null;
+  const files = fs.readdirSync(values.calibration).filter((file) => file.endsWith(".json")).sort().slice(-CALIBRATIONS);
+  if (files.length < CALIBRATED) return null;
+  const samples = new Map();
+  for (const file of files) {
+    const { cases } = JSON.parse(fs.readFileSync(path.join(values.calibration, file), "utf8"));
+    for (const [id, metrics] of Object.entries(cases)) {
+      for (const [key, value] of Object.entries(metrics)) {
+        if (typeof value !== "number" || !Number.isFinite(value)) continue;
+        const name = `${id}#${key}`;
+        samples.set(name, [...(samples.get(name) ?? []), value]);
+      }
+    }
+  }
+  const result = new Map();
+  for (const [name, list] of samples) {
+    if (list.length < CALIBRATED) continue;
+    const sorted = [...list].sort((a, b) => a - b);
+    result.set(name, sorted[Math.min(sorted.length - 1, Math.ceil(0.99 * sorted.length) - 1)]);
+  }
+  return result;
+}
+
+const BANDS = bands();
+const band = (id, each) => BANDS?.get(`${id}#${each.key}`);
 
 // fixme: placeholder copy
 const COST = [
@@ -110,20 +156,35 @@ function video() {
   return made.status === 0 ? null : "video was skipped because ffmpeg could not make the 1080p clip";
 }
 
-function runOnce(side, dir, rep) {
+function runCase(side, dir, rep, bench, kase) {
   const out = path.join(OUT, side, String(rep));
-  fs.rmSync(out, { recursive: true, force: true });
-  const env = { ...clean(process.env), BENCH_OUT_DIR: out, BENCH_TARGET: path.resolve(dir), BENCH_CASES: values.cases };
-  if (values.only) env.BENCH_ONLY = values.only;
-  console.log(`bench: ${side} run ${rep + 1} in ${dir}`);
-  const result = spawnSync(path.join(HERE, "node_modules/.bin/testingterm"), ["run", path.join(HERE, "bench.tt.mjs"), "--workers", "1", "--test-timeout", "240000", "--out", path.join(OUT, "testingterm", `${side}-${rep}`)], { cwd: HERE, env, stdio: "inherit" });
+  const env = { ...clean(process.env), BENCH_OUT_DIR: out, BENCH_TARGET: path.resolve(dir), BENCH_CASES: kase, BENCH_ONLY: bench };
+  const label = `${side} ▪ run ${rep + 1} ▪ ${bench} ▪ ${kase.replace("/", " ▪ ")}`;
+  console.log(`bench: ${label}`);
+  const result = spawnSync(path.join(HERE, "node_modules/.bin/testingterm"), ["run", path.join(HERE, "bench.tt.mjs"), "--workers", "1", "--test-timeout", "240000", "--out", path.join(OUT, "testingterm", `${side}-${rep}-${bench}-${kase.replace("/", "-")}`)], { cwd: HERE, env, stdio: "inherit" });
   // fixme: placeholder copy
-  if (result.error) return `${side} run ${rep + 1}: ${result.error.message}`;
+  if (result.error) return `${label} ▪ ${result.error.message}`;
   // fixme: placeholder copy
-  if (result.signal) return `${side} run ${rep + 1}: stopped by ${result.signal}`;
+  if (result.signal) return `${label} ▪ stopped by ${result.signal}`;
   // fixme: placeholder copy
-  if (result.status !== 0) return `${side} run ${rep + 1}: testingterm exited with ${result.status}`;
+  if (result.status !== 0) return `${label} ▪ testingterm exited with ${result.status}`;
   return null;
+}
+
+function calibration(run) {
+  const head = load("head");
+  const base = load("base");
+  const cases = {};
+  for (const [id, list] of head) {
+    cases[id] = Object.fromEntries(
+      METRICS.map((each) => {
+        const now = stat(list, each);
+        const before = stat(base.get(id), each);
+        return [each.key, now && before && before.median !== 0 ? Math.abs(now.median / before.median - 1) : null];
+      }),
+    );
+  }
+  return { machine: run.machine, commit: run.head, at: run.at, cases };
 }
 
 function load(side) {
@@ -153,14 +214,23 @@ function stat(cells, each) {
   return { median: median(found), spread: Math.max(...found) - Math.min(...found), values: found };
 }
 
-function compare(each, base, head) {
+function compare(each, base, head, context = {}) {
   if (!base || !head) return null;
   const diff = head.median - base.median;
-  const noise = Math.max(base.spread, head.spread);
-  const relative = Math.abs(base.median) >= each.absolute ? Math.abs(diff / base.median) : Infinity;
-  const flagged = Math.abs(diff) > Math.max(each.absolute, 2 * noise) && relative > each.relative;
+  const floor = context.floor ?? 0;
+  const width = context.band;
+  let flagged;
+  if (width !== undefined) {
+    flagged = Math.abs(diff) > floor && (base.median === 0 ? Math.abs(diff) > floor : Math.abs(diff / base.median) > width);
+  } else {
+    const noise = Math.max(base.spread, head.spread);
+    const relative = Math.abs(base.median) >= each.absolute ? Math.abs(diff / base.median) : Infinity;
+    flagged = Math.abs(diff) > Math.max(each.absolute, 2 * noise, floor) && relative > each.relative;
+  }
   return { base: base.median, head: head.median, flagged, worse: each.better === "lower" ? diff > 0 : diff < 0 };
 }
+
+const context = (id, each, cells) => ({ band: band(id, each), floor: resolution(each, cells) });
 
 function format(value, unit) {
   const abs = Math.abs(value);
@@ -178,15 +248,15 @@ function delta(each, change) {
 
 const square = (change) => (change.worse ? "🟥" : "🟩");
 
-function cellText(column, head, base) {
+function cellText(column, head, base, id) {
   const parts = column.keys.map((key) => {
     const each = metric(key);
     const now = stat(head, each);
-    return { each, now, change: compare(each, stat(base, each), now) };
+    return { each, now, change: compare(each, stat(base, each), now, context(id, each, head)), width: band(id, each) };
   });
   if (parts.every((part) => !part.now)) return "▪";
   const separator = column.label.includes("→") ? " → " : " / ";
-  const shown = parts.map((part) => (part.now ? format(part.now.median, part.each.unit) : "▪")).join(separator);
+  const shown = parts.map((part) => (part.now ? `${format(part.now.median, part.each.unit)}${part.width !== undefined ? ` ±${(part.width * 100).toFixed(part.width < 0.1 ? 1 : 0)}%` : ""}` : "▪")).join(separator);
   const flagged = parts.filter((part) => part.change?.flagged);
   if (flagged.length) return `${flagged.some((part) => part.change.worse) ? "🟥" : "🟩"} ${shown} (${flagged.map((part) => delta(part.each, part.change) ?? "").join(", ")})`;
   return shown;
@@ -223,11 +293,11 @@ function headlineKeys(kind, source) {
   return ["fpsMedian"];
 }
 
-function headlineText(keys, head, base) {
+function headlineText(keys, head, base, id) {
   const parts = keys.map((key) => {
     const each = metric(key);
     const now = stat(head, each);
-    return { each, now, change: compare(each, stat(base, each), now) };
+    return { each, now, change: compare(each, stat(base, each), now, context(id, each, head)) };
   });
   if (!parts[0].now) return "▪";
   // fixme: placeholder copy
@@ -254,16 +324,16 @@ function report(run) {
     const cases = ids.filter((id) => id.startsWith(`${bench}|`));
     const first = sample(cases[0]);
     const lead = cases.find((id) => id === `${bench}|${HEADLINE_CASE}`) ?? cases[0];
-    headlines[bench] = headlineText(headlineKeys(first.kind, first.source), head.get(lead), base.get(lead));
+    headlines[bench] = headlineText(headlineKeys(first.kind, first.source), head.get(lead), base.get(lead), lead);
     const cols = columns(first.kind, first.source, first.web);
     const signature = cols.map((column) => column.label).join("|");
     if (!groups.has(signature)) groups.set(signature, { cols, rows: [] });
     const charted = new Set();
     for (const id of cases) {
       const [, transport, presenter] = id.split("|");
-      groups.get(signature).rows.push(`| ${bench} ▪ ${transport} ▪ ${presenter} | ${cols.map((column) => cellText(column, head.get(id), base.get(id))).join(" | ")} |`);
+      groups.get(signature).rows.push(`| ${bench} ▪ ${transport} ▪ ${presenter} | ${cols.map((column) => cellText(column, head.get(id), base.get(id), id)).join(" | ")} |`);
       for (const each of METRICS) {
-        const change = compare(each, stat(base.get(id), each), stat(head.get(id), each));
+        const change = compare(each, stat(base.get(id), each), stat(head.get(id), each), context(id, each, head.get(id)));
         if (!change?.flagged) continue;
         const moved = delta(each, change);
         flagged.push(`${square(change)} ${bench} ▪ ${transport} ▪ ${presenter} ▪ ${each.label} ${format(change.base, each.unit)} → ${format(change.head, each.unit)}${moved ? ` (${moved})` : ""}`);
@@ -362,12 +432,17 @@ if (values["report-only"]) {
   fs.mkdirSync(OUT, { recursive: true });
   const skipped = [video()].filter(Boolean);
   run = { machine: machine(), base: values.base ? revision(values.base) : null, head: revision(values.head), reps: Number(values.reps), cases: values.cases, at: new Date().toISOString(), failures: [], skipped };
+  const only = values.only?.split(",");
+  const benches = BENCHES.filter((bench) => (!only || only.includes(bench.name)) && (!bench.needs || fs.existsSync(bench.needs)));
+  const pairs = benches.flatMap((bench) => values.cases.split(",").map((kase) => [bench.name, kase]));
   for (let rep = 0; rep < run.reps; rep++) {
-    const sides = values.base ? [["base", values.base], ["head", values.head]] : [["head", values.head]];
-    for (const [side, dir] of rep % 2 ? sides.reverse() : sides) {
-      const failure = runOnce(side, dir, rep);
-      if (failure) run.failures.push(failure);
-    }
+    pairs.forEach(([bench, kase], index) => {
+      const sides = values.base ? [["base", values.base], ["head", values.head]] : [["head", values.head]];
+      for (const [side, dir] of (index + rep) % 2 ? sides.reverse() : sides) {
+        const failure = runCase(side, dir, rep, bench, kase);
+        if (failure) run.failures.push(failure);
+      }
+    });
   }
   fs.writeFileSync(RUN, JSON.stringify(run, null, 2));
 }
@@ -375,5 +450,6 @@ const digest = report(run);
 fs.writeFileSync(path.join(OUT, "digest.json"), JSON.stringify(digest, null, 2));
 fs.writeFileSync(path.join(OUT, "report.md"), render([{ label: os.platform() === "darwin" ? "macOS" : "Linux", digest }], { details: true, charts: true, metrics: true }));
 fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(summary(run), null, 2));
+if (values["write-calibration"] && run.base && run.base === run.head) fs.writeFileSync(values["write-calibration"], JSON.stringify(calibration(run), null, 2));
 console.log(fs.readFileSync(path.join(OUT, "report.md"), "utf8"));
 if (run.failures.length) process.exitCode = 1;
