@@ -20,12 +20,11 @@ const { values } = parseArgs({
     machine: { type: "string" },
     "report-only": { type: "boolean", default: false },
     combine: { type: "string", multiple: true },
-    link: { type: "string" },
   },
 });
 
 const OUT = path.resolve(values.out);
-const OWNED = ["base", "head", "testingterm", "run.json", "report.md", "report-body.md", "results.json"];
+const OWNED = ["base", "head", "testingterm", "run.json", "report.md", "digest.json", "results.json"];
 
 const seconds = (cell) => (cell.window.end - cell.window.start) / 1000;
 const appSeconds = (cell) => (cell.app.elapsedMs ?? 0) / 1000;
@@ -159,7 +158,8 @@ function compare(each, base, head) {
   const diff = head.median - base.median;
   const noise = Math.max(base.spread, head.spread);
   const relative = Math.abs(base.median) >= each.absolute ? Math.abs(diff / base.median) : Infinity;
-  const flagged = Math.abs(diff) > Math.max(each.absolute, 2 * noise) && relative > each.relative;
+  const apart = Math.min(...head.values) > Math.max(...base.values) || Math.max(...head.values) < Math.min(...base.values);
+  const flagged = apart && Math.abs(diff) > Math.max(each.absolute, 2 * noise) && relative > each.relative;
   return { base: base.median, head: head.median, flagged, worse: each.better === "lower" ? diff > 0 : diff < 0 };
 }
 
@@ -190,8 +190,7 @@ function cellText(column, head, base) {
   const shown = parts.map((part) => (part.now ? format(part.now.median, part.each.unit) : "▪")).join(separator);
   const flagged = parts.filter((part) => part.change?.flagged);
   if (flagged.length) return `${flagged.some((part) => part.change.worse) ? "🟥" : "🟩"} ${shown} (${flagged.map((part) => delta(part.each, part.change) ?? "").join(", ")})`;
-  const single = parts.length === 1 && parts[0].change ? delta(parts[0].each, parts[0].change) : null;
-  return single ? `${shown} (${single})` : shown;
+  return shown;
 }
 
 function series(cells) {
@@ -204,14 +203,42 @@ function chart(title, base, head) {
   const length = base.length ? Math.min(base.length, head.length) : head.length;
   if (!length) return [];
   const top = Math.max(30, Math.ceil(Math.max(...base.slice(0, length), ...head.slice(0, length)) / 30) * 30);
-  const lines = ["```mermaid", `%%{init: {"themeVariables": {"xyChart": {"plotColorPalette": "#8b949e, #f78166"}}}}%%`, "xychart-beta", `  title "${title}"`, `  x-axis "seconds" [${Array.from({ length }, (_, index) => String((index * BUCKET_MS) / 1000)).join(", ")}]`, `  y-axis "fps" 0 --> ${top}`];
+  // fixme: placeholder copy
+  const key = base.length ? "gray base ▪ orange head" : "orange head";
+  const lines = ["```mermaid", `%%{init: {"themeVariables": {"xyChart": {"plotColorPalette": "#8b949e, #f78166"}}}}%%`, "xychart-beta", `  title "${title} ▪ ${key}"`, `  x-axis "seconds" 0 --> ${((length - 1) * BUCKET_MS) / 1000}`, `  y-axis "fps" 0 --> ${top}`];
   if (base.length) lines.push(`  line [${base.slice(0, length).join(", ")}]`);
   lines.push(`  line [${head.slice(0, length).join(", ")}]`, "```");
   return lines;
 }
 
 // fixme: placeholder copy
-const HEADING = ["## Performance", "", "This report is informational and does not block the merge. A change is flagged when it passes a threshold for its metric and is more than twice the spread between runs.", ""];
+const TITLE = "## Performance";
+const MARKER = "<!-- pixel-bench -->";
+const COMMENT_LIMIT = 60_000;
+const HEADLINE_CASE = "shm|patched";
+
+function headlineKeys(kind, source) {
+  if (kind === "idle") return ["programCpu"];
+  if (kind === "input") return ["latencyP95"];
+  if (kind === "animation" && source) return ["fpsMedian", "sourceFps"];
+  return ["fpsMedian"];
+}
+
+function headlineText(keys, head, base) {
+  const parts = keys.map((key) => {
+    const each = metric(key);
+    const now = stat(head, each);
+    return { each, now, change: compare(each, stat(base, each), now) };
+  });
+  if (!parts[0].now) return "▪";
+  // fixme: placeholder copy
+  const unit = (each) => (each.key.endsWith("Fps") || each.key.startsWith("fps") ? " fps" : each.unit === "ms" ? " ms" : each.unit === "%" ? "%" : "");
+  const shown = parts.map((part) => (part.now ? `${format(part.now.median, "")}` : "▪")).join(" / ") + unit(parts[0].each);
+  const lead = parts[0].change;
+  if (!lead?.flagged) return shown;
+  const moved = delta(parts[0].each, lead);
+  return `${square(lead)} ${shown}${moved ? ` (${moved})` : ""}`;
+}
 
 function report(run) {
   const head = load("head");
@@ -220,54 +247,40 @@ function report(run) {
   const sample = (id) => (head.get(id) ?? base.get(id))[0];
   const short = ids.filter((id) => (head.get(id)?.length ?? 0) < run.reps || (run.base !== null && (base.get(id)?.length ?? 0) < run.reps));
   const flagged = [];
-  const sections = [];
-  const benches = [...new Set(ids.map((id) => id.split("|")[0]))];
+  const headlines = {};
+  const groups = new Map();
+  const charts = [];
+  const benches = [...new Set(ids.map((id) => id.split("|")[0]))].sort();
   for (const bench of benches) {
     const cases = ids.filter((id) => id.startsWith(`${bench}|`));
     const first = sample(cases[0]);
+    const lead = cases.find((id) => id === `${bench}|${HEADLINE_CASE}`) ?? cases[0];
+    headlines[bench] = headlineText(headlineKeys(first.kind, first.source), head.get(lead), base.get(lead));
     const cols = columns(first.kind, first.source, first.web);
-    sections.push(`#### ${bench}`, "", `| frames sent as | ${cols.map((column) => column.label).join(" | ")} |`, `|---|${cols.map(() => "---:").join("|")}|`);
+    const signature = cols.map((column) => column.label).join("|");
+    if (!groups.has(signature)) groups.set(signature, { cols, rows: [] });
     const charted = new Set();
     for (const id of cases) {
       const [, transport, presenter] = id.split("|");
-      sections.push(`| ${transport} ▪ ${presenter} | ${cols.map((column) => cellText(column, head.get(id), base.get(id))).join(" | ")} |`);
+      groups.get(signature).rows.push(`| ${bench} ▪ ${transport} ▪ ${presenter} | ${cols.map((column) => cellText(column, head.get(id), base.get(id))).join(" | ")} |`);
       for (const each of METRICS) {
         const change = compare(each, stat(base.get(id), each), stat(head.get(id), each));
         if (!change?.flagged) continue;
-        const shown = delta(each, change);
-        flagged.push(`${square(change)} ${bench} ▪ ${transport} ▪ ${presenter}: ${each.label} ${format(change.base, each.unit)} → ${format(change.head, each.unit)}${shown ? ` (${shown})` : ""}`);
+        const moved = delta(each, change);
+        flagged.push(`${square(change)} ${bench} ▪ ${transport} ▪ ${presenter} ▪ ${each.label} ${format(change.base, each.unit)} → ${format(change.head, each.unit)}${moved ? ` (${moved})` : ""}`);
         if (first.kind !== "idle" && first.kind !== "input" && ["fpsMedian", "fpsWorst", "longestGap"].includes(each.key)) charted.add(id);
       }
     }
-    sections.push("");
     if (first.kind === "scroll" || first.kind === "animation") {
-      const shown = [...new Set([cases.find((id) => id.endsWith("|shm|patched")) ?? cases[0], ...charted])];
-      for (const id of shown) sections.push(...chart(`${id.replaceAll("|", " ▪ ")} fps`, run.base ? series(base.get(id)) : [], series(head.get(id))), "");
+      const shown = [...new Set([lead, ...charted])];
+      for (const id of shown) charts.push(...chart(`${id.replaceAll("|", " ▪ ")} fps`, run.base ? series(base.get(id)) : [], series(head.get(id))), "");
     }
   }
-  const lines = [];
+  const tables = [];
+  for (const { cols, rows } of groups.values()) tables.push(`| case | ${cols.map((column) => column.label).join(" | ")} |`, `|---|${cols.map(() => "---:").join("|")}|`, ...rows, "");
+  tables.push(...charts);
   // fixme: placeholder copy
-  lines.push(`${run.machine} ▪ ${run.base ? `base ${run.base} → ` : ""}head ${run.head} ▪ ${run.reps} ${run.reps === 1 ? "run" : "runs"} per case, medians shown`, "");
-  if (run.failures.length || short.length || run.skipped.length) {
-    // fixme: placeholder copy
-    lines.push("**This run is incomplete, so missing changes can hide behind it.**", "");
-    for (const each of [...run.failures, ...run.skipped]) lines.push(`- ${each}`);
-    // fixme: placeholder copy
-    if (short.length) lines.push(`- ${short.length} ${short.length === 1 ? "case is" : "cases are"} missing samples: ${short.map((id) => id.replaceAll("|", " ▪ ")).join(", ")}`);
-    lines.push("");
-  }
-  if (run.base) {
-    // fixme: placeholder copy
-    lines.push(flagged.length ? `**${flagged.length} ${flagged.length === 1 ? "change" : "changes"} beyond the noise**` : run.failures.length || short.length ? "No change beyond the noise in the cases that ran." : "No change beyond the noise.", "");
-    for (const each of flagged) lines.push(`- ${each}`);
-    // fixme: placeholder copy
-    if (flagged.length) lines.push("", "🟥 worse ▪ 🟩 better", "");
-    // fixme: placeholder copy
-    lines.push("In the charts the gray line is base and the orange line is head.", "");
-  }
-  lines.push(...sections);
-  // fixme: placeholder copy
-  lines.push("<details>", "<summary>Every metric</summary>", "", `| case | ${METRICS.map((each) => each.label).join(" | ")} |`, `|---|${METRICS.map(() => "---:").join("|")}|`);
+  const metrics = [`| case | ${METRICS.map((each) => each.label).join(" | ")} |`, `|---|${METRICS.map(() => "---:").join("|")}|`];
   for (const id of ids) {
     const row = METRICS.map((each) => {
       const now = stat(head.get(id), each);
@@ -275,10 +288,22 @@ function report(run) {
       if (!now) return "▪";
       return before ? `${format(before.median, each.unit)} → ${format(now.median, each.unit)}` : format(now.median, each.unit);
     });
-    lines.push(`| ${id.replaceAll("|", " ▪ ")} | ${row.join(" | ")} |`);
+    metrics.push(`| ${id.replaceAll("|", " ▪ ")} | ${row.join(" | ")} |`);
   }
-  lines.push("", "</details>", "");
-  return lines.join("\n");
+  const incomplete = [
+    ...run.failures,
+    ...run.skipped,
+    // fixme: placeholder copy
+    ...(short.length ? [`missing samples ▪ ${short.map((id) => id.replaceAll("|", " ▪ ")).join(", ")}`] : []),
+  ];
+  return {
+    header: `${run.machine} ▪ ${run.base ? `${run.base} → ` : ""}${run.head} ▪ ${run.reps} ${run.reps === 1 ? "run" : "runs"}`,
+    incomplete,
+    flagged,
+    headlines,
+    tables: tables.join("\n"),
+    metrics: metrics.join("\n"),
+  };
 }
 
 function summary(run) {
@@ -287,31 +312,42 @@ function summary(run) {
   return { ...run, cells: result };
 }
 
-const MARKER = "<!-- pixel-bench -->";
-const COMMENT_LIMIT = 60_000;
-
-function brief(body) {
-  return body.replace(/\n<details>\n<summary>Every metric<\/summary>[\s\S]*?<\/details>\n/, "\n");
-}
-
-function headline(body) {
-  return body.split("\n#### ")[0];
+function render(platforms, { details, charts, metrics }) {
+  const lines = [MARKER, TITLE, ""];
+  for (const { label, digest } of platforms) {
+    // fixme: placeholder copy
+    lines.push(`- ${label} ▪ ${digest ? digest.header : "no report"}`);
+    // fixme: placeholder copy
+    for (const each of digest?.incomplete ?? []) lines.push(`- ⚠ ${label} ▪ incomplete ▪ ${each}`);
+  }
+  lines.push("");
+  const benches = [...new Set(platforms.flatMap(({ digest }) => Object.keys(digest?.headlines ?? {})))].sort();
+  // fixme: placeholder copy
+  lines.push(`| ${HEADLINE_CASE.replace("|", " ▪ ")} | ${platforms.map(({ label }) => label).join(" | ")} |`, `|---|${platforms.map(() => "---:").join("|")}|`);
+  for (const bench of benches) lines.push(`| ${bench} | ${platforms.map(({ digest }) => digest?.headlines[bench] ?? "▪").join(" | ")} |`);
+  lines.push("");
+  const flagged = platforms.flatMap(({ label, digest }) => (digest?.flagged ?? []).map((each) => `- ${each.slice(0, 2)} ${label} ▪ ${each.slice(3)}`));
+  if (flagged.length) lines.push(...flagged, "");
+  if (details) {
+    for (const { label, digest } of platforms) {
+      if (!digest) continue;
+      const tables = charts ? digest.tables : digest.tables.replace(/```mermaid[\s\S]*?```\n\n?/g, "");
+      lines.push(`<details><summary>${label}</summary>`, "", tables, ...(metrics ? ["", digest.metrics] : []), "", "</details>", "");
+    }
+  }
+  return lines.join("\n");
 }
 
 if (values.combine) {
   const platforms = values.combine.map((entry) => {
     const [label, dir] = entry.split("=");
-    const file = path.join(dir, "report-body.md");
-    return { label, body: fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null };
+    const file = path.join(dir, "digest.json");
+    return { label, digest: fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null };
   });
-  // fixme: placeholder copy
-  const missing = (label) => `The ${label} run did not produce a report. Its job log has the details.`;
-  // fixme: placeholder copy
-  const more = values.link ? [`Every table, chart and metric is in the [workflow summary](${values.link}).`, ""] : [];
-  const render = (shape) => [MARKER, ...HEADING, ...more, ...platforms.flatMap(({ label, body }) => [`### ${label}`, "", body ? shape(body) : missing(label), ""])].join("\n");
   fs.mkdirSync(OUT, { recursive: true });
-  fs.writeFileSync(path.join(OUT, "report.md"), render((body) => body));
-  const comment = [brief, headline].map(render).find((text) => text.length <= COMMENT_LIMIT) ?? render(() => "");
+  fs.writeFileSync(path.join(OUT, "report.md"), render(platforms, { details: true, charts: true, metrics: true }));
+  const shapes = [{ details: true, charts: true }, { details: true, charts: false }, { details: false }];
+  const comment = shapes.map((shape) => render(platforms, shape)).find((text) => text.length <= COMMENT_LIMIT) ?? render(platforms, { details: false });
   fs.writeFileSync(path.join(OUT, "comment.md"), comment);
   process.exit(0);
 }
@@ -336,9 +372,9 @@ if (values["report-only"]) {
   }
   fs.writeFileSync(RUN, JSON.stringify(run, null, 2));
 }
-const body = report(run);
-fs.writeFileSync(path.join(OUT, "report-body.md"), body);
-fs.writeFileSync(path.join(OUT, "report.md"), [...HEADING, body].join("\n"));
+const digest = report(run);
+fs.writeFileSync(path.join(OUT, "digest.json"), JSON.stringify(digest, null, 2));
+fs.writeFileSync(path.join(OUT, "report.md"), render([{ label: os.platform() === "darwin" ? "macOS" : "Linux", digest }], { details: true, charts: true, metrics: true }));
 fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify(summary(run), null, 2));
 console.log(fs.readFileSync(path.join(OUT, "report.md"), "utf8"));
 if (run.failures.length) process.exitCode = 1;

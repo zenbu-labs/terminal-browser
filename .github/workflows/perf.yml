@@ -15,7 +15,30 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: scope
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full') }}
+        run: |
+          if [ "$FULL" = true ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --name-only ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }})"
+          product="$(echo "$changed" | grep -E '^(pixel/engine/|pixel/packages/|pixel/electron/|native/|browser/|cli/|shared/|pnpm-lock\.yaml$)' | grep -vE '(^|/)tests?/|\.test\.|\.tt\.mjs$|^pixel/bench/' || true)"
+          if [ -n "$product" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+          echo "$product"
+
   perf:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -83,7 +106,7 @@ jobs:
           build . "$GITHUB_WORKSPACE/../cargo-head"
           if [ -d ../base ]; then build ../base "$GITHUB_WORKSPACE/../cargo-base"; fi
 
-      - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "GitHub ${{ matrix.os }} runner" ${{ github.event_name == 'pull_request' && '--base ../base' || '' }}
+      - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "${{ matrix.os }}" ${{ github.event_name == 'pull_request' && '--base ../base' || '' }}
 
       - run: touch out/perf/succeeded
 
@@ -105,8 +128,8 @@ jobs:
           retention-days: 14
 
   publish:
-    needs: perf
-    if: always()
+    needs: [scope, perf]
+    if: always() && needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,7 +149,7 @@ jobs:
           pattern: perf-*
           path: artifacts
 
-      - run: node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux --link "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+      - run: node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux
 
       - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
 
