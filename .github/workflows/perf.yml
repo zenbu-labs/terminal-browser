@@ -156,7 +156,7 @@ jobs:
 
   publish:
     needs: [scope, perf]
-    if: always() && needs.scope.outputs.run == 'true'
+    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
