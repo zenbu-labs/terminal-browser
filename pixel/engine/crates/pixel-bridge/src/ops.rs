@@ -497,6 +497,7 @@ struct ImageDto {
 struct InputDto {
     initial: String,
     value: Option<String>,
+    seen_change: u64,
     marks: Vec<MarkInitDto>,
     caret_color: Option<Color>,
     caret_shape: CaretShapeDto,
@@ -1015,6 +1016,7 @@ impl PropsDto {
                 InputProps {
                     initial: i.initial,
                     value: i.value,
+                    seen_change: i.seen_change,
                     marks: i.marks.iter().map(|m| (m.id, m.offset)).collect(),
                     caret_color: i.caret_color.unwrap_or(defaults.caret_color),
                     caret_shape: match i.caret_shape {
@@ -1652,6 +1654,47 @@ mod paste_tests {
             EngineEvent::Paste { token, .. } => *token,
             _ => None,
         })
+    }
+
+    fn changes(events: &[EngineEvent]) -> Vec<(String, u64)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Change { text, change, .. } => Some((text.clone(), *change)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn type_and_ack(prompt: &mut Prompt, text: &str) -> Vec<(String, u64)> {
+        let mut seen = Vec::new();
+        for c in text.chars() {
+            let events = prompt.send(vec![typed(c)]);
+            for event in &events {
+                if let EngineEvent::Key { token: Some(token), .. } = event {
+                    prompt.ops(&format!(r#"{{"op":"ackKey","token":{token}}}"#));
+                }
+            }
+            seen.extend(changes(&events));
+            seen.extend(changes(&prompt.pump()));
+        }
+        seen
+    }
+
+    fn set_value(prompt: &mut Prompt, value: &str, seen: u64) {
+        prompt.ops(&format!(r#"{{"op":"update","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"value":"{value}","seenChange":{seen}}}}}}}"#));
+        prompt.pump();
+    }
+
+    #[test]
+    fn a_value_worked_out_before_the_latest_edits_does_not_undo_them() {
+        let mut prompt = Prompt::new(false);
+        let seen = type_and_ack(&mut prompt, "abc");
+        assert_eq!(seen.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["a", "ab", "abc"]);
+        set_value(&mut prompt, "a", seen[0].1);
+        assert_eq!(prompt.text(), "abc");
+        set_value(&mut prompt, "ABC", seen[2].1);
+        assert_eq!(prompt.text(), "ABC");
     }
 
     #[test]

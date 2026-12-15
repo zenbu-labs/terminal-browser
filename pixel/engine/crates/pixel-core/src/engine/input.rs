@@ -238,6 +238,7 @@ impl Engine {
             return;
         };
         let text = text.to_string();
+        let change = self.comp.views[view].tree.count_input_change(id);
         out.push(EngineEvent::Change {
             view,
             node: id,
@@ -248,6 +249,7 @@ impl Engine {
             caret,
             selection,
             source,
+            change,
         });
     }
 

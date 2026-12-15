@@ -329,6 +329,7 @@ interface EngineEventJson {
   id?: number;
   video?: number;
   cursor?: number;
+  change?: number;
   caret?: { x: number; y: number; w: number; h: number };
   lines?: InputLine[];
   source?: string;
@@ -556,6 +557,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "change": {
+        bridge.seenChanges[view].set(event.node!, event.change ?? 0);
         const props = bridge.propsById[view]?.get(event.node!);
         props?.onChange?.(event.text!, {
           cursor: event.cursor ?? 0,
