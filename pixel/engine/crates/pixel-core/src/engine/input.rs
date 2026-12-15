@@ -239,6 +239,7 @@ impl Engine {
         };
         let text = text.to_string();
         let change = self.comp.views[view].tree.count_input_change(id);
+        let token = self.hold_paint_for_change();
         out.push(EngineEvent::Change {
             view,
             node: id,
@@ -250,6 +251,7 @@ impl Engine {
             selection,
             source,
             change,
+            token,
         });
     }
 
