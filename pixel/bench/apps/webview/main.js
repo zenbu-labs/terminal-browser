@@ -1,6 +1,6 @@
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { pixel, React, h, start } = require("../shared.js");
+const { pixel, React, h, start, scrolled } = require("../shared.js");
 const { Box, WebView } = pixel;
 
 const page = pathToFileURL(path.join(__dirname, "../../pages", process.env.BENCH_PAGE ?? "animation.html")).href;
@@ -17,7 +17,9 @@ function App({ ready }) {
       src: page,
       style: { width: "100%", height: "100%" },
       onChange: (state) => {
-        if (state.title !== "ready" || announced.current) return;
+        const scroll = /scroll:(\d+) max:(\d+)/.exec(state.title ?? "");
+        if (scroll && announced.current) scrolled({ offset: Number(scroll[1]), max: Number(scroll[2]) });
+        if (!state.title?.startsWith("ready") || announced.current) return;
         announced.current = true;
         view.current.webContents.on("paint", () => stats.paints++);
         ready();

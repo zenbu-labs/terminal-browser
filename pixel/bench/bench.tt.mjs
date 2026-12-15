@@ -32,7 +32,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
         env: { ...inherited, ...bench.env, BENCH_OUT: appOut, BENCH_PIXEL: PIXEL, TERMINAL_BROWSER_FRAMES: transport, TERMINAL_BROWSER_PRESENT: presenter },
       });
       await term.waitForTitle("bench:ready", { timeout: 90_000 });
-      await bench.prepare?.(term);
+      const state = await bench.prepare?.(term);
       await new Promise((resolve) => setTimeout(resolve, WARMUP_MS));
       if (process.env.BENCH_SHOTS) await term.screenshot({ path: path.join(OUT, `${id}-before.png`) });
       await term.press("f9");
@@ -44,7 +44,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
       const inputs = [];
       const start = Date.now();
       try {
-        await bench.run(term, () => inputs.push(Date.now()));
+        await bench.run(term, () => inputs.push(Date.now()), state);
       } catch (error) {
         stop();
         throw error;
@@ -52,6 +52,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
       const end = Date.now();
       const terminal = stop();
       await term.stopProfile();
+      await term.waitForStable(300, { timeout: 15_000 }).catch(() => {});
       if (process.env.BENCH_SHOTS) await term.screenshot({ path: path.join(OUT, `${id}-after.png`) });
       await term.press("f10");
       await term.waitForTitle("bench:done", { timeout: 60_000 });
@@ -61,7 +62,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
       fs.copyFileSync(app.profile, path.join(OUT, `${id}.pixel.json`));
       fs.writeFileSync(
         path.join(OUT, `${id}.json`),
-        JSON.stringify({ bench: bench.name, kind: bench.kind, source: bench.source ?? null, web: Boolean(bench.web), transport, presenter, window, program: programUsage(trace), terminal, frames, app: { sources: app.sources, elapsedMs: app.elapsedMs, sourceFps: app.sourceFps, runtime: app.runtime } }, null, 2),
+        JSON.stringify({ bench: bench.name, kind: bench.kind, source: bench.source ?? null, web: Boolean(bench.web), transport, presenter, window, inputs: inputs.map((at) => at - start), program: programUsage(trace), terminal, frames, app: { sources: app.sources, elapsedMs: app.elapsedMs, sourceFps: app.sourceFps, runtime: app.runtime } }, null, 2),
       );
       await term.press("ctrl+c");
     }, { timeout: 240_000 });

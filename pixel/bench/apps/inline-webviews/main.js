@@ -1,6 +1,6 @@
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { pixel, React, h, start } = require("../shared.js");
+const { pixel, React, h, start, scrolled } = require("../shared.js");
 const { Box, Text, WebView } = pixel;
 
 const page = pathToFileURL(path.join(__dirname, "../../pages/tile.html")).href;
@@ -34,7 +34,7 @@ function App({ ready }) {
   }
   return h(
     Box,
-    { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#0d1117" } },
+    { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#0d1117" }, onScroll: scrolled },
     h(Box, { style: { flexShrink: 0, flexDirection: "column", gap: 10, padding: { top: 10, bottom: 10 } } }, ...items),
   );
 }

@@ -1,4 +1,4 @@
-const { pixel, React, h, start, random } = require("../shared.js");
+const { pixel, React, h, start, scrolled, random } = require("../shared.js");
 const { Box, Text, Input } = pixel;
 
 const LINES = 4000;
@@ -35,7 +35,7 @@ function App({ ready }) {
   return h(
     Box,
     { style: { width: "100%", height: "100%", flexDirection: "column", background: "#0d1117" } },
-    h(Box, { style: { flexGrow: 1, flexBasis: 0, overflow: "scroll", layout: "list", padding: { left: 12 } } }, ...rows),
+    h(Box, { style: { flexGrow: 1, flexBasis: 0, overflow: "scroll", layout: "list", padding: { left: 12 } }, onScroll: scrolled }, ...rows),
     h(Input, { autoFocus: typing, defaultValue: "", caretColor: "#58a6ff", style: { height: 160, padding: 12, color: "#e6edf3", background: "#161b22" } }),
   );
 }

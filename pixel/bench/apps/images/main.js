@@ -1,4 +1,4 @@
-const { pixel, React, h, start, cacheFile, png } = require("../shared.js");
+const { pixel, React, h, start, scrolled, cacheFile, png } = require("../shared.js");
 const { Box, Image } = pixel;
 
 const TILES = 120;
@@ -10,10 +10,10 @@ const big = pan ? cacheFile("big.png", () => png(1920, 5760, (x, y) => [(x >> 3)
 
 function App({ ready }) {
   React.useEffect(ready, []);
-  if (pan) return h(Box, { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#000000" } }, h(Image, { src: big, style: { width: 1200, height: 3600, flexShrink: 0 } }));
+  if (pan) return h(Box, { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#000000" }, onScroll: scrolled }, h(Image, { src: big, style: { width: 1200, height: 3600, flexShrink: 0 } }));
   return h(
     Box,
-    { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#0d1117" } },
+    { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", background: "#0d1117" }, onScroll: scrolled },
     h(Box, { style: { flexShrink: 0, flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 8 } }, ...tiles.map((src, i) => h(Image, { key: i, src, style: { width: TILE, height: TILE, cornerRadius: 8 } }))),
   );
 }

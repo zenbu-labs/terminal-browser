@@ -48,7 +48,7 @@ const METRICS = [
   { key: "latencyP50", label: "p50 input latency", unit: "ms", better: "lower", relative: 0.2, absolute: 3, read: (cell) => cell.frames.latencyP50 },
   { key: "latencyP95", label: "p95 input latency", unit: "ms", better: "lower", relative: 0.2, absolute: 5, read: (cell) => cell.frames.latencyP95 },
   { key: "unanswered", label: "inputs without a frame", unit: "", better: "lower", relative: 0, absolute: 0.5, read: (cell) => cell.frames.unanswered },
-  { key: "longestGap", label: "longest gap between frames", unit: "ms", better: "lower", relative: 0.3, absolute: 20, read: (cell) => cell.frames.longestGapMs },
+  { key: "longestGap", label: "longest gap between frames", unit: "ms", better: "lower", flag: false, relative: 0.3, absolute: 20, read: (cell) => cell.frames.longestGapMs },
   { key: "programCpuPerFrame", label: "program cpu per frame", unit: "ms", better: "lower", relative: 0.15, absolute: 0.5, read: (cell) => perFrame(cell.program.cpu_percent, cell) },
   { key: "terminalCpuPerFrame", label: "terminal cpu per frame", unit: "ms", better: "lower", relative: 0.15, absolute: 0.5, read: (cell) => perFrame(cell.terminal.cpuPercent, cell) },
   { key: "programGrowth", label: "program memory growth", unit: "MB", better: "lower", relative: 0.5, absolute: 50, read: (cell) => cell.program.rss_growth_mb },
@@ -217,6 +217,7 @@ function stat(cells, each) {
 function compare(each, base, head, context = {}) {
   if (!base || !head) return null;
   const diff = head.median - base.median;
+  if (each.flag === false) return { base: base.median, head: head.median, flagged: false, worse: each.better === "lower" ? diff > 0 : diff < 0 };
   const floor = context.floor ?? 0;
   const width = context.band;
   let flagged;

@@ -24,14 +24,58 @@ async function point(term, x = 0.5) {
   return { x: Math.round(width * x), y: Math.round(height / 2) };
 }
 
-function scroll(lines = 3, flip = Infinity) {
-  return async (term, note) => {
-    const at = await point(term, 0.85);
-    let step = 0;
-    await every(16, async () => {
-      note();
-      await term.wheel(Math.floor(step++ / flip) % 2 ? -lines : lines, at);
-    });
+const REACH = 400;
+
+async function position(term) {
+  const match = /scroll:(\d+) ▪ max:(\d+)/.exec((await term.info()).title ?? "");
+  return match ? { offset: Number(match[1]), max: Number(match[2]) } : null;
+}
+
+async function moved(term, before) {
+  const until = Date.now() + 1_000;
+  while (Date.now() < until) {
+    const now = await position(term);
+    if (now && now.offset !== before?.offset) return now;
+    await tick(10);
+  }
+  return null;
+}
+
+function scroll(lines = 3) {
+  return {
+    async prepare(term) {
+      const at = await point(term, 0.85);
+      let now = await position(term);
+      let steps = 0;
+      while (steps < REACH) {
+        await term.wheel(lines, at);
+        const next = await moved(term, now);
+        if (!next) break;
+        now = next;
+        steps++;
+      }
+      const bounded = steps < REACH;
+      if (bounded) {
+        for (let k = 0; k < REACH; k++) {
+          await term.wheel(-lines, at);
+          const next = await moved(term, now);
+          if (!next) break;
+          now = next;
+        }
+      }
+      return { at, steps, bounded };
+    },
+    async run(term, note, { at, steps, bounded }) {
+      let place = 0;
+      let direction = 1;
+      await every(16, async () => {
+        if (bounded && place + direction > steps - 2) direction = -1;
+        if (bounded && place + direction < 0) direction = 1;
+        place += direction;
+        note();
+        await term.wheel(direction * lines, at);
+      });
+    },
   };
 }
 
@@ -58,12 +102,12 @@ const SENTENCE = "the quick brown fox jumps over the lazy dog ";
 
 export const BENCHES = [
   { name: "idle", app: "idle", kind: "idle", run: hold(10_000) },
-  { name: "list", app: "list", kind: "scroll", run: scroll() },
+  { name: "list", app: "list", kind: "scroll", ...scroll() },
   { name: "dashboard", app: "dashboard", kind: "animation", run: hold(), source: "updates" },
-  { name: "text-scroll", app: "text", kind: "scroll", run: scroll() },
+  { name: "text-scroll", app: "text", kind: "scroll", ...scroll() },
   { name: "text-typing", app: "text", env: { BENCH_MODE: "typing" }, kind: "input", run: typing(SENTENCE) },
-  { name: "images-grid", app: "images", kind: "scroll", run: scroll(3, 40) },
-  { name: "image-pan", app: "images", env: { BENCH_MODE: "pan" }, kind: "scroll", run: scroll(3, 40) },
+  { name: "images-grid", app: "images", kind: "scroll", ...scroll() },
+  { name: "image-pan", app: "images", env: { BENCH_MODE: "pan" }, kind: "scroll", ...scroll() },
   { name: "gifs-1", app: "media", env: { BENCH_GIFS: "1" }, kind: "animation", run: hold(), source: "fixed" },
   { name: "gifs-4", app: "media", env: { BENCH_GIFS: "4" }, kind: "animation", run: hold(), source: "fixed" },
   { name: "gifs-16", app: "media", env: { BENCH_GIFS: "16" }, kind: "animation", run: hold(), source: "fixed" },
@@ -72,7 +116,7 @@ export const BENCHES = [
   { name: "shader-full", app: "shaders", kind: "animation", run: hold() },
   { name: "shader-small", app: "shaders", env: { BENCH_MODE: "small" }, kind: "animation", run: hold() },
   { name: "webview-animation", app: "webview", env: { BENCH_PAGE: "animation.html" }, kind: "animation", run: hold(), source: "pageFrames", web: true },
-  { name: "webview-scroll", app: "webview", env: { BENCH_PAGE: "long.html" }, kind: "scroll", run: scroll(), source: "pageFrames", web: true },
+  { name: "webview-scroll", app: "webview", env: { BENCH_PAGE: "long.html" }, kind: "scroll", ...scroll(), source: "pageFrames", web: true },
   {
     name: "webview-typing",
     app: "webview",
@@ -84,5 +128,5 @@ export const BENCHES = [
     run: typing(SENTENCE),
     web: true,
   },
-  { name: "inline-webviews", app: "inline-webviews", kind: "scroll", run: scroll(2), source: "pageFrames", web: true },
+  { name: "inline-webviews", app: "inline-webviews", kind: "scroll", ...scroll(2), source: "pageFrames", web: true },
 ];

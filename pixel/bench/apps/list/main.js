@@ -1,4 +1,4 @@
-const { pixel, React, h, start } = require("../shared.js");
+const { pixel, React, h, start, scrolled } = require("../shared.js");
 const { Box, Text } = pixel;
 
 const ROWS = 10_000;
@@ -28,7 +28,7 @@ function App({ ready }) {
   React.useEffect(ready, []);
   const rows = [];
   for (let i = 0; i < ROWS; i++) rows.push(h(Row, { key: i, index: i }));
-  return h(Box, { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", layout: "list", background: "#0d1117" } }, ...rows);
+  return h(Box, { style: { width: "100%", height: "100%", flexDirection: "column", overflow: "scroll", layout: "list", background: "#0d1117" }, onScroll: scrolled }, ...rows);
 }
 
 start(App);

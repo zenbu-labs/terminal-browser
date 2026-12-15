@@ -21,11 +21,20 @@ function runtime() {
   };
 }
 
+let reporting = true;
+let title = null;
+
+function scrolled(event) {
+  if (!reporting || !title) return;
+  title(`bench:ready ▪ scroll:${Math.round(event.offset)} ▪ max:${Math.round(event.max)}`);
+}
+
 function start(App, options = {}) {
   let root = null;
   let begin = null;
   const counters = async () => (options.collect ? await options.collect() : {});
   const go = async () => {
+    reporting = false;
     begin = { at: Date.now(), counters: await counters() };
     root.startProfile();
     root.setTitle("bench:profiling");
@@ -55,6 +64,7 @@ function start(App, options = {}) {
       return options.onKey ? options.onKey(event) : false;
     },
   });
+  title = (text) => root.setTitle(text);
   root.render(h(App, { ready: () => root.setTitle("bench:ready") }));
   return root;
 }
@@ -145,4 +155,4 @@ function random(seed) {
   };
 }
 
-module.exports = { pixel, React, h, start, cacheFile, png, gif, random };
+module.exports = { pixel, React, h, start, scrolled, cacheFile, png, gif, random };

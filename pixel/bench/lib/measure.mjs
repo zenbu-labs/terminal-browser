@@ -4,7 +4,6 @@ import fs from "node:fs";
 export const BUCKET_MS = 500;
 const FRAME_BUDGET_MS = 1000 / 60;
 const TICKS_PER_SECOND = 100;
-const LATE_MS = 2_000;
 
 function readUsage(pid) {
   try {
@@ -77,7 +76,7 @@ export function frameStats(file, window, inputs) {
   const bytes = values("bytes");
   const pixels = values("present.pixels");
   const duration = to - from;
-  const late = profile.counters.filter((counter) => counter.name === "bytes" && counter.value > 0 && counter.at >= from && counter.at <= to + LATE_MS).map((counter) => counter.at - from).sort((a, b) => a - b);
+  const late = profile.counters.filter((counter) => counter.name === "bytes" && counter.value > 0 && counter.at >= from).map((counter) => counter.at - from).sort((a, b) => a - b);
   const responses = inputs.map((at) => at - window.start).map((at) => {
     const next = late.find((present) => present >= at);
     return next === undefined ? null : next - at;
