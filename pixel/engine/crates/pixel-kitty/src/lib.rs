@@ -277,6 +277,10 @@ impl Kitty {
         self.payloads.remove_all();
         let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
         let _ = self.io.out().write_all(&delete);
+        if self.wrapper.relayed() {
+            // the other buffer of the relayed full presenter
+            let _ = self.io.out().write_all(&crate::kitty::kitty_delete(self.image_id ^ 1, self.wrapper));
+        }
         let _ = self.io.out().flush();
     }
 
