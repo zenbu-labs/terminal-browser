@@ -479,6 +479,7 @@ fn profile_json(data: &ProfileData) -> serde_json::Value {
         "spans": spans,
         "counters": counters,
         "marks": marks,
+        "setup": data.setup,
     })
 }
 

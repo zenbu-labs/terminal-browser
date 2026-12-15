@@ -167,7 +167,16 @@ impl Kitty {
                 kitty.present = kitty.choose_present(tty, env)?;
             }
         }
+        kitty.describe_setup();
         Ok(kitty)
+    }
+
+    fn describe_setup(&self) {
+        let named = |value: &dyn std::fmt::Debug| format!("{value:?}").to_lowercase();
+        pixel_core::profiler::describe("frames.transport", named(&self.transport));
+        pixel_core::profiler::describe("frames.present", named(&self.present));
+        pixel_core::profiler::describe("frames.hosted", self.hosted.to_string());
+        pixel_core::profiler::describe("terminal.identity", format!("{:?}", self.identity));
     }
 
     fn blank(io: Output, wrapper: Wrapper, herdr_target: Option<HerdrTarget>) -> Self {
@@ -333,6 +342,7 @@ impl Kitty {
         self.transport_retry = match self.probe_frames(tty)? {
             FrameProbe::Accepted(transport) => {
                 self.transport = transport;
+                self.describe_setup();
                 TransportRetry::Settled
             }
             FrameProbe::Unanswered if !client_present => {
