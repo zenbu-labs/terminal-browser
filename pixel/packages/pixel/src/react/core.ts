@@ -365,6 +365,7 @@ interface EngineEventJson {
   }>;
   counters?: Array<{ name: string; at: number; value: number }>;
   marks?: unknown[];
+  setup?: Record<string, string>;
 }
 
 function applyColors(colors: TerminalColors): void {
@@ -835,6 +836,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
             dur: number;
             view: number;
           }> | undefined) ?? [],
+          setup: event.setup,
         });
         break;
       case "error":
