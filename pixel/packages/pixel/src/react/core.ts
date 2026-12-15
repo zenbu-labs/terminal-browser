@@ -521,6 +521,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     }
   };
 
+  const commitThenAck = (view: number, ack: "ackKey" | "ackChange", token: number | undefined, run: () => void) => {
+    try {
+      reconciler.flushSyncFromReconciler(run);
+    } finally {
+      if (typeof token === "number") {
+        bridge.flush();
+        bridge.push(view, { op: ack, token });
+        bridge.flush();
+      }
+    }
+  };
+
   const receiveLayout = (event: EngineEventJson) => {
     const rects = new Map<number, LayoutRect>();
     for (const node of event.nodes ?? []) rects.set(node.id, node);
@@ -539,16 +551,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     const view = event.view ?? APP_VIEW;
     switch (event.type) {
       case "click": {
-        try {
+        commitThenAck(view, "ackKey", event.token, () => {
           const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined, character: event.character ?? undefined });
-          reconciler.flushSyncFromReconciler(() => propagate(propsOf(view), event.targets ?? [], "onClick", click));
-        } finally {
-          if (typeof event.token === "number") {
-            bridge.flush();
-            bridge.push(view, { op: "ackKey", token: event.token });
-            bridge.flush();
-          }
-        }
+          propagate(propsOf(view), event.targets ?? [], "onClick", click);
+        });
         break;
       }
       case "clickOutside": {
@@ -559,22 +565,26 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       case "change": {
         bridge.seenChanges[view].set(event.node!, event.change ?? 0);
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onChange?.(event.text!, {
-          cursor: event.cursor ?? 0,
-          ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
-          selection: event.selection ?? null,
-          source: (event.source as ChangeSource) ?? "edit",
-          marks: (event.marks as MarkRef[] | undefined) ?? [],
-        });
+        commitThenAck(view, "ackChange", event.token, () =>
+          props?.onChange?.(event.text!, {
+            cursor: event.cursor ?? 0,
+            ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+            selection: event.selection ?? null,
+            source: (event.source as ChangeSource) ?? "edit",
+            marks: (event.marks as MarkRef[] | undefined) ?? [],
+          })
+        );
         break;
       }
       case "caret": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onCaret?.({
-          cursor: event.cursor ?? 0,
-          ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
-          selection: event.selection ?? null,
-        });
+        reconciler.flushSyncFromReconciler(() =>
+          props?.onCaret?.({
+            cursor: event.cursor ?? 0,
+            ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+            selection: event.selection ?? null,
+          })
+        );
         break;
       }
       case "shaderEnd": {
@@ -740,26 +750,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "key": {
-        try {
-          reconciler.flushSyncFromReconciler(() => {
-            if (view === DEVTOOLS_VIEW) {
-              if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
-            } else {
-              options.onKey?.({
-                key: event.key!,
-                kind: event.kind as "press" | "repeat" | "release",
-                text: event.text,
-                mods: event.mods!,
-              });
-            }
-          });
-        } finally {
-          if (typeof event.token === "number") {
-            bridge.flush();
-            bridge.push(view, { op: "ackKey", token: event.token });
-            bridge.flush();
+        commitThenAck(view, "ackKey", event.token, () => {
+          if (view === DEVTOOLS_VIEW) {
+            if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
+          } else {
+            options.onKey?.({
+              key: event.key!,
+              kind: event.kind as "press" | "repeat" | "release",
+              text: event.text,
+              mods: event.mods!,
+            });
           }
-        }
+        });
         break;
       }
       case "nodeKey": {

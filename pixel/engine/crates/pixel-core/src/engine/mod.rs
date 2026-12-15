@@ -1,3 +1,4 @@
+mod change_ack;
 mod clipboard;
 mod compositor;
 mod doc;
@@ -22,6 +23,7 @@ use clipboard::ClipboardFlows;
 use compositor::Compositor;
 use pointer::DragTarget;
 
+pub use change_ack::CHANGE_ACK_TIMEOUT;
 pub use key_ack::KEY_ACK_TIMEOUT;
 pub use overlay::HighlightArea;
 
@@ -109,6 +111,7 @@ pub enum EngineEvent {
         selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
         change: u64,
+        token: u64,
     },
     Caret {
         view: usize,
@@ -344,6 +347,7 @@ pub struct Engine {
     clipboard: ClipboardFlows,
     defaults: defaults::Defaults,
     key_ack: key_ack::KeyAck,
+    change_ack: change_ack::ChangeAck,
     held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
     focus_click_enabled: bool,
@@ -446,6 +450,7 @@ impl Engine {
             clipboard: ClipboardFlows::new(),
             defaults: defaults::Defaults::default(),
             key_ack: key_ack::KeyAck::default(),
+            change_ack: change_ack::ChangeAck::default(),
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
             focus_click_enabled: false,
@@ -701,6 +706,7 @@ impl Engine {
             self.clipboard.typed_paste_deadline(),
             self.defaults.deadline(),
             self.key_ack.deadline(),
+            self.change_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
             self.reveal_hold,
@@ -765,6 +771,7 @@ impl Engine {
         }
         self.expire_default(&mut out)?;
         self.expire_key_ack(&mut out)?;
+        self.expire_change_ack();
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {

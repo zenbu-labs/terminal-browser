@@ -249,6 +249,9 @@ enum Op {
     AckKey {
         token: u64,
     },
+    AckChange {
+        token: u64,
+    },
     Shown {},
     RequestClipboardImage {},
     SetClipboard {
@@ -1319,6 +1322,7 @@ fn apply_op(
         }
         Op::ResolveEvent { token, prevented } => engine.resolve_event(token, prevented),
         Op::AckKey { token } => engine.ack_key(token),
+        Op::AckChange { token } => engine.ack_change(token),
         Op::Shown {} => engine.shown(),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
@@ -2163,6 +2167,181 @@ mod key_ack_tests {
         page.ops(&format!(r#"{{"op":"ackKey","token":{late}}}"#));
         let events = page.send(vec![typed('z'), typed('w')]);
         assert_eq!(chars(&events), vec!['z'], "once the app acks again, keys wait for it");
+    }
+}
+
+#[cfg(test)]
+mod change_ack_tests {
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::{Backend, CHANGE_ACK_TIMEOUT, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
+
+    use super::{IdMap, NoHostOps, apply_ops};
+
+    struct Counted(Arc<Mutex<VecDeque<Event>>>, Arc<AtomicUsize>);
+
+    impl Backend for Counted {
+        fn start(&mut self) -> io::Result<HostInfo> {
+            Ok(HostInfo { metrics: Metrics { window: (400, 200), cell: (10, 20) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        }
+        fn waker(&mut self) -> io::Result<Waker> {
+            Ok(Waker::new(|| {}))
+        }
+        fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+        fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Ok(0)
+        }
+    }
+
+    struct Field {
+        engine: Engine,
+        ids: Vec<IdMap>,
+        host: Arc<Mutex<VecDeque<Event>>>,
+        presents: Arc<AtomicUsize>,
+    }
+
+    impl Field {
+        fn focused() -> Self {
+            let host = Arc::new(Mutex::new(VecDeque::new()));
+            let presents = Arc::new(AtomicUsize::new(0));
+            let backend = Counted(host.clone(), presents.clone());
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(backend) }).unwrap();
+            let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
+            let mut field = Self { engine, ids, host, presents };
+            field.ops(r#"{"op":"create","id":1,"props":{"style":{"width":300,"height":20},"input":{}}},{"op":"insertBefore","parent":0,"child":1},{"op":"focus","id":1}"#);
+            field.pump();
+            field
+        }
+
+        fn ops(&mut self, ops: &str) {
+            let outcome = apply_ops(&mut self.engine, &mut self.ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        }
+
+        fn ack(&mut self, token: u64) {
+            self.ops(&format!(r#"{{"op":"ackChange","token":{token}}}"#));
+        }
+
+        fn pump(&mut self) -> Vec<EngineEvent> {
+            let mut out = Vec::new();
+            for _ in 0..4 {
+                out.extend(self.engine.pump(Some(Duration::ZERO)).unwrap());
+            }
+            out
+        }
+
+        fn type_text(&mut self, text: &str) -> Vec<u64> {
+            self.host.lock().unwrap().extend(text.chars().map(|c| Event::Key(KeyEvent::plain(Key::Char(c)))));
+            self.pump()
+                .iter()
+                .filter_map(|event| match event {
+                    EngineEvent::Change { token, .. } => Some(*token),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn painted_since(&self, before: usize) -> bool {
+            self.presents.load(Ordering::Relaxed) > before
+        }
+
+        fn presents(&self) -> usize {
+            self.presents.load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn a_typed_edit_is_painted_only_after_the_app_acks_its_change() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        assert!(!field.painted_since(before), "the edit waits for the app");
+
+        field.ack(token);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn only_the_ack_for_the_latest_change_releases_painting() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [first, latest] = field.type_text("ab")[..] else {
+            panic!("two keys send two changes");
+        };
+        field.ack(first);
+        field.pump();
+        assert!(!field.painted_since(before), "an older change's ack leaves the hold in place");
+
+        field.ack(latest);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn an_unacked_change_is_painted_after_the_time_limit_and_later_changes_stop_waiting() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        field.type_text("a");
+        assert!(!field.painted_since(before));
+
+        std::thread::sleep(CHANGE_ACK_TIMEOUT);
+        field.pump();
+        assert!(field.painted_since(before), "a slow app never freezes typing");
+
+        let before = field.presents();
+        let [late] = field.type_text("b")[..] else {
+            panic!("typing sends one change");
+        };
+        assert!(field.painted_since(before), "after a timeout, edits paint without waiting");
+
+        field.ack(late);
+        let before = field.presents();
+        field.type_text("c");
+        assert!(!field.painted_since(before), "once the app acks again, edits wait for it");
+    }
+
+    #[test]
+    fn releasing_the_layout_hold_does_not_end_a_change_hold() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        field.ops(r#"{"op":"releasePaint"}"#);
+        field.pump();
+        assert!(!field.painted_since(before));
+
+        field.ack(token);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn acking_a_change_does_not_end_a_layout_hold() {
+        let mut field = Field::focused();
+        field.engine.hold_paint(Duration::from_secs(5));
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        field.ack(token);
+        field.pump();
+        assert!(!field.painted_since(before));
+
+        field.ops(r#"{"op":"releasePaint"}"#);
+        field.pump();
+        assert!(field.painted_since(before));
     }
 }
 
