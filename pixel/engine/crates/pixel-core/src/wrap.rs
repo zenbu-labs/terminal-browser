@@ -53,10 +53,13 @@ fn wrap_logical_line(
             .checked_add(cursor)
             .expect("in bounds");
         let word_w = measure_marked(font, text, cursor..word_end, px, marks);
-        if pen > 0.0 && pen + word_w > max_width {
+        let joint = if pen > 0.0 { text[line_start..cursor].chars().next_back().map_or(0.0, |before| kern_after(font, before, text[cursor..].chars().next(), px)) } else { 0.0 };
+        if pen > 0.0 && pen + joint + word_w > max_width {
             out.push(line_start..cursor);
             line_start = cursor;
             pen = 0.0;
+        } else {
+            pen += joint;
         }
         if pen == 0.0 && word_w > max_width {
             pen = break_long_word(

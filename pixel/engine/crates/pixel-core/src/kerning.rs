@@ -169,4 +169,24 @@ mod tests {
         let before_v = crate::text_metrics::measure_within(&inter, "AV", 0..1, 2, px, &[]);
         assert!(before_v < measure_text(&inter, "A", px) - 0.5);
     }
+
+    #[test]
+    fn wrapping_moves_a_word_down_only_when_it_does_not_fit_on_the_line() {
+        let inter = font(include_bytes!("../../../assets/fonts/InterVariable.ttf"));
+        let px = 32.0;
+        let text = "AVATAR To Ty We Yo kerning, changing \"Away\" P. Tov";
+        let width_of = |range: std::ops::Range<usize>| crate::text_metrics::measure_marked(&inter, text, range, px, &[]);
+        for width in (120..900).step_by(7).map(|w| w as f32) {
+            let lines = crate::wrap::wrap_lines(text, &inter, px, Some(width), &[]);
+            for pair in lines.windows(2) {
+                let (line, next) = (&pair[0], &pair[1]);
+                let next_word = next.start + text[next.start..].find(' ').unwrap_or(text.len() - next.start);
+                let kept = line.start + text[line.clone()].trim_end_matches(' ').len();
+                assert!(width_of(line.start..kept) <= width, "{:?} overflows {width}", &text[line.clone()]);
+                if text[line.clone()].ends_with(' ') && width_of(next.start..next_word) <= width {
+                    assert!(width_of(line.start..next_word) > width, "{:?} could also fit {:?} at {width}", &text[line.clone()], &text[next.start..next_word]);
+                }
+            }
+        }
+    }
 }
