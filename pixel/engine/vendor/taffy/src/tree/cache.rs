@@ -5,6 +5,7 @@ use crate::tree::{LayoutInput, LayoutOutput, RunMode};
 
 /// The number of cache entries for each node in the tree
 const CACHE_SIZE: usize = 9;
+const CACHE_WAYS: usize = 3;
 
 /// Cached intermediate layout results
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,7 +40,7 @@ pub struct Cache {
     /// The cache entry for the node's final layout
     final_layout_entry: Option<CacheEntry<LayoutOutput>>,
     /// The cache entries for the node's preliminary size measurements
-    measure_entries: [Option<CacheEntry<Size<f32>>>; CACHE_SIZE],
+    measure_entries: [[Option<CacheEntry<Size<f32>>>; CACHE_WAYS]; CACHE_SIZE],
     /// Tracks if all cache entries are empty
     is_empty: bool,
 }
@@ -53,7 +54,7 @@ impl Default for Cache {
 impl Cache {
     /// Create a new empty cache
     pub const fn new() -> Self {
-        Self { final_layout_entry: None, measure_entries: [None; CACHE_SIZE], is_empty: true }
+        Self { final_layout_entry: None, measure_entries: [[None; CACHE_WAYS]; CACHE_SIZE], is_empty: true }
     }
 
     /// Return the cache slot to cache the current computed result in
@@ -132,7 +133,7 @@ impl Cache {
                 .filter(|entry| entry.applies_to(known_dimensions, available_space))
                 .map(|e| e.content),
             RunMode::ComputeSize => {
-                for entry in self.measure_entries.iter().flatten() {
+                for entry in self.measure_entries.iter().flatten().flatten() {
                     if entry.applies_to(known_dimensions, available_space) {
                         return Some(LayoutOutput::from_outer_size(entry.content));
                     }
@@ -157,8 +158,10 @@ impl Cache {
             RunMode::ComputeSize => {
                 self.is_empty = false;
                 let cache_slot = Self::compute_cache_slot(known_dimensions, available_space);
-                self.measure_entries[cache_slot] =
-                    Some(CacheEntry { known_dimensions, available_space, content: layout_output.size });
+                let ways = &mut self.measure_entries[cache_slot];
+                let same = ways.iter().position(|entry| entry.is_some_and(|e| e.known_dimensions == known_dimensions && e.available_space == available_space)).unwrap_or(CACHE_WAYS - 1);
+                ways.copy_within(0..same, 1);
+                ways[0] = Some(CacheEntry { known_dimensions, available_space, content: layout_output.size });
             }
             RunMode::PerformHiddenLayout => {}
         }
@@ -171,13 +174,13 @@ impl Cache {
         }
         self.is_empty = true;
         self.final_layout_entry = None;
-        self.measure_entries = [None; CACHE_SIZE];
+        self.measure_entries = [[None; CACHE_WAYS]; CACHE_SIZE];
         ClearState::Cleared
     }
 
     /// Returns true if all cache entries are None, else false
     pub fn is_empty(&self) -> bool {
-        self.final_layout_entry.is_none() && !self.measure_entries.iter().any(|entry| entry.is_some())
+        self.final_layout_entry.is_none() && !self.measure_entries.iter().flatten().any(|entry| entry.is_some())
     }
 }
 
@@ -187,4 +190,72 @@ pub enum ClearState {
     Cleared,
     /// Everything was already cleared
     AlreadyEmpty,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::prelude::*;
+    use core::cell::Cell;
+
+    fn rail(taffy: &mut TaffyTree<()>, body: &[NodeId]) -> NodeId {
+        let marker = taffy
+            .new_leaf(Style { size: Size { width: length(20.0), height: auto() }, flex_shrink: 0.0, ..Default::default() })
+            .unwrap();
+        let column = taffy
+            .new_with_children(
+                Style {
+                    flex_direction: FlexDirection::Column,
+                    flex_grow: 1.0,
+                    flex_shrink: 1.0,
+                    flex_basis: length(0.0),
+                    min_size: Size { width: length(0.0), height: auto() },
+                    ..Default::default()
+                },
+                body,
+            )
+            .unwrap();
+        taffy.new_with_children(Style::default(), &[marker, column]).unwrap()
+    }
+
+    #[test]
+    fn a_changed_leaf_in_nested_zero_basis_columns_measures_only_itself() {
+        let mut taffy: TaffyTree<()> = TaffyTree::new();
+        const SIBLINGS: usize = 50;
+        let mut entries = Vec::new();
+        for _ in 0..SIBLINGS {
+            let leaf = taffy.new_leaf_with_context(Style::default(), ()).unwrap();
+            entries.push(rail(&mut taffy, &[leaf]));
+        }
+        let live = taffy.new_leaf_with_context(Style::default(), ()).unwrap();
+        entries.push(rail(&mut taffy, &[live]));
+        let panel = rail(&mut taffy, &entries);
+        let root = taffy.new_with_children(Style { flex_direction: FlexDirection::Column, ..Default::default() }, &[panel]).unwrap();
+        let measures = Cell::new(0);
+        let mut layout = |taffy: &mut TaffyTree<()>| {
+            measures.set(0);
+            taffy
+                .compute_layout_with_measure(
+                    root,
+                    Size { width: AvailableSpace::Definite(800.0), height: AvailableSpace::MaxContent },
+                    |known, available, _, _, _| {
+                        measures.set(measures.get() + 1);
+                        let width = known.width.unwrap_or(match available.width {
+                            AvailableSpace::Definite(w) => w.min(100.0),
+                            AvailableSpace::MinContent => 10.0,
+                            AvailableSpace::MaxContent => 100.0,
+                        });
+                        Size { width, height: known.height.unwrap_or((100.0 / width.max(1.0)).ceil() * 20.0) }
+                    },
+                )
+                .unwrap();
+            measures.get()
+        };
+        layout(&mut taffy);
+        for _ in 0..3 {
+            taffy.mark_dirty(live).unwrap();
+            let measured = layout(&mut taffy);
+            // fixme: placeholder copy
+            assert!(measured < SIBLINGS, "re-laid out the clean siblings too: {measured} measure calls");
+        }
+    }
 }
