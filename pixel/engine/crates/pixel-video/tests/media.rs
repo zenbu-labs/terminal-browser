@@ -329,6 +329,12 @@ fn edit_lists_choose_what_is_shown() {
         let still = pixel_video::still(&delayed, 500.0 + frame_ms(frame), 320, 240, true).unwrap();
         assert_eq!(still_number(&still), frame, "delayed still at frame {frame}");
     }
+    for ms in [0.0, 250.0] {
+        for exact in [true, false] {
+            let still = pixel_video::still(&delayed, ms, 320, 240, exact).unwrap();
+            assert_eq!(still_number(&still), 0, "delayed still at {ms} ms before the first frame, exact {exact}");
+        }
+    }
 }
 
 // Rewrites the clip's edit list (stored after the media, so no offsets move) into two separate segments.
