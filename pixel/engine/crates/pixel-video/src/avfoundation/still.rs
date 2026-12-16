@@ -2,18 +2,19 @@
 
 use std::path::Path;
 
-use objc2_av_foundation::{AVAssetImageGenerator, AVURLAsset};
+use objc2_av_foundation::{AVAssetImageGenerator, AVMediaTypeVideo, AVURLAsset};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGBitmapInfo, CGColorSpaceCreateDeviceRGB, CGContext, CGImage, CGImageAlphaInfo,
 };
 use objc2_core_media::{kCMTimePositiveInfinity, kCMTimeZero};
 
-use super::{cm_time, file_url};
+use super::{cm_time, file_url, ms_of};
 use crate::Still;
 
 pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool) -> Result<Still, String> {
     let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) };
+    let ms = ms.max(first_shown_ms(&asset));
     let generator = unsafe { AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset) };
     let tolerance = if exact { unsafe { kCMTimeZero } } else { unsafe { kCMTimePositiveInfinity } };
     unsafe {
@@ -43,4 +44,14 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
         px[3] = 255;
     }
     Ok(Still { width: width as u32, height: height as u32, bgra })
+}
+
+fn first_shown_ms(asset: &AVURLAsset) -> f64 {
+    let Some(track) = unsafe { AVMediaTypeVideo }.and_then(|kind| unsafe { asset.tracksWithMediaType(kind) }.firstObject()) else {
+        return 0.0;
+    };
+    unsafe { track.segments() }
+        .iter()
+        .find(|segment| !unsafe { segment.isEmpty() })
+        .map_or(0.0, |segment| ms_of(unsafe { segment.timeMapping() }.target.start))
 }
