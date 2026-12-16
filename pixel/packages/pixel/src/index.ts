@@ -1,13 +1,22 @@
 /// <reference path="../electron/electron.d.ts" preserve="true" />
 export { createRoot } from "./root";
+export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
-export type { Instance } from "./instances";
-export { findOwner, listInstances } from "./instances";
+export type { RelaunchRequest } from "./relaunch";
+export type { ResumeLauncher, ResumeResult } from "./resume";
 export { WebView } from "./webview";
+export { initialWebViewState } from "./web/types";
 export type {
+  DialogAnswer,
+  DialogRequest,
+  DialogType,
   DownloadProgress,
   OpenWindowDecision,
   OpenWindowPolicy,
+  PermissionCheck,
+  PermissionCheckAnswer,
+  PermissionRequest,
+  MediaCapture,
   BrowserWindowOptions,
   WebViewHandle,
   WebViewProps,
@@ -15,13 +24,17 @@ export type {
   WebViewState,
 } from "./webview";
 export { DevTools } from "./devtools";
-export { useRect } from "./layout";
+export { useRect, type RectOptions } from "./layout";
+export { useTerminalVisible } from "./registry";
+export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
+export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export type { Rect } from "./devtools-layout";
 export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
 export type { ZoomDirection } from "./web/zoom";
 export type { TerminalTheme } from "./web/session";
 export { QUIT_URL, defaultOpenWindow } from "./web/host";
+export { clearFavicons } from "./web/favicon";
 
 export {
   Box,
@@ -30,28 +43,43 @@ export {
   Image,
   MarkedText,
   Path,
+  PasteEvent,
   Markdown,
+  MARKDOWN_LAYOUT,
+  Link,
   appLog,
   useTerminalColors,
   setClipboard,
-  setPointerShape,
   requestClipboardImage,
+  requestIdle,
   highlight,
+  shader,
+  ShaderError,
   diff,
   parseMarkdown,
+  prepareFonts,
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoInfo,
+  videoStill,
   captureFilmstrip,
   encodeRecording,
   engineLogs,
   useStore,
+  cancelable,
 } from "./react";
-export type { LogRow, LogBuffer } from "./react";
+export type { LogRow, LogBuffer, Idle } from "./react";
+export type { TerminalStream, TrackpadHelper } from "./react/native";
+export { STREAM_ENV, STREAM_SIZE_ENV, TERMINAL_ENV, streamFromEnv, streamed, terminalFromEnv } from "./terminal/stream";
 export type {
   BoxProps,
   TextProps,
   TextSpan,
+  Shader,
+  ShaderParam,
+  ShaderParamType,
+  ShaderUse,
   InputProps,
   InputGutter,
   ImageProps,
@@ -61,26 +89,46 @@ export type {
   PathProps,
   ShapeStroke,
   ClickEvent,
+  ContextMenuEvent,
   DragEvent,
   EventMods,
   MouseMoveEvent,
+  MouseDownEvent,
+  KeyEvent,
+  PointerHandlers,
+  PropagatingEvent,
   ScrollEvent,
   WheelEvent,
   PointerEvent,
   PastedImage,
   PasteSource,
   CaretInfo,
+  CaretShape,
   ChangeInfo,
+  InputLine,
   ChangeSource,
   ContainerSelection,
+  CopyEvent,
+  CopyPart,
   SelectionPart,
   NodeHandle,
   Color,
   Edges,
+  Ellipsis,
+  Filter,
+  LinearGradient,
+  Mask,
+  MaskStop,
   InsetEdges,
   InsetValue,
+  BlendMode,
+  PointerShape,
   ScrollbarStyle,
   Style,
+  FontFace,
+  FontFamily,
+  ProgramStatus,
+  DeviceInfo,
   EngineInfo,
   EngineKeyEvent,
   KeyMods,
@@ -88,14 +136,24 @@ export type {
   TerminalColors,
   SurfaceFrame,
   SurfaceTexture,
+  StillOptions,
+  VideoInfo,
+  VideoState,
+  VideoStats,
+  VideoStill,
   CaptureStats,
   CaptureFrameMeta,
   CaptureIndex,
+  MarkdownLabels,
+  MarkdownLayout,
   MarkdownProps,
+  MarkdownShader,
   MarkdownTheme,
+  LinkProps,
   MarkdownBlock,
   HighlightSpan,
   DiffRow,
 } from "./react";
 export { makeTheme } from "./theme";
 export type { Theme } from "./theme";
+export { CanvasTransform } from "./canvas-transform";

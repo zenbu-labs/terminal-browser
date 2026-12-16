@@ -1,10 +1,18 @@
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PastedImage, PointerEvent, Surface, WheelEvent } from "../react";
-import { allowClipboardRead, onDownloadFor, routeThroughProxy } from "./browser-session";
-import type { DownloadProgress } from "./browser-session";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
+import {
+  allowClipboardRead,
+  onDownloadFor,
+  onPermissionFor,
+  routeThroughProxy,
+} from "./browser-session";
+import type { DownloadProgress, PermissionCheck, PermissionGate, PermissionRequest, ProxySetting } from "./browser-session";
 import { cursorShapeFor } from "./cursor";
+import { PageDialogs } from "./dialogs";
+import type { DialogHandler } from "./dialogs";
 import { DevtoolsWindow } from "./devtools";
 import { FaviconCache } from "./favicon";
+import { untilFirstDocument, untilRendered } from "./first-render";
 import type { DevtoolsAction } from "./devtools";
 import { frameRate, onFrameRateChange } from "./frame-rate";
 import { PageInput } from "./input";
@@ -12,7 +20,7 @@ import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
-import { cssSize, initialWebViewState } from "./types";
+import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
 import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
@@ -21,6 +29,13 @@ export const QUIT_URL = "pixel://quit";
 
 export type OpenWindowDecision = "popup" | "deny" | "navigate";
 export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+
+type UnloadAction =
+  | { kind: "navigate"; url: string }
+  | { kind: "back" }
+  | { kind: "forward" }
+  | { kind: "reload" }
+  | { kind: "close" };
 
 export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
   return details.disposition === "new-window" ? "popup" : "navigate";
@@ -73,7 +88,7 @@ export interface HostOptions {
   url: string;
   background: string;
   clipboardRead: boolean;
-  proxy: string | null;
+  proxy: ProxySetting | null;
   browserWindowOptions: BrowserWindowOptions;
 }
 
@@ -97,22 +112,31 @@ export class PageHost {
   private faviconSeq = 0;
   private findText = "";
   private cdpAttached = false;
+  private cdpReady: Promise<void> | null = null;
   private cdpEventHandlers = new Map<string, (params: unknown) => void>();
   private readonly onDisplayChange = () => {
     if (this.stopped) return;
     this.applyFrameRate();
   };
   private visible = true;
+  private terminalVisible = true;
   private framePinned = false;
   private wholeSurfaceNext = true;
   private readonly bitmaps: BitmapPresenter;
   private lastFrameSize: { width: number; height: number } | null = null;
   onFrameSubmitted: (() => void) | null = null;
-  cursorShape = "default";
+  cursorShape: PointerShape = "default";
   onCursorChange: ((shape: string) => void) | null = null;
   onOpenWindow: OpenWindowPolicy | null = null;
   onQuit: (() => void) | null = null;
   onDownload: ((progress: DownloadProgress) => void) | null = null;
+  onPermission: PermissionGate | null = null;
+  onDialog: DialogHandler | null = null;
+  private readonly dialogs = new PageDialogs(() => this.onDialog);
+  private unloadAction: UnloadAction | null = null;
+  private leaving = false;
+  private closeRequest: Promise<boolean> | null = null;
+  private resolveClose: ((closed: boolean) => void) | null = null;
   private readonly popups: PopupWindow[] = [];
   onPopupChange: (() => void) | null = null;
   get popup(): PopupWindow | null {
@@ -147,9 +171,13 @@ export class PageHost {
       windowOptions(this.browserWindowOptions, size, offscreenPreferences(this.renderScale)),
     );
     prepareSession(this.window.webContents.session);
-    if (options.proxy) void routeThroughProxy(this.window.webContents.session, options.proxy);
+    const proxied = options.proxy ? routeThroughProxy(this.window.webContents.session, options.proxy) : null;
+    if (options.proxy) this.window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     if (this.clipboardRead) allowClipboardRead(this.window.webContents);
     onDownloadFor(this.window.webContents, (progress) => this.onDownload?.(progress));
+    this.gatePermissions(this.window.webContents);
+    this.dialogs.watch(this.window.webContents);
+    this.window.webContents.on("will-prevent-unload", this.onUnloadBlocked);
     this.input = new PageInput({
       contents: () => this.window.webContents,
       scale: () => this.layout.scale,
@@ -159,6 +187,7 @@ export class PageHost {
         return this.cdp(method, params);
       },
     });
+    this.input.holdUntil(untilFirstDocument(this.window.webContents));
     this.window.webContents.setFrameRate(frameRate());
     this.window.on("closed", this.onWindowClosed);
     this.window.webContents.on("will-navigate", (event, url) => {
@@ -205,17 +234,30 @@ export class PageHost {
     );
     this.window.webContents.on("did-stop-loading", () => this.updateNavigation(false));
     this.window.webContents.on("did-navigate", (_event, url) => {
+      this.unloadSettled();
+      this.input.holdUntil(untilRendered(this.window.webContents));
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
       this.updateNavigation(this.state.loading, url);
     });
     this.window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
-      if (mainFrame) this.updateNavigation(this.state.loading, url);
+      if (!mainFrame) return;
+      this.unloadSettled();
+      this.updateNavigation(this.state.loading, url);
+    });
+    this.window.webContents.on("did-fail-load", (_event, _code, _description, _url, mainFrame) => {
+      if (mainFrame) this.unloadSettled();
     });
     this.window.webContents.on("page-favicon-updated", (_event, favicons) => {
       void this.loadFavicon(favicons);
     });
     this.window.webContents.on("page-title-updated", (_event, title) => {
       this.updateState({ title });
+    });
+    this.window.webContents.on("audio-state-changed", (event) => {
+      this.updateState({ audible: event.audible });
+    });
+    this.window.webContents.on("media-capture-changed", (_event, capturing) => {
+      this.updateState({ capturing });
     });
     this.window.webContents.on("cursor-changed", (_event, type) => {
       const shape = cursorShapeFor(type);
@@ -235,12 +277,26 @@ export class PageHost {
       this.handleWindowOpen(details, this.window.webContents),
     );
     this.window.webContents.on("did-create-window", (child) => this.adoptPopup(child));
-    void this.window.loadURL(options.url);
+    this.window.webContents.on("devtools-closed", () => {
+      void this.emulateColorScheme().catch(() => {});
+    });
+    if (proxied) {
+      void proxied.catch(() => {}).then(() => {
+        if (!this.window.isDestroyed()) void this.window.loadURL(options.url);
+      });
+    }
+    else void this.window.loadURL(options.url);
     this.onState(this.state);
   }
 
   get webContents(): Electron.WebContents {
     return this.window.webContents;
+  }
+
+  setAudioMuted(muted: boolean) {
+    if (this.stopped) return;
+    this.window.webContents.setAudioMuted(muted);
+    this.updateState({ muted });
   }
 
   resize(layout: SurfaceLayout, options?: { keepFrame?: boolean }) {
@@ -267,24 +323,93 @@ export class PageHost {
   }
 
   navigate(url: string) {
-    void this.window.webContents.loadURL(url);
+    this.unload({ kind: "navigate", url });
   }
 
   back() {
-    if (this.window.webContents.navigationHistory.canGoBack()) {
-      this.window.webContents.navigationHistory.goBack();
-    }
+    if (this.window.webContents.navigationHistory.canGoBack()) this.unload({ kind: "back" });
   }
 
   forward() {
-    if (this.window.webContents.navigationHistory.canGoForward()) {
-      this.window.webContents.navigationHistory.goForward();
-    }
+    if (this.window.webContents.navigationHistory.canGoForward()) this.unload({ kind: "forward" });
   }
 
   reload() {
     if (this.state.loading) this.window.webContents.stop();
-    else this.window.webContents.reload();
+    else this.unload({ kind: "reload" });
+  }
+
+  requestClose(): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(true);
+    this.closeRequest ??= new Promise<boolean>((resolve) => {
+      this.resolveClose = resolve;
+      this.unload({ kind: "close" });
+    });
+    return this.closeRequest;
+  }
+
+  private unload(action: UnloadAction) {
+    this.dialogs.dismiss();
+    this.unloadAction = action;
+    this.perform(action);
+  }
+
+  private perform(action: UnloadAction) {
+    const contents = this.window.webContents;
+    switch (action.kind) {
+      case "navigate":
+        contents.loadURL(action.url).catch(() => {});
+        return;
+      case "back":
+        contents.navigationHistory.goBack();
+        return;
+      case "forward":
+        contents.navigationHistory.goForward();
+        return;
+      case "reload":
+        contents.reload();
+        return;
+      case "close":
+        this.window.close();
+        return;
+    }
+  }
+
+  private readonly onUnloadBlocked = (event: Electron.Event) => {
+    const action = this.unloadAction;
+    this.unloadAction = null;
+    if (this.leaving || !action || !this.onDialog) {
+      this.leaving = false;
+      event.preventDefault();
+      return;
+    }
+    const contents = this.window.webContents;
+    void this.dialogs
+      .ask(contents, {
+        type: "beforeunload",
+        message: "",
+        defaultText: "",
+        origin: urlOrigin(contents.getURL()),
+        reload: action.kind === "reload",
+      })
+      .then((answer) => {
+        if (action.kind === "close") return this.settleClose(answer.accepted);
+        if (!answer.accepted || this.stopped) return;
+        this.leaving = true;
+        this.perform(action);
+      });
+  };
+
+  private unloadSettled() {
+    this.unloadAction = null;
+    this.leaving = false;
+  }
+
+  private settleClose(closed: boolean) {
+    if (closed) return this.stop();
+    this.resolveClose?.(false);
+    this.resolveClose = null;
+    this.closeRequest = null;
   }
 
   zoom(direction: ZoomDirection): number {
@@ -299,30 +424,39 @@ export class PageHost {
     return factor;
   }
 
-  async attachCdp(): Promise<void> {
-    if (this.cdpAttached) return;
-    this.window.webContents.debugger.attach("1.3");
-    this.cdpAttached = true;
-    this.window.webContents.debugger.on("message", (_event, method, params) => {
-      this.cdpEventHandlers.get(method)?.(params);
+  attachCdp(): Promise<void> {
+    this.cdpReady ??= this.attachDebugger().catch((error: unknown) => {
+      this.cdpReady = null;
+      throw error;
     });
+    return this.cdpReady;
+  }
+
+  private async attachDebugger(): Promise<void> {
+    if (!this.cdpAttached) this.listenToDebugger();
     await this.cdp("Runtime.enable");
     await this.cdp("Page.enable");
     await this.emulateColorScheme();
   }
 
+  private listenToDebugger() {
+    this.window.webContents.debugger.attach("1.3");
+    this.cdpAttached = true;
+    this.window.webContents.debugger.on("message", (_event, method, params) => {
+      this.cdpEventHandlers.get(method)?.(params);
+    });
+  }
+
   async setBackground(background: string): Promise<void> {
     this.background = background;
+    this.devtools?.setColorScheme(colorSchemeFor(background));
     await this.emulateColorScheme();
   }
 
   private async emulateColorScheme(): Promise<void> {
     if (!this.cdpAttached) return;
-    const n = parseInt(this.background.slice(1), 16);
-    const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
     await this.cdp("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }],
+      features: [{ name: "prefers-color-scheme", value: colorSchemeFor(this.background) }],
     });
   }
 
@@ -338,7 +472,16 @@ export class PageHost {
   }
 
   private applyFrameRate() {
-    this.window.webContents.setFrameRate(this.visible || this.framePinned ? frameRate() : 4);
+    const seen = this.visible && this.terminalVisible;
+    this.window.webContents.setFrameRate(seen || this.framePinned ? frameRate() : 4);
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.stopped || this.terminalVisible === visible) return;
+    this.terminalVisible = visible;
+    this.applyFrameRate();
+    for (const popup of this.popups) popup.setTerminalVisible(visible);
+    this.devtools?.setTerminalVisible(visible);
   }
 
   pinFrameRate(pinned: boolean) {
@@ -399,6 +542,7 @@ export class PageHost {
       },
     );
     devtools.onCursorChange = () => this.onCursorChange?.(devtools.cursorShape);
+    devtools.setTerminalVisible(this.terminalVisible);
     devtools.setVisible(this.visible);
     this.devtools = devtools;
     this.onDevtoolsChange?.();
@@ -430,7 +574,7 @@ export class PageHost {
   }
 
   blurContent() {
-    if (!this.contentFocused) return;
+    if (!this.contentFocused || this.stopped) return;
     this.input.releaseKeys();
     this.window.blurWebView();
     this.contentFocused = false;
@@ -471,11 +615,12 @@ export class PageHost {
     this.input.paste(text);
   }
 
-  pasteImage(image: PastedImage) {
-    this.input.pasteImage(image);
+  pasteEvent(event: PasteEvent) {
+    this.input.pasteEvent(event);
   }
 
   setActive(active: boolean) {
+    if (this.stopped) return;
     if (!active) {
       this.blurContent();
       this.input.releaseModifiers();
@@ -490,6 +635,9 @@ export class PageHost {
   }
 
   private teardown() {
+    this.dialogs.dismiss();
+    this.resolveClose?.(true);
+    this.resolveClose = null;
     for (const popup of [...this.popups]) popup.close();
     this.devtools?.close();
     this.stopWatchingFrameRate?.();
@@ -533,13 +681,15 @@ export class PageHost {
     if (file && seq === this.faviconSeq && !this.stopped) this.updateState({ favicon: file });
   }
 
-  private updateNavigation(loading: boolean, url = this.window.webContents.getURL()) {
+  private updateNavigation(loading: boolean, url?: string) {
+    if (this.stopped) return;
+    const contents = this.window.webContents;
     this.updateState({
-      url,
+      url: url ?? contents.getURL(),
       loading,
-      canGoBack: this.window.webContents.navigationHistory.canGoBack(),
-      canGoForward: this.window.webContents.navigationHistory.canGoForward(),
-      zoom: this.window.webContents.getZoomFactor(),
+      canGoBack: contents.navigationHistory.canGoBack(),
+      canGoForward: contents.navigationHistory.canGoForward(),
+      zoom: contents.getZoomFactor(),
     });
   }
 
@@ -580,8 +730,18 @@ export class PageHost {
     };
   }
 
+  private gatePermissions(contents: Electron.WebContents) {
+    onPermissionFor(contents, {
+      request: (request: PermissionRequest) =>
+        this.onPermission ? this.onPermission.request(request) : Promise.resolve(false),
+      check: (check: PermissionCheck) => this.onPermission?.check(check) ?? false,
+    });
+  }
+
   private adoptPopup(child: Electron.BrowserWindow) {
     if (this.clipboardRead) allowClipboardRead(child.webContents);
+    this.gatePermissions(child.webContents);
+    this.dialogs.watch(child.webContents);
     const size = this.pendingPopupSize ?? { width: 480, height: 360 };
     this.pendingPopupSize = null;
     child.webContents.on("did-create-window", (grandchild) => this.adoptPopup(grandchild));
@@ -602,6 +762,7 @@ export class PageHost {
       },
       (details) => this.handleWindowOpen(details, child.webContents),
     );
+    popup.setTerminalVisible(this.terminalVisible);
     popup.onCursorChange = () => {
       if (this.popup === popup) this.onCursorChange?.(popup.cursorShape);
     };
@@ -642,6 +803,14 @@ function renderScaleFor(layout: SurfaceLayout) {
   if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
   const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
   return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
+}
+
+function urlOrigin(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return "";
+  }
 }
 
 function urlHost(url: string): string {

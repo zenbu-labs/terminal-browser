@@ -1,0 +1,19 @@
+<!doctype html>
+<title>timing</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ff00ff; }
+  input { font-size: 24px; }
+  button { position: fixed; left: 0; right: 0; bottom: 0; height: 50%; border: 0; background: #ffff00; }
+</style>
+<input autofocus>
+<button></button>
+<script>
+  const input = document.querySelector("input");
+  let clicks = 0;
+  const show = () => (document.title = `typed:${input.value} clicks:${clicks}`);
+  input.addEventListener("input", show);
+  document.querySelector("button").addEventListener("click", () => {
+    clicks += 1;
+    show();
+  });
+</script>

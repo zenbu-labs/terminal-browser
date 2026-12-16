@@ -1,3 +1,5 @@
+import { installedBinding, requireBinding } from "./binding";
+
 export interface DamageRect {
   x: number;
   y: number;
@@ -16,6 +18,7 @@ export interface SurfaceShm {
 export interface NativeEngine {
   info(): string;
   applyOps(ops: string): void;
+  measure?(ops: string, view: number, ids: number[]): { layout: string; moved: boolean } | null;
   updateSurface(
     id: number,
     bgra: Buffer,
@@ -30,21 +33,27 @@ export interface NativeEngine {
     damageY: number,
     damageWidth: number,
     damageHeight: number,
+    scrollTree?: string,
   ): void;
   updateSurfaceShm?(
     id: number,
     shm: SurfaceShm,
     damage?: DamageRect,
     released?: (...args: unknown[]) => void,
+    scrollTree?: string,
   ): void;
   removeSurface(id: number): void;
+  videoCommand?(command: string): void;
   surfaceStats(): string;
+  framesPresented?(): number;
   startSurfaceCapture(surfaceId: number, dir: string): number;
   stopSurfaceCapture(captureId: number): string;
   captureIndex(captureId: number): string;
   captureFrame(captureId: number, index: number): Buffer;
   releaseCapture(captureId: number): void;
   setKeyEventTypes(enabled: boolean): void;
+  setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean): void;
   start(callback: (err: unknown, event: string) => void): void;
   stop(): void;
 }
@@ -66,9 +75,19 @@ export interface EngineInfo {
   cellWidth: number;
   cellHeight: number;
   basePx: number;
+  device: DeviceInfo;
+  renderer?: "kitty" | "cells";
+  terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";
   kittyKeyboard: boolean;
   hosted: boolean;
   colors: TerminalColors;
+}
+
+export interface DeviceInfo {
+  name: string;
+  lattice: [number, number];
+  colors: "truecolor" | "256" | "16" | "mono";
+  pointer: "precise" | "coarse";
 }
 
 export interface HostOptions {
@@ -77,6 +96,36 @@ export interface HostOptions {
   name: string;
   tty?: string;
 }
+
+export interface TerminalStream {
+  socket: string;
+  cols: number;
+  rows: number;
+  widthPx?: number;
+  heightPx?: number;
+}
+
+export type TrackpadHelper =
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to a trackpad helper that another app already serves at this socket path.
+       * This app never starts a helper and never serves trackpad input to other apps.
+       * If nothing answers, scrolling falls back to plain wheel ticks.
+       */
+      join: string;
+      joinOrHost?: never;
+    }
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to the trackpad helper at this socket path, or start one there if nothing answers.
+       * Other apps run by the same user that use this path will receive the trackpad input
+       * from the helper this app starts, even after this app quits, until the last of them disconnects.
+       */
+      joinOrHost: string;
+      join?: never;
+    };
 
 export interface HighlightSpan {
   start: number;
@@ -95,9 +144,16 @@ export interface MarkdownSpan {
   incompleteLink: boolean;
 }
 
+export interface MarkdownImage {
+  src: string;
+  alt: string;
+  at: number;
+}
+
 export interface MarkdownCell {
   text: string;
   spans: MarkdownSpan[];
+  images: MarkdownImage[];
 }
 
 export interface MarkdownRow {
@@ -138,57 +194,13 @@ export interface DiffRow {
   count?: number;
 }
 
-const NATIVE_PACKAGE = `@zenbu-labs/pixel-native-${process.platform}-${process.arch}`;
-
-function loadBinding(): unknown {
-  try {
-    return require(`${NATIVE_PACKAGE}/pixel.node`);
-  } catch (error) {
-    const target = `${process.platform}-${process.arch} (${NATIVE_PACKAGE})`;
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(
-      (error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND"
-        ? `no native build for ${target}: ${message}]`
-        : `failed to load: ${message}]`,
-    );
-  }
-}
-
-if (process.platform === "darwin" && !process.env.NATIVE_SCROLL_HELPER) {
-  try {
-    process.env.NATIVE_SCROLL_HELPER = require.resolve(`${NATIVE_PACKAGE}/native-scroll-helper`);
-  } catch {}
-}
-
-const binding = loadBinding() as {
-  PixelEngine: new (
-    tty?: string,
-    wrapper?: string,
-    sessionEnv?: Record<string, string>,
-    host?: HostOptions,
-  ) => NativeEngine;
-  highlight(source: string, language: string): HighlightSpan[];
-  highlightCaptures(): string[];
-  diff(oldSource: string, newSource: string, contextLines?: number): DiffRow[];
-  parseMarkdown(source: string, streaming?: boolean): MarkdownBlock[];
-  encodeRecording(
-    jobJson: string,
-    onProgress?: (err: unknown, percent: number) => void,
-  ): Promise<void>;
-  captureFilmstrip(
-    dir: string,
-    frames: number[],
-    tileWidth: number,
-    width: number,
-    height: number,
-  ): Promise<Buffer>;
-};
-
 export function createNativeEngine(
   tty?: string,
   wrapper?: string,
   sessionEnv?: NodeJS.ProcessEnv,
   host?: HostOptions,
+  stream?: TerminalStream,
+  trackpadHelper?: TrackpadHelper,
 ): NativeEngine {
   const env = sessionEnv
     ? Object.fromEntries(
@@ -197,26 +209,32 @@ export function createNativeEngine(
         ),
       )
     : undefined;
-  const pixelEngine = new binding.PixelEngine(tty, wrapper, env, host);
+  const pixelEngine = new (requireBinding().PixelEngine)(tty, wrapper, env, host, stream, trackpadHelper);
 
   return pixelEngine
 }
 
-export function highlight(source: string, language: string): HighlightSpan[] {
-  return binding.highlight(source, language);
+export function prepareFonts(): void {
+  requireBinding().prepareFonts?.();
 }
 
-export const HIGHLIGHT_CAPTURES: readonly string[] = binding.highlightCaptures();
+export function highlight(source: string, language: string): HighlightSpan[] {
+  return requireBinding().highlight(source, language);
+}
+
+export const HIGHLIGHT_CAPTURES: readonly string[] = installedBinding()?.highlightCaptures() ?? [];
 
 export function diff(oldSource: string, newSource: string, contextLines?: number): DiffRow[] {
-  return binding.diff(oldSource, newSource, contextLines);
+  return requireBinding().diff(oldSource, newSource, contextLines);
 }
 
 export function encodeRecording(
   jobJson: string,
   onProgress?: (percent: number) => void,
 ): Promise<void> {
-  return binding.encodeRecording(
+  const encode = requireBinding().encodeRecording;
+  if (!encode) return Promise.reject(new Error("this engine can't encode recordings"));
+  return encode(
     jobJson,
     onProgress &&
       ((err, percent) => {
@@ -232,9 +250,11 @@ export function captureFilmstrip(
   width: number,
   height: number,
 ): Promise<Buffer> {
-  return binding.captureFilmstrip(dir, frames, tileWidth, width, height);
+  const capture = requireBinding().captureFilmstrip;
+  if (!capture) return Promise.reject(new Error("this engine can't capture filmstrips"));
+  return capture(dir, frames, tileWidth, width, height);
 }
 
 export function parseMarkdown(source: string, streaming?: boolean): MarkdownBlock[] {
-  return binding.parseMarkdown(source, streaming);
+  return requireBinding().parseMarkdown(source, streaming);
 }

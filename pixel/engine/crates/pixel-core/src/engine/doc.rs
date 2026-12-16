@@ -1,11 +1,19 @@
 use std::io;
+use std::time::Instant;
 
 use super::pointer::DragTarget;
 use super::{Engine, EngineEvent};
 use crate::selection::DocSelection;
-use crate::terminal::KeyEvent;
+use crate::input::KeyEvent;
+use crate::scroll::Axis;
 use crate::text_input::{Granularity, InputAction};
-use crate::tree::{NodeId, PxRect};
+use crate::tree::{Invalidation, NodeId, PxRect};
+
+const SELECT_SCROLL_ROWS: f32 = 4.0;
+const SELECT_SCROLL_RAMP: f32 = 6.0;
+const SELECT_SCROLL_MAX_ROWS: f32 = 120.0;
+const SELECT_SCROLL_DOUBLING_SECS: f32 = 0.6;
+const SELECT_SCROLL_MAX_BOOST: f32 = 8.0;
 
 impl Engine {
     pub(super) fn apply_doc_action(&mut self, action: InputAction) -> io::Result<()> {
@@ -13,7 +21,8 @@ impl Engine {
         match action {
             InputAction::Copy => {
                 if let Some(text) = self.comp.views[view].tree.doc_selected_text() {
-                    self.term.set_clipboard(&text)?;
+                    self.backend.write_clipboard(&text)?;
+                    self.push_doc_copy(view, text);
                 }
             }
             InputAction::SelectAll => {
@@ -22,6 +31,36 @@ impl Engine {
             _ => {}
         }
         Ok(())
+    }
+
+    pub(super) fn copy_doc_selection(&mut self, view: usize) -> io::Result<bool> {
+        let Some(rich) = self.comp.views[view].tree.doc_selected_rich() else {
+            return Ok(false);
+        };
+        let marks = rich
+            .marks
+            .into_iter()
+            .map(|(node, id, offset, data)| (node, crate::text_input::Mark { id, offset, advance: 0.0, data }))
+            .collect();
+        self.begin_rich_capture(view, rich.text.clone(), marks)?;
+        self.push_doc_copy(view, rich.text);
+        Ok(true)
+    }
+
+    // The copy goes to the innermost node holding every selected text, then up through its ancestors.
+    fn push_doc_copy(&mut self, view: usize, text: String) {
+        let tree = &self.comp.views[view].tree;
+        let ancestors = |id: NodeId| std::iter::successors(Some(id), |&at| tree.parent(at)).collect::<Vec<_>>();
+        let selected: Vec<NodeId> = tree.doc_selection_ranges().into_iter().map(|(id, _)| id).collect();
+        let Some((&first, rest)) = selected.split_first() else { return };
+        let mut holder = ancestors(first);
+        for &id in rest {
+            let theirs = ancestors(id);
+            holder.retain(|at| theirs.contains(at));
+        }
+        let Some(&from) = holder.first() else { return };
+        let ranges = tree.doc_selection_ranges();
+        self.push_copy(view, from, text, ranges);
     }
 
     pub(super) fn emit_selection_change(&mut self, out: &mut Vec<EngineEvent>) {
@@ -37,7 +76,7 @@ impl Engine {
             let Some(scope) = tree.doc_scope() else {
                 continue;
             };
-            let scroll = tree.scroll_state(scope).map_or(0, |s| s.position.to_bits());
+            let scroll = tree.scroll_state(scope, crate::scroll::Axis::Y).map_or(0, |s| s.position.to_bits());
             current = Some((view, scope, sel, scroll));
             break;
         }
@@ -107,6 +146,10 @@ impl Engine {
     pub(super) fn handle_doc_key(&mut self, key: &KeyEvent) -> io::Result<bool> {
         use Granularity::{Char, Line, Word};
         let view = self.active_view;
+        let tree = &self.comp.views[view].tree;
+        if tree.doc_selection().is_some_and(|sel| tree.inert(sel.anchor.node)) {
+            return Ok(false);
+        }
         let m = key.mods;
         let combo = m.ctrl || m.sup;
         let horizontal = if m.alt {
@@ -117,51 +160,28 @@ impl Engine {
             Char
         };
         let handled = match key.key {
-            crate::terminal::Key::Char('c') if combo => {
-                match self.comp.views[view].tree.doc_selected_rich() {
-                    Some(rich) => {
-                        let marks = rich
-                            .marks
-                            .into_iter()
-                            .map(|(node, id, offset, data)| {
-                                (
-                                    node,
-                                    crate::text_input::Mark {
-                                        id,
-                                        offset,
-                                        advance: 0.0,
-                                        data,
-                                    },
-                                )
-                            })
-                            .collect();
-                        self.begin_rich_capture(view, rich.text, marks)?;
-                        true
-                    }
-                    None => false,
-                }
-            }
-            crate::terminal::Key::Char('a') if m.sup => self.comp.views[view].tree.doc_select_all(),
-            crate::terminal::Key::Escape => self.comp.views[view].tree.doc_collapse(),
-            crate::terminal::Key::Left if m.shift => {
+            crate::input::Key::Char('c') if combo => self.copy_doc_selection(view)?,
+            crate::input::Key::Char('a') if m.sup => self.comp.views[view].tree.doc_select_all(),
+            crate::input::Key::Escape => self.comp.views[view].tree.doc_collapse(),
+            crate::input::Key::Left if m.shift => {
                 self.comp.views[view].tree.doc_extend(true, horizontal)
             }
-            crate::terminal::Key::Right if m.shift => {
+            crate::input::Key::Right if m.shift => {
                 self.comp.views[view].tree.doc_extend(false, horizontal)
             }
-            crate::terminal::Key::Home if m.shift => self.comp.views[view].tree.doc_extend(true, Line),
-            crate::terminal::Key::End if m.shift => self.comp.views[view].tree.doc_extend(false, Line),
-            crate::terminal::Key::Up if m.shift && m.sup => {
+            crate::input::Key::Home if m.shift => self.comp.views[view].tree.doc_extend(true, Line),
+            crate::input::Key::End if m.shift => self.comp.views[view].tree.doc_extend(false, Line),
+            crate::input::Key::Up if m.shift && m.sup => {
                 self.comp.views[view].tree.doc_extend_edge(true)
             }
-            crate::terminal::Key::Down if m.shift && m.sup => {
+            crate::input::Key::Down if m.shift && m.sup => {
                 self.comp.views[view].tree.doc_extend_edge(false)
             }
-            crate::terminal::Key::Up if m.shift => {
+            crate::input::Key::Up if m.shift => {
                 let fonts = &self.fonts;
                 self.comp.views[view].tree.doc_extend_vertical(true, fonts)
             }
-            crate::terminal::Key::Down if m.shift => {
+            crate::input::Key::Down if m.shift => {
                 let fonts = &self.fonts;
                 self.comp.views[view].tree.doc_extend_vertical(false, fonts)
             }
@@ -178,18 +198,107 @@ impl Engine {
         }
     }
 
+    fn collapse_focused_input(&mut self) {
+        if let Some((focus_view, focus)) = self.focused()
+            && let Some(input) = self.comp.views[focus_view].tree.input_mut(focus)
+            && input.collapse()
+        {
+            self.comp.views[focus_view].tree.invalidate(focus, crate::tree::Invalidation::Paint);
+        }
+    }
+
     pub(super) fn begin_text_selection(&mut self, view: usize, local: (f32, f32)) {
         self.clear_doc_selections(Some(view));
+        let pointer = self.backend.pointer();
         let fonts = &self.fonts;
-        if self.comp.views[view].tree.doc_select_down(local, fonts) {
-            if let Some((focus_view, _)) = self.focused() {
-                self.comp.views[focus_view].tree.set_focus(None);
-            }
-            self.drag = Some((view, DragTarget::Text));
-        } else if self.comp.views[view].tree.doc_select_down_near(local, fonts) {
-            self.drag = Some((view, DragTarget::Text));
+        let scroller = self.selection_scroller(view, local);
+        let target = DragTarget::Text { scroller, moved: false };
+        if self.comp.views[view].tree.doc_select_down(local, pointer, fonts) {
+            self.collapse_focused_input();
+            self.drag = Some((view, target));
+        } else if self.comp.views[view].tree.doc_select_down_near(local, pointer, fonts) {
+            self.drag = Some((view, target));
         } else {
             self.comp.views[view].tree.doc_collapse();
         }
+    }
+
+    fn selection_scroller(&self, view: usize, local: (f32, f32)) -> Option<NodeId> {
+        let tree = &self.comp.views[view].tree;
+        tree.scrollers_topmost_first().into_iter().find(|&id| {
+            !tree.inert(id)
+                && tree.scroll_max(id, Axis::Y) > 0.0
+                && tree.scroll_area(id).is_some_and(|area| area.rect.contains(local.0, local.1))
+        })
+    }
+
+    fn select_overshoot(&self, view: usize, scroller: NodeId, y: f32) -> f32 {
+        let tree = &self.comp.views[view].tree;
+        let Some(area) = tree.scroll_area(scroller) else {
+            return 0.0;
+        };
+        let edge = self.cell.1 as f32;
+        let bottom = area.rect.y + area.rect.h;
+        let top = if area.rect.y <= 0.0 { area.rect.y + edge } else { area.rect.y };
+        let bottom = if bottom >= self.comp.views[view].size.1 as f32 { bottom - edge } else { bottom };
+        if y < top && area.offset > 0.0 {
+            y - top
+        } else if y > bottom && area.offset < tree.scroll_max(scroller, Axis::Y) {
+            y - bottom
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) fn select_point(&self, view: usize, scroller: Option<NodeId>, local: (f32, f32)) -> (f32, f32) {
+        let over = scroller.map_or(0.0, |id| self.select_overshoot(view, id, local.1));
+        let y = local.1 - over;
+        if over < 0.0 {
+            (local.0, self.comp.views[view].tree.below_stuck(local.0, y))
+        } else {
+            (local.0, y)
+        }
+    }
+
+    fn select_scroll_target(&self) -> Option<(usize, NodeId, (f32, f32), f32)> {
+        let &(view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag.as_ref()? else {
+            return None;
+        };
+        if !self.comp.views[view].tree.doc_selecting() {
+            return None;
+        }
+        let local = self.comp.to_local(view, self.cursor?);
+        let over = self.select_overshoot(view, scroller, local.1);
+        (over != 0.0).then_some((view, scroller, local, over))
+    }
+
+    pub(super) fn select_scrolling(&self) -> bool {
+        self.select_scroll_target().is_some()
+    }
+
+    pub(super) fn step_select_scroll(&mut self, dt: f32) {
+        let Some((view, scroller, local, over)) = self.select_scroll_target() else {
+            self.select_scroll_since = None;
+            return;
+        };
+        let held = self.select_scroll_since.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        let boost = 2f32.powf(held / SELECT_SCROLL_DOUBLING_SECS).min(SELECT_SCROLL_MAX_BOOST);
+        let row = self.cell.1 as f32;
+        let rows_per_second =
+            ((SELECT_SCROLL_ROWS + over.abs() / row * SELECT_SCROLL_RAMP) * boost).min(SELECT_SCROLL_MAX_ROWS);
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        let tree = &mut self.comp.views[view].tree;
+        let max = tree.scroll_max(scroller, Axis::Y);
+        if let Some(state) = tree.scroll_state_mut(scroller, Axis::Y) {
+            let next = (state.position + over.signum() * rows_per_second * row * dt).clamp(0.0, max);
+            state.position = next;
+            state.set_target(next);
+        }
+        tree.invalidate(scroller, Invalidation::Place);
+        tree.touch_bar(scroller, Axis::Y);
+        tree.flush_layout(fonts, base_px);
+        let point = self.select_point(view, Some(scroller), local);
+        self.comp.views[view].tree.doc_select_drag(point, &self.fonts);
     }
 }

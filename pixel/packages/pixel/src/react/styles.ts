@@ -1,5 +1,14 @@
 import type { Rgba } from "./native";
 
+export type FontFamily = string | string[];
+
+export interface FontFace {
+  family: string;
+  src: string;
+  weight?: number;
+  style?: "normal" | "italic";
+}
+
 export type Color = Rgba | [number, number, number] | string;
 
 export interface Edges {
@@ -23,12 +32,26 @@ export interface ScrollbarStyle {
   hoverWidth?: number;
   margin?: number;
   minThumb?: number;
+  radius?: number;
   thumbColor?: Color;
   thumbHoverColor?: Color;
   trackColor?: Color;
 }
 
 export type BorderSide = [width: number, color: Color];
+
+export type PointerShape =
+  | "default" | "pointer" | "text" | "crosshair" | "wait" | "help" | "progress"
+  | "cell" | "vertical-text" | "context-menu" | "alias" | "copy" | "move"
+  | "no-drop" | "not-allowed" | "grab" | "grabbing" | "all-scroll" | "zoom-in" | "zoom-out"
+  | "e-resize" | "n-resize" | "ne-resize" | "nw-resize" | "s-resize" | "se-resize"
+  | "sw-resize" | "w-resize" | "ns-resize" | "ew-resize" | "nesw-resize" | "nwse-resize";
+
+export type BlendMode =
+  | "source-over" | "copy" | "source-in" | "source-out" | "source-atop"
+  | "destination-over" | "destination-in" | "destination-out" | "destination-atop" | "xor" | "lighter"
+  | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "color-dodge" | "color-burn"
+  | "hard-light" | "soft-light" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity";
 
 export interface GradientStop {
   at: number;
@@ -41,12 +64,32 @@ export interface LinearGradient {
   stops: GradientStop[];
 }
 
+export interface MaskStop {
+  at: number | `${number}px`;
+  alpha: number;
+}
+
+export interface Mask {
+  from: [number, number];
+  to: [number, number];
+  stops: MaskStop[];
+}
+
+export type Filter = { blur: number };
+
+export interface Ellipsis {
+  marker?: string;
+  range?: [start: number, end: number];
+  at?: "end" | "start" | "middle";
+}
+
 export type Border =
   | { width: number; color: Color }
   | { top?: BorderSide; right?: BorderSide; bottom?: BorderSide; left?: BorderSide };
 
 export interface Style {
   flexDirection?: "row" | "column";
+  flexWrap?: "nowrap" | "wrap";
   flexGrow?: number;
   flexShrink?: number;
   flexBasis?: number | `${number}%` | "auto";
@@ -55,29 +98,46 @@ export interface Style {
   minWidth?: number | `${number}%` | "auto";
   maxWidth?: number | `${number}%` | "auto";
   maxHeight?: number | `${number}%` | "auto";
+  aspectRatio?: number;
   padding?: number | Edges;
   margin?: number | Edges;
   gap?: number;
-  position?: "flow" | "absolute";
+  position?: "flow" | "absolute" | "sticky";
+  zIndex?: number;
   inset?: InsetEdges;
   overflow?: "visible" | "hidden" | "scroll";
+  overflowX?: "visible" | "hidden" | "scroll";
+  layout?: "flex" | "list";
+  scrollAnchor?: "auto" | "end";
   justifyContent?: "start" | "center" | "end" | "space-between";
   alignItems?: "start" | "center" | "end" | "stretch";
   background?: Color | LinearGradient;
+  // fixme: placeholder copy
+  /**
+   * How the background combines with what is already painted beneath it, named like canvas `globalCompositeOperation`.
+   *
+   * Only pixels inside the box's shape are affected. `"copy"` replaces them, so a translucent background shows the terminal instead of the content under the box.
+   */
+  backgroundBlend?: BlendMode;
+  mask?: Mask;
+  backdropFilter?: Filter[];
   cornerRadius?:
     | number
     | { topLeft?: number; topRight?: number; bottomRight?: number; bottomLeft?: number };
   border?: Border;
   color?: Color;
   fontSize?: number;
-  font?: number;
+  fontFamily?: FontFamily;
+  fontWeight?: number | "normal" | "bold";
+  fontStyle?: "normal" | "italic";
   hoverBackground?: Color;
   hoverColor?: Color;
   opaque?: boolean;
   scrollbar?: ScrollbarStyle;
   wrap?: boolean;
-  ellipsis?: boolean;
+  ellipsis?: boolean | Ellipsis;
   selectable?: boolean;
+  pointerEvents?: "auto" | "none";
   selectionColor?: Color;
   /**
    * bespoke property so that we can get selection that feels more like a terminal
@@ -85,6 +145,7 @@ export interface Style {
    * makes the highlight extend to the entire available space of the selection container instead of just the text
    */
   selectionMode?: "text" | "unified";
+  pointerShape?: PointerShape;
 }
 
 export function parseColor(color: Color | undefined): Rgba | undefined {
@@ -129,6 +190,7 @@ function serializeBorder(border: Border): Record<string, unknown> {
 export function serializeStyle(style: Style): Record<string, unknown> {
   return {
     flexDirection: style.flexDirection,
+    flexWrap: style.flexWrap,
     flexGrow: style.flexGrow,
     flexShrink: style.flexShrink,
     flexBasis: style.flexBasis,
@@ -137,33 +199,46 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     minWidth: style.minWidth,
     maxWidth: style.maxWidth,
     maxHeight: style.maxHeight,
+    aspectRatio: style.aspectRatio,
     padding: style.padding,
     margin: style.margin,
     gap: style.gap,
     position: style.position,
+    zIndex: style.zIndex,
     inset: style.inset,
     overflow: style.overflow,
+    overflowX: style.overflowX,
+    layout: style.layout,
+    scrollAnchor: style.scrollAnchor,
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     background: style.background === undefined ? undefined : serializePaint(style.background),
+    backgroundBlend: style.backgroundBlend,
+    mask: style.mask,
+    backdropFilter: style.backdropFilter,
     cornerRadius: style.cornerRadius,
     border: style.border && serializeBorder(style.border),
     color: parseColor(style.color),
     fontSize: style.fontSize,
-    font: style.font,
+    fontFamily: style.fontFamily,
+    fontWeight: style.fontWeight,
+    fontStyle: style.fontStyle,
     hoverBackground: parseColor(style.hoverBackground),
     hoverColor: parseColor(style.hoverColor),
     wrap: style.wrap,
     ellipsis: style.ellipsis,
     selectable: style.selectable,
+    pointerEvents: style.pointerEvents,
     opaque: style.opaque,
     selectionColor: parseColor(style.selectionColor),
     selectionMode: style.selectionMode,
+    pointerShape: style.pointerShape,
     scrollbar: style.scrollbar && {
       width: style.scrollbar.width,
       hoverWidth: style.scrollbar.hoverWidth,
       margin: style.scrollbar.margin,
       minThumb: style.scrollbar.minThumb,
+      radius: style.scrollbar.radius,
       thumbColor: parseColor(style.scrollbar.thumbColor),
       thumbHoverColor: parseColor(style.scrollbar.thumbHoverColor),
       trackColor: parseColor(style.scrollbar.trackColor),

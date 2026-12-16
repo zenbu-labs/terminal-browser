@@ -1,0 +1,131 @@
+<!doctype html>
+<title>checking video</title>
+<script>
+  const COLORS = {
+    magenta: [255, 0, 255],
+    green: [0, 255, 0],
+    yellow: [255, 255, 0],
+    blue: [0, 0, 255],
+    cyan: [0, 255, 255],
+    white: [255, 255, 255],
+    black: [0, 0, 0],
+  };
+  const SAMPLE = { x: 0.5, y: 0.3 };
+  const CONTAINERS = new Set(["moov", "trak", "mdia", "minf", "stbl"]);
+
+  function boxes(view, start, end, found = {}) {
+    for (let at = start; at < end; ) {
+      const size = view.getUint32(at);
+      const type = String.fromCharCode(...new Uint8Array(view.buffer, at + 4, 4));
+      // fixme: placeholder copy
+      if (size < 8) throw new Error(`bad ${type} box`);
+      if (CONTAINERS.has(type)) boxes(view, at + 8, at + size, found);
+      else found[type] ??= { at: at + 8, end: at + size };
+      at += size;
+    }
+    return found;
+  }
+
+  function readMp4(buffer) {
+    const view = new DataView(buffer);
+    const found = boxes(view, 0, buffer.byteLength);
+    for (const type of ["ftyp", "mvhd", "stsd", "stsz", "stsc"]) {
+      // fixme: placeholder copy
+      if (!found[type]) throw new Error(`no ${type} box`);
+    }
+    const mvhd = found.mvhd.at;
+    const longTimes = view.getUint8(mvhd) === 1;
+    const timescale = view.getUint32(mvhd + (longTimes ? 20 : 12));
+    const duration = longTimes ? Number(view.getBigUint64(mvhd + 24)) : view.getUint32(mvhd + 16);
+
+    const entry = found.stsd.at + 8;
+    const codecBox = String.fromCharCode(...new Uint8Array(buffer, entry + 4, 4));
+    // fixme: placeholder copy
+    if (codecBox !== "avc1") throw new Error(`codec ${codecBox}`);
+    const avcC = boxes(view, entry + 86, entry + view.getUint32(entry)).avcC;
+    const description = new Uint8Array(buffer, avcC.at, avcC.end - avcC.at);
+    const hex = (byte) => byte.toString(16).padStart(2, "0");
+    const codec = `avc1.${hex(description[1])}${hex(description[2])}${hex(description[3])}`;
+
+    const stsz = found.stsz.at;
+    const fixedSize = view.getUint32(stsz + 4);
+    const count = view.getUint32(stsz + 8);
+    const sizes = Array.from({ length: count }, (_, i) => fixedSize || view.getUint32(stsz + 12 + i * 4));
+
+    const offsetsBox = found.stco ?? found.co64;
+    const chunkCount = view.getUint32(offsetsBox.at + 4);
+    const chunkOffsets = Array.from({ length: chunkCount }, (_, i) =>
+      found.co64 ? Number(view.getBigUint64(offsetsBox.at + 8 + i * 8)) : view.getUint32(offsetsBox.at + 8 + i * 4),
+    );
+    const stsc = found.stsc.at;
+    const runs = Array.from({ length: view.getUint32(stsc + 4) }, (_, i) => ({
+      firstChunk: view.getUint32(stsc + 8 + i * 12) - 1,
+      perChunk: view.getUint32(stsc + 12 + i * 12),
+    }));
+    const offsets = [];
+    for (let chunk = 0, sample = 0; chunk < chunkCount && sample < count; chunk++) {
+      const run = runs.findLast((candidate) => candidate.firstChunk <= chunk);
+      let at = chunkOffsets[chunk];
+      for (let i = 0; i < run.perChunk && sample < count; i++, sample++) {
+        offsets.push(at);
+        at += sizes[sample];
+      }
+    }
+    const keyframes = found.stss
+      ? new Set(Array.from({ length: view.getUint32(found.stss.at + 4) }, (_, i) => view.getUint32(found.stss.at + 8 + i * 4) - 1))
+      : null;
+    const samples = sizes.map((size, i) => ({
+      data: new Uint8Array(buffer, offsets[i], size),
+      key: keyframes ? keyframes.has(i) : true,
+    }));
+    return { durationMs: Math.round((duration / timescale) * 1000), codec, description, samples };
+  }
+
+  function nearestColor(rgb) {
+    const distance = (named) => named.reduce((sum, value, i) => sum + (value - rgb[i]) ** 2, 0);
+    return Object.keys(COLORS).sort((a, b) => distance(COLORS[a]) - distance(COLORS[b]))[0];
+  }
+
+  function colorOf(frame) {
+    const canvas = new OffscreenCanvas(frame.displayWidth, frame.displayHeight);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(frame, 0, 0);
+    const x = Math.floor(SAMPLE.x * canvas.width);
+    const y = Math.floor(SAMPLE.y * canvas.height);
+    return nearestColor([...context.getImageData(x, y, 1, 1).data]);
+  }
+
+  async function decodeEnds(video) {
+    const colors = [];
+    let size = "";
+    let failure = null;
+    const decoder = new VideoDecoder({
+      output(frame) {
+        size = `${frame.displayWidth}x${frame.displayHeight}`;
+        colors.push(colorOf(frame));
+        frame.close();
+      },
+      error(error) {
+        failure = error;
+      },
+    });
+    decoder.configure({ codec: video.codec, description: video.description });
+    video.samples.forEach((sample, i) =>
+      decoder.decode(new EncodedVideoChunk({ type: sample.key ? "key" : "delta", timestamp: i, data: sample.data })),
+    );
+    await decoder.flush();
+    if (failure) throw failure;
+    // fixme: placeholder copy
+    if (colors.length !== video.samples.length) throw new Error(`decoded ${colors.length} of ${video.samples.length} frames`);
+    return { size, first: colors[0], last: colors[colors.length - 1] };
+  }
+
+  fetch("video.mp4")
+    .then((response) => response.arrayBuffer())
+    .then(async (buffer) => {
+      const video = readMp4(buffer);
+      const { size, first, last } = await decodeEnds(video);
+      document.title = `video ${size} ${video.durationMs}ms ${first} to ${last}`;
+    })
+    .catch((error) => (document.title = `video error ${error.message}`));
+</script>

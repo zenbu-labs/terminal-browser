@@ -446,7 +446,6 @@ class Host {
       PIXEL_EMBED: this.sockPath,
       PIXEL_TTY: ttyName(),
     };
-    delete env.PIXEL_PANE;
     const log = fs.openSync(path.join(HERE, "..", "terminal-browser.stderr.log"), "a");
     this.child = spawn(COMMAND[0], COMMAND.slice(1), { env, stdio: ["ignore", "ignore", log] });
     this.child.on("exit", () => this.stop());

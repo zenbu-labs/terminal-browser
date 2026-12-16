@@ -50,6 +50,9 @@ export interface Terminal {
    * Allows code to be ran at startup, useful for preparing the terminal environment for terminal-browser
    */
   prepare?(): void | Promise<void>;
+  passthroughAllowed?(): boolean;
+  passthroughConfigPath?(): string;
+  allowPassthrough?(): boolean;
   /**
    * Allows terminal-browser to know which pane its being called from inside the terminal.
    * This gives terminal-browser the ability to know if a terminal-browser instance
@@ -68,6 +71,9 @@ export interface Terminal {
   listPanes?(options?: ListPanesOptions): Promise<PaneDetails[]>;
   neighbor?(from: Pane, direction: Direction): Promise<Pane | null>;
   sendText?(pane: string, text: string): Promise<void>;
+  // Coding agents attach the clipboard image when they see a ctrl+v keypress, so this
+  // must reach the program as a key, never wrapped in a bracketed paste
+  pasteKey?(pane: string): Promise<void>;
   focusPane?(pane: string): Promise<void>;
 }
 

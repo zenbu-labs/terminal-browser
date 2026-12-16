@@ -64,9 +64,9 @@ function TrackTip({
         height: rem * 1.15,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.3,
         background: theme.field,
         border: { width: 1, color: border },
+        pointerEvents: "none",
       }}
     >
       <Text style={{ fontSize: rem * 0.62, color: theme.fg, wrap: false, selectable: false }}>
@@ -159,7 +159,6 @@ function DropMark({
         style={{
           width: 3,
           height: trackH + 6,
-          cornerRadius: 1.5,
           background: theme.red,
         }}
       />
@@ -255,7 +254,6 @@ export function RecordBar({
           alignItems: "center",
           gap: rem * 0.25,
           padding: { left: rem * 0.6, right: rem * 0.7 },
-          cornerRadius: (rem * 2.3) / 2,
           hoverBackground: theme.hover,
         }}
         onClick={actions.record.playToggle}
@@ -366,7 +364,6 @@ function ShotTick({
           style={{
             width: active ? 4 : 3,
             flexGrow: 1,
-            cornerRadius: 1.5,
             background: active ? theme.accent : withAlpha(theme.fg, 220),
           }}
         />
@@ -399,7 +396,6 @@ function ShotThumb({
             inset: { left: 4, top: 4 },
             width: thumbW,
             height: thumbH,
-            cornerRadius: 3,
             background: theme.hoverStrong,
             border: { width: 1, color: theme.fieldBorder },
           }}
@@ -411,7 +407,6 @@ function ShotThumb({
           inset: { left: 0, top: 0 },
           width: thumbW,
           height: thumbH,
-          cornerRadius: 3,
           border: { width: 1, color: theme.fieldBorder },
           overflow: "hidden",
         }}
@@ -434,7 +429,6 @@ function ShotThumb({
             height: rem * 0.85,
             padding: { left: rem * 0.25, right: rem * 0.25 },
             alignItems: "center",
-            cornerRadius: rem * 0.42,
             background: theme.fg,
           }}
         >
@@ -478,18 +472,19 @@ function TrimHandle({
         inset: { left: x - width / 2, top: strip.y - 3 },
         width,
         height: strip.height + 6,
-        cornerRadius: 4,
         background: theme.accent,
         alignItems: "center",
         justifyContent: "center",
       }}
-      onDrag={onDrag}
+      onDrag={(event) => {
+        event.stopPropagation();
+        onDrag(event);
+      }}
     >
       <Box
         style={{
           width: 2,
           height: strip.height * 0.45,
-          cornerRadius: 1,
           background: [255, 255, 255, 220],
         }}
       />
@@ -542,7 +537,6 @@ function Track({
           inset: { left: 0, top: strip.y },
           width: trackW,
           height: strip.height,
-          cornerRadius: 6,
           overflow: "hidden",
           background: withAlpha([0, 0, 0, 255], 89),
           border: { width: 1, color: theme.fieldBorder },
@@ -574,7 +568,6 @@ function Track({
                     inset: { left: x, top: strip.height - 6 },
                     width: DASH_WIDTH,
                     height: 3,
-                    cornerRadius: 1.5,
                     background: withAlpha(theme.fg, 150),
                   }}
                 />
@@ -611,7 +604,6 @@ function Track({
           inset: { left: startX, top: strip.y - 2 },
           width: Math.max(4, endX - startX),
           height: strip.height + 4,
-          cornerRadius: 7,
           border: { width: 2, color: theme.accent },
         }}
       />
@@ -672,7 +664,6 @@ function Track({
                 inset: { left: center - span / 2, top: trackY - 1 },
                 width: span,
                 height: trackH + 2,
-                cornerRadius: 2,
                 background: withAlpha(theme.yellow, 180),
               }}
               onClick={() => actions.record.seek(marker.atMs)}
@@ -716,7 +707,6 @@ function Track({
           alignItems: "center",
           justifyContent: "center",
         }}
-        onDrag={actions.record.trackDrag}
         onMouseEnter={() => setThumbHover(true)}
         onMouseLeave={() => setThumbHover(false)}
       >
@@ -724,7 +714,6 @@ function Track({
           style={{
             width: thumbW,
             height: strip.height + 8,
-            cornerRadius: thumbW / 2,
             background: view.onMarkup
               ? thumbActive
                 ? mix(theme.yellow, theme.fg, 0.3)
@@ -755,7 +744,6 @@ function Track({
               height: rem * 1.15,
               alignItems: "center",
               padding: { left: rem * 0.35, right: rem * 0.35 },
-              cornerRadius: rem * 0.3,
               background: theme.field,
               border: { width: 1, color: theme.fieldBorder },
             }}
@@ -776,11 +764,13 @@ export function ReviewToolbar({
   actions,
   layout,
   theme,
+  safeRight,
 }: {
   view: RecordView;
   actions: ChromeActions;
   layout: ChromeLayout;
   theme: Theme;
+  safeRight: number;
 }) {
   const rem = layout.rem;
   return (
@@ -790,7 +780,7 @@ export function ReviewToolbar({
         flexShrink: 0,
         alignItems: "center",
         gap: rem * 0.25,
-        padding: { left: rem * 0.4, right: rem * 0.4 },
+        padding: { left: rem * 0.4, right: rem * 0.4 + safeRight },
       }}
     >
       <Box
@@ -799,7 +789,6 @@ export function ReviewToolbar({
           alignItems: "center",
           gap: rem * 0.3,
           padding: { left: rem * 0.55, right: rem * 0.65 },
-          cornerRadius: (rem * 1.55) / 2,
           hoverBackground: theme.hover,
           flexShrink: 0,
         }}
@@ -867,7 +856,6 @@ export function RecordToolbarPill({
         gap: rem * 0.4,
         padding: { left: rem * 0.7, right: rem * 0.7 },
         margin: { left: rem * 0.3 },
-        cornerRadius: height / 2,
         background: mix(color, theme.bg, 0.12),
         hoverBackground: color,
         border: { width: 1, color: [255, 255, 255, 70] },
@@ -881,7 +869,6 @@ export function RecordToolbarPill({
           style={{
             width: rem * 0.55,
             height: rem * 0.55,
-            cornerRadius: rem * 0.13,
             background: [255, 255, 255, 255],
           }}
         />
@@ -915,14 +902,16 @@ export function RecordCornerButton({
   actions,
   layout,
   theme,
+  safeRight,
 }: {
   view: RecordView;
   actions: ChromeActions;
   layout: ChromeLayout;
   theme: Theme;
+  safeRight: number;
 }) {
   const rem = layout.rem;
-  const right = layout.width - (layout.page.x + layout.page.width) + rem * 0.9;
+  const right = layout.width - (layout.page.x + layout.page.width) + rem * 0.9 + safeRight;
   return (
     <Box style={{ position: "absolute", inset: { right, top: layout.page.y + rem * 0.9 } }}>
       <RecordToolbarPill view={view} actions={actions} rem={rem} theme={theme} />

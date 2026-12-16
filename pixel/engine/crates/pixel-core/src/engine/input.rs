@@ -2,9 +2,9 @@ use std::io;
 
 use super::{ChangeSource, Engine, EngineEvent, MarkRef};
 use crate::logging;
-use crate::terminal::Mouse;
+use crate::input::Mouse;
 use crate::text_input::{InputAction, InputReply};
-use crate::tree::{NodeId, PxRect};
+use crate::tree::{Invalidation, NodeId, PxRect};
 
 impl Engine {
     pub fn splice_input(&mut self, view: usize, id: NodeId, start: usize, end: usize, text: &str) {
@@ -39,7 +39,7 @@ impl Engine {
             return;
         };
         input.select_all();
-        self.comp.views[view].tree.mark_paint();
+        self.comp.views[view].tree.invalidate(id, Invalidation::Paint);
         let mut events = Vec::new();
         self.push_caret(view, id, &mut events);
         self.pending.append(&mut events);
@@ -96,12 +96,12 @@ impl Engine {
             InputReply::None => {}
             InputReply::Selected => {
                 self.reveal = true;
-                self.comp.views[view].tree.mark_paint();
+                self.comp.views[view].tree.invalidate(id, Invalidation::Paint);
                 self.push_caret(view, id, out);
             }
             InputReply::Moved => {
                 self.reveal = true;
-                self.comp.views[view].tree.mark_paint();
+                self.comp.views[view].tree.invalidate(id, Invalidation::Paint);
                 self.push_caret(view, id, out);
             }
             InputReply::Edited => {
@@ -111,20 +111,30 @@ impl Engine {
             }
             InputReply::Copy(text, marks) => {
                 let marks = marks.iter().map(|m| (id, m.clone())).collect();
-                self.begin_rich_capture(view, text, marks)?;
+                self.begin_rich_capture(view, text.clone(), marks)?;
+                let start = self.comp.views[view].tree.input(id).and_then(|input| input.selection()).map_or(0, |s| s.start);
+                self.push_input_copy(view, id, text, start);
             }
             InputReply::Cut(text, marks) => {
                 let marks = marks.iter().map(|m| (id, m.clone())).collect();
-                self.begin_rich_capture(view, text, marks)?;
+                self.begin_rich_capture(view, text.clone(), marks)?;
+                let start = self.comp.views[view].tree.input(id).map_or(0, |input| input.cursor());
+                self.push_input_copy(view, id, text, start);
                 self.comp.views[view].tree.sync_input_text(id);
                 self.reveal = true;
                 self.push_change(view, id, source, out);
             }
-            InputReply::RequestPaste => {
-                self.clipboard.request_paste(view, id);
-            }
+            InputReply::RequestPaste => match self.copied_non_image_files() {
+                Some(files) => self.paste_files(&files, out)?,
+                None => self.clipboard.request_paste(self.backend.as_ref(), view, id),
+            },
         }
         Ok(())
+    }
+
+    fn push_input_copy(&mut self, view: usize, id: NodeId, text: String, start: usize) {
+        let end = start + text.len();
+        self.push_copy(view, id, text, vec![(id, start..end)]);
     }
 
     pub(super) fn push_paste_image(
@@ -221,13 +231,15 @@ impl Engine {
         source: ChangeSource,
         out: &mut Vec<EngineEvent>,
     ) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         let Some(text) = self.comp.views[view].tree.input_text(id) else {
             return;
         };
         let text = text.to_string();
+        let change = self.comp.views[view].tree.count_input_change(id);
+        let token = self.hold_paint_for_change();
         out.push(EngineEvent::Change {
             view,
             node: id,
@@ -236,12 +248,34 @@ impl Engine {
             marks: self.input_marks(view, id),
             cursor,
             caret,
+            selection,
             source,
+            change,
+            token,
         });
     }
 
+    pub(super) fn emit_input_lines(&mut self, out: &mut Vec<EngineEvent>) {
+        if !self.host_visible {
+            return;
+        }
+        for view in self.comp.active_views() {
+            if !self.comp.views[view].tree.has_line_inputs() {
+                continue;
+            }
+            let fonts = &mut self.fonts;
+            let base_px = self.base_px;
+            let tree = &mut self.comp.views[view].tree;
+            tree.flush_layout(fonts, base_px);
+            for (node, lines) in tree.take_line_changes(fonts) {
+                let key = tree.key_of(node).map(str::to_string);
+                out.push(EngineEvent::Lines { view, node, key, lines });
+            }
+        }
+    }
+
     fn push_caret(&mut self, view: usize, id: NodeId, out: &mut Vec<EngineEvent>) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         out.push(EngineEvent::Caret {
@@ -250,11 +284,12 @@ impl Engine {
             key: self.comp.views[view].tree.key_of(id).map(str::to_string),
             cursor,
             caret,
+            selection,
         });
     }
 
-    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect)> {
-        let fonts = &self.fonts;
+    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect, Option<std::ops::Range<usize>>)> {
+        let fonts = &mut self.fonts;
         let base_px = self.base_px;
         self.comp.views[view].tree.flush_layout(fonts, base_px);
         let tree = &self.comp.views[view].tree;
@@ -264,6 +299,7 @@ impl Engine {
         Some((
             cursor,
             geometry.caret_rect(input.text(), input.marks(), cursor, fonts),
+            input.selection(),
         ))
     }
 
@@ -271,7 +307,7 @@ impl Engine {
         let Some((view, focus)) = self.focused() else {
             return;
         };
-        let fonts = &self.fonts;
+        let fonts = &mut self.fonts;
         let base_px = self.base_px;
         self.comp.views[view].tree.flush_layout(fonts, base_px);
         self.reveal_caret_x(view, focus);
@@ -300,9 +336,11 @@ impl Engine {
         let current = input.scroll_x();
         let widest = crate::wrap::wrap_lines(text, font, px, None, marks)
             .into_iter()
-            .map(|line| crate::canvas::measure_marked(font, text, line, px, marks))
+            .map(|line| crate::text_metrics::measure_marked(font, text, line, px, marks))
             .fold(0.0f32, f32::max);
-        let max_scroll = (widest + crate::text_input::caret_width(px) - width).max(0.0);
+        let caret_w =
+            crate::text_input::caret_width(geometry.caret, text, input.cursor(), font, px, marks);
+        let max_scroll = (widest + caret_w - width).max(0.0);
         let full_selection = input
             .selection()
             .is_some_and(|range| range.start == 0 && range.end == text.len());
@@ -317,7 +355,6 @@ impl Engine {
                 None,
                 marks,
             );
-            let caret_w = crate::text_input::caret_width(px);
             let mut next = current;
             if caret_x + caret_w - next > width {
                 next = caret_x + caret_w - width;
@@ -332,14 +369,14 @@ impl Engine {
             let tree = &mut self.comp.views[view].tree;
             if let Some(input) = tree.input_mut(focus) {
                 input.set_scroll_x(target);
-                tree.mark_paint();
+                tree.invalidate(focus, Invalidation::Paint);
             }
         }
     }
 
     fn reveal_caret_y(&mut self, view: usize, focus: NodeId) {
         let tree = &self.comp.views[view].tree;
-        let Some(scroller) = tree.parent(focus).and_then(|p| tree.scroll_parent(p)) else {
+        let Some(scroller) = tree.parent(focus).and_then(|p| tree.scroll_parent(p, crate::scroll::Axis::Y)) else {
             return;
         };
         let Some(area) = tree.scroll_area(scroller) else {
@@ -359,11 +396,13 @@ impl Engine {
         };
         let caret = geometry.caret_rect(&text, &marks, cursor, &self.fonts);
         let margin = px * 1.1;
-        let current = tree.scroll_state(scroller).map_or(0.0, |s| s.target);
+        let current = tree.scroll_state(scroller, crate::scroll::Axis::Y).map_or(0.0, |s| s.target);
         if let Some(target) = area.target_to_reveal(caret, current, margin)
-            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller)
+            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
         {
+            state.reveal = false;
             state.set_target(target);
+            state.position = state.target;
         }
     }
 }

@@ -1,0 +1,95 @@
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const { test } = require("node:test");
+
+// scale.js imports electron for display scale lookups, which only exist inside the Electron runtime.
+const load = Module._load;
+Module._load = function (request, ...rest) {
+  return request === "electron" ? {} : load.call(this, request, ...rest);
+};
+
+const { PageScaler, hostDisplayScale } = require("../dist/scale.js");
+
+function pane(width, height, cellWidth, cellHeight, basePx) {
+  return { width, height, cellWidth, cellHeight, basePx };
+}
+
+const LAPTOP = { x: 0, y: 0, width: 1512, height: 982, scaleFactor: 2 };
+const MONITOR = { x: 1512, y: 0, width: 2560, height: 1440, scaleFactor: 1 };
+
+function desk(monitors, cursor) {
+  const at = (point) =>
+    monitors.find((m) => point.x >= m.x && point.x < m.x + m.width && point.y >= m.y && point.y < m.y + m.height) ??
+    monitors[0];
+  return {
+    scaleFactors: () => monitors.map((m) => m.scaleFactor),
+    cursorScale: () => at(cursor).scaleFactor,
+    scaleAt: (bounds) => at({ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }).scaleFactor,
+  };
+}
+
+function near(actual, expected) {
+  assert.ok(actual != null && Math.abs(actual - expected) < 1e-9, `expected ${expected}, got ${actual}`);
+}
+
+test("a pane's first real size after a placeholder size is not a font zoom", () => {
+  const scaler = new PageScaler(desk([LAPTOP], { x: 10, y: 10 }), 2);
+  scaler.resized(pane(640, 384, 8, 16, 12.1));
+  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 28.0)), null);
+  assert.equal(scaler.resized(pane(560, 574, 7, 14, 10.6)), null);
+});
+
+test("a font zoom in a pane that keeps its size is followed", () => {
+  const scaler = new PageScaler(desk([LAPTOP], { x: 10, y: 10 }), 2);
+  scaler.resized(pane(560, 574, 7, 14, 10.6));
+  near(scaler.resized(pane(560, 585, 8, 15, 11.4)), 11.4 / 10.6);
+
+  const retina = new PageScaler(desk([LAPTOP], { x: 10, y: 10 }), 2);
+  retina.resized(pane(2622, 1776, 19, 37, 28.0));
+  near(retina.resized(pane(2620, 1748, 20, 38, 28.8)), 28.8 / 28.0);
+});
+
+test("font zoom steps that keep the row count are still followed", () => {
+  const scaler = new PageScaler(desk([LAPTOP], { x: 10, y: 10 }), 2);
+  scaler.resized(pane(552, 564, 24, 47, 35.6));
+  near(scaler.resized(pane(550, 576, 25, 48, 36.4)), 36.4 / 35.6);
+});
+
+test("a terminal on the 1x monitor launched while the cursor is on the 2x laptop renders pages at 1x", () => {
+  const displays = desk([LAPTOP, MONITOR], { x: 100, y: 100 });
+  const scaler = new PageScaler(displays, hostDisplayScale(null, {}, displays));
+  near(scaler.located({ x: 1700, y: 200, width: 1200, height: 800 }), 0.5);
+  near(scaler.pageZoom, 0.5);
+});
+
+test("finding the terminal on the display that was already assumed changes nothing", () => {
+  const displays = desk([LAPTOP, MONITOR], { x: 2000, y: 100 });
+  const scaler = new PageScaler(displays, hostDisplayScale(null, {}, displays));
+  assert.equal(scaler.located({ x: 1700, y: 200, width: 1200, height: 800 }), null);
+  near(scaler.pageZoom, 1);
+});
+
+test("dragging the terminal from the 1x monitor to the 2x laptop and back keeps pages the same size", () => {
+  const scaler = new PageScaler(desk([LAPTOP, MONITOR], { x: 2000, y: 100 }), 1);
+  scaler.resized(pane(1311, 888, 10, 19, 14.4));
+
+  near(scaler.resized(pane(2622, 1776, 19, 37, 28.0)), 2);
+  near(scaler.pageZoom, 2);
+
+  near(scaler.resized(pane(1311, 888, 10, 19, 14.4)), 0.5);
+  near(scaler.pageZoom, 1);
+});
+
+test("a pane that doubles in size on a desk where every display has the same scale is a resize, not a display move", () => {
+  const scaler = new PageScaler(desk([LAPTOP, { ...MONITOR, scaleFactor: 2 }], { x: 10, y: 10 }), 2);
+  scaler.resized(pane(1311, 888, 10, 19, 14.4));
+  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 28.0)), null);
+  near(scaler.pageZoom, 1);
+});
+
+test("a pane that grows wider and taller by different amounts is a resize, not a display move", () => {
+  const scaler = new PageScaler(desk([LAPTOP, MONITOR], { x: 2000, y: 100 }), 1);
+  scaler.resized(pane(1311, 888, 10, 19, 14.4));
+  assert.equal(scaler.resized(pane(2622, 1200, 19, 37, 28.0)), null);
+  near(scaler.pageZoom, 1);
+});

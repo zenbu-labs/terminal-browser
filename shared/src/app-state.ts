@@ -18,14 +18,6 @@ function setAppState(key: string, value: string): void {
     .run(key, value);
 }
 
-export function lastUrl(): string | null {
-  return getAppState("last-url");
-}
-
-export function setLastUrl(url: string): void {
-  setAppState("last-url", url);
-}
-
 export function anonymousId(): string {
   const existing = getAppState("anonymous-id");
   if (existing) return existing;

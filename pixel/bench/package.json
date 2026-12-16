@@ -1,0 +1,14 @@
+{
+  "name": "pixel-bench",
+  "private": true,
+  "scripts": {
+    "bench": "node run.mjs"
+  },
+  "dependencies": {
+    "@zenbu-labs/pixel": "workspace:*",
+    "react": "~19.2.0"
+  },
+  "devDependencies": {
+    "testingterm": "0.0.43"
+  }
+}

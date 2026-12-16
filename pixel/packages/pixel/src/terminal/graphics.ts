@@ -6,17 +6,21 @@ export type GraphicsSupport = "supported" | "unsupported" | "unknown";
 
 export const SKIP_ENV = "PIXEL_SKIP_GRAPHICS_CHECK";
 
+export const RENDERER_ENV = "PIXEL_RENDERER";
+
 const PROBE_ID = 4207;
 
-const PROBE_TIMEOUT_MS = 500;
+const UNANSWERED_PROBE_TIMEOUT_MS = 3000;
+
+const PANE_PIXELS_TIMEOUT_MS = 500;
 
 function passthrough(seq: string): string {
   return `\x1bPtmux;${seq.replaceAll("\x1b", "\x1b\x1b")}\x1b\\`;
 }
 
 function probeSequence(wrap: boolean): string {
-  const query = `\x1b_Gi=${PROBE_ID},a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\`;
-  return `${wrap ? passthrough(query) : query}\x1b[c`;
+  const probe = `\x1b_Gi=${PROBE_ID},a=q,t=d,f=24,s=1,v=1;AAAA\x1b\\\x1b[c`;
+  return wrap ? passthrough(probe) : probe;
 }
 
 function graphicsReply(buffer: string): boolean | null {
@@ -26,6 +30,19 @@ function graphicsReply(buffer: string): boolean | null {
   const rest = buffer.slice(at + needle.length);
   if (rest.length < 2) return null;
   return rest.startsWith("OK");
+}
+
+function deviceAttributesReply(buffer: string): boolean {
+  return /\x1b\[\?[\d;]*c/.test(buffer);
+}
+
+const SAVE_CURSOR = "\x1b7";
+
+// Terminals without graphics support may print the probe's payload as plain text.
+function eraseEchoedProbe() {
+  try {
+    fs.writeSync(1, "\x1b8\x1b[J");
+  } catch { }
 }
 
 export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSupport> {
@@ -50,13 +67,13 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
         if (!wasRaw) stdin.setRawMode?.(false);
       } catch { }
       if (!stdin.isPaused()) stdin.pause();
+      if (graphics !== "supported") eraseEchoedProbe();
       resolve(graphics);
     };
 
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
-      const reply = graphicsReply(buffer);
-      if (reply !== null) return finish(reply ? "supported" : "unsupported");
+      if (deviceAttributesReply(buffer)) return finish(graphicsReply(buffer) ? "supported" : "unsupported");
       if (buffer.length > 1024) finish("unknown");
     };
 
@@ -68,10 +85,14 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     stdin.resume();
     stdin.on("data", onData);
 
-    timer = setTimeout(() => finish("unknown"), PROBE_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      const reply = graphicsReply(buffer);
+      if (reply !== null) return finish(reply ? "supported" : "unsupported");
+      finish(terminal?.wrapper ? "unsupported" : "unknown");
+    }, UNANSWERED_PROBE_TIMEOUT_MS);
 
     try {
-      fs.writeSync(1, probeSequence(terminal?.wrapper === "tmux"));
+      fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(terminal?.wrapper === "tmux")}`);
     } catch {
       finish("unknown");
     }
@@ -113,7 +134,7 @@ export function panePixels(): Promise<{ width: number; height: number } | null> 
     }
     stdin.resume();
     stdin.on("data", onData);
-    timer = setTimeout(() => finish(null), PROBE_TIMEOUT_MS);
+    timer = setTimeout(() => finish(null), PANE_PIXELS_TIMEOUT_MS);
 
     try {
       fs.writeSync(1, "\x1b[14t");
@@ -121,18 +142,4 @@ export function panePixels(): Promise<{ width: number; height: number } | null> 
       finish(null);
     }
   });
-}
-
-export function unsupportedGraphicsMessage(color = false): string {
-  const sgr = (code: string, text: string) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
-  return [
-    "",
-    `  ${sgr("1", "Unsupported terminal: this terminal cannot display graphics")}`,
-    "",
-    `  ${sgr("2", "We recommend Ghostty:")}`,
-    `  ${sgr("4", "https://ghostty.org/download")}`,
-    "",
-    `  ${sgr("2", "Note: any terminal that supports the kitty graphics protocol is supported")}`,
-    "",
-  ].join("\n");
 }

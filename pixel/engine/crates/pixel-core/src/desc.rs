@@ -1,10 +1,13 @@
 use crate::style::Style;
-use crate::tree::{ImageProps, InputProps, NodeId, Props, SlotKind, Tree};
+use crate::tree::{ImageProps, InputProps, NodeId, Props, SlotKind, TextSpan, Tree};
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Desc {
     pub style: Style,
     pub text: Option<String>,
+    pub spans: Vec<TextSpan>,
+    pub shaders: Vec<crate::shader::SpanShader>,
+    pub shader: Option<crate::shader::ShaderProps>,
     pub key: Option<String>,
     pub clickable: bool,
     pub input: Option<InputProps>,
@@ -13,6 +16,7 @@ pub struct Desc {
     pub slot: Option<SlotKind>,
     pub content_height: Option<f32>,
     pub scroll_events: bool,
+    pub stick_events: bool,
     pub wheel_events: bool,
     pub children: Vec<Desc>,
 }
@@ -34,14 +38,28 @@ impl Desc {
             content_height: self.content_height,
             shape: None,
             scroll_events: self.scroll_events,
+            stick_events: self.stick_events,
             wheel_events: self.wheel_events,
             pointer_events: false,
             hover_events: false,
             outside_click_events: false,
+            context_menu_events: false,
+            link_menu_only: false,
+            link_drag_only: false,
+            modal: false,
             drag_events: false,
             selection_events: false,
             move_events: false,
-            spans: Vec::new(),
+            key_events: false,
+            mouse_down_events: false,
+            wheel_cancel: false,
+            key_cancel: false,
+            cancel_keys: Vec::new(),
+            mouse_down_cancel: false,
+            spans: self.spans.clone(),
+            links: Vec::new(),
+            shaders: self.shaders.clone(),
+            shader: self.shader.clone(),
         }
     }
 

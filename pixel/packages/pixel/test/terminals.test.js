@@ -49,6 +49,16 @@ for (const file of fs.readdirSync(FIXTURES)) {
     await terminal.split(expect.split.request);
     assert.deepEqual(commands, expect.split.commands);
   });
+
+  if (expect.pasteKey) {
+    test(`${expect.name}: presses ctrl+v as a key, never as pasted text`, async () => {
+      const { run, commands } = recorder({ ...exec, ...Object.fromEntries(expect.pasteKey.commands.map((c) => [c, ""])) });
+      const terminal = detect(env, run);
+      await terminal.pasteKey(expect.currentPane.id);
+      assert.deepEqual(commands, expect.pasteKey.commands);
+      assert.ok(commands.every((command) => !command.includes("\x1b[200~")));
+    });
+  }
 }
 
 test("an unknown terminal is nobody", () => {
@@ -226,6 +236,121 @@ test("cmux uses pane frames from the socket and answers with the neighbor's show
   assert.deepEqual(await terminal.neighbor({ id: "s-b1", tab: "ws-1" }, "left"), { id: "s-a", tab: "ws-1" });
 });
 
+test("rex reads block rectangles from the window layout tree", async () => {
+  const layout = {
+    rect: [0, 0, 1, 1],
+    split: {
+      direction: "horizontal",
+      before: { rect: [0, 0, 0.6, 1], block_id: "block:a" },
+      after: {
+        rect: [0.6, 0, 0.4, 1],
+        split: {
+          direction: "vertical",
+          before: { rect: [0.6, 0, 0.4, 0.5], block_id: "block:b" },
+          after: { rect: [0.6, 0.5, 0.4, 0.5], block_id: "block:c" },
+        },
+      },
+    },
+  };
+  const window = JSON.stringify({ layers: [{ kind: "tiled", layout }, { kind: "floating" }] });
+  const { run } = recorder({ "rex window inspect window:1 --json": window });
+  const terminal = detect({ TERM_PROGRAM: "rex", REX_BLOCK: "block:a" }, run);
+  assert.equal(terminal?.name, "rex");
+  const at = (id) => ({ id, tab: "window:1" });
+  assert.deepEqual(await terminal.neighbor(at("block:a"), "right"), at("block:b"));
+  assert.equal(await terminal.neighbor(at("block:a"), "left"), null);
+  assert.deepEqual(await terminal.neighbor(at("block:c"), "up"), at("block:b"));
+  assert.deepEqual(await terminal.neighbor(at("block:c"), "left"), at("block:a"));
+});
+
+const THURM_ENV = { TERM_PROGRAM: "ghostty", THURM_PANE_ID: "3" };
+const thurmPane = (id, pid, alive = true) => ({ id, pid, alive });
+const thurmLeaf = (id) => ({ type: "pane", id });
+const thurmSplit = (dir, ratio, first, second) => ({ type: "split", dir, ratio, first, second });
+
+test("thurm reads pane rectangles from the tab's split tree", async () => {
+  const root = thurmSplit("right", 0.6, thurmLeaf(1), thurmSplit("down", 0.5, thurmLeaf(2), thurmLeaf(3)));
+  const layout = JSON.stringify({ windows: [{ tabs: [{ root, floating: [{ id: 4 }] }] }] });
+  const { run } = recorder({ "thurm layout --json": layout });
+  const terminal = detect(THURM_ENV, run);
+  assert.equal(terminal?.name, "thurm");
+  const at = (id) => ({ id, tab: "tab:1" });
+  assert.deepEqual(await terminal.neighbor(at("1"), "right"), at("2"));
+  assert.equal(await terminal.neighbor(at("1"), "left"), null);
+  assert.deepEqual(await terminal.neighbor(at("3"), "up"), at("2"));
+  assert.deepEqual(await terminal.neighbor(at("3"), "left"), at("1"));
+});
+
+test("thurm lists live panes with their tab and tty", async () => {
+  const layout = JSON.stringify({
+    windows: [{ tabs: [{ root: thurmSplit("left", 0.5, thurmLeaf(7), thurmLeaf(3)) }] }],
+    workspaces: [{ tabs: [{ root: thurmLeaf(9) }] }],
+  });
+  const listed = JSON.stringify([thurmPane(3, 300), thurmPane(7, 700), thurmPane(9, 900), thurmPane(11, 1100, false)]);
+  const { run } = recorder({
+    "thurm layout --json": layout,
+    "thurm list --json": listed,
+    "ps -o pid=,tty= -p 300,700,900": "  300 ttys003\n  700 ttys007\n  900 ??\n",
+  });
+  assert.deepEqual(await detect(THURM_ENV, run).listPanes(), [
+    { id: "3", tab: "tab:3", tty: "/dev/ttys003", command: null },
+    { id: "7", tab: "tab:3", tty: "/dev/ttys007", command: null },
+    { id: "9", tab: "tab:9", tty: null, command: null },
+  ]);
+});
+
+test("thurm finds a pane in the quick terminal", async () => {
+  const { run } = recorder({
+    "thurm layout --json": JSON.stringify({ windows: [{ tabs: [{ root: thurmLeaf(1) }] }], quick: { root: thurmLeaf(3) } }),
+    "thurm list --json": JSON.stringify([thurmPane(1, 100), thurmPane(3, 300)]),
+  });
+  assert.deepEqual(await detect(THURM_ENV, run).getCurrentPane(), { id: "3", tab: "tab:3" });
+});
+
+test("thurm waits for the layout save when its pane is new", async () => {
+  const before = { windows: [{ tabs: [{ root: thurmLeaf(1) }] }] };
+  const saved = { windows: [{ tabs: [{ root: thurmSplit("right", 0.5, thurmLeaf(1), thurmLeaf(3)) }] }] };
+  let firstRead = null;
+  const run = async (bin, args) => {
+    const command = [bin, ...args].join(" ");
+    if (command === "thurm layout --json") {
+      firstRead ??= performance.now();
+      return JSON.stringify(performance.now() - firstRead >= 500 ? saved : before);
+    }
+    if (command === "thurm list --json") return JSON.stringify([thurmPane(1, 100), thurmPane(3, 300)]);
+    throw new Error(`nothing recorded for: ${command}`);
+  };
+  assert.deepEqual(await detect(THURM_ENV, run).getCurrentPane(), { id: "3", tab: "tab:1" });
+});
+
+test("thurm gives up on a pane that is not live", async () => {
+  const { run } = recorder({
+    "thurm layout --json": JSON.stringify({ windows: [{ tabs: [{ root: thurmLeaf(1) }] }] }),
+    "thurm list --json": JSON.stringify([thurmPane(1, 100)]),
+  });
+  assert.equal(await detect(THURM_ENV, run).getCurrentPane(), null);
+});
+
+test("thurm sends multi-line text as a bracketed paste and one line as typed", async () => {
+  const sent = [];
+  const run = async (bin, args, input) => {
+    sent.push([[bin, ...args].join(" "), input]);
+    return "";
+  };
+  const terminal = detect(THURM_ENV, run);
+  await terminal.sendText("5", "one line");
+  await terminal.sendText("5", "two\nlines");
+  assert.deepEqual(sent, [
+    ["thurm send --pane 5 --no-enter -", "one line"],
+    ["thurm send --pane 5 --no-enter --paste -", "two\nlines"],
+  ]);
+});
+
+test("a Ghostty started from a thurm pane is ghostty, not thurm", () => {
+  const env = { ...THURM_ENV, GHOSTTY_RESOURCES_DIR: "/Applications/Ghostty.app/Contents/Resources/ghostty" };
+  assert.equal(detect(env, async () => "")?.name, "ghostty");
+});
+
 const GHOSTTY_ENV = {
   TERM: "xterm-ghostty",
   TERM_PROGRAM: "ghostty",
@@ -333,3 +458,26 @@ test("ghostty asks the owning instance for a split's neighbor by window and tab"
   assert.equal(commands.at(-1), `osascript -l JavaScript - ${process.ppid} neighbor w1 t1 AAAA right`);
 });
 
+// ssh carries LC_* across, so a shell on another machine says iTerm2 while osascript there
+// would have nothing to talk to. ITERM_SESSION_ID stays behind, so it is the honest signal
+test("a session reached over ssh from iTerm2 is not iTerm2", () => {
+  const env = { LC_TERMINAL: "iTerm2", LC_TERMINAL_VERSION: "3.7b", TERM: "xterm-256color" };
+  assert.equal(detect(env, async () => ""), null);
+});
+
+test("a terminal launched from iTerm2 keeps its own name", () => {
+  const env = { ...GHOSTTY_LOOKALIKE, ITERM_SESSION_ID: "w0t0p0:CLOSED" };
+  assert.equal(detect(env, async () => "")?.name, "ghostty");
+});
+
+test("iTerm2 trusts the tty over the id the shell inherited", async () => {
+  const listed = "23551\t1\tLIVE\t/dev/ttys003\n23551\t2\tOTHER\t/dev/ttys004\n";
+  for (const inheritedId of ["CLOSED", "OTHER"]) {
+    const env = { TERM_PROGRAM: "iTerm.app", ITERM_SESSION_ID: `w0t0p0:${inheritedId}` };
+    const terminal = detect(env, async () => listed);
+    assert.deepEqual(await terminal.getCurrentPane({ tty: "/dev/ttys003", cwd: "/" }), {
+      id: "LIVE",
+      tab: "23551:1",
+    });
+  }
+});

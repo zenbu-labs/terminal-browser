@@ -4,7 +4,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { checkTerminal, detect, unsupportedGraphicsMessage } from "@zenbu-labs/pixel/terminal";
+import { checkTerminal, detect } from "@zenbu-labs/pixel/terminal";
 
 import { SOCKET, lines } from "./protocol";
 import type { Reply, Request } from "./protocol";
@@ -34,7 +34,7 @@ function spawnDaemon(): void {
   const bootstrap = path.join(library, "dist", "bootstrap.js");
   const entry = path.join(__dirname, "daemon.js");
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") && key !== "ELECTRON_RUN_AS_NODE"),
+    Object.entries(process.env).filter(([key]) => (!key.startsWith("PIXEL_") || key.startsWith("PIXEL_VERIFY_DAMAGE")) && key !== "ELECTRON_RUN_AS_NODE"),
   );
   fs.mkdirSync(path.dirname(SOCKET), { recursive: true });
   const log = fs.openSync(path.join(path.dirname(SOCKET), "daemon.log"), "a");
@@ -78,7 +78,7 @@ async function main(): Promise<number> {
   const tty = process.env.PIXEL_TTY ?? ownTty();
   const check = await checkTerminal(detect());
   if (check.graphics === "unsupported") {
-    process.stderr.write(unsupportedGraphicsMessage(true));
+    process.stderr.write("this terminal doesn't support graphics\n");
     return 1;
   }
 

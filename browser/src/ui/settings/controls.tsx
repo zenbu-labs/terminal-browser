@@ -22,7 +22,6 @@ export function IconButton({
         flexShrink: 0,
         alignItems: "center",
         justifyContent: "center",
-        cornerRadius: rem * 0.3,
         hoverBackground: theme.hoverStrong,
       }}
       onClick={onClick}
@@ -49,7 +48,6 @@ export function TextButton({
         height: rem * 1.55,
         alignItems: "center",
         padding: { left: rem * 0.7, right: rem * 0.7 },
-        cornerRadius: rem * 0.3,
         background: theme.field,
         hoverBackground: theme.hoverStrong,
         border: { width: 1, color: theme.fieldBorder },

@@ -1,12 +1,17 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { announceGuest, findOwner, waitForOwners } from "./instances";
+import { appExecutable } from "./app-executable";
+import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
+import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { checkTerminal, detect, unsupportedGraphicsMessage } from "./terminal";
+import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
+import type { GraphicsSupport } from "./terminal";
+import { streamed as isStreamed } from "./terminal/stream";
 
 function fail(message: string): never {
   process.stderr.write(`pixel: ${message}\n`);
@@ -32,12 +37,18 @@ function resolveEntry(given: string): string {
   return target;
 }
 
-function appName(dir: string): string {
+const TERMINAL_RESET =
+  "\x1b\\\x1b[?2026l\x1b_Ga=d,d=A,q=2\x1b\\\x1b[>4;0m\x1b[?2031l\x1b[?2033l\x1b[0m\x1b[0 q" +
+  "\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
+
+function resetTerminal(tty: string | undefined) {
+  let fd = 1;
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { name?: string };
-    if (parsed.name) return parsed.name.replace(/^@/, "").replace("/", "-");
+    if (tty) fd = fs.openSync(tty, "w");
+    fs.writeSync(fd, TERMINAL_RESET);
+    execFileSync("stty", ["sane"], { stdio: [fd, "ignore", "ignore"] });
   } catch {}
-  return path.basename(dir);
+  if (fd !== 1) fs.closeSync(fd);
 }
 
 function appDir(entry: string): string {
@@ -48,6 +59,14 @@ function appDir(entry: string): string {
 }
 
 function electronBinary(): string {
+  const override = process.env.PIXEL_ELECTRON_APP;
+  if (override) {
+    try {
+      return appExecutable(override);
+    } catch (error) {
+      fail((error as Error).message);
+    }
+  }
   const dist = path.resolve(__dirname, "..", "electron", "dist");
   if (!fs.existsSync(path.join(dist, ".zenbu-electron-sha256"))) {
     fail(
@@ -74,7 +93,22 @@ function ownTty(): string {
   return fail("could not work out which tty this shell is on");
 }
 
+function openStderrWhileTheTerminalIsUp(): void {
+  void process.stderr;
+}
+
+async function graphicsSupport(): Promise<GraphicsSupport> {
+  const terminal = detect();
+  const check = await checkTerminal(terminal);
+  if (check.passthrough || !terminal) return check.graphics;
+  const configPath = terminal.passthroughConfigPath?.() ?? "~/.tmux.conf";
+  // fixme: placeholder copy
+  process.stdout.write(`pixel: graphics inside tmux need passthrough. To enable it, add this line to ${configPath}\n\n  ${PASSTHROUGH_CONFIG_LINE}\n`);
+  process.exit(1);
+}
+
 async function main(): Promise<number> {
+  openStderrWhileTheTerminalIsUp();
   const args = process.argv.slice(2);
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
@@ -92,19 +126,18 @@ async function main(): Promise<number> {
   if (own.length > 1) fail(`unexpected ${own[1]}; put your app's arguments after --`);
   const entry = resolveEntry(own[0] ?? ".");
 
-  const tty = process.env.PIXEL_TTY ?? ownTty();
-  const owner = findOwner(tty);
-  const announced = owner ? announceGuest(owner, appName(appDir(entry))) : null;
-  if (!owner && !process.env.PIXEL_EMBED) {
-    if (!process.stdin.isTTY || !process.stdout.isTTY) {
-      fail("tty required");
-    }
-    const check = await checkTerminal(detect());
-    if (check.graphics === "unsupported") {
-      process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
-      return 1;
-    }
+  const streamed = isStreamed();
+  const ownsTerminal = !streamed && !process.env.PIXEL_EMBED;
+  if (ownsTerminal && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    fail("tty required");
   }
+  if (ownsTerminal && process.env.TERM === "dumb") {
+    // fixme: placeholder copy
+    fail("this terminal can't draw full screen apps (TERM=dumb)");
+  }
+  const tty = streamed ? "" : process.env.PIXEL_EMBED ? (process.env.PIXEL_TTY ?? ownTty()) : (ownTty() ?? process.env.PIXEL_TTY);
+  let renderer = process.env[RENDERER_ENV];
+  if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
@@ -122,37 +155,67 @@ async function main(): Promise<number> {
     }
   }
 
+  const launcher: ResumeLauncher = {
+    pid: process.pid,
+    command: [process.execPath, path.resolve(process.argv[1]!), entry, "--"],
+    cwd: process.cwd(),
+  };
   const bootstrap = path.join(__dirname, "bootstrap.js");
-  const env = { ...process.env };
-  delete env.ELECTRON_RUN_AS_NODE;
-  env.PIXEL_TTY = tty;
-  if (announced) env.PIXEL_PANE = announced.pane;
-  else delete env.PIXEL_PANE;
-  const stderr = fs.openSync(logFile(appDir(entry)), "a");
-  const child = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...appArgs], {
-    stdio: ["inherit", "inherit", stderr],
-    env,
-  });
+  const log = logFile(appDir(entry));
+
+  let child: ChildProcess | null = null;
+  let terminalClosed = false;
   const forward = (signal: NodeJS.Signals) => () => {
+    if (signal === "SIGHUP") terminalClosed = true;
+    const target = child;
     try {
-      child.kill(signal);
+      target?.kill(signal);
     } catch {}
     setTimeout(() => {
       try {
-        child.kill("SIGKILL");
+        target?.kill("SIGKILL");
       } catch {}
     }, 2000).unref();
   };
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward(signal));
-  const exited = await new Promise<number>((resolve) => {
-    child.on("error", (error) => {
-      process.stderr.write(`pixel: could not start electron: ${error.message}\n`);
-      resolve(1);
+
+  const launch = async (launchArgs: string[], extraEnv: Record<string, string>): Promise<{ code: number; relaunch: RelaunchRequest | null }> => {
+    const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
+    delete env.ELECTRON_RUN_AS_NODE;
+    if (!streamed) env.PIXEL_TTY = tty;
+    env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
+    else delete env[RESUME_TOKEN_ENV];
+    if (renderer) env[RENDERER_ENV] = renderer;
+    const stderr = fs.openSync(log, "a");
+    const spawned = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs], {
+      stdio: [streamed ? "ignore" : "inherit", streamed ? "ignore" : "inherit", stderr, "pipe"],
+      env,
     });
-    child.on("exit", (code, signal) => resolve(code ?? (signal ? 128 : 0)));
-  });
-  await waitForOwners(tty);
-  return exited;
+    child = spawned;
+    let requested = "";
+    spawned.stdio[RELAUNCH_FD]?.on("data", (chunk: Buffer) => (requested += chunk.toString("utf8")));
+    const code = await new Promise<number>((resolve) => {
+      spawned.on("error", (error) => {
+        process.stderr.write(`pixel: could not start electron: ${error.message}\n`);
+        resolve(1);
+      });
+      spawned.on("close", (code, signal) => {
+        if (terminalClosed) return resolve(code ?? 128);
+        if (signal && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
+        if (code) {
+          process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
+        }
+        resolve(code ?? (signal ? 128 : 0));
+      });
+    });
+    fs.closeSync(stderr);
+    return { code, relaunch: requested ? parseRelaunchRequest(requested) : null };
+  };
+
+  let run = await launch(appArgs, {});
+  while (run.relaunch && !terminalClosed) run = await launch(run.relaunch.args, run.relaunch.env ?? {});
+  return run.code;
 }
 
 void main().then(

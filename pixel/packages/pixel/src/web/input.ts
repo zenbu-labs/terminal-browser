@@ -1,6 +1,6 @@
 import { clipboard, ClipboardItem, nativeImage } from "electron";
 import type { WebContents } from "electron";
-import type { EngineKeyEvent, PastedImage, PointerEvent, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PastedImage, PointerEvent, WheelEvent } from "../react";
 
 export interface InputTarget {
   contents(): WebContents;
@@ -10,6 +10,18 @@ export interface InputTarget {
 }
 
 type SendableInputEvent = Parameters<WebContents["sendInputEvent"]>[0];
+type Delivery = () => unknown;
+
+function attempt(delivery: Delivery): Promise<void> {
+  try {
+    return Promise.resolve(delivery()).then(
+      () => {},
+      () => {},
+    );
+  } catch {
+    return Promise.resolve();
+  }
+}
 
 export class PageInput {
   private readonly target: InputTarget;
@@ -24,27 +36,56 @@ export class PageInput {
   private wheelRemainderY = 0;
   private sentKeys = new Set<string>();
   private superHeld = false;
-  private focusGate: Promise<void> | null = null;
+  private gate: Promise<void> | null = null;
+  private held: Delivery[] = [];
+  private releasing = false;
 
   constructor(target: InputTarget) {
     this.target = target;
   }
 
-  private syncFocus(): Promise<void> | null {
-    const pending = this.target.focus();
-    if (!pending) return this.focusGate;
-    const gate = this.focusGate ? this.focusGate.then(() => pending) : pending;
-    this.focusGate = gate;
+  holdUntil(ready: Promise<void>) {
+    const finished = ready.then(
+      () => {},
+      () => {},
+    );
+    const gate = this.gate ? this.gate.then(() => finished) : finished;
+    this.gate = gate;
     void gate.then(() => {
-      if (this.focusGate === gate) this.focusGate = null;
+      if (this.gate === gate) this.gate = null;
     });
-    return gate;
+  }
+
+  private syncFocus() {
+    const pending = this.target.focus();
+    if (pending) this.holdUntil(pending);
+  }
+
+  private deliver(delivery: Delivery) {
+    if (!this.gate && !this.releasing) {
+      void attempt(delivery);
+      return;
+    }
+    this.held.push(delivery);
+    void this.release();
+  }
+
+  private async release() {
+    if (this.releasing) return;
+    this.releasing = true;
+    try {
+      while (this.held.length > 0) {
+        while (this.gate) await this.gate;
+        await attempt(this.held.shift()!);
+      }
+    } finally {
+      this.releasing = false;
+    }
   }
 
   private send(event: SendableInputEvent) {
     const contents = this.target.contents();
-    if (this.focusGate) void this.focusGate.then(() => contents.sendInputEvent(event));
-    else contents.sendInputEvent(event);
+    this.deliver(() => contents.sendInputEvent(event));
   }
 
   releaseModifiers() {
@@ -168,12 +209,12 @@ export class PageInput {
   key(event: EngineKeyEvent) {
     this.rememberModifiers(event);
     if (event.key === "enter") {
-      void this.dispatchEnter(event).catch(() => { });
+      this.dispatchEnter(event);
       return;
     }
     const commands = process.platform === "darwin" ? editingCommands(event) : null;
     if (commands) {
-      void this.dispatchEditing(event, commands).catch(() => { });
+      this.dispatchEditing(event, commands);
       return;
     }
     const keyCode = electronKey(event.key);
@@ -187,9 +228,7 @@ export class PageInput {
     }
     this.syncFocus();
     if (!keyCode) {
-      if (event.text) {
-        this.target.contents().insertText(event.text);
-      }
+      if (event.text) this.dispatchText(event.text);
       return;
     }
     const modifiers = this.modifiers(event.mods);
@@ -205,13 +244,14 @@ export class PageInput {
   }
 
   paste(text: string) {
-    clipboard.writeText(text);
-    if (process.platform === "darwin") {
-      void this.dispatchPaste().catch(() => { });
-      return;
-    }
     this.syncFocus();
-    this.target.contents().paste();
+    this.deliver(() => this.pasteText(text));
+  }
+
+  private async pasteText(text: string) {
+    if ((await clipboard.readText()) !== text) await clipboard.writeText(text);
+    if (process.platform === "darwin") this.pressPaste();
+    else this.target.contents().paste();
   }
 
 
@@ -223,22 +263,33 @@ export class PageInput {
     return "";
   }
 
-  async pasteImage(image: PastedImage): Promise<void> {
+  pasteEvent(event: PasteEvent) {
+    const { image, path, text } = event;
     this.syncFocus();
-    switch (image.source) {
-      case "clipboard":
-        this.target.contents().paste();
-        return;
-      case "osc":
-      case "file": {
-        const staged = nativeImage.createFromPath(image.path);
-        if (staged.isEmpty()) return;
-        const png = new Blob([new Uint8Array(staged.toPNG())], { type: "image/png" });
-        await clipboard.write([new ClipboardItem({ "image/png": png })]);
-        this.target.contents().paste();
-        return;
-      }
+    if (image) this.deliver(() => this.pasteImage(image));
+    else if (path) this.deliver(() => this.pasteFile(path, text));
+    else this.deliver(() => this.pasteText(text));
+  }
+
+  private async pasteImage(image: PastedImage): Promise<void> {
+    if (image.source === "clipboard") {
+      this.target.contents().paste();
+      return;
     }
+    const staged = nativeImage.createFromPath(image.path);
+    if (!staged.isEmpty()) await this.pastePng(staged);
+  }
+
+  private async pasteFile(path: string, text: string): Promise<void> {
+    const staged = nativeImage.createFromPath(path);
+    if (staged.isEmpty()) await this.pasteText(text);
+    else await this.pastePng(staged);
+  }
+
+  private async pastePng(image: Electron.NativeImage): Promise<void> {
+    const png = new Blob([new Uint8Array(image.toPNG())], { type: "image/png" });
+    await clipboard.write([new ClipboardItem({ "image/png": png })]);
+    this.target.contents().paste();
   }
 
   releaseKeys() {
@@ -258,7 +309,7 @@ export class PageInput {
    * 
    */
 
-  private async dispatchEnter(event: EngineKeyEvent) {
+  private dispatchEnter(event: EngineKeyEvent) {
     const base = {
       key: "Enter",
       code: "Enter",
@@ -267,21 +318,31 @@ export class PageInput {
       modifiers: cdpModifiers(event.mods),
     };
     if (event.kind === "release") {
-      await this.target.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+      this.deliver(() => this.dispatch("Input.dispatchKeyEvent", { type: "keyUp", ...base }));
       return;
     }
-    await this.syncFocus();
-    await this.target.cdp("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      ...base,
-      autoRepeat: event.kind === "repeat",
+    this.syncFocus();
+    this.deliver(() => {
+      this.dispatch("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        ...base,
+        autoRepeat: event.kind === "repeat",
+      });
+      if (!event.mods.ctrl && !event.mods.super && !event.mods.alt) {
+        this.dispatch("Input.dispatchKeyEvent", { type: "char", text: "\r", ...base });
+      }
     });
-    if (!event.mods.ctrl && !event.mods.super && !event.mods.alt) {
-      await this.target.cdp("Input.dispatchKeyEvent", { type: "char", text: "\r", ...base });
-    }
   }
 
-  private async dispatchPaste() {
+  private dispatchText(text: string) {
+    this.deliver(() => this.dispatch("Input.insertText", { text }));
+  }
+
+  private dispatch(method: string, params: Record<string, unknown>) {
+    void this.target.cdp(method, params).catch(() => {});
+  }
+
+  private pressPaste() {
     const base = {
       key: "v",
       code: "KeyV",
@@ -289,16 +350,15 @@ export class PageInput {
       nativeVirtualKeyCode: 86,
       modifiers: 4,
     };
-    await this.syncFocus();
-    await this.target.cdp("Input.dispatchKeyEvent", {
+    this.dispatch("Input.dispatchKeyEvent", {
       type: "rawKeyDown",
       ...base,
       commands: ["Paste"],
     });
-    await this.target.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+    this.dispatch("Input.dispatchKeyEvent", { type: "keyUp", ...base });
   }
 
-  private async dispatchEditing(event: EngineKeyEvent, commands: string[]) {
+  private dispatchEditing(event: EngineKeyEvent, commands: string[]) {
     const info = EDITING_KEY_INFO[event.key];
     if (!info) return;
     const base = {
@@ -309,16 +369,18 @@ export class PageInput {
       modifiers: cdpModifiers(event.mods),
     };
     if (event.kind === "release") {
-      await this.target.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+      this.deliver(() => this.dispatch("Input.dispatchKeyEvent", { type: "keyUp", ...base }));
       return;
     }
-    await this.syncFocus();
-    await this.target.cdp("Input.dispatchKeyEvent", {
-      type: "rawKeyDown",
-      ...base,
-      autoRepeat: event.kind === "repeat",
-      commands,
-    });
+    this.syncFocus();
+    this.deliver(() =>
+      this.dispatch("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        ...base,
+        autoRepeat: event.kind === "repeat",
+        commands,
+      }),
+    );
   }
 
   private nextClickCount(button: "left" | "middle" | "right", x: number, y: number) {

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0A0A0A" filter="url(#shadow)"/>
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="2"/>
+  <g transform="translate(100 100) scale(1.609375)" fill="none" stroke="#4D9FFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="84" y="106" width="344" height="300" rx="16"/>
+    <line x1="84" y1="170.5" x2="428" y2="170.5"/>
+    <polyline points="229,226 290,288.5 229,351"/>
+  </g>
+</svg>

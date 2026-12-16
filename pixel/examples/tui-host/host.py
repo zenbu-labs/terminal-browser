@@ -318,7 +318,6 @@ class Host:
         server.bind(self.sock_path)
         server.listen(1)
         env = dict(os.environ, PIXEL_EMBED=self.sock_path, PIXEL_TTY=os.ttyname(self.fd))
-        env.pop("PIXEL_PANE", None)
         log = open(os.path.join(HERE, "app.stderr.log"), "ab")
         self.child = subprocess.Popen(COMMAND, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log)
         resized = [False]

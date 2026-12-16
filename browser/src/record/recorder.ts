@@ -28,6 +28,7 @@ export interface DecodedFrame {
 }
 
 export const MAX_RECORDING_MS = 10 * 60 * 1000;
+const FIRST_FRAME_WAIT_MS = 500;
 
 export function lastIndexAtOrBefore<T>(
   items: readonly T[],
@@ -95,9 +96,12 @@ export class Recorder {
     await view.cdp("Page.enable");
     view.webContents.debugger.on("message", this.onDebuggerMessage);
     view.recording.pinFrameRate(true);
+    let firstFrameCaptured = () => {};
+    const firstFrame = new Promise<void>((resolve) => (firstFrameCaptured = resolve));
     this.stopFrames = view.recording.onFrame(() => {
       if (!this.stoppedFlag && this.wallStart) {
         this.liveFrames.push(Date.now() - this.wallStart);
+        firstFrameCaptured();
       }
     });
     this.capture = view.recording.start(this.framesDir);
@@ -108,6 +112,7 @@ export class Recorder {
       this.stop();
       this.onCap?.();
     }, MAX_RECORDING_MS);
+    await Promise.race([firstFrame, new Promise((resolve) => setTimeout(resolve, FIRST_FRAME_WAIT_MS))]);
   }
 
   private async nudgeRepaint(): Promise<void> {

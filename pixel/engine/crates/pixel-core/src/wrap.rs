@@ -1,13 +1,13 @@
 use std::ops::Range;
 
-use crate::canvas::{char_advance, measure_marked};
+use crate::text_metrics::{char_advance, measure_marked};
 use crate::text_input::Mark;
 
-pub(crate) const WRAP_SLACK: f32 = 1.0;
+pub const WRAP_SLACK: f32 = 1.0;
 
 pub fn wrap_lines(
     text: &str,
-    font: &fontdue::Font,
+    font: &crate::fonts::Font,
     px: f32,
     max_width: Option<f32>,
     marks: &[Mark],
@@ -32,7 +32,7 @@ pub fn wrap_lines(
 fn wrap_logical_line(
     text: &str,
     line: Range<usize>,
-    font: &fontdue::Font,
+    font: &crate::fonts::Font,
     px: f32,
     max_width: f32,
     marks: &[Mark],
@@ -59,10 +59,9 @@ fn wrap_logical_line(
             pen = 0.0;
         }
         if pen == 0.0 && word_w > max_width {
-            cursor = break_long_word(
+            pen = break_long_word(
                 text,
-                cursor,
-                chunk_end,
+                cursor..word_end,
                 font,
                 px,
                 max_width,
@@ -70,6 +69,8 @@ fn wrap_logical_line(
                 &mut line_start,
                 out,
             );
+            pen += measure_marked(font, text, word_end..chunk_end, px, marks);
+            cursor = chunk_end;
             continue;
         }
         pen += measure_marked(font, text, cursor..chunk_end, px, marks);
@@ -96,31 +97,26 @@ fn next_break(text: &str, from: usize, limit: usize) -> usize {
 #[allow(clippy::too_many_arguments)]
 fn break_long_word(
     text: &str,
-    from: usize,
-    limit: usize,
-    font: &fontdue::Font,
+    word: Range<usize>,
+    font: &crate::fonts::Font,
     px: f32,
     max_width: f32,
     marks: &[Mark],
     line_start: &mut usize,
     out: &mut Vec<Range<usize>>,
-) -> usize {
+) -> f32 {
     let mut pen = 0.0f32;
-    let mut cursor = from;
-    for (i, c) in text[from..limit].char_indices() {
-        let advance = char_advance(font, c, from + i, px, marks);
+    for (i, c) in text[word.clone()].char_indices() {
+        let at = word.start + i;
+        let advance = char_advance(font, c, at, px, marks);
         if pen > 0.0 && pen + advance > max_width {
-            out.push(*line_start..from + i);
-            *line_start = from + i;
+            out.push(*line_start..at);
+            *line_start = at;
             pen = 0.0;
         }
         pen += advance;
-        cursor = from + i + c.len_utf8();
-        if pen >= max_width && cursor < limit {
-            break;
-        }
     }
-    cursor
+    pen
 }
 
 pub fn line_of_offset(lines: &[Range<usize>], offset: usize) -> usize {
@@ -133,13 +129,14 @@ pub fn line_of_offset(lines: &[Range<usize>], offset: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas::measure_text;
+    use crate::text_metrics::measure_text;
+    use crate::style::{CutAt, Ellipsis};
 
     static FONT_BYTES: &[u8] =
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
-    fn font() -> fontdue::Font {
-        fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap()
+    fn font() -> crate::fonts::Font {
+        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
     }
 
     fn parts<'a>(text: &'a str, lines: &[Range<usize>]) -> Vec<&'a str> {
@@ -194,6 +191,21 @@ mod tests {
     }
 
     #[test]
+    fn overlong_words_next_to_short_words_stay_inside_the_width() {
+        let f = font();
+        let ch = measure_text(&f, "a", 16.0);
+        for text in ["aaaaaaaaaaaaaaaa bb aaaaaaaaaaaaaaaa", "bb aaaaaaaaaaaaaaaa cc", "aaaaaaaaaaaaaaaa bb"] {
+            let lines = wrap_lines(text, &f, 16.0, Some(ch * 6.0), &[]);
+            for line in &lines {
+                let visible = text[line.clone()].trim_end_matches(' ');
+                assert!(visible.len() <= 6, "{text:?} -> {:?}", parts(text, &lines));
+                assert!(!visible.starts_with(' '), "{text:?} -> {:?}", parts(text, &lines));
+            }
+            assert_eq!(lines.last().unwrap().end, text.len());
+        }
+    }
+
+    #[test]
     fn line_of_offset_puts_boundaries_on_the_next_line() {
         let lines = vec![0..6, 6..11];
         assert_eq!(line_of_offset(&lines, 0), 0);
@@ -217,39 +229,98 @@ mod tests {
         assert_eq!(lines, vec![0..0]);
     }
 
+    fn shown(text: &str, cut: Option<Cut>) -> String {
+        match cut {
+            Some(cut) => format!("{}{}{}", &text[..cut.from], cut.marker, &text[cut.to..]),
+            None => text.to_string(),
+        }
+    }
+
     #[test]
-    fn ellipsize_cuts_to_width_and_marks_the_cut() {
+    fn a_line_that_fits_is_left_whole() {
         let f = font();
-        let full = "GitHub - zenbu-labs";
-        let whole = measure_text(&f, full, 16.0);
-        assert_eq!(ellipsize(full, &f, 16.0, whole), None);
-        let room = measure_text(&f, "GitHub - zen", 16.0);
-        let cut = ellipsize(full, &f, 16.0, room).expect("too wide, so cut");
-        assert!(cut.ends_with('\u{2026}') || cut.ends_with("..."), "{cut}");
-        assert!(cut.starts_with("GitHub"), "{cut}");
-        assert!(measure_text(&f, &cut, 16.0) <= room, "{cut} does not fit");
-        assert!(cut.len() < full.len());
+        let text = "Bash(ls)";
+        let room = measure_text(&f, text, 16.0);
+        assert_eq!(cut_line(text, 0..text.len(), &Ellipsis::default(), &f, 16.0, room), None);
+    }
+
+    #[test]
+    fn the_range_gives_way_and_what_is_around_it_stays() {
+        let f = font();
+        let text = "Bash(cd ~/terminal-projects/pixelcode && pnpm typecheck)";
+        let args = 5..text.len() - 1;
+        let room = measure_text(&f, "Bash(cd ~/terminal-proje…)", 16.0);
+        let at = |at| Ellipsis { marker: None, range: Some(args.clone()), at };
+        let end = shown(text, cut_line(text, 0..text.len(), &at(CutAt::End), &f, 16.0, room));
+        assert_eq!(end, "Bash(cd ~/terminal-proje…)");
+        let start = shown(text, cut_line(text, 0..text.len(), &at(CutAt::Start), &f, 16.0, room));
+        assert!(start.starts_with("Bash(…") && start.ends_with("typecheck)"), "{start}");
+        let middle = shown(text, cut_line(text, 0..text.len(), &at(CutAt::Middle), &f, 16.0, room));
+        assert!(middle.starts_with("Bash(cd ~/te") && middle.ends_with("check)") && middle.contains('…'), "{middle}");
+        for cut in [&end, &start, &middle] {
+            assert!(measure_text(&f, cut, 16.0) <= room, "{cut} does not fit");
+        }
+    }
+
+    #[test]
+    fn a_custom_marker_counts_toward_the_room() {
+        let f = font();
+        let text = "GitHub - zenbu-labs";
+        let room = measure_text(&f, "GitHub - z...", 16.0);
+        let ellipsis = Ellipsis { marker: Some("...".into()), ..Ellipsis::default() };
+        assert_eq!(shown(text, cut_line(text, 0..text.len(), &ellipsis, &f, 16.0, room)), "GitHub - z...");
+    }
+
+    #[test]
+    fn too_little_room_for_what_is_around_the_range_cuts_the_whole_line() {
+        let f = font();
+        let text = "Bash(cd ~/somewhere)";
+        let room = measure_text(&f, "Bas…", 16.0);
+        let ellipsis = Ellipsis { marker: None, range: Some(5..text.len() - 1), at: CutAt::End };
+        assert_eq!(shown(text, cut_line(text, 0..text.len(), &ellipsis, &f, 16.0, room)), "Bas…");
     }
 }
 
-// Cuts a single line to fit `max_width` and ends it with an ellipsis, so a
-// label that is too wide reads as cut rather than as a different word. Returns
-// None when the whole line fits.
-pub fn ellipsize(text: &str, font: &fontdue::Font, px: f32, max_width: f32) -> Option<String> {
-    let measure = |s: &str| crate::canvas::measure_text(font, s, px);
-    if measure(text) <= max_width {
+const FIT_SLACK: f32 = 0.01;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Cut {
+    pub from: usize,
+    pub to: usize,
+    pub marker: String,
+}
+
+pub fn cut_line(text: &str, line: Range<usize>, ellipsis: &crate::style::Ellipsis, font: &crate::fonts::Font, px: f32, room: f32) -> Option<Cut> {
+    use crate::style::CutAt;
+    let measure = |r: Range<usize>| crate::text_metrics::measure_text(font, &text[r], px);
+    if measure(line.clone()) <= room {
         return None;
     }
-    let mark = if font.lookup_glyph_index('\u{2026}') != 0 { "\u{2026}" } else { "..." };
-    let room = max_width - measure(mark);
-    let mut end = 0;
-    for (i, ch) in text.char_indices() {
-        let next = i + ch.len_utf8();
-        if measure(&text[..next]) > room {
-            break;
-        }
-        end = next;
+    let marker = ellipsis.marker.clone().unwrap_or_else(|| if font.lookup_glyph_index('\u{2026}') != 0 { "\u{2026}" } else { "..." }.to_string());
+    let budget = room - crate::text_metrics::measure_text(font, &marker, px);
+    let give = ellipsis
+        .range
+        .clone()
+        .map(|r| r.start.clamp(line.start, line.end)..r.end.clamp(line.start, line.end))
+        .filter(|r| r.start < r.end && text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
+        .unwrap_or(line.clone());
+    let left = budget - measure(line.start..give.start) - measure(give.end..line.end);
+    if left < 0.0 && give != line {
+        return cut_line(text, line, &crate::style::Ellipsis { marker: Some(marker), range: None, at: ellipsis.at }, font, px, room);
     }
-    Some(format!("{}{mark}", text[..end].trim_end()))
+    let bounds: Vec<usize> = text[give.clone()].char_indices().map(|(i, _)| give.start + i).chain([give.end]).collect();
+    let keep_head = |width: f32| bounds[bounds.partition_point(|&b| measure(give.start..b) <= width + FIT_SLACK).saturating_sub(1)];
+    let keep_tail = |width: f32| bounds[bounds.partition_point(|&b| measure(b..give.end) > width + FIT_SLACK).min(bounds.len() - 1)];
+    let (from, to) = match ellipsis.at {
+        CutAt::End => (keep_head(left), give.end),
+        CutAt::Start => (give.start, keep_tail(left)),
+        CutAt::Middle => {
+            let from = keep_head(left / 2.0);
+            (from, keep_tail(left - measure(give.start..from)))
+        }
+    };
+    let from = give.start + text[give.start..from].trim_end().len();
+    let to = give.end - text[to..give.end].trim_start().len();
+    Some(Cut { from, to: to.max(from), marker })
 }
 

@@ -1,0 +1,17 @@
+<!doctype html>
+<title>grab off</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ff00ff; }
+  button { position: fixed; left: 0; right: 0; bottom: 0; height: 50%; border: 0; background: #ffff00; font: 40px sans-serif; }
+</style>
+<button>Pick me</button>
+<script>
+  const button = document.querySelector("button");
+  let clicked = false;
+  button.addEventListener("click", () => (clicked = true));
+  setInterval(() => {
+    const grab = window.__REACT_GRAB__;
+    const state = !grab?.isActive() ? "off" : grab.getState().targetElement === button ? "on button" : "on";
+    document.title = clicked ? "clicked" : `grab ${state}`;
+  }, 50);
+</script>

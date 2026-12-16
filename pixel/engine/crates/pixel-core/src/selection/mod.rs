@@ -47,19 +47,21 @@ impl ClickGesture {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ClickTracker {
-    last: Option<(Instant, (f32, f32))>,
+    last: Option<(Instant, (f32, f32), Option<u64>)>,
     count: u32,
 }
 
 impl ClickTracker {
-    pub(crate) fn register(&mut self, point: (f32, f32), now: Instant) -> u32 {
-        let chained = self.last.is_some_and(|(at, p)| {
+    pub(crate) fn register(&mut self, point: (f32, f32), on: Option<u64>, now: Instant) -> u32 {
+        let chained = self.last.is_some_and(|(at, p, was)| {
             now.duration_since(at) < Duration::from_millis(450)
                 && (p.0 - point.0).abs() < 6.0
                 && (p.1 - point.1).abs() < 6.0
+                && on.is_some()
+                && was == on
         });
         self.count = if chained { self.count + 1 } else { 1 };
-        self.last = Some((now, point));
+        self.last = Some((now, point, on));
         self.count
     }
 }
@@ -189,3 +191,25 @@ pub(crate) fn line_range_at(text: &str, offset: usize) -> Range<usize> {
 mod doc;
 
 pub(crate) use doc::{DocLayout, DocSelectionState, RichSelection};
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::ClickTracker;
+
+    #[test]
+    fn quick_presses_chain_only_on_the_same_text() {
+        let text = Some(1);
+        let other = Some(2);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut clicks = ClickTracker::default();
+        assert_eq!(clicks.register((10.0, 10.0), text, at(0)), 1);
+        assert_eq!(clicks.register((10.0, 10.0), text, at(100)), 2);
+        assert_eq!(clicks.register((10.0, 10.0), None, at(200)), 1);
+        assert_eq!(clicks.register((10.0, 10.0), text, at(300)), 1);
+        assert_eq!(clicks.register((10.0, 10.0), other, at(400)), 1);
+        assert_eq!(clicks.register((10.0, 10.0), other, at(1000)), 1);
+    }
+}

@@ -45,7 +45,10 @@ function mountDevtools() {
     false,
     null,
     "pixel-devtools",
+    reconciler.defaultOnUncaughtError,
+    reconciler.defaultOnCaughtError,
     () => { },
+    () => {},
     null
   );
   reconciler.updateContainer(createElement(DevtoolsApp), devtoolsRoot, null, null);
@@ -83,7 +86,7 @@ export function toggleDevtools() {
 
 export function unmountDevtools() {
   if (!devtoolsRoot) return;
-  reconciler.flushSync(() => {
+  reconciler.flushSyncFromReconciler(() => {
     reconciler.updateContainer(null, devtoolsRoot, null, null);
   });
   devtoolsRoot = null;
@@ -159,7 +162,7 @@ export function setMaxFps(fps: number) {
 
 export function setHighlightTransmits(on: boolean) {
   devtoolsStore.update((s) => ({ ...s, highlightTransmits: on }));
-  engineOp({ op: "setRender", highlightTransmits: on });
+  engineOp({ op: "presenter", highlightTransmits: on });
 }
 
 export function requestLayout() {
@@ -236,6 +239,7 @@ interface EngineProfileEvent {
   }>;
   counters?: Array<{ name: string; at: number; value: number }>;
   marks?: Array<{ name: string; label: string; start: number; dur: number; view: number }>;
+  setup?: Record<string, string>;
 }
 
 const IMAGE_LANE_NAMES = new Set(["image.wait", "image.decode", "image.encode"]);
@@ -301,6 +305,6 @@ export function onEngineProfile(data: EngineProfileEvent) {
     depth: 0,
     lane: "interaction",
   }));
-  const session: ProfileSession = { spans, frames, start, end, counters, marks };
+  const session: ProfileSession = { spans, frames, start, end, counters, marks, setup: data.setup ?? {} };
   profilerStore.update((s) => ({ ...s, pendingStop: false, session }));
 }

@@ -1,13 +1,13 @@
 import { BrowserWindow, screen } from "electron";
 import type { WebContents } from "electron";
-import type { Surface } from "../react";
-import type { DevtoolsDock } from "./types";
+import type { PointerShape, Surface } from "../react";
+import type { ColorScheme, DevtoolsDock } from "./types";
 import { cursorShapeFor } from "./cursor";
 import { frameRate } from "./frame-rate";
 import { PageInput } from "./input";
 import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
-import { cssSize } from "./types";
+import { colorSchemeFor, cssSize } from "./types";
 import type { SurfaceLayout } from "./types";
 
 export type DevtoolsAction = "close" | "dock-bottom" | "dock-right";
@@ -20,18 +20,20 @@ export class DevtoolsWindow {
   private readonly onAction: (action: DevtoolsAction) => void;
   private layout: SurfaceLayout;
   private dock: DevtoolsDock;
+  private colorScheme: ColorScheme;
   private visible = true;
+  private terminalVisible = true;
   private focused = false;
   private wholeSurfaceNext = true;
   private readonly bitmaps: BitmapPresenter;
   private cdpAttached = false;
   private destroyed = false;
   private pendingPanel: string | null = null;
-  cursorShape = "default";
+  cursorShape: PointerShape = "default";
   onCursorChange: ((shape: string) => void) | null = null;
   private readonly onDisplayChange = () => {
     if (this.destroyed) return;
-    this.window.webContents.setFrameRate(this.visible ? frameRate() : 4);
+    this.applyFrameRate();
   };
 
   constructor(
@@ -49,6 +51,7 @@ export class DevtoolsWindow {
     this.bitmaps = new BitmapPresenter(surface);
     this.layout = layout;
     this.dock = dock;
+    this.colorScheme = colorSchemeFor(background);
     this.onAction = onAction;
     this.window = new BrowserWindow({
       ...cssSize(layout.width, layout.height, layout.scale),
@@ -111,6 +114,7 @@ export class DevtoolsWindow {
     this.window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     this.window.webContents.on("dom-ready", () => {
       void this.installControls().catch(() => {});
+      this.applyColorScheme();
       if (this.pendingPanel) {
         const panel = this.pendingPanel;
         this.pendingPanel = null;
@@ -171,6 +175,19 @@ export class DevtoolsWindow {
       .catch(() => {});
   }
 
+  setColorScheme(scheme: ColorScheme) {
+    if (this.destroyed || this.colorScheme === scheme) return;
+    this.colorScheme = scheme;
+    const contents = this.window.webContents;
+    if (contents.getURL().startsWith("devtools://") && !contents.isLoading()) this.applyColorScheme();
+  }
+
+  private applyColorScheme() {
+    void this.window.webContents
+      .executeJavaScript(colorSchemeScript(this.colorScheme), true)
+      .catch(() => {});
+  }
+
   setDock(dock: DevtoolsDock) {
     if (this.destroyed || this.dock === dock) return;
     this.dock = dock;
@@ -185,14 +202,22 @@ export class DevtoolsWindow {
   setVisible(visible: boolean) {
     if (this.visible === visible || this.destroyed) return;
     this.visible = visible;
+    this.applyFrameRate();
     if (visible) {
       // one surface across every tab's inspector, so its pixels belong to whichever one drew last
       this.wholeSurfaceNext = true;
-      this.window.webContents.setFrameRate(frameRate());
       this.window.webContents.invalidate();
-    } else {
-      this.window.webContents.setFrameRate(4);
     }
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.terminalVisible === visible || this.destroyed) return;
+    this.terminalVisible = visible;
+    this.applyFrameRate();
+  }
+
+  private applyFrameRate() {
+    this.window.webContents.setFrameRate(this.visible && this.terminalVisible ? frameRate() : 4);
   }
 
   focus() {
@@ -246,6 +271,21 @@ export class DevtoolsWindow {
     await this.attachCdp();
     return this.window.webContents.debugger.sendCommand(method, params);
   }
+}
+
+function colorSchemeScript(scheme: ColorScheme): string {
+  return `(async function(scheme) {
+    var common = await import("./core/common/common.js");
+    for (var tries = 0; tries < 100; tries++) {
+      try {
+        var settings = common.Settings.Settings.instance();
+        settings.moduleSetting("emulated-css-media-feature-prefers-color-scheme").set(scheme);
+        settings.moduleSetting("ui-theme").set(scheme === "dark" ? "dark" : "default");
+        return;
+      } catch (e) {}
+      await new Promise(function(resolve) { setTimeout(resolve, 50); });
+    }
+  })(${JSON.stringify(scheme)})`;
 }
 
 function controlsScript(dock: DevtoolsDock): string {

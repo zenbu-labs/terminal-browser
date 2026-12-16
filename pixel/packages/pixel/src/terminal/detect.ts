@@ -17,6 +17,7 @@ export function detect(env: NodeJS.ProcessEnv = process.env, run?: Run): Termina
 export interface TerminalCheck {
   terminal: Terminal | null;
   graphics: GraphicsSupport;
+  passthrough: boolean;
 }
 
 export async function checkTerminal(
@@ -24,19 +25,14 @@ export async function checkTerminal(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<TerminalCheck> {
   await terminal?.prepare?.();
-  if (env[SKIP_ENV]) return { terminal, graphics: "supported" };
+  const passthrough = terminal?.passthroughAllowed?.() ?? true;
+  if (env[SKIP_ENV]) return { terminal, graphics: "supported", passthrough };
+  if (!passthrough) return { terminal, graphics: "unsupported", passthrough };
   const probed = await probeGraphics(terminal);
   const graphics = probed === "unknown" ? (terminal ? "supported" : "unsupported") : probed;
-  return { terminal, graphics };
+  return { terminal, graphics, passthrough };
 }
 
 export function cannotOpenPanes(terminal: Terminal | null): string {
-  const who = terminal
-    ? `${terminal.name} cannot open panes from a command`
-    : "unrecogonized terminal";
-  const recommendation =
-    process.platform === "darwin"
-      ? "We recommend Ghostty (https://ghostty.org/download)."
-      : "We recommend Kitty (https://sw.kovidgoyal.net/kitty/binary)";
-  return `${who}. ${recommendation}`;
+  return terminal ? `could not open pane (unsupported terminal)` : "unrecognized terminal";
 }

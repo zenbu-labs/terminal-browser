@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><script src="counter.js"></script>
+<style>
+body { margin: 0 auto; max-width: 860px; padding: 24px; background: #ffffff; color: #1f2328; font: 16px/1.6 sans-serif; }
+h2 { margin-top: 32px; }
+.card { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid #d0d7de; border-radius: 8px; margin: 12px 0; }
+.dot { width: 32px; height: 32px; border-radius: 6px; }
+</style></head>
+<body><main></main>
+<!-- fixme: placeholder copy -->
+<script>
+const main = document.querySelector("main");
+const colors = ["#1f6feb", "#2da44e", "#cf222e", "#bf8700", "#8250df"];
+for (let i = 0; i < 300; i++) {
+  main.insertAdjacentHTML("beforeend", `<h2>Section ${i + 1}</h2><p>${"The engine turns every page paint into frames for the terminal, and this paragraph exists to give the scroller something to move past. ".repeat(3)}</p><div class="card"><div class="dot" style="background:${colors[i % colors.length]}"></div><div><b>Item ${i + 1}</b><br>Some detail about item ${i + 1}</div></div>`);
+}
+</script>
+</body></html>

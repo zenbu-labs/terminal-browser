@@ -41,14 +41,14 @@ function LogLine(props: { entry: SourcedRow; showTarget: boolean; rem: number })
     >
       {showTarget && (
         <Box style={{ width: rem * 3.2, flexShrink: 0 }}>
-          <Text style={{ color: theme.faint, fontSize: rem * 0.66, font: MONO, wrap: false }}>
+          <Text style={{ color: theme.faint, fontSize: rem * 0.66, fontFamily: MONO, wrap: false }}>
             {row.target}
           </Text>
         </Box>
       )}
       <Box style={{ flexGrow: 1, flexBasis: 0, overflow: "hidden" }}>
         <Text
-          style={{ color: TEXT_COLORS[row.level] ?? theme.text, fontSize: rem * 0.74, font: MONO }}
+          style={{ color: TEXT_COLORS[row.level] ?? theme.text, fontSize: rem * 0.74, fontFamily: MONO }}
         >
           {row.text}
         </Text>
@@ -85,7 +85,7 @@ export function LogPanel(props: { rem: number }) {
   const { rem } = props;
   const programBuffer = useStore(consoleLogs.store);
   const engineBuffer = useStore(engineLogs.store);
-  const [source, setSource] = useState<(typeof SOURCES)[number]>("both");
+  const [source, setSource] = useState<(typeof SOURCES)[number]>("program");
   const [filter, setFilter] = useState("");
   const [level, setLevel] = useState<(typeof LEVEL_FILTERS)[number]>("all");
   const follow = useRef(true);
@@ -169,7 +169,7 @@ export function LogPanel(props: { rem: number }) {
               flexBasis: 0,
               fontSize: rem * 0.72,
               color: theme.text,
-              font: MONO,
+              fontFamily: MONO,
               wrap: false,
             }}
             defaultValue=""
@@ -181,7 +181,7 @@ export function LogPanel(props: { rem: number }) {
       <Divider />
       <Box
         ref={list}
-        style={{ flexDirection: "column", flexGrow: 1, flexBasis: 0, overflow: "scroll" }}
+        style={{ flexDirection: "column", flexGrow: 1, flexBasis: 0, overflow: "scroll", scrollAnchor: "end" }}
         onScroll={(e) => {
           follow.current = e.offset >= e.max - 2;
         }}

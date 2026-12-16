@@ -1,0 +1,87 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test, expect } from "testingterm";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+const RELEASE = path.join(ROOT, "dist-release");
+const FIRST = path.join(ROOT, "browser/test/e2e/pages/first.html");
+const TOP_HALF = { x: 0.5, y: 0.3 };
+
+const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tb-release-")));
+const runtime = fs.mkdtempSync("/tmp/tb-");
+const env = {
+  HOME: home,
+  XDG_DATA_HOME: path.join(home, "data"),
+  XDG_BIN_HOME: path.join(home, "bin"),
+  XDG_STATE_HOME: path.join(home, "state"),
+  XDG_CACHE_HOME: path.join(home, "cache"),
+  XDG_CONFIG_HOME: path.join(home, "config"),
+  XDG_RUNTIME_DIR: runtime,
+};
+const BIN = path.join(env.XDG_BIN_HOME, "terminal-browser");
+process.on("exit", () => {
+  fs.rmSync(runtime, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function releaseVersion() {
+  const manifest = fs.readdirSync(RELEASE).find((name) => /^manifest-.+\.json$/.test(name));
+  // fixme: placeholder copy
+  if (!manifest) throw new Error(`no release in ${RELEASE}; build one with scripts/release.sh`);
+  return JSON.parse(fs.readFileSync(path.join(RELEASE, manifest), "utf8")).version;
+}
+
+function cli(...args) {
+  return execFileSync(BIN, args, { env: { ...process.env, ...env }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+test("the installer unpacks the release and sets it up", async ({ launch }) => {
+  const term = launch(["bash", path.join(ROOT, "scripts/install-local.sh")], { env, timeout: 60000 });
+  await expect(term).toHaveText(`installed terminal-browser ${releaseVersion()}`);
+  await expect(term).toHaveText("Install terminal-browser agent skill (recommended)? [Y/n]");
+  await term.type("y\n");
+  await expect(term).toHaveText("installed skill to ~/.agents/skills");
+  await expect(term).toHaveExited({ code: 0 });
+  expect(fs.existsSync(path.join(home, ".agents/skills/terminal-browser/SKILL.md"))).toBe(true);
+});
+
+test("the installed binary reports the release version", async ({ launch }) => {
+  const term = launch([BIN, "--version"], { env });
+  await expect(term).toHaveText(`terminal-browser ${releaseVersion()}`);
+  await expect(term).toHaveExited({ code: 0 });
+});
+
+test("the installed browser loads a page, takes input, lets agent-browser drive it, and quits cleanly", async ({ launch }) => {
+  const term = launch([BIN, "open", FIRST], { cols: 100, rows: 30, env, timeout: 20000 });
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await waitForColor(term, TOP_HALF, "#ff00ff");
+
+    await term.type("hi");
+    await expect(term).toHaveTitle(/^typed:hi$/);
+
+    await term.click({ col: 50, row: 25 });
+    await expect(term).toHaveTitle(/^clicked$/);
+    await waitForColor(term, TOP_HALF, "#00ff00");
+
+    const [browser] = JSON.parse(cli("ls", "--all", "--json")).browsers;
+    cli("action", "--browser", browser.key, "--", "eval", "document.title = 'driven'");
+    await expect(term).toHaveTitle(/^driven$/);
+
+    await term.press("ctrl+q");
+    await expect(term).toHaveExited({ code: 0 });
+    const screen = await term.screen();
+    expect(screen.altScreen).toBe(false);
+    expect(screen.mouseTracking).toBe(false);
+  } finally {
+    try {
+      cli("shutdown");
+    } catch {}
+    try {
+      execFileSync("pkill", ["-f", path.join(env.XDG_DATA_HOME, "terminal-browser/app/")]);
+    } catch {}
+  }
+});

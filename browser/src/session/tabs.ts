@@ -1,16 +1,18 @@
 import { createRef } from "react";
 import type { RefObject } from "react";
+import { initialWebViewState } from "@zenbu-labs/pixel";
 import type { OpenWindowDecision, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 
 import type { TabRow } from "../ui/types";
-import { displayUrl } from "../url";
-import { DOC_SCHEME } from "../pages/scheme";
+import { DOC_SCHEME, displayUrl, isMarkdownDocument } from "../url";
 
 export interface Tab {
   readonly id: number;
   readonly url: string;
-  readonly ref: RefObject<WebViewHandle>;
+  readonly ref: RefObject<WebViewHandle | null>;
+  readonly transparent: boolean;
   state: WebViewState;
+  customTitle: string | null;
   targetId: string | null;
   agentControlAt: number | null;
   devtools: boolean;
@@ -33,6 +35,7 @@ export interface TabHost {
   onTabsChanged(): void;
   onTabOpened(opener: Tab, url: string): void;
   tabSwitchAllowed(): boolean;
+  dialogOpen(id: number): boolean;
   requestRender(): void;
 }
 
@@ -71,30 +74,43 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true): Tab {
+  create(url: string, activate = true, after?: Tab): Tab {
+    const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
       url,
       ref: createRef<WebViewHandle>(),
-      state: {
-        url,
-        title: "",
-        loading: true,
-        canGoBack: false,
-        canGoForward: false,
-        findMatches: null,
-        zoom: 1,
-        favicon: null,
-      },
+      // we apply transparency on the tab only if the webview was created with the initial url being a ".md", and
+      // intentionally don't detect if a new .md tab was loaded because it would force us to destroy the webview and
+      // recreate it to apply transparency. The most clever implementation simply rebuilds browser state when this
+      // happens, but it's a little complex and this case is much less often than initially spawning on .md for our users
+      transparent: first && isMarkdownDocument(url),
+      state: initialWebViewState(url),
+      customTitle: null,
       targetId: null,
       agentControlAt: null,
       devtools: false,
     };
-    this.tabs.push(tab);
+    const at = after ? this.tabs.indexOf(after) : -1;
+    if (at >= 0) this.tabs.splice(at + 1, 0, tab);
+    else this.tabs.push(tab);
     if (activate) this.activate(tab.id);
     this.host.onTabsChanged();
     this.host.requestRender();
     return tab;
+  }
+
+  duplicate(id: number) {
+    const tab = this.get(id);
+    if (tab) this.create(tab.state.url, true, tab);
+  }
+
+  rename(id: number, title: string) {
+    const tab = this.get(id);
+    if (!tab) return;
+    tab.customTitle = title.trim() || null;
+    this.host.onTabsChanged();
+    this.host.requestRender();
   }
 
   get(id: number): Tab | null {
@@ -181,6 +197,16 @@ export class TabManager {
     this.host.requestRender();
   }
 
+  move(id: number, index: number) {
+    const from = this.tabs.findIndex((t) => t.id === id);
+    if (from < 0) return;
+    const [tab] = this.tabs.splice(from, 1);
+    this.tabs.splice(Math.max(0, Math.min(index, this.tabs.length)), 0, tab);
+    if (from === this.tabs.indexOf(tab)) return;
+    this.host.onTabsChanged();
+    this.host.requestRender();
+  }
+
   has(id: number): boolean {
     return this.tabs.some((tab) => tab.id === id);
   }
@@ -257,17 +283,24 @@ export class TabManager {
     return this.tabs.find((tab) => tab.ref.current === handle) ?? null;
   }
 
-  private label(tab: Tab): string {
-    return tab.state.title || displayUrl(tab.state.url);
+  label(tab: Tab): string {
+    return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  view(): TabRow[] {
+  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
-      title: this.label(tab),
+      title:
+        fullUrlWhenActive && tab.id === this.activeId && tab.id !== renamingId
+          ? displayUrl(tab.state.url)
+          : this.label(tab),
+      renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
       active: tab.id === this.activeId,
       agentControlled: tab.agentControlAt != null,
+      audible: tab.state.audible,
+      muted: tab.state.muted,
+      capturing: tab.state.capturing,
     }));
   }
 
@@ -292,7 +325,7 @@ export class TabManager {
           title: tab.state.title,
           active: tab.id === this.activeId,
           targetId: tab.targetId,
-          timeOrigin: await this.fingerprint(tab),
+          timeOrigin: this.host.dialogOpen(tab.id) ? null : await this.fingerprint(tab),
           agentControlled: tab.agentControlAt != null,
         };
       }),

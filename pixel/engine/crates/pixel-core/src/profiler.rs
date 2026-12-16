@@ -1,10 +1,14 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 thread_local! {
     static ACTIVE: RefCell<Option<Recording>> = const { RefCell::new(None) };
 }
+
+static SETUP: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new());
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpanRecord {
@@ -39,6 +43,7 @@ pub struct ProfileData {
     pub spans: Vec<SpanRecord>,
     pub counters: Vec<CounterRecord>,
     pub marks: Vec<MarkRecord>,
+    pub setup: BTreeMap<&'static str, String>,
 }
 
 struct Recording {
@@ -80,7 +85,18 @@ pub fn stop() -> Option<ProfileData> {
             spans: r.spans,
             counters: r.counters,
             marks: r.marks,
+            setup: setup(),
         })
+}
+
+pub fn describe(key: &'static str, value: impl Into<String>) {
+    if let Ok(mut setup) = SETUP.lock() {
+        setup.insert(key, value.into());
+    }
+}
+
+pub fn setup() -> BTreeMap<&'static str, String> {
+    SETUP.lock().map(|setup| setup.clone()).unwrap_or_default()
 }
 
 pub fn set_view(view: u32) {
@@ -328,6 +344,16 @@ fn report_json(data: &ProfileData) -> String {
             if i + 1 == data.spans.len() { "" } else { "," }
         ));
     }
+    out.push_str("  ],\n  \"counters\": [\n");
+    for (i, c) in data.counters.iter().enumerate() {
+        out.push_str(&format!(
+            "    {{\"name\": \"{}\", \"at_ms\": {:.3}, \"value\": {}}}{}\n",
+            c.name,
+            c.at_ms,
+            c.value,
+            if i + 1 == data.counters.len() { "" } else { "," }
+        ));
+    }
     out.push_str("  ]\n}\n");
     out
 }
@@ -360,6 +386,16 @@ mod tests {
     }
 
     #[test]
+    fn profiles_carry_the_setup_described_before_they_started() {
+        describe("test.setup", "before");
+        start();
+        describe("test.setup.late", "during");
+        let data = stop().unwrap();
+        assert_eq!(data.setup.get("test.setup").map(String::as_str), Some("before"));
+        assert_eq!(data.setup.get("test.setup.late").map(String::as_str), Some("during"));
+    }
+
+    #[test]
     fn report_json_summarizes_by_name() {
         start();
         span("work", || {});
@@ -368,5 +404,6 @@ mod tests {
         let json = report_json(&data);
         assert!(json.contains("\"work\": {\"count\": 2"));
         assert!(json.contains("\"spans\": ["));
+        assert!(json.contains("\"counters\": ["));
     }
 }

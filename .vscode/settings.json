@@ -1,4 +1,8 @@
 {
   // bug
-  "rust-analyzer.procMacro.ignored": { "napi-derive": ["napi"] }
+  "rust-analyzer.procMacro.ignored": { "napi-derive": ["napi"] },
+  "rust-analyzer.linkedProjects": [
+    "pixel/engine/Cargo.toml",
+    "pixel/examples/appkit-backend/Cargo.toml"
+  ]
 }

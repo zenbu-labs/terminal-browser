@@ -18,6 +18,11 @@ on:
         type: choice
         default: patch
         options: [patch, minor, major]
+      notes:
+        # fixme: placeholder copy
+        description: "Release notes"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -75,8 +80,13 @@ jobs:
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - run: pnpm --filter './pixel/**' typecheck
+      - run: node --test test/video.test.js
+        working-directory: pixel/packages/pixel
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo check --workspace --all-targets
+        working-directory: pixel/engine
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: cargo test -p pixel-video
         working-directory: pixel/engine
 
   native:
@@ -85,8 +95,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             platform: darwin-arm64
+            macos-target: "11.0"
           - os: macos-15-intel
             platform: darwin-x64
           - os: ubuntu-latest
@@ -109,8 +120,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: pixel/engine
+      - if: matrix.macos-target
+        run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos-target }}" >> "$GITHUB_ENV"
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
+      - run: cargo test -p pixel-shader --release
+        working-directory: pixel/engine
+      - if: matrix.macos-target
+        run: vtool -show-build pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -qE "minos ${{ matrix.macos-target }}$"
       - if: matrix.container
         run: objdump -T pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | grep -qx GLIBC_2.28
       - uses: actions/upload-artifact@v4
@@ -121,9 +138,24 @@ jobs:
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
           if-no-files-found: error
 
+  node-tests:
+    needs: prepare
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel/engine
+      - run: brew install ffmpeg
+      - run: cargo test -p pixel-node
+        working-directory: pixel/engine
+
   publish:
     if: needs.prepare.outputs.release == 'true'
-    needs: [prepare, check, native]
+    needs: [prepare, check, node-tests, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -155,7 +187,7 @@ jobs:
       - name: Stamp versions from the tag
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          for pkg in pixel/packages/native/* pixel/packages/pixel; do
+          for pkg in pixel/packages/native/* pixel/packages/pixel pixel/packages/create-pixel; do
             (cd "$pkg" && npm version "$VERSION" --no-git-tag-version --allow-same-version)
           done
           node -e '
@@ -167,13 +199,25 @@ jobs:
           ' "$VERSION"
       - name: Publish
         run: |
-          for pkg in pixel/packages/native/*; do
-            (cd "$pkg" && npm publish --access public --provenance)
-          done
-          (cd pixel/packages/pixel && npm publish --access public --provenance)
+          VERSION="${{ needs.prepare.outputs.version }}"
+          status() {
+            curl -s -o /dev/null -w "%{http_code}" "https://registry.npmjs.org/$(node -p "require('./$1/package.json').name.replace('/', '%2f')")/$VERSION"
+          }
+          # Skip versions that are already on npm, so a partly finished release can be re-run.
+          publish() {
+            if [ "$(status "$1")" = 200 ]; then echo "$1 $VERSION is already published"; return 0; fi
+            (cd "$1" && npm publish --access public --provenance)
+          }
+          for pkg in pixel/packages/native/*; do publish "$pkg"; done
+          publish pixel/packages/pixel
+          publish pixel/packages/create-pixel
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          NOTES_INPUT: ${{ inputs.notes }}
         run: |
+          printf %s "$NOTES_INPUT" | jq -Rjs 'if startswith("\"") then (try fromjson catch .) else . end' > /tmp/notes.md
+          if grep -q '[^[:space:]]' /tmp/notes.md; then printf '\n\n' >> /tmp/notes.md; else : > /tmp/notes.md; fi
+          echo "pixel ${{ needs.prepare.outputs.version }}, published to npm as @zenbu-labs/pixel" >> /tmp/notes.md
           gh release create "pixel-v${{ needs.prepare.outputs.version }}" -R "$GITHUB_REPOSITORY" \
-            --title "pixel v${{ needs.prepare.outputs.version }}" --notes "pixel ${{ needs.prepare.outputs.version }}, published to npm as @zenbu-labs/pixel"
+            --title "pixel v${{ needs.prepare.outputs.version }}" --notes-file /tmp/notes.md

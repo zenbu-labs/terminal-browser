@@ -3,10 +3,9 @@ export type { Detect, Direction, ListPanesOptions, Pane, PaneContext, PaneDetail
 export { canSplit } from "./terminal";
 export type { Run } from "./run";
 export { shellIn } from "./run";
-export { bracketedPaste, callerTty, shellLiteral } from "./shared";
+export { bracketedPaste, callerTty, PASTE_KEY, shellLiteral } from "./shared";
 export type { TerminalCheck } from "./detect";
 export { cannotOpenPanes, checkTerminal, detect } from "./detect";
 export type { GraphicsSupport } from "./graphics";
-export type { Instance } from "../instances";
-export { findOwner, listInstances, PROTOCOL as EMBED_PROTOCOL } from "../instances";
-export { probeGraphics, unsupportedGraphicsMessage, SKIP_ENV as GRAPHICS_SKIP_ENV } from "./graphics";
+export { probeGraphics, SKIP_ENV as GRAPHICS_SKIP_ENV, RENDERER_ENV } from "./graphics";
+export { PASSTHROUGH_CONFIG_LINE } from "./terminals/tmux";

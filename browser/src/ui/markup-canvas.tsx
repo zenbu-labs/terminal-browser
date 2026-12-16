@@ -1,5 +1,5 @@
-import { Box, Input, Path, Text } from "@zenbu-labs/pixel";
-import type { Rgba, Surface } from "@zenbu-labs/pixel";
+import { Box, Input, Path, Text, cancelable } from "@zenbu-labs/pixel";
+import type { Rgba, Surface, WheelEvent } from "@zenbu-labs/pixel";
 import {
   CROP_SCOPES,
   MARKUP_COLORS,
@@ -25,7 +25,6 @@ const TEXT_SCRIM: Rgba = [15, 17, 22, 255];
 const TEXT_SCRIM_BORDER: Rgba = [96, 102, 114, 255];
 const TEXT_SCRIM_PAD_X = 0.35;
 const TEXT_SCRIM_PAD_Y = 0.25;
-const TEXT_SCRIM_RADIUS = 0.3;
 
 const TOOL_ICONS: Record<Tool, IconName> = {
   select: "cursor",
@@ -85,7 +84,10 @@ export function MarkupCanvas({
         overflow: "hidden",
       }}
       onDrag={actions.record.canvasDrag}
-      onWheel={actions.record.canvasWheel}
+      onWheel={cancelable((event: WheelEvent) => {
+        event.preventDefault();
+        actions.record.canvasWheel(event);
+      })}
       onMouseMove={actions.record.canvasMove}
     >
       <Box
@@ -95,17 +97,17 @@ export function MarkupCanvas({
           inset: { top: view.frame.y, left: view.frame.x },
           width: Math.max(1, view.frame.width),
           height: Math.max(1, view.frame.height),
-          cornerRadius: Math.max(2, layout.rem * 0.55 - 1),
+          cornerRadius: layout.radius,
         }}
       />
       <Box
         style={{
           position: "absolute",
-          inset: { top: view.frame.y - 1, left: view.frame.x - 1 },
-          width: Math.max(1, view.frame.width) + 2,
-          height: Math.max(1, view.frame.height) + 2,
-          cornerRadius: layout.rem * 0.55,
-          border: { width: 1, color: theme.fieldBorder },
+          inset: { top: view.frame.y - layout.frame, left: view.frame.x - layout.frame },
+          width: Math.max(1, view.frame.width) + layout.frame * 2,
+          height: Math.max(1, view.frame.height) + layout.frame * 2,
+          cornerRadius: layout.radius + layout.frame,
+          border: { width: layout.frame, color: theme.fieldBorder },
         }}
       />
       {view.objects.map((object) => (
@@ -144,7 +146,6 @@ export function MarkupCanvas({
             inset: { top: view.frame.y - 2, left: view.frame.x - 2 },
             width: view.frame.width + 4,
             height: view.frame.height + 4,
-            cornerRadius: layout.rem * 0.6,
             border: { width: 3, color: withAlpha(theme.accent, Math.round(255 * view.flash)) },
           }}
         />
@@ -243,7 +244,6 @@ function LinkToast({ view, toView }: { view: MarkupCanvasView; toView: (p: Vec) 
         inset: { left: origin.x, top: origin.y },
         width: cardW * view.scale,
         height: cardH * view.scale,
-        cornerRadius: titlePx * 0.5 * view.scale,
         background: [16, 18, 24, alpha(225)],
         border: { width: 1, color: [110, 168, 254, alpha(140)] },
         flexDirection: "column",
@@ -402,7 +402,6 @@ function MarkupNode({
               inset: { top: pos.y - padY, left: pos.x - padX },
               width: size.width * scale + padX * 2,
               height: size.height * scale + padY * 2,
-              cornerRadius: object.fontPx * TEXT_SCRIM_RADIUS * scale,
               background: TEXT_SCRIM,
               border: { width: 1, color: TEXT_SCRIM_BORDER },
             }}
@@ -516,7 +515,6 @@ function Selection({
             inset: { top: handle.pos.y - size / 2, left: handle.pos.x - size / 2 },
             width: size,
             height: size,
-            cornerRadius: object.kind === "arrow" ? size / 2 : 2,
             background: [255, 255, 255, 255],
             border: { width: 1, color: theme.accent },
           }}
@@ -607,7 +605,6 @@ function TextEditor({
         inset: { top: pos.y - padY, left: pos.x - padX },
         width: width + padX * 2,
         padding: { left: padX, right: padX, top: padY, bottom: padY },
-        cornerRadius: object.fontPx * TEXT_SCRIM_RADIUS * view.scale,
         border: { width: 1, color: theme.accent },
         background: TEXT_SCRIM,
       }}
@@ -650,7 +647,6 @@ function Toolbar({
         gap: rem * 0.12,
         padding: { left: rem * 0.3, right: rem * 0.15 },
         background: theme.overlay,
-        cornerRadius: rem * 0.45,
         border: { width: 1, color: theme.fieldBorder },
       }}
     >
@@ -662,7 +658,6 @@ function Toolbar({
             height: rem * 1.7,
             alignItems: "center",
             justifyContent: "center",
-            cornerRadius: rem * 0.3,
             background: view.tool === tool ? theme.hoverStrong : undefined,
             hoverBackground: view.tool === tool ? theme.hoverStrong : theme.hover,
             flexShrink: 0,
@@ -722,7 +717,6 @@ function Toolbar({
             style={{
               width: rem * 0.78,
               height: rem * 0.78,
-              cornerRadius: rem * 0.39,
               background: color,
               border:
                 view.color === color
@@ -751,7 +745,6 @@ function Toolbar({
               alignItems: "center",
               gap: rem * 0.35,
               padding: { left: rem * 0.4, right: rem * 0.4 },
-              cornerRadius: rem * 0.3,
               hoverBackground: theme.hover,
               flexShrink: 0,
             }}
@@ -773,13 +766,15 @@ function Toolbar({
           height: rem * 1.7,
           alignItems: "center",
           justifyContent: "center",
-          cornerRadius: rem * 0.25,
           hoverBackground: theme.hover,
           flexShrink: 0,
           flexDirection: "column",
           gap: 3,
         }}
-        onDrag={actions.record.toolbarDrag}
+        onDrag={(event) => {
+          event.stopPropagation();
+          actions.record.toolbarDrag(event);
+        }}
       >
         {[0, 1, 2].map((row) => (
           <Box key={row} style={{ gap: 3 }}>
@@ -793,5 +788,5 @@ function Toolbar({
 }
 
 function GripDot({ theme }: { theme: Theme }) {
-  return <Box style={{ width: 2, height: 2, cornerRadius: 1, background: theme.muted }} />;
+  return <Box style={{ width: 2, height: 2, background: theme.muted }} />;
 }

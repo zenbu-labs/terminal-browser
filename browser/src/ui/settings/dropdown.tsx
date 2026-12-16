@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { Box, Image, Text, useRect } from "@zenbu-labs/pixel";
 import type { NodeHandle, Rect } from "@zenbu-labs/pixel";
 import { Icon } from "../icons";
+import { ScrollPane } from "./scroll-pane";
 import { mix, withAlpha } from "../theme";
 import type { Theme } from "../theme";
 import type { SettingChoiceView } from "../types";
@@ -52,7 +53,6 @@ export function Dropdown({
         alignItems: "center",
         gap: rem * 0.5,
         padding: { left: rem * 0.7, right: rem * 0.6 },
-        cornerRadius: rem * 0.35,
         background: open ? theme.hoverStrong : theme.field,
         hoverBackground: theme.hoverStrong,
         border: { width: 1, color: theme.fieldBorder },
@@ -101,60 +101,68 @@ export function DropdownMenu({
 }) {
   const itemHeight = rem * MENU_ITEM_HEIGHT_REMS;
   const padding = rem * MENU_PADDING_REMS;
-  const height = choices.length * itemHeight + padding * 2;
+  const full = choices.length * (itemHeight + 1) - 1 + padding * 2 + 2;
   const gap = rem * 0.25;
   const below = rect.y + rect.height + gap;
-  const top = Math.round(below + height <= bounds.height ? below : Math.max(0, rect.y - gap - height));
+  const roomBelow = bounds.height - below;
+  const roomAbove = rect.y - gap;
+  const opensBelow = full <= roomBelow || (full > roomAbove && roomBelow >= roomAbove);
+  const height = Math.max(itemHeight + padding * 2, Math.min(full, opensBelow ? roomBelow : roomAbove));
+  const top = Math.round(opensBelow ? below : Math.max(0, rect.y - gap - height));
   return (
     <Box
       style={{
         position: "absolute",
         inset: { top, left: Math.round(Math.min(rect.x, bounds.width - rect.width)) },
         width: rect.width,
+        height,
         flexDirection: "column",
         padding,
-        gap: 1,
         background: withAlpha(mix(theme.overlay, theme.fg, 0.08), 255),
-        cornerRadius: rem * 0.3,
         border: { width: 1, color: theme.fieldBorder },
       }}
       onClickOutside={onDismiss}
-      onWheel={() => {}}
     >
-      {choices.map((choice) => {
-        const active = choice.value === value;
-        return (
-          <Box
-            key={choice.value}
-            style={{
-              height: itemHeight,
-              alignItems: "center",
-              gap: rem * 0.5,
-              padding: { left: rem * 0.6, right: rem * 0.5 },
-              cornerRadius: rem * 0.25,
-              background: active ? theme.hover : undefined,
-              hoverBackground: theme.hoverStrong,
-            }}
-            onClick={() => onPick(choice.value)}
-          >
-            {choice.logo && <ChoiceLogo src={choice.logo} size={rem * 1.15} />}
-            <Text
+      <ScrollPane
+        style={{ flexGrow: 1, flexBasis: 0, flexDirection: "column", gap: 1 }}
+        rem={rem}
+        resetKey={choices.length}
+      >
+        {choices.map((choice) => {
+          const active = choice.value === value;
+          return (
+            <Box
+              key={choice.value}
               style={{
-                flexGrow: 1,
-                flexBasis: 0,
-                fontSize: rem * 0.88,
-                color: theme.fg,
-                wrap: false,
-                ellipsis: true,
-                selectable: false,
+                height: itemHeight,
+                alignItems: "center",
+                gap: rem * 0.5,
+                padding: { left: rem * 0.6, right: rem * 0.5 },
+                background: active ? theme.hover : undefined,
+                hoverBackground: theme.hoverStrong,
+                flexShrink: 0,
               }}
+              onClick={() => onPick(choice.value)}
             >
-              {choice.name}
-            </Text>
-            {active && <Icon icon="check" size={rem * 0.75} color={theme.fg} />}
-          </Box>
-        );
-      })}
+              {choice.logo && <ChoiceLogo src={choice.logo} size={rem * 1.15} />}
+              <Text
+                style={{
+                  flexGrow: 1,
+                  flexBasis: 0,
+                  fontSize: rem * 0.88,
+                  color: theme.fg,
+                  wrap: false,
+                  ellipsis: true,
+                  selectable: false,
+                }}
+              >
+                {choice.name}
+              </Text>
+              {active && <Icon icon="check" size={rem * 0.75} color={theme.fg} />}
+            </Box>
+          );
+        })}
+      </ScrollPane>
     </Box>
   );
 }
@@ -164,7 +172,7 @@ function ChoiceLogo({ src, size }: { src: string; size: number }) {
     <Image
       src={src}
       error={<Box style={{ width: size, height: size }} />}
-      style={{ width: size, height: size, cornerRadius: size * 0.2, flexShrink: 0 }}
+      style={{ width: size, height: size, flexShrink: 0 }}
     />
   );
 }

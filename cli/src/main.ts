@@ -1,20 +1,18 @@
 #!/usr/bin/env node
 import { execFileSync, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import readline from "node:readline";
 
 import {
   DAEMON_SOCKET,
+  ensureSocketsDir,
   LOGS_DIR,
-  TERMINAL_SOCKET_ENV,
-  appId,
   ensureDataDir,
-  instanceKey,
-  listApps,
-  registerApp,
   socketTerminal,
-  unregisterApp,
+  terminalSocket,
 } from "shared";
 import {
   callerTty,
@@ -22,21 +20,20 @@ import {
   cannotOpenPanes,
   checkTerminal,
   detect,
-  unsupportedGraphicsMessage,
 } from "@zenbu-labs/pixel/terminal";
-import { findOwner } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
-import { setupCommand } from "./editors";
-import { ensureSetup, linkSkills, markSetupDone } from "./setup";
+import { devAppExecutable } from "./dev-app";
+import { ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
 import type { Browser } from "./instances";
-import { findHosts, openInHost } from "./interop";
 import { lsCommand } from "./ls";
 import { instances } from "./registry";
 import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
+import { appExecutable } from "@zenbu-labs/pixel/app-executable";
 import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
@@ -44,7 +41,8 @@ import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
-const CAPABILITIES = ["embedding"] as const;
+const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
+const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
 function fail(message: string): never {
@@ -52,8 +50,9 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function print(value: unknown) {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
+function reportOpened(browser: string, tab?: number | string | null) {
+  const where = tab === undefined || tab === null ? browser : `tab ${tab} in ${browser}`;
+  process.stdout.write(`opened ${where} (terminal-browser ls for details)\n`);
 }
 
 function takeFlag(args: string[], name: string): string | undefined {
@@ -78,24 +77,29 @@ const ELECTRON_DIST_BIN =
   process.platform === "darwin"
     ? ["terminal-browser.app", "Contents", "MacOS", "terminal-browser"]
     : ["pixel"];
-const ELECTRON_DEV_BIN =
-  process.platform === "darwin"
-    ? ["Electron.app", "Contents", "MacOS", "pixel"]
-    : ["pixel"];
 
 function browserDirectory(): string {
   return path.resolve(__dirname, "..", "..", "browser");
 }
 
 function electronBinary(): string {
+  const override = process.env.PIXEL_ELECTRON_APP;
+  if (override) return appExecutable(override);
   if (DIST_ROOT) return path.join(DIST_ROOT, "electron", ...ELECTRON_DIST_BIN);
   const library = require.resolve("@zenbu-labs/pixel/package.json", { paths: [browserDirectory()] });
-  return path.join(path.dirname(library), "electron", "dist", ...ELECTRON_DEV_BIN);
+  const electronDist = path.join(path.dirname(library), "electron", "dist");
+  if (process.platform === "darwin") return devAppExecutable(path.join(electronDist, "Electron.app"));
+  return path.join(electronDist, "pixel");
 }
 
-function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string } {
+function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
-  const electron = electronBinary();
+  let electron: string;
+  try {
+    electron = electronBinary();
+  } catch (error) {
+    fail((error as Error).message);
+  }
   const main = path.join(browserDir, "dist", "main.js");
   for (const required of [electron, main]) {
     if (!fs.existsSync(required)) {
@@ -116,13 +120,13 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string 
     argv = [...argv, "--ozone-platform=headless", "--screen-info={8192x8192}"];
   }
   ensureDataDir();
-  const logDir = LOGS_DIR;
-  fs.mkdirSync(logDir, { recursive: true });
+  fs.mkdirSync(LOGS_DIR, { recursive: true });
+  const log = path.join(LOGS_DIR, "stderr.log");
   const quoted = [electron, main, ...argv]
     .map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`)
     .join(" ");
-  const line = `exec ${quoted} 2>>'${logDir.replaceAll("'", `'\\''`)}/stderr.log'`;
-  return { command: ["/bin/sh", "-c", line], cwd: browserDir };
+  const line = `exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
+  return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
 }
 
 function clientLaunchCommand(argv: string[]): string[] {
@@ -130,6 +134,11 @@ function clientLaunchCommand(argv: string[]): string[] {
     ? [path.join(DIST_ROOT, "bin", "terminal-browser")]
     : [process.execPath, path.resolve(__dirname, "main.js")];
   return [...runner, "open", ...argv];
+}
+
+function resumeCommand(): string[] {
+  const launcher = process.env.TERMINAL_BROWSER_LAUNCHER;
+  return launcher && path.isAbsolute(launcher) ? [launcher, "open"] : clientLaunchCommand([]);
 }
 
 function ownTtyPath(): string | null {
@@ -152,7 +161,8 @@ function interactiveTty(): string | null {
 function browserBuildStamp(): string {
   const main = path.resolve(__dirname, "..", "..", "browser", "dist", "main.js");
   try {
-    return String(Math.floor(fs.statSync(main).mtimeMs));
+    const overrides = [...PASSED_TO_DAEMON].filter((key) => process.env[key] !== undefined).sort().map((key) => `${key}=${process.env[key]}`);
+    return [Math.floor(fs.statSync(main).mtimeMs), fs.realpathSync(electronBinary()), ...overrides].join(" ");
   } catch {
     return "unknown";
   }
@@ -160,36 +170,95 @@ function browserBuildStamp(): string {
 
 function connectDaemon(): Promise<net.Socket> {
   return new Promise((resolve, reject) => {
+    ensureSocketsDir();
     const socket = net.connect(DAEMON_SOCKET);
     socket.once("connect", () => resolve(socket));
     socket.once("error", reject);
   });
 }
 
-function spawnDaemon() {
-  const { command, cwd } = browserLaunchCommand(["--daemon"]);
+const DAEMON_START_LIMIT_MS = 120_000;
+
+interface StartingDaemon {
+  child: ChildProcess;
+  log: string;
+  logStart: number;
+  exit: string | null;
+}
+
+function fileSize(file: string): number {
+  try {
+    return fs.statSync(file).size;
+  } catch {
+    return 0;
+  }
+}
+
+function spawnDaemon(): StartingDaemon {
+  const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_")),
+    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
   env.NODE_ENV ??= "production";
+  delete env.OSC7577_TOKEN;
+  const logStart = fileSize(log);
   const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "ignore", env });
   child.unref();
+  const daemon: StartingDaemon = { child, log, logStart, exit: null };
+  child.once("error", (error) => {
+    // fixme: placeholder copy
+    daemon.exit = `could not be started (${error.message})`;
+  });
+  child.once("exit", (code, signal) => {
+    // fixme: placeholder copy
+    daemon.exit = signal ? `was killed by ${signal}` : `exited with code ${code}`;
+  });
+  return daemon;
+}
+
+function logSince(log: string, start: number): string {
+  try {
+    const written = fs.readFileSync(log).subarray(start).toString("utf8").trim();
+    return written.split("\n").slice(-20).join("\n");
+  } catch {
+    return "";
+  }
+}
+
+function startFailure(daemon: StartingDaemon, why: string): Error {
+  const output = logSince(daemon.log, daemon.logStart);
+  const indented = output.replace(/^/gm, "  ");
+  // fixme: placeholder copy
+  const detail = output ? `, and it wrote:\n\n${indented}\n\n` : ". ";
+  // fixme: placeholder copy
+  return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
 async function daemonSocket(): Promise<net.Socket> {
+  ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}
-  spawnDaemon();
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline) {
+  const daemon = spawnDaemon();
+  const deadline = Date.now() + DAEMON_START_LIMIT_MS;
+  for (;;) {
     try {
       return await connectDaemon();
-    } catch {
-      await sleep(200);
+    } catch {}
+    if (daemon.exit) {
+      try {
+        return await connectDaemon();
+      } catch {}
+      // fixme: placeholder copy
+      throw startFailure(daemon, `${daemon.exit} before it was ready`);
     }
+    if (Date.now() > deadline) {
+      daemon.child.kill("SIGKILL");
+      // fixme: placeholder copy
+      throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
+    }
+    await sleep(200);
   }
-  throw new Error("daemon did not start");
 }
 
 interface DaemonReply {
@@ -225,6 +294,7 @@ async function openSession(argv: string[], tty: string): Promise<{ socket: net.S
     argv,
     env: process.env,
     cwd: process.cwd(),
+    launcher: { pid: process.pid, command: resumeCommand(), cwd: process.cwd() },
   };
   const ask = (socket: net.Socket, build: string | null) =>
     new Promise<DaemonReply>((resolve, reject) => {
@@ -340,7 +410,7 @@ async function attachHere(argv: string[]): Promise<never> {
   });
   const requestClose = () => {
     try {
-      socket.write('{"cmd":"close"}\n');
+      socket.write('{"cmd":"close","terminalClosed":true}\n');
     } catch {
       process.exit(0);
     }
@@ -356,7 +426,10 @@ async function openHere(argv: string[]): Promise<never> {
   await sshSetup(argv).catch((error) =>
     fail(error instanceof Error ? error.message : String(error)),
   );
-  return attachHere(argv).catch((error) => fail(`could not start the browser: ${String(error)}`));
+  return attachHere(argv).catch((error) =>
+    // fixme: placeholder copy
+    fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}`),
+  );
 }
 
 function flagEq(argv: string[], flag: string): string | undefined {
@@ -433,42 +506,127 @@ async function launchInSplit(
 let asked: Promise<TerminalCheck> | null = null;
 
 function currentTerminal(): Promise<TerminalCheck> {
-  const socket = process.env[TERMINAL_SOCKET_ENV];
+  const socket = terminalSocket(process.env);
   asked ??= checkTerminal(socket ? socketTerminal(socket) : detect());
   return asked;
 }
 
-async function newTabCommand(url: string | undefined, key: string | undefined): Promise<number> {
-  const check = await currentTerminal();
-  const found = await browsers(check.terminal);
+function listBrowsers(found: Browser[]): string {
+  return found.map((browser) => `  ${describe(browser)}`).join("\n");
+}
+
+function chooseBrowser(found: Browser[], key: string | undefined): Browser | undefined {
   const here = key
     ? found.filter((browser) => recordKey(browser) === key)
     : found.filter((browser) => browser.inCurrentTab);
-  const list = (browsers: Browser[]) => browsers.map((browser) => `  ${describe(browser)}`).join("\n");
-  if (key && here.length === 0) fail(`no browser ${key}. Running:\n${list(found)}`);
+  if (key && here.length === 0) fail(`no browser ${key}. Running:\n${listBrowsers(found)}`);
   if (here.length > 1) {
-    fail(`${here.length} browsers in this tab, so say which with --browser:\n${list(here)}`);
+    fail(`${here.length} browsers in this tab, so say which with --browser:\n${listBrowsers(here)}`);
   }
-  const target = here[0];
+  return here[0];
+}
+
+function localFileOrUrl(arg: string): string {
+  return fs.existsSync(arg) ? path.resolve(arg) : arg;
+}
+
+async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {
+  const url = typed === undefined ? undefined : localFileOrUrl(typed);
+  const check = await currentTerminal();
+  const target = chooseBrowser(await browsers(check.terminal), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
-    print(await control(target.socket, where));
+    const opened = (await control(target.socket, where)) as { openedTab?: number };
+    reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  if (!key && !mergeDisabled() && (await tryAdopt(url ? [url] : [], null))) return 0;
   await requireGraphics(check);
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
-  const split = url && fs.existsSync(url) ? [path.resolve(url)] : argv;
-  split.push("--split-dir=right");
+  argv.push("--split-dir=right");
   const tty = ownTtyPath() ?? callerTty().path;
-  if (tty) split.push(`--parent-tty=${tty}`);
-  print(await launchInSplit(check.terminal!, "right", split, null));
+  if (tty) argv.push(`--parent-tty=${tty}`);
+  reportOpened(recordKey(await launchInSplit(check.terminal!, "right", argv, null)));
   return 0;
 }
 
+const BROWSING_DATA_NAMES: Record<string, string> = {
+  history: "recently visited sites",
+  siteData: "cookies and site data",
+  cache: "cached images and files",
+};
+
+function clearSummary(kinds: string[]): string {
+  const shown = kinds.length > 0 ? kinds : Object.keys(BROWSING_DATA_NAMES);
+  const what = shown.map((kind) => BROWSING_DATA_NAMES[kind]).join(", and ");
+  return `This clears ${what}${shown.length > 1 ? "," : ""} for every site in every terminal-browser window${shown.includes("siteData") ? ", signing you out" : ""}.`;
+}
+
+async function confirmClear(summary: string): Promise<boolean> {
+  const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await new Promise<string>((resolve) => {
+    ask.question(`${summary} Continue? [y/N] `, resolve);
+    ask.on("close", () => resolve("n"));
+  });
+  ask.close();
+  return /^(y|yes)$/i.test(answer.trim());
+}
+
+async function clearBrowsingDataCommand(args: string[]): Promise<number> {
+  const key = takeFlag(args, "--browser");
+  const confirmed = takeBoolFlag(args, "--yes") || takeBoolFlag(args, "-y");
+  const kinds = [
+    ...(takeBoolFlag(args, "--history") ? ["history"] : []),
+    ...(takeBoolFlag(args, "--cookies") ? ["siteData"] : []),
+    ...(takeBoolFlag(args, "--cache") ? ["cache"] : []),
+  ];
+  if (args.length > 0) fail(`unexpected ${args[0]} (see terminal-browser clear-browsing-data --help)`);
+  const found = await browsers((await currentTerminal()).terminal);
+  const target = chooseBrowser(found, key) ?? (found.length === 1 ? found[0] : undefined);
+  if (!target) {
+    if (found.length === 0) fail("no browser is open, so there is nothing to clear");
+    fail(`no browser in this terminal tab, so say which with --browser:\n${listBrowsers(found)}`);
+  }
+  if (!confirmed) {
+    const summary = clearSummary(kinds);
+    if (!process.stdin.isTTY) fail(`${summary}\nPass --yes to confirm when not running interactively.`);
+    if (!(await confirmClear(summary))) {
+      process.stdout.write("cancelled\n");
+      return 0;
+    }
+  }
+  const reply = (await control(target.socket, {
+    cmd: "clear-browsing-data",
+    ...(kinds.length > 0 ? { kinds } : {}),
+  })) as { cleared: string[] };
+  process.stdout.write(`cleared ${reply.cleared.map((kind) => BROWSING_DATA_NAMES[kind] ?? kind).join(", and ")}\n`);
+  return 0;
+}
+
+function unsupportedGraphicsMessage(color: boolean): string {
+  const sgr = (code: string, text: string) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
+  return [
+    "",
+    `  ${sgr("1", "Unsupported terminal: this terminal cannot display graphics")}`,
+    "",
+    `  ${sgr("2", "We recommend Ghostty:")}`,
+    `  ${sgr("4", "https://ghostty.org/download")}`,
+    "",
+    `  ${sgr("2", "Note: any terminal that supports the kitty graphics protocol is supported")}`,
+    "",
+  ].join("\n");
+}
+
 async function requireGraphics(check: TerminalCheck) {
+  if (!check.passthrough && check.terminal) {
+    if (interactiveTty() && (await askToAllowPassthrough(check.terminal))) {
+      asked = checkTerminal(check.terminal);
+      return requireGraphics(await asked);
+    }
+    process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
+    process.exit(1);
+  }
   if (check.graphics !== "unsupported") return;
   process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
   process.exit(1);
@@ -476,9 +634,11 @@ async function requireGraphics(check: TerminalCheck) {
 
 const BROWSER_FLAGS = [
   "--allow-clipboard-read",
+  "--transparent",
   "--ssh=",
   "--split-dir=",
   "--parent-tty=",
+  "--restore=",
 ];
 
 const APP_MODE_FLAGS = [
@@ -532,45 +692,18 @@ function requirePaneAccess(): void {
   if (refusal) fail(refusal);
 }
 
-function mergeDisabled(): boolean {
-  return process.env.TERMINAL_BROWSER_NO_MERGE === "1";
-}
-
-async function tryAdopt(args: string[], direction: Direction | null): Promise<boolean> {
-  const terminal = (await currentTerminal()).terminal;
-  let hosts = await findHosts(terminal).catch(() => []);
-  if (hosts.length === 0) return false;
-  if (direction) {
-    if (!terminal?.neighbor || !terminal.getCurrentPane) return false;
-    const current = await terminal.getCurrentPane({ tty: callerTty().path, cwd: process.cwd() }).catch(() => null);
-    if (!current) return false;
-    const beside = await terminal.neighbor(current, direction).catch(() => null);
-    if (!beside) return false;
-    hosts = hosts.filter((host) => host.pane === beside.id);
-    if (hosts.length === 0) return false;
-  }
-  const url = args.find((arg) => !arg.startsWith("-"));
-  const resolved = url && fs.existsSync(url) ? path.resolve(url) : url;
-  for (const host of hosts) {
-    try {
-      const opened = await openInHost(host.socket, { url: resolved });
-      print({ adopted: instanceKey(host), socket: host.socket, tab: opened.tab });
-      return true;
-    } catch {}
-  }
-  return false;
+function withLocalFiles(args: string[]): string[] {
+  return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
 
 async function openCommand(args: string[]) {
   requirePaneAccess();
-  const owned = process.env.PIXEL_TTY ?? ownTtyPath();
-  if (process.env.PIXEL_EMBED || (owned && findOwner(owned))) {
+  if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
-    return openHere(args);
+    return openHere(withLocalFiles(args));
   }
   const split = takeSplitFlag(args);
   const size = takeSizeFlag(args);
-  const noMerge = takeBoolFlag(args, "--no-merge") || mergeDisabled();
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   takeSshFlags(args);
   rejectUnknownFlags(args);
@@ -578,18 +711,14 @@ async function openCommand(args: string[]) {
   if (positionals.length > 1) {
     fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
   }
-  const targeted = Boolean(process.env.TERMINAL_BROWSER_INTEROP_TARGET);
-  if (!noMerge && (split !== null || targeted) && !args.some((arg) => arg.startsWith("--ssh="))) {
-    if (await tryAdopt(args, targeted ? null : split)) return;
-  }
   await requireGraphics(await currentTerminal());
+  const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
-    return openHere(args);
+    return openHere(argv);
   }
   const terminal = (await currentTerminal()).terminal;
   const direction = split ?? "right";
   if (!canSplit(terminal)) fail(cannotOpenPanes(terminal));
-  const url = args.find((arg) => !arg.startsWith("-"));
   const own = ownTtyPath();
   const caller = own ? null : callerTty();
   if (caller?.denied) {
@@ -597,10 +726,9 @@ async function openCommand(args: string[]) {
     if (refusal) fail(refusal);
   }
   const tty = own ?? caller?.path ?? null;
-  const argv = args.map((arg) => (arg === url && fs.existsSync(arg) ? path.resolve(arg) : arg));
   argv.push(`--split-dir=${direction}`);
   if (tty) argv.push(`--parent-tty=${tty}`);
-  print(await launchInSplit(terminal!, direction, argv, size));
+  reportOpened(recordKey(await launchInSplit(terminal!, direction, argv, size)));
 }
 
 function splitPassthrough(args: string[]): { own: string[]; passthrough: string[] } {
@@ -621,57 +749,6 @@ function asksForHelp(args: string[]): boolean {
   const end = args.indexOf("--");
   const own = end < 0 ? args : args.slice(0, end);
   return own.includes("--help") || own.includes("-h");
-}
-
-function registerAppCommand(args: string[]): number {
-  const idFlag = takeFlag(args, "--id");
-  const name = takeFlag(args, "--name");
-  const bin = takeFlag(args, "--bin");
-  const argsFlag = takeFlag(args, "--args");
-  if (!name) fail("register-app needs --name");
-  if (!bin) fail("register-app needs --bin");
-  const binPath = path.resolve(bin);
-  if (!fs.existsSync(binPath)) fail(`no such file ${binPath}`);
-  const id = appId(idFlag ?? name);
-  registerApp({
-    id,
-    name,
-    bin: binPath,
-    args: argsFlag ? argsFlag.split(/\s+/).filter(Boolean) : [],
-  });
-  process.stdout.write(`registered ${name} (${id})\n`);
-  return 0;
-}
-
-function unregisterAppCommand(args: string[]): number {
-  const id = args.find((arg) => !arg.startsWith("-"));
-  if (!id) fail("unregister-app needs an app id (terminal-browser apps)");
-  if (!unregisterApp(appId(id))) fail(`no registered app ${id}`);
-  process.stdout.write(`unregistered ${id}\n`);
-  return 0;
-}
-
-function appsCommand(args: string[]): number {
-  const json = takeBoolFlag(args, "--json");
-  const apps = listApps();
-  if (json) {
-    print(apps);
-    return 0;
-  }
-  if (apps.length === 0) {
-    process.stdout.write("no apps registered\n");
-    return 0;
-  }
-  const rows = apps.map((app) => [app.id, app.name, app.bin]);
-  const header = ["id", "name", "bin"];
-  const widths = header.map((label, col) =>
-    Math.max(label.length, ...rows.map((row) => row[col].length)),
-  );
-  for (const row of [header, ...rows]) {
-    const line = row.map((cell, col) => cell.padEnd(widths[col])).join("  ");
-    process.stdout.write(`${line.trimEnd()}\n`);
-  }
-  return 0;
 }
 
 function helpCommand(topic: string | undefined): number {
@@ -716,24 +793,19 @@ async function main(): Promise<number> {
     await lsCommand((await currentTerminal()).terminal, all, json);
     return 0;
   }
-  if (command === "setup") {
-    const sandbox = apparmorSetup(electronBinary());
-    linkSkills();
-    const editors = setupCommand();
-    markSetupDone();
-    return editors !== 0 ? editors : sandbox;
-  }
+  if (command === "setup") return setupCommand(electronBinary());
   if (command === "upgrade") return upgradeCommand();
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();
-  if (command === "register-app") return registerAppCommand(args);
-  if (command === "unregister-app") return unregisterAppCommand(args);
-  if (command === "apps") return appsCommand(args);
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
     return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+  }
+  if (command === "clear-browsing-data") {
+    requirePaneAccess();
+    return clearBrowsingDataCommand(args);
   }
   if (command === "action") {
     requirePaneAccess();

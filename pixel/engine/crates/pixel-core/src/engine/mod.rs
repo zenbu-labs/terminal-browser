@@ -1,84 +1,49 @@
+mod change_ack;
 mod clipboard;
 mod compositor;
 mod doc;
 mod embed;
 mod frame;
-mod hover;
 mod input;
+mod key_ack;
 mod keys;
-mod native_pairing;
 mod overlay;
+mod defaults;
+mod paste;
 mod pointer;
 mod scroll;
+mod shaders;
+#[cfg(test)]
+mod tests;
 
 use std::io;
 use std::time::{Duration, Instant};
 
 use clipboard::ClipboardFlows;
 use compositor::Compositor;
-use hover::HoverOracle;
-use native_pairing::NativePairing;
 use pointer::DragTarget;
 
+pub use change_ack::CHANGE_ACK_TIMEOUT;
+pub use key_ack::KEY_ACK_TIMEOUT;
 pub use overlay::HighlightArea;
 
-use crate::wrapper::Wrapper;
+use crate::backend::{Backend, HostColors, Metrics};
 use crate::logging;
 use crate::menu::MenuController;
-use crate::native::NativeScroll;
 use crate::profiler::ProfileData;
 use crate::scroll::ScrollProfile;
-use crate::scroll::profiles::Smooth;
 use crate::style::Color;
-use crate::terminal::{
-    Event, Handoff, KeyEvent, Mods, Mouse, MouseButton, MouseKind, Retarget, Terminal,
-    TerminalColors,
-};
-use crate::text_input::InputReply;
+use crate::backend::Event;
+use crate::input::{KeyEvent, Mods, Mouse, MouseButton, MouseKind};
 use crate::throttle::CpuThrottle;
 use crate::tree::{NodeId, PxRect};
 
-fn window_from(ws: &crate::terminal::WindowSize, cell: (u32, u32), cell_is_exact: bool) -> (u32, u32) {
-    let cols = if ws.cols > 0 { ws.cols } else { 80 };
-    let rows = if ws.rows > 0 { ws.rows } else { 24 };
-    let mut width = cols * cell.0;
-    let mut height = rows * cell.1;
-    if cell_is_exact {
-        return (width, height);
-    }
-    if ws.width_px > 0 {
-        width = width.min(ws.width_px / cell.0 * cell.0);
-    }
-    if ws.height_px > 0 {
-        height = height.min(ws.height_px / cell.1 * cell.1);
-    }
-    (width, height)
-}
 
-const PAINT_INTERVAL_WITH_INPUT_PENDING: Duration = Duration::from_millis(16);
-const CELL_REPLY_WAIT: Duration = Duration::from_millis(150);
-
-static DEFAULT_PROFILE: Smooth = Smooth {
-    tau: 0.08,
-    brake: 0.025,
-};
 
 pub struct EngineConfig {
-    pub fonts: Vec<fontdue::Font>,
+    pub fonts: crate::fonts::FontRegistry,
     pub cell_metrics_font: usize,
-    pub watch_resize: bool,
-    pub tty: Option<String>,
-    pub host: Option<HostConfig>,
-    pub wrapper: Wrapper,
-    pub session_env: crate::terminal::SessionEnv,
-}
-
-#[derive(Debug, Clone)]
-pub struct HostConfig {
-    pub socket: String,
-    pub pane: String,
-    pub name: String,
-    pub tty: Option<String>,
+    pub backend: Box<dyn Backend>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,20 +73,18 @@ impl ChangeSource {
 #[derive(Debug, Clone, PartialEq)]
 pub enum EngineEvent {
     HostClosed,
-    Handoff {
-        tty: Option<String>,
-        socket: Option<String>,
-    },
+    Message(serde_json::Value),
     Visible {
         visible: bool,
     },
     Click {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         x: f32,
         y: f32,
         offset: Option<usize>,
+        character: Option<usize>,
+        token: u64,
     },
     ClickOutside {
         view: usize,
@@ -131,7 +94,9 @@ pub enum EngineEvent {
         y: f32,
     },
     RightClick {
+        offset: Option<usize>,
         view: usize,
+        path: Vec<NodeId>,
         x: f32,
         y: f32,
     },
@@ -143,7 +108,10 @@ pub enum EngineEvent {
         marks: Vec<MarkRef>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
+        change: u64,
+        token: u64,
     },
     Caret {
         view: usize,
@@ -151,6 +119,19 @@ pub enum EngineEvent {
         key: Option<String>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
+    },
+    Lines {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        lines: Vec<std::ops::Range<usize>>,
+    },
+    ShaderEnd {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        shader: String,
     },
     Submit {
         view: usize,
@@ -165,6 +146,14 @@ pub enum EngineEvent {
         key: Option<String>,
         offset: f32,
         max: f32,
+        offset_x: f32,
+        max_x: f32,
+    },
+    Stick {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        stuck: bool,
     },
     Resize {
         view: usize,
@@ -174,9 +163,8 @@ pub enum EngineEvent {
         base_px: f32,
     },
     Colors {
-        colors: TerminalColors,
+        colors: HostColors,
     },
-    Devtools,
     Inspect {
         view: usize,
         node: NodeId,
@@ -187,10 +175,21 @@ pub enum EngineEvent {
     Key {
         view: usize,
         event: KeyEvent,
+        token: Option<u64>,
+    },
+    NodeKey {
+        view: usize,
+        path: Vec<NodeId>,
+        event: KeyEvent,
+        token: Option<u64>,
     },
     Paste {
         view: usize,
+        node: Option<NodeId>,
+        key: Option<String>,
+        token: Option<u64>,
         text: String,
+        path: Option<String>,
     },
     Focus {
         focused: bool,
@@ -211,8 +210,8 @@ pub enum EngineEvent {
     },
     Wheel {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
+        token: Option<u64>,
         x: f32,
         y: f32,
         delta_x: f32,
@@ -222,18 +221,26 @@ pub enum EngineEvent {
     },
     MouseMove {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
+        offset: Option<usize>,
+        x: f32,
+        y: f32,
+    },
+    MouseDown {
+        view: usize,
+        path: Vec<NodeId>,
+        token: Option<u64>,
+        button: MouseButton,
+        mods: Mods,
         x: f32,
         y: f32,
     },
     Pointer {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         kind: MouseKind,
         button: MouseButton,
-        mods: crate::terminal::Mods,
+        mods: crate::input::Mods,
         x: f32,
         y: f32,
     },
@@ -249,12 +256,12 @@ pub enum EngineEvent {
     },
     Drag {
         view: usize,
-        node: NodeId,
-        key: Option<String>,
+        path: Vec<NodeId>,
         phase: DragPhase,
         x: f32,
         y: f32,
         mods: Mods,
+        offset: Option<usize>,
     },
     Selection {
         view: usize,
@@ -263,6 +270,12 @@ pub enum EngineEvent {
         text: String,
         rect: PxRect,
         parts: Vec<(String, usize, usize)>,
+    },
+    Copy {
+        view: usize,
+        path: Vec<NodeId>,
+        text: String,
+        parts: Vec<CopyPart>,
     },
     Log(logging::LogEntry),
     Profile(ProfileData),
@@ -282,42 +295,37 @@ pub enum DragPhase {
 }
 
 pub struct Engine {
-    pub term: Terminal,
-    session_env: crate::terminal::SessionEnv,
+    pub backend: Box<dyn Backend>,
     pub comp: Compositor,
-    pub fonts: Vec<fontdue::Font>,
+    pub fonts: crate::fonts::FontRegistry,
     cell_metrics_font: usize,
     pub cell: (u32, u32),
-    cell_estimate: Option<(u32, u32)>,
     pub base_px: f32,
-    pub colors: TerminalColors,
+    pub colors: HostColors,
+    pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
-    hover: Option<(usize, NodeId)>,
+    hover: Option<(usize, Vec<NodeId>)>,
     focus_view: usize,
     active_view: usize,
-    term_focused: bool,
-    pub native: Option<NativeScroll>,
-    pub use_native: bool,
-    pixel_mouse: bool,
-    last_native_scroll: Option<Instant>,
-    pairing: NativePairing,
-    hover_oracle: HoverOracle,
-    pub profile: &'static dyn ScrollProfile,
-    pub(super) last_wheel_tick:
-        Option<(Instant, crate::terminal::MouseKind, u32, u32, crate::terminal::Mods)>,
-    pub(super) wheel_echo_consumed: bool,
+    host_focused: bool,
+    host_visible: bool,
+    reveal_hold: Option<Instant>,
+    pub profile: std::sync::Arc<dyn ScrollProfile>,
     default_menu: bool,
+    copy_on_select: bool,
+    shader_fps: f32,
     menu: MenuController,
     inspect_mode: bool,
     inspect_view: usize,
     inspect_hover: Option<NodeId>,
     highlight: Option<(usize, NodeId, HighlightArea)>,
-    hover_target: Option<(usize, NodeId)>,
+    hover_checked_at: Option<(usize, u64)>,
+    pointer_shape: Option<String>,
     emit_logs: bool,
     log_cursor: u64,
     drag: Option<(usize, DragTarget)>,
     pending_click: Option<(usize, NodeId)>,
-    pointer_capture: Option<(usize, NodeId)>,
+    pointer_capture: Option<(usize, Vec<NodeId>)>,
     key_passthrough: bool,
     last_selection: Option<(
         usize,
@@ -326,113 +334,102 @@ pub struct Engine {
         crate::selection::DocPos,
         u32,
     )>,
-    bar_hover: Option<(usize, NodeId)>,
-    bar_drag: Option<(usize, NodeId, f32)>,
+    bar_hover: Option<(usize, NodeId, crate::scroll::Axis)>,
+    bar_drag: Option<(usize, NodeId, crate::scroll::Axis, f32)>,
+    select_scroll_since: Option<Instant>,
+    rails: scroll::Rails,
+    latch: scroll::Latch,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
     reveal: bool,
-    pub key_capture: Vec<String>,
     pub cpu_throttle: CpuThrottle,
     throttle_registered: bool,
     scroll_burst: u32,
     last_scroll_mark: Option<Instant>,
     clipboard: ClipboardFlows,
+    defaults: defaults::Defaults,
+    key_ack: key_ack::KeyAck,
+    change_ack: change_ack::ChangeAck,
+    held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
+    focus_click_enabled: bool,
+    unfocused_hover: Option<bool>,
     last_pointer_activity: Option<Instant>,
+    hover_started: Option<Instant>,
     last_pointer_click: Option<Instant>,
     next_pasted_mark: u64,
     pending: Vec<EngineEvent>,
-    awaiting_cell: Option<(crate::terminal::WindowSize, Instant)>,
-    cell_exact: bool,
-    color_request_at: Option<Instant>,
-    last_color_request: Option<Instant>,
     last_step: Instant,
     last_frame: Instant,
+    last_input: Instant,
+    frame_slot: Instant,
+    present_after: Duration,
+    ready_times: std::collections::VecDeque<Duration>,
     last_frame_bytes: usize,
     frame_deferred: bool,
     max_fps: f32,
     frame_due: Option<Instant>,
+    paint_held_until: Option<Instant>,
+    scroll_requests: Vec<(usize, scroll::ScrollRequest, bool, bool)>,
     pub stats: FrameStats,
+    pub presented: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
-const COLOR_SETTLE_DELAY: Duration = Duration::from_millis(50);
-const COLOR_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
-const RELAYED_RESIZE_POLL: Duration = Duration::from_millis(500);
+const FOCUS_CLICK_POINTER_WINDOW: Duration = Duration::from_millis(1000);
+const FOCUS_CLICK_DELAY: Duration = Duration::from_millis(75);
+// focus follows mouse focuses the pane the moment the pointer enters it, aiming then clicking takes longer
+const FOCUS_CLICK_MIN_HOVER: Duration = Duration::from_millis(150);
+const PRECISE_WAIT_TAIL: Duration = Duration::from_micros(1500);
+const PRECISE_WAIT_STEP: Duration = Duration::from_micros(250);
+const ROW_CATCH_UP_POLL: Duration = Duration::from_millis(8);
+const REVEAL_HOLD: Duration = Duration::from_millis(150);
+const ROW_CATCH_UP_BUDGET: Duration = Duration::from_millis(4);
+const ROW_CATCH_UP_MARGIN: Duration = Duration::from_millis(3);
 
 impl Engine {
     pub fn new(config: EngineConfig) -> io::Result<Self> {
         assert!(!config.fonts.is_empty());
         let max_fps = frame::DEFAULT_MAX_FPS;
-        let mut term = match (&config.host, &config.tty) {
-            (Some(host), _) => match &host.tty {
-                Some(tty) => Terminal::join_embedded(&host.socket, &host.pane, &host.name, tty)?,
-                None => Terminal::join_host(&host.socket, &host.pane, &host.name)?,
-            },
-            (None, Some(path)) => {
-                Terminal::open(path, config.wrapper, config.session_env.clone())?
-            }
-            (None, None) => Terminal::new(config.wrapper, config.session_env.clone())?,
-        };
-        if config.watch_resize {
-            term.watch_resize()?;
-        }
-        let colors = term.query_colors()?;
-        let ws = term.size()?;
-        let cell = term.cell_size()?.unwrap_or(crate::terminal::DEFAULT_CELL);
-        let window = window_from(&ws, cell, false);
-        let base_px = px_for_cell_height(&config.fonts[config.cell_metrics_font], cell.1 as f32);
-        let native = if term.is_hosted() && !term.is_embedded() {
-            None
-        } else {
-            NativeScroll::spawn(term.waker().ok())
-        };
-        let use_native = native.is_some();
-        let pixel_mouse = term.reports_pixel_mouse();
+        let mut backend = config.backend;
+        let info = backend.start()?;
+        let Metrics { window, cell } = info.metrics;
+        let colors = info.colors;
+        let mut fonts = config.fonts;
+        fonts.set_text_metrics(info.device.text.clone());
+        let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
         logging::info(
             "engine",
             format!(
-                "started {}x{}px, cell {}x{}, base {base_px:.1}px, native scroll {}{}",
-                window.0,
-                window.1,
-                cell.0,
-                cell.1,
-                use_native,
-                if term.relayed() {
-                    ", tmux passthrough"
-                } else {
-                    ""
-                }
+                "started {}x{}px, cell {}x{}, base {base_px:.1}px",
+                window.0, window.1, cell.0, cell.1
             ),
         );
-        let engine = Self {
-            term,
-            session_env: config.session_env,
+        let mut engine = Self {
+            backend,
             comp: Compositor::new(window),
-            fonts: config.fonts,
+            fonts,
             cell_metrics_font: config.cell_metrics_font,
             cell,
-            cell_estimate: ws.cell_size(),
             base_px,
             colors,
+            device: info.device.clone(),
             cursor: None,
-            hover: None,
             focus_view: 0,
             active_view: 0,
-            term_focused: true,
-            native,
-            use_native,
-            pixel_mouse,
-            last_native_scroll: None,
-            pairing: NativePairing::new(),
-            hover_oracle: HoverOracle::new(),
-            profile: &DEFAULT_PROFILE,
-            last_wheel_tick: None,
-            wheel_echo_consumed: false,
+            host_focused: true,
+            host_visible: true,
+            reveal_hold: None,
+            profile: info.device.scroll.clone(),
             default_menu: false,
+            copy_on_select: false,
+            shader_fps: 0.0,
             menu: MenuController::default(),
             inspect_mode: false,
             inspect_view: 0,
+            hover: None,
             inspect_hover: None,
             highlight: None,
-            hover_target: None,
+            hover_checked_at: None,
+            pointer_shape: None,
             emit_logs: false,
             log_cursor: 0,
             drag: None,
@@ -442,40 +439,61 @@ impl Engine {
             last_selection: None,
             bar_hover: None,
             bar_drag: None,
+            select_scroll_since: None,
+            rails: scroll::Rails::default(),
+            latch: scroll::Latch::default(),
+            unconfirmed_scroll: None,
             reveal: false,
-            key_capture: Vec::new(),
             cpu_throttle: CpuThrottle::new(),
             throttle_registered: false,
             scroll_burst: 0,
             last_scroll_mark: None,
             clipboard: ClipboardFlows::new(),
+            defaults: defaults::Defaults::default(),
+            key_ack: key_ack::KeyAck::default(),
+            change_ack: change_ack::ChangeAck::default(),
+            held_input: std::collections::VecDeque::new(),
             focus_click: None,
+            focus_click_enabled: false,
+            unfocused_hover: None,
             last_pointer_activity: None,
+            hover_started: None,
             last_pointer_click: None,
             next_pasted_mark: 1 << 48,
             pending: Vec::new(),
-            awaiting_cell: None,
-            cell_exact: false,
-            color_request_at: None,
-            last_color_request: None,
             last_step: Instant::now(),
             last_frame: Instant::now(),
+            last_input: Instant::now(),
+            frame_slot: Instant::now(),
+            present_after: frame::PRESENT_AFTER_MAX,
+            ready_times: std::collections::VecDeque::new(),
             last_frame_bytes: 0,
             frame_deferred: false,
             max_fps,
             frame_due: None,
+            paint_held_until: None,
+            scroll_requests: Vec::new(),
             stats: FrameStats::default(),
+            presented: Default::default(),
         };
+        for view in &mut engine.comp.views {
+            view.tree.set_lattice(engine.device.lattice);
+        }
         Ok(engine)
     }
 
-    pub fn add_font(&mut self, font: fontdue::Font) -> usize {
-        self.fonts.push(font);
-        self.fonts.len() - 1
+    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) {
+        if !self.fonts.add_face(family, weight, italic, face, source) {
+            return;
+        }
+        for view in &mut self.comp.views {
+            view.tree.mark_layout();
+        }
     }
 
     pub fn add_view(&mut self) -> usize {
         let view = self.comp.add_view();
+        self.comp.views[view].tree.set_lattice(self.device.lattice);
         logging::info("engine", format!("view {view} created"));
         view
     }
@@ -500,7 +518,7 @@ impl Engine {
         };
         if v.clear_color != color {
             v.clear_color = color;
-            v.tree.mark_paint();
+            v.tree.invalidate_all();
         }
     }
 
@@ -509,6 +527,35 @@ impl Engine {
         if !enabled {
             self.close_menu();
         }
+    }
+
+    pub fn set_focus_click(&mut self, enabled: bool) {
+        self.focus_click_enabled = enabled;
+        if !enabled {
+            self.focus_click = None;
+        }
+        self.drop_ignored_hover();
+    }
+
+    pub fn set_unfocused_hover(&mut self, enabled: Option<bool>) {
+        self.unfocused_hover = enabled;
+        self.drop_ignored_hover();
+    }
+
+    fn drop_ignored_hover(&mut self) {
+        if self.hover_ignored() {
+            let mut out = std::mem::take(&mut self.pending);
+            self.clear_hover(&mut out);
+            self.pending = out;
+        }
+    }
+
+    pub fn set_copy_on_select(&mut self, enabled: bool) {
+        self.copy_on_select = enabled;
+    }
+
+    pub fn set_shader_fps(&mut self, fps: f32) {
+        self.shader_fps = if fps.is_finite() { fps.max(0.0) } else { 0.0 };
     }
 
     pub fn set_inspect_mode(&mut self, enabled: bool) {
@@ -553,14 +600,6 @@ impl Engine {
         }
     }
 
-    pub fn native_scroll_active(&self) -> bool {
-        self.use_native
-            && self.native.is_some()
-            && self
-                .last_native_scroll
-                .is_some_and(|at| at.elapsed() < Duration::from_millis(1500))
-    }
-
     pub fn profile_start(&mut self) {
         if !crate::profiler::is_recording() {
             logging::info("profiler", "recording started");
@@ -598,9 +637,15 @@ impl Engine {
 
     pub fn flush_view_layout(&mut self, view: usize) {
         let base_px = self.base_px;
-        let fonts = &self.fonts;
+        let fonts = &mut self.fonts;
         if let Some(v) = self.comp.views.get_mut(view) {
             v.tree.flush_layout(fonts, base_px);
+        }
+    }
+
+    fn flush_active_layouts(&mut self) {
+        for view in self.comp.active_views() {
+            self.flush_view_layout(view);
         }
     }
 
@@ -627,45 +672,83 @@ impl Engine {
             .map(|id| (self.focus_view, id))
     }
 
+    pub fn blur(&mut self, view: usize, id: NodeId) {
+        if self.focused() == Some((view, id)) {
+            self.set_focus(view, None);
+        }
+    }
+
+    fn live_focus(&self) -> Option<(usize, NodeId)> {
+        self.focused().filter(|&(view, id)| !self.comp.views[view].tree.inert(id))
+    }
+
     fn paint_then_wait(
         &mut self,
-        out_empty: bool,
+        out: &mut Vec<EngineEvent>,
         wait: Option<Duration>,
-    ) -> io::Result<Option<crate::terminal::Event>> {
+    ) -> io::Result<Option<Event>> {
         self.frame()?;
-        self.send_due_color_request()?;
-        let mut first_wait = if self.frame_deferred && let Some(due) = self.frame_due {
+        self.sync_pointer_shape();
+        self.emit_scroll_events(out);
+        self.emit_input_lines(out);
+        let out_empty = out.is_empty() && self.pending.is_empty();
+        let mut first_wait = if !self.host_visible {
+            if out_empty { wait } else { Some(Duration::ZERO) }
+        } else if self.frame_deferred && let Some(due) = self.frame_due {
             Some(due.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
         } else if self.animating() || self.frame_deferred {
-            Some(Duration::from_millis(6))
+            Some(self.until_next_animation_frame())
         } else if !out_empty {
             Some(Duration::ZERO)
         } else {
             wait
         };
         let deadlines = [
-            self.clipboard.osc_deadline(),
+            self.clipboard.typed_paste_deadline(),
+            self.defaults.deadline(),
+            self.key_ack.deadline(),
+            self.change_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
-            self.color_request_at,
-            self.awaiting_cell.as_ref().map(|(_, at)| *at),
-            self.term.idle_flatten_at(),
-            self.term.overlay_due(),
+            self.backend.deadline(),
+            self.reveal_hold,
         ];
         for deadline in deadlines.into_iter().flatten() {
             let remaining = deadline.saturating_duration_since(Instant::now());
             first_wait = Some(first_wait.map_or(remaining, |w| w.min(remaining)));
         }
-        if self.term.relayed() {
-            first_wait = Some(first_wait.map_or(RELAYED_RESIZE_POLL, |w| w.min(RELAYED_RESIZE_POLL)));
+        if self.rows_pending() {
+            first_wait = Some(first_wait.map_or(ROW_CATCH_UP_POLL, |w| w.min(ROW_CATCH_UP_POLL)));
         }
-        self.term.poll_event(first_wait)
+        match first_wait {
+            Some(wait) => self.wait_precisely(wait),
+            None => self.backend.poll(None),
+        }
+    }
+
+    fn wait_precisely(&mut self, wait: Duration) -> io::Result<Option<Event>> {
+        let deadline = Instant::now() + wait;
+        let coarse_end = deadline - wait.min(PRECISE_WAIT_TAIL);
+        if let Some(event) = self.backend.poll(Some(coarse_end.saturating_duration_since(Instant::now())))? {
+            return Ok(Some(event));
+        }
+        if Instant::now() + PRECISE_WAIT_STEP < coarse_end {
+            return Ok(None);
+        }
+        while let Some(left) = deadline.checked_duration_since(Instant::now()).filter(|left| !left.is_zero()) {
+            if let Some(event) = self.backend.poll(Some(Duration::ZERO))? {
+                return Ok(Some(event));
+            }
+            std::thread::sleep(left.min(PRECISE_WAIT_STEP));
+        }
+        Ok(None)
     }
 
     pub fn pump(&mut self, wait: Option<Duration>) -> io::Result<Vec<EngineEvent>> {
         if !self.throttle_registered {
             self.throttle_registered = true;
             self.cpu_throttle.register_current_thread();
-            if let Ok(waker) = self.term.waker() {
+            crate::throttle::prefer_current_thread();
+            if let Ok(waker) = self.backend.waker() {
                 crate::image_cache::set_waker(move || waker.wake());
             }
         }
@@ -677,16 +760,19 @@ impl Engine {
             self.drain_logs(&mut out);
             return Ok(out);
         }
-        self.check_resize(&mut out)?;
-        let mut event = self.term.poll_event(Some(Duration::ZERO))?;
+        self.poll_metrics(&mut out)?;
+        let mut event = self.backend.poll(Some(Duration::ZERO))?;
         let input_pending = event.is_some();
         if !input_pending {
-            event = self.paint_then_wait(out.is_empty(), wait)?;
+            event = self.paint_then_wait(&mut out, wait)?;
         }
         while let Some(current) = event {
             self.handle_event(current, &mut out)?;
-            event = self.term.poll_event(Some(Duration::ZERO))?;
+            event = self.backend.poll(Some(Duration::ZERO))?;
         }
+        self.expire_default(&mut out)?;
+        self.expire_key_ack(&mut out)?;
+        self.expire_change_ack();
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {
@@ -697,45 +783,52 @@ impl Engine {
                         kind,
                         button: MouseButton::Left,
                         mods: Mods::default(),
-                        x: point.0 as u32,
-                        y: point.1 as u32,
+                        x: point.0 as i32,
+                        y: point.1 as i32,
                     },
                     &mut out,
                 )?;
             }
         }
-        self.check_resize(&mut out)?;
-        self.apply_overdue_window()?;
-        self.drain_native(&mut out);
+        self.poll_metrics(&mut out)?;
         let now = Instant::now();
         let dt = now.duration_since(self.last_step).as_secs_f32().min(0.05);
         self.last_step = now;
         self.step_scrolls(dt);
+        self.step_select_scroll(dt);
         self.step_bars(dt);
         if self.reveal {
             self.reveal = false;
             self.reveal_caret();
         }
         self.emit_scroll_events(&mut out);
+        self.emit_input_lines(&mut out);
         self.drain_images();
+        self.replay_held_input(&mut out)?;
         out.append(&mut self.pending);
-        if !input_pending || self.last_frame.elapsed() >= PAINT_INTERVAL_WITH_INPUT_PENDING {
+        if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {
             self.frame()?;
         }
+        self.rehover_after_layout();
+        if self.rows_pending() {
+            self.catch_up_rows(input_pending || self.animating());
+        }
+        self.give_spare_time(input_pending || self.animating());
+        self.sync_pointer_shape();
         self.drain_logs(&mut out);
         Ok(out)
     }
 
     fn drain_images(&mut self) {
         let drained = crate::image_cache::drain_completed();
-        if drained.landed {
+        if drained.landed || drained.redraw {
             for view in &mut self.comp.views {
-                view.tree.mark_layout();
+                view.tree.invalidate_images(drained.landed);
             }
         }
         for (view, node, image) in self
             .clipboard
-            .resolve_pastes(&mut self.term, drained.pastes)
+            .resolve_pastes(self.backend.as_mut(), drained.pastes)
         {
             let mut out = std::mem::take(&mut self.pending);
             self.push_paste_image(view, node, image, &mut out);
@@ -763,36 +856,7 @@ impl Engine {
         out.extend(entries.into_iter().map(EngineEvent::Log));
     }
 
-    fn schedule_color_request(&mut self, delay: Duration) {
-        let at = Instant::now() + delay;
-        self.color_request_at = Some(self.color_request_at.map_or(at, |queued| queued.min(at)));
-    }
-
-    fn recheck_colors_on_focus(&mut self) {
-        if self.term.reports_color_scheme() {
-            return;
-        }
-        let stale = self
-            .last_color_request
-            .is_none_or(|at| at.elapsed() >= COLOR_REQUEST_INTERVAL);
-        if stale {
-            self.schedule_color_request(Duration::ZERO);
-        }
-    }
-
-    fn send_due_color_request(&mut self) -> io::Result<()> {
-        let Some(at) = self.color_request_at else {
-            return Ok(());
-        };
-        if Instant::now() < at {
-            return Ok(());
-        }
-        self.color_request_at = None;
-        self.last_color_request = Some(Instant::now());
-        self.term.request_colors()
-    }
-
-    fn apply_colors(&mut self, colors: TerminalColors, out: &mut Vec<EngineEvent>) {
+    fn apply_colors(&mut self, colors: HostColors, out: &mut Vec<EngineEvent>) {
         if colors == self.colors {
             return;
         }
@@ -802,66 +866,40 @@ impl Engine {
             format!("colors changed, background {:?}", colors.background),
         );
         for view in &mut self.comp.views {
-            view.tree.mark_paint();
+            view.tree.invalidate_all();
         }
         self.comp.dirty = true;
         out.push(EngineEvent::Colors { colors });
     }
 
-    fn check_resize(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        let ws = self.term.size()?;
-        if ws.cols == 0 && ws.width_px == 0 {
-            return Ok(());
+    fn apply_device(&mut self, device: crate::device::Device) {
+        if device == self.device {
+            return;
         }
-        self.apply_window(&ws, "ioctl")?;
+        logging::info("engine", format!("device {} lattice {:?}", device.name, device.lattice));
+        self.fonts.set_text_metrics(device.text.clone());
+        self.profile = device.scroll.clone();
+        for view in &mut self.comp.views {
+            view.tree.set_lattice(device.lattice);
+            view.tree.mark_layout();
+        }
+        self.device = device;
+        self.comp.dirty = true;
+    }
+
+    fn poll_metrics(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        if let Some(metrics) = self.backend.poll_metrics()? {
+            self.apply_metrics(metrics);
+        }
         out.append(&mut self.pending);
         Ok(())
     }
 
-    fn apply_window(&mut self, ws: &crate::terminal::WindowSize, source: &str) -> io::Result<()> {
-        let estimate = ws.cell_size();
-        if estimate != self.cell_estimate {
-            self.cell_estimate = estimate;
-            if let Some(cell) = self.term.ask_cell_size()? {
-                self.awaiting_cell = None;
-                self.cell_exact = true;
-                return self.resize_to(ws, cell, source);
-            }
-            self.awaiting_cell = Some((*ws, Instant::now() + CELL_REPLY_WAIT));
-        }
-        match &mut self.awaiting_cell {
-            Some((pending, _)) => {
-                *pending = *ws;
-                Ok(())
-            }
-            None => self.resize_to(ws, self.cell, source),
-        }
-    }
-
-    fn apply_overdue_window(&mut self) -> io::Result<()> {
-        let Some((ws, at)) = self.awaiting_cell else {
-            return Ok(());
-        };
-        if Instant::now() < at {
-            return Ok(());
-        }
-        self.awaiting_cell = None;
-        let cell = ws.cell_size().unwrap_or(self.cell);
-        self.cell_exact = false;
-        self.resize_to(&ws, cell, "unanswered cell query")
-    }
-
-    fn resize_to(&mut self, ws: &crate::terminal::WindowSize, cell: (u32, u32), source: &str) -> io::Result<()> {
-        self.term.set_cell_size(cell);
-        let window = window_from(ws, cell, self.cell_exact);
+    fn apply_metrics(&mut self, metrics: Metrics) {
+        let Metrics { window, cell } = metrics;
         if window == self.comp.window && cell == self.cell {
-            return Ok(());
+            return;
         }
-        let estimate = ws.cell_size();
-        logging::info(
-            "engine",
-            format!("window size from {source}: {}x{} cells, {}x{} px, estimated cell {:?}", ws.cols, ws.rows, ws.width_px, ws.height_px, estimate),
-        );
         let base_px = px_for_cell_height(
             &self.fonts[self.cell_metrics_font.min(self.fonts.len() - 1)],
             cell.1 as f32,
@@ -885,159 +923,158 @@ impl Engine {
             format!("resize {}x{} cell {}x{}", window.0, window.1, cell.0, cell.1)
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
-        self.hover_oracle.invalidate();
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
-        Ok(())
     }
-
-    pub fn retarget(&mut self, target: Retarget) -> io::Result<()> {
-        self.term.retarget(target, self.session_env.clone())?;
-        self.native = if self.term.is_hosted() && !self.term.is_embedded() {
-            None
-        } else {
-            NativeScroll::spawn(self.term.waker().ok())
-        };
-        self.use_native = self.native.is_some();
-        self.pixel_mouse = self.term.reports_pixel_mouse();
-        let colors = self.term.query_colors()?;
-        let mut out = Vec::new();
-        self.apply_colors(colors, &mut out);
-        self.cell_estimate = None;
-        let ws = self.term.size()?;
-        self.apply_window(&ws, "retarget")?;
-        self.comp.dirty = true;
-        self.pending.append(&mut out);
-        Ok(())
-    }
-
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_) | Event::Wheel { .. }) {
+            self.last_input = Instant::now();
+        }
+        if self.holds(&event) {
+            self.held_input.push_back(event);
+            return Ok(());
+        }
         match event {
-            Event::HostClosed => out.push(EngineEvent::HostClosed),
-            Event::Wheel {
-                x,
-                y,
-                delta_x,
-                delta_y,
-                mods,
-            } => self.forwarded_wheel((x as f32, y as f32), (delta_x, delta_y), mods, out),
-            Event::Handoff(Handoff::Adopt { tty }) => out.push(EngineEvent::Handoff {
-                tty: Some(tty),
-                socket: None,
-            }),
-            Event::Handoff(Handoff::Rejoin { socket }) => out.push(EngineEvent::Handoff {
-                tty: None,
-                socket: Some(socket),
-            }),
-            Event::Key(key) => self.handle_key(key, out)?,
+            Event::Closed => out.push(EngineEvent::HostClosed),
+            Event::Message(message) => out.push(EngineEvent::Message(message)),
+            Event::Wheel { at, steps, mods } => self.wheel_steps(at, &steps, mods, out),
+            Event::WheelUnconfirmed => {
+                self.unconfirmed_scroll.get_or_insert_with(Vec::new);
+            }
+            Event::WheelConfirmed => self.unconfirmed_scroll = None,
+            Event::WheelBegan => {
+                self.latch = scroll::Latch::default();
+                self.rails = scroll::Rails::default();
+            }
+            Event::WheelRejected => self.undo_unconfirmed_scroll(),
+            Event::Pinch { at, magnification } => self.pinch(at, magnification, out),
+            Event::Resize(metrics) => self.apply_metrics(metrics),
+            Event::Redraw => self.comp.dirty = true,
+            Event::Key(key) => crate::profiler::span("input.key", || self.handle_key(key, out))?,
             Event::Paste(text) => {
                 crate::profiler::mark("paste", self.active_view as u32, || {
                     format!("paste ({} chars)", text.chars().count())
                 });
-                if let Some((view, focus)) = self.focused() {
-                    if let Some(image) = crate::clipboard_image::image_path_from_paste(&text) {
-                        self.push_paste_image(view, focus, image, out);
-                    } else {
-                        let rich = clipboard::parse_rich_paste(&text);
-                        if let Some((_, marks)) = &rich {
-                            self.next_pasted_mark += marks.len() as u64;
-                        }
-                        let first_id = self.next_pasted_mark
-                            - rich.as_ref().map_or(0, |(_, m)| m.len() as u64);
-                        if let Some(input) = self.comp.views[view].tree.input_mut(focus) {
-                            match rich {
-                                Some((rich_text, marks)) => {
-                                    input.insert_rich(&rich_text, &marks, first_id)
-                                }
-                                None => input.insert(&text),
-                            }
-                            self.finish_reply(
-                                view,
-                                focus,
-                                InputReply::Edited,
-                                ChangeSource::Paste,
-                                out,
-                            )?;
-                        }
-                    }
-                    // todo: review this better
-                } else if let Some(image) = crate::clipboard_image::image_path_from_paste(&text) {
-                    let view = self.active_view;
-                    let root = self.comp.views[view].tree.root();
-                    self.push_paste_image(view, root, image, out);
-                } else {
-                    out.push(EngineEvent::Paste {
-                        view: self.active_view,
-                        text,
-                    });
-                }
+                self.bracketed_paste(text, out)?;
             }
+            Event::ClipboardText(text) if !text.is_empty() => self.paste(text, out)?,
+            Event::ClipboardText(_) => {}
             Event::Focus(focused) => {
-                let gained = focused && !self.term_focused;
-                self.term_focused = focused;
-                if gained {
-                    self.recheck_colors_on_focus();
-                }
+                let gained = focused && !self.host_focused;
+                let hover_was_ignored = self.hover_ignored();
+                self.host_focused = focused;
                 if !focused {
                     self.focus_click = None;
-                } else if gained
-                    && let Some(at) = self.last_pointer_activity
-                    && at.elapsed() <= Duration::from_millis(1000)
-                    && self
-                        .last_pointer_click
-                        .is_none_or(|click| click.elapsed() > Duration::from_millis(1000))
-                    && let Some(point) = self.cursor
-                {
-                    self.focus_click = Some((Instant::now() + Duration::from_millis(75), point));
+                    self.hover_started = None;
+                    if self.hover_ignored() {
+                        self.clear_hover(out);
+                    }
+                } else if gained && let Some(point) = self.cursor {
+                    if focus_click_arms(
+                        self.focus_click_enabled,
+                        self.hover_started,
+                        self.last_pointer_activity,
+                        self.last_pointer_click,
+                        Instant::now(),
+                    ) {
+                        self.focus_click = Some((Instant::now() + FOCUS_CLICK_DELAY, point));
+                    }
+                    if hover_was_ignored {
+                        self.route_mouse(
+                            Mouse {
+                                kind: MouseKind::Move,
+                                button: MouseButton::None,
+                                mods: Mods::default(),
+                                x: point.0 as i32,
+                                y: point.1 as i32,
+                            },
+                            out,
+                        )?;
+                    }
                 }
                 out.push(EngineEvent::Focus { focused });
             }
-            Event::WindowSize(ws) => {
-                self.apply_window(&ws, "in-band report")?;
-                if self.term.is_embedded() {
-                    self.comp.dirty = true;
-                }
-            }
-            Event::CellSize(cell) => {
-                let ws = match self.awaiting_cell.take() {
-                    Some((ws, _)) => ws,
-                    None => self.term.size()?,
-                };
-                self.cell_exact = true;
-                self.resize_to(&ws, cell, "cell size report")?;
-            }
-            Event::Mouse(mouse) => self.handle_mouse(mouse, out)?,
+            Event::Mouse(mouse) => crate::profiler::span("input.mouse", || self.handle_mouse(mouse, out))?,
             Event::ClipboardData { items, ok } => {
-                self.clipboard
-                    .handle_clipboard_data(&mut self.term, items, ok)
+                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    && !text.is_empty()
+                {
+                    self.paste(text, out)?;
+                }
+                self.replay_held_input(out)?;
             }
-            Event::ColorSchemeChanged => self.schedule_color_request(COLOR_SETTLE_DELAY),
+            Event::ClipboardPaste { mimes, password, primary } => {
+                let (view, node) = self
+                    .live_focus()
+                    .unwrap_or_else(|| (self.active_view, self.comp.views[self.active_view].tree.root()));
+                self.clipboard
+                    .paste_from_terminal(self.backend.as_mut(), view, node, &mimes, password.as_deref(), primary);
+            }
             Event::Colors(colors) => self.apply_colors(colors, out),
-            Event::Devtools => out.push(EngineEvent::Devtools),
-            Event::Visible(visible) => out.push(EngineEvent::Visible { visible }),
+            Event::Device(device) => self.apply_device(device),
+            Event::Visible(visible) => {
+                if visible != self.host_visible {
+                    self.host_visible = visible;
+                    self.reveal_hold = visible.then(|| Instant::now() + REVEAL_HOLD);
+                    logging::info("engine", if visible { "host visible, painting resumed" } else { "host hidden, painting paused" });
+                    crate::profiler::mark("visibility", 0, || if visible { "visible".into() } else { "hidden".into() });
+                }
+                out.push(EngineEvent::Visible { visible });
+            }
         }
         self.emit_selection_change(out);
         Ok(())
     }
 
+    fn holds(&self, event: &Event) -> bool {
+        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_));
+        let wheel = matches!(event, Event::Wheel { .. } | Event::Pinch { .. });
+        (self.key_ack.is_awaiting() && input)
+            || (self.defaults.is_held() && (input || wheel))
+            || (self.clipboard.holds_input() && input)
+    }
+
+    fn replay_held_input(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        while !self.defaults.is_held()
+            && !self.key_ack.is_awaiting()
+            && !self.clipboard.holds_input()
+            && let Some(event) = self.held_input.pop_front()
+        {
+            self.handle_event(event, out)?;
+        }
+        Ok(())
+    }
+
     pub fn set_clipboard(&mut self, text: &str) {
-        if let Err(error) = self.term.set_clipboard(text) {
+        if let Err(error) = self.backend.write_clipboard(text) {
             logging::warn("engine", format!("clipboard write failed: {error}"));
         }
     }
 
     pub fn set_title(&mut self, text: &str) {
-        if let Err(error) = self.term.set_title(text) {
+        if let Err(error) = self.backend.set_title(text) {
             logging::warn("engine", format!("title write failed: {error}"));
+        }
+    }
+
+    pub fn report_resume(&mut self, body: &str) {
+        if let Err(error) = self.backend.report_resume(body) {
+            logging::warn("engine", format!("resume report write failed: {error}"));
+        }
+    }
+
+    pub fn set_status(&mut self, status: &crate::backend::ProgramStatus) {
+        if let Err(error) = self.backend.set_status(status) {
+            logging::warn("engine", format!("status write failed: {error}"));
         }
     }
 
     pub fn request_clipboard_image(&mut self, view: usize) {
         let root = self.comp.views[view].tree.root();
-        self.clipboard.request_paste(view, root);
+        self.clipboard.request_paste(self.backend.as_ref(), view, root);
     }
 
     fn begin_rich_capture(
@@ -1048,67 +1085,66 @@ impl Engine {
     ) -> io::Result<()> {
         let event = self
             .clipboard
-            .begin_rich_capture(&mut self.term, view, text, marks)?;
+            .begin_rich_capture(self.backend.as_mut(), view, text, marks)?;
         self.pending.extend(event);
         Ok(())
     }
 
+    // Reports the text as written to the clipboard, without inline mark placeholders; parts keep the node's own offsets.
+    fn push_copy(&mut self, view: usize, from: NodeId, text: String, ranges: Vec<(NodeId, std::ops::Range<usize>)>) {
+        let text = text.chars().filter(|&c| c != crate::text_input::MARK_CHAR).collect();
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        self.comp.views[view].tree.flush_layout(fonts, base_px);
+        let tree = &self.comp.views[view].tree;
+        let parts = ranges
+            .into_iter()
+            .filter_map(|(id, range)| {
+                let key = tree.key_of(id)?.to_string();
+                let rects = tree.range_rects(id, range.clone(), &self.fonts);
+                Some(CopyPart { key, start: range.start, end: range.end, rects })
+            })
+            .collect();
+        let path = std::iter::successors(Some(from), |&id| tree.parent(id)).collect();
+        self.pending.push(EngineEvent::Copy { view, path, text, parts });
+    }
+
     pub fn attach_rich_clipboard(&mut self, token: u64, marks: Vec<(usize, String)>) {
-        self.clipboard.attach_rich(&mut self.term, token, marks);
+        self.clipboard.attach_rich(self.backend.as_mut(), token, marks);
     }
 
 }
 
 
-pub fn px_for_cell_height(font: &fontdue::Font, cell_height: f32) -> f32 {
+// A text node's share of a copy: its key, the copied byte range, and one rect per line it covers in view pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyPart {
+    pub key: String,
+    pub start: usize,
+    pub end: usize,
+    pub rects: Vec<PxRect>,
+}
+
+pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
     let probe = font
+        .primary()
         .horizontal_line_metrics(100.0)
         .expect("font has horizontal metrics");
     (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::terminal::WindowSize;
-
-    #[test]
-    fn window_uses_grid_when_pixels_missing() {
-        let ws = WindowSize {
-            cols: 80,
-            rows: 24,
-            width_px: 0,
-            height_px: 0,
-        };
-        assert_eq!(window_from(&ws, (16, 32), false), (80 * 16, 24 * 32));
-    }
-
-    #[test]
-    fn window_is_whole_cells_within_the_reported_pixels() {
-        let ws = WindowSize {
-            cols: 100,
-            rows: 40,
-            width_px: 1007,
-            height_px: 845,
-        };
-        assert_eq!(window_from(&ws, (10, 20), false), (1000, 800));
-        let ws = WindowSize {
-            cols: 100,
-            rows: 40,
-            width_px: 1050,
-            height_px: 800,
-        };
-        assert_eq!(window_from(&ws, (11, 21), false), (1045, 798));
-    }
-
-    #[test]
-    fn a_cell_the_terminal_reported_outranks_relay_pixels() {
-        let ws = WindowSize {
-            cols: 94,
-            rows: 51,
-            width_px: 1504,
-            height_px: 1734,
-        };
-        assert_eq!(window_from(&ws, (19, 42), true), (94 * 19, 51 * 42));
-    }
+fn focus_click_arms(
+    enabled: bool,
+    hover_started: Option<Instant>,
+    last_pointer_activity: Option<Instant>,
+    last_pointer_click: Option<Instant>,
+    now: Instant,
+) -> bool {
+    enabled
+        && hover_started.is_some_and(|at| now.duration_since(at) >= FOCUS_CLICK_MIN_HOVER)
+        && last_pointer_activity
+            .is_some_and(|at| now.duration_since(at) <= FOCUS_CLICK_POINTER_WINDOW)
+        && last_pointer_click
+            .is_none_or(|click| now.duration_since(click) > FOCUS_CLICK_POINTER_WINDOW)
 }
+

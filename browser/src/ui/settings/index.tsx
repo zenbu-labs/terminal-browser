@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Box, Text } from "@zenbu-labs/pixel";
+import { Box, Text, cancelable } from "@zenbu-labs/pixel";
+import type { WheelEvent } from "@zenbu-labs/pixel";
 import { Backdrop } from "../modals";
 import { Icon } from "../icons";
 import type { IconName } from "../icons";
@@ -14,13 +15,17 @@ import { GeneralPane } from "./general";
 import { CUSTOM, DropdownMenu, withCustom } from "./dropdown";
 import type { OpenDropdown } from "./dropdown";
 
-const SECTIONS: SettingsSection[] = ["general", "shortcuts", "advanced"];
+const SECTIONS: SettingsSection[] = ["general", "appearance", "shortcuts", "advanced"];
 const SECTION_ICONS: Record<SettingsSection, IconName> = {
   general: "settings",
+  appearance: "monitor",
   shortcuts: "keyboard",
   advanced: "sliders",
 };
 const SIDEBAR_REMS = 15;
+const COMPACT_SIDEBAR_REMS = 3.4;
+const COMPACT_CARD_REMS = 46;
+const STACKED_PANE_REMS = 30;
 export const PANE_PADDING_REMS = 1.75;
 const DROPDOWN_MAX_REMS = 19.5;
 
@@ -46,8 +51,11 @@ export function SettingsCard({
   );
   const top = Math.round(areaTop + (areaHeight - height) / 2);
   const left = Math.round((layout.width - width) / 2);
-  const paneWidth = width - rem * SIDEBAR_REMS - 1 - rem * PANE_PADDING_REMS * 2;
-  const dropdownWidth = Math.round(Math.min(paneWidth * 0.5, rem * DROPDOWN_MAX_REMS));
+  const compact = width < rem * COMPACT_CARD_REMS;
+  const sidebarWidth = rem * (compact ? COMPACT_SIDEBAR_REMS : SIDEBAR_REMS);
+  const paneWidth = width - sidebarWidth - 1 - rem * PANE_PADDING_REMS * 2;
+  const stacked = paneWidth < rem * STACKED_PANE_REMS;
+  const dropdownWidth = Math.round(stacked ? paneWidth : Math.min(paneWidth * 0.5, rem * DROPDOWN_MAX_REMS));
   const [menu, setMenu] = useState<OpenDropdown | null>(null);
   const [customKeys, setCustomKeys] = useState<ReadonlySet<string>>(new Set());
   useEffect(() => setMenu(null), [view.section]);
@@ -73,16 +81,15 @@ export function SettingsCard({
           height,
           flexDirection: "row",
           background: theme.overlay,
-          cornerRadius: rem * 0.55,
           border: { width: 1, color: theme.fieldBorder },
           overflow: "hidden",
         }}
         onClick={() => {}}
-        onWheel={() => {}}
+        onWheel={cancelable((event: WheelEvent) => event.preventDefault())}
       >
         <Box
           style={{
-            width: rem * SIDEBAR_REMS,
+            width: sidebarWidth,
             flexShrink: 0,
             flexDirection: "column",
             border: { right: [1, theme.hairline] },
@@ -97,16 +104,16 @@ export function SettingsCard({
                   style={{
                     height: rem * 2.2,
                     alignItems: "center",
+                    justifyContent: compact ? "center" : "start",
                     gap: rem * 0.6,
-                    padding: { left: rem * 0.75 },
-                    cornerRadius: rem * 0.4,
+                    padding: { left: compact ? 0 : rem * 0.75 },
                     background: active ? theme.hover : undefined,
-                    hoverBackground: theme.hover,
+                    hoverBackground: active ? undefined : theme.field,
                   }}
                   onClick={() => actions.section(section)}
                 >
                   <Icon icon={SECTION_ICONS[section]} size={rem * 1} color={active ? theme.fg : theme.muted} />
-                  <Text
+                  {!compact && <Text
                     style={{
                       fontSize: rem * 0.95,
                       color: active ? theme.fg : theme.muted,
@@ -115,14 +122,14 @@ export function SettingsCard({
                     }}
                   >
                     {copy.sections[section]}
-                  </Text>
+                  </Text>}
                 </Box>
               );
             })}
           </Box>
           <Box style={{ flexGrow: 1, flexBasis: 0 }} />
           <Box style={{ padding: rem * 0.5, border: { top: [1, theme.hairline] } }}>
-            <AgentBriefButton rem={rem} theme={theme} onCopy={actions.copyAgentBrief} />
+            <AgentBriefButton compact={compact} rem={rem} theme={theme} onCopy={actions.copyAgentBrief} />
           </Box>
         </Box>
         <Box style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, flexDirection: "column" }}>
@@ -138,6 +145,7 @@ export function SettingsCard({
               onOpenDropdown={(key, rect) => setMenu({ key, rect })}
               customKeys={customKeys}
               dropdownWidth={dropdownWidth}
+              stacked={stacked}
               rem={rem}
               theme={theme}
             />

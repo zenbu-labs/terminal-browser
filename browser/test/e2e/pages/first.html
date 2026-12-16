@@ -1,0 +1,19 @@
+<!doctype html>
+<title>first</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #ff00ff; }
+  input { font-size: 24px; }
+  button { position: fixed; left: 0; right: 0; bottom: 0; height: 50%; border: 0; background: #ffff00; }
+  a { position: fixed; right: 0; top: 0; width: 30%; height: 20%; background: #0000ff; }
+</style>
+<input autofocus>
+<button></button>
+<a href="second.html"></a>
+<script>
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `typed:${input.value}`));
+  document.querySelector("button").addEventListener("click", () => {
+    document.title = "clicked";
+    document.body.style.background = "#00ff00";
+  });
+</script>

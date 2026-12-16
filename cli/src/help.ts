@@ -22,8 +22,7 @@ Options:
                         proxy the result back to the local terminal-browser instance
   --allow-clipboard-read
                         Lets websites read from clipboard.
-  --no-merge            Do not open the terminal-browser instance as a tab in a neighbor terminal-browser
-
+  --transparent         Draw websites with no background colors as transparent pixels
 
 Examples:
   terminal-browser open localhost:3000
@@ -50,7 +49,6 @@ Options:
     body: `
 Sets up configuration to make terminal-browser work best, this includes:
 - installing agent skills
-- enabling configuration settings in terminals that is required for terminal-browser to work
 
 `,
   },
@@ -82,28 +80,24 @@ Examples:
   terminal-browser new-tab --browser 90107-1 localhost:3000
 `,
   },
-  apps: {
-    summary: "Lists registered terminal-browser apps",
-    usage: "terminal-browser apps [--json]",
+  "clear-browsing-data": {
+    summary: "Clear recent sites, cookies, site data and cache, like a browser's Clear browsing data",
+    usage: "terminal-browser clear-browsing-data [options]",
     body: `
-Lists the id, name, and binary path of registered terminal-browser apps. Apps can be registered
-using terminal-browser register-app. If an app is registered it can be opened through the terminal-browser
-new tab command palette after searching for its name.
-`,
-  },
-  "register-app": {
-    summary: "Register a terminal-browser application",
-    usage: "terminal-browser register-app --name <name> --bin <path> [--id <id>] [--args \"…\"]",
-    body: `
-Registers metadata for a terminal-browser application to ~/.local/share/terminal-browser-interop/apps/<id>.json. This enables functionality
-when a user is using terminal-browser, and lets other applications discover terminal-browser apps.
-`,
-  },
-  "unregister-app": {
-    summary: "Unregister a terminal-browser application",
-    usage: "terminal-browser unregister-app <id>",
-    body: `
-Remove application metadata from ~/.local/share/terminal-browser-interop/apps/<id>.json.
+Clears recently visited sites, cookies and site data, and cached images and
+files, for every site in every terminal-browser window, signing you out. Asks first when run in a
+terminal; otherwise needs --yes. Reload open pages to see the change.
+
+Options:
+  -y, --yes           Clear without asking
+  --history           Only clear recently visited sites
+  --cookies           Only clear cookies and site data
+  --cache             Only clear cached images and files
+  --browser <key>     A browser key from terminal-browser ls
+
+Examples:
+  terminal-browser clear-browsing-data
+  terminal-browser clear-browsing-data --yes --cookies
 `,
   },
   shutdown: {

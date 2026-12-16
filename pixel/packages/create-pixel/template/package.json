@@ -1,0 +1,26 @@
+{
+  "name": "pixel-app",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "start": "tsc -p tsconfig.json && pixel . --",
+    "launch": "pixel . --",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@zenbu-labs/pixel": "workspace:*",
+    "react": "~19.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.2.0",
+    "typescript": "^5.5.0"
+  },
+  "trustedDependencies": [
+    "@zenbu-labs/pixel"
+  ],
+  "allowScripts": {
+    "@zenbu-labs/pixel": true
+  }
+}
