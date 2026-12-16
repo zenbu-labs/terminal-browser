@@ -38,6 +38,14 @@ export interface AgentPaneContext {
   cwd: string;
   self(): Promise<Pane | null>;
   embedded?: EmbeddedAgent | null;
+  clipboard?: boolean;
+}
+
+export function clipboardAvailable(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return platform !== "linux" || Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
 }
 
 export interface EmbeddedAgent {
@@ -69,8 +77,12 @@ async function withCommands(panes: PaneDetails[]): Promise<PaneDetails[]> {
 
 const isAgentPane = (pane: PaneDetails): boolean => codingAgent(pane.command) != null;
 
-const canPaste = (terminal: Terminal, target: AgentTarget, screenshot: Screenshot): boolean =>
-  target.agent && terminal.pasteKey != null && screenshot != null;
+const canPaste = (
+  terminal: Terminal,
+  target: AgentTarget,
+  screenshot: Screenshot,
+  clipboard: boolean,
+): boolean => clipboard && target.agent && terminal.pasteKey != null && screenshot != null;
 
 export class AgentPaneFinder {
   private cached: AgentTarget | null = null;
@@ -92,8 +104,9 @@ export class AgentPaneFinder {
     if (!terminal?.sendText) return null;
     let target = await this.target();
     if (!target) return null;
+    const clipboard = this.ctx.clipboard ?? clipboardAvailable();
     const message = (to: AgentTarget) =>
-      chatMessage(content, to, screenshot && !canPaste(terminal, to, screenshot) ? screenshot.file() : null);
+      chatMessage(content, to, screenshot && !canPaste(terminal, to, screenshot, clipboard) ? screenshot.file() : null);
     try {
       await terminal.sendText(target.pane, message(target));
     } catch {
@@ -102,13 +115,18 @@ export class AgentPaneFinder {
       if (!target) return null;
       await terminal.sendText(target.pane, message(target));
     }
-    const pasted = await this.pasteScreenshot(terminal, target, screenshot);
+    const pasted = await this.pasteScreenshot(terminal, target, screenshot, clipboard);
     await terminal.focusPane?.(target.pane).catch(() => {});
     return { target, pasted };
   }
 
-  private async pasteScreenshot(terminal: Terminal, target: AgentTarget, screenshot: Screenshot | null): Promise<boolean> {
-    if (!screenshot || !canPaste(terminal, target, screenshot)) return false;
+  private async pasteScreenshot(
+    terminal: Terminal,
+    target: AgentTarget,
+    screenshot: Screenshot | null,
+    clipboard: boolean,
+  ): Promise<boolean> {
+    if (!screenshot || !canPaste(terminal, target, screenshot, clipboard)) return false;
     await screenshot.copyToClipboard();
     await terminal.pasteKey!(target.pane);
     return true;

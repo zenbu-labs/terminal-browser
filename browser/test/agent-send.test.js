@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { AgentPaneFinder } = require("../dist/grab/target.js");
+const { AgentPaneFinder, clipboardAvailable } = require("../dist/grab/target.js");
 
 const FILE = "/tmp/terminal-browser/screenshots/page.png";
 
@@ -9,7 +9,7 @@ const SELF = { id: "1", tab: "t" };
 const AGENT_PANE = { id: "2", tab: "t", tty: "/dev/ttys002", command: "claude" };
 const SHELL_PANE = { id: "3", tab: "t", tty: "/dev/ttys003", command: "zsh" };
 
-function finder(panes, { pasteKey = true } = {}) {
+function finder(panes, { pasteKey = true, clipboard = true } = {}) {
   const calls = [];
   const terminal = {
     name: "fake",
@@ -18,7 +18,7 @@ function finder(panes, { pasteKey = true } = {}) {
     focusPane: async (pane) => calls.push(["focusPane", pane]),
   };
   if (pasteKey) terminal.pasteKey = async (pane) => calls.push(["pasteKey", pane]);
-  const agentPanes = new AgentPaneFinder({ terminal, parentTty: null, cwd: "/", self: async () => SELF });
+  const agentPanes = new AgentPaneFinder({ terminal, parentTty: null, cwd: "/", self: async () => SELF, clipboard });
   const screenshot = {
     file: () => FILE,
     copyToClipboard: async () => calls.push(["copyToClipboard"]),
@@ -74,4 +74,22 @@ test("nobody to send to means no delivery at all", async () => {
   const { agentPanes, calls, screenshot } = finder([]);
   assert.equal(await agentPanes.send("<Button>", screenshot), null);
   assert.deepEqual(calls, []);
+});
+
+test("without a clipboard an agent pane gets the file path instead of a paste key", async () => {
+  const { agentPanes, calls, screenshot } = finder([AGENT_PANE], { clipboard: false });
+  const delivery = await agentPanes.send("<Button>", screenshot);
+  assert.equal(delivery.pasted, false);
+  assert.deepEqual(
+    calls.map((call) => call[0]),
+    ["sendText", "focusPane"],
+  );
+  assert.equal(calls[0][2], `<Button>\n${FILE}\n\n`);
+});
+
+test("clipboard availability requires a display server on linux", () => {
+  assert.equal(clipboardAvailable("linux", {}), false);
+  assert.equal(clipboardAvailable("linux", { DISPLAY: ":0" }), true);
+  assert.equal(clipboardAvailable("linux", { WAYLAND_DISPLAY: "wayland-0" }), true);
+  assert.equal(clipboardAvailable("darwin", {}), true);
 });
