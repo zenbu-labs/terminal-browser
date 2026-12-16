@@ -3268,3 +3268,37 @@ fn a_column_sized_to_its_content_is_as_tall_as_its_rows_at_the_width_it_gets() {
     assert!(header.h < 30.0, "the header fits on one line at the table's width, {header:?}");
     assert_eq!(table.y + table.h, last.y + last.h, "the table ends at its last row");
 }
+
+#[test]
+fn a_list_following_its_end_smoothly_glides_to_each_new_end() {
+    let style = Style { scroll_anchor: ScrollAnchor::End, scroll_follow: ScrollFollow::Smooth(0.08), ..Style::default() };
+    let rows = |count: usize| list_of(count, |_| 20.0, style.clone());
+    let mut tree = tree_of((40.0, 100.0), rows(20));
+    let list = tree.find("list").unwrap();
+    assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 300.0, "a far end is reached at once");
+    tree.reconcile(Desc { children: rows(22), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let state = *tree.scroll_state(list, Axis::Y).unwrap();
+    assert_eq!((state.position, state.target), (300.0, 340.0), "growth moves only the target");
+    tree.reconcile(Desc { children: rows(23), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let state = tree.scroll_state_mut(list, Axis::Y).unwrap();
+    assert_eq!(state.target, 360.0, "a glide in progress keeps following");
+    let profile = crate::scroll::profiles::Smooth { tau: 0.08, brake: 0.025 };
+    let steps = crate::scroll::settle(state, &profile, 360.0);
+    assert!(steps > 3, "glided over {steps} frames");
+    assert_eq!(state.position, 360.0);
+}
+
+#[test]
+fn a_list_following_its_end_smoothly_stops_once_scrolled_away() {
+    let style = Style { scroll_anchor: ScrollAnchor::End, scroll_follow: ScrollFollow::Smooth(0.08), ..Style::default() };
+    let rows = |count: usize| list_of(count, |_| 20.0, style.clone());
+    let mut tree = tree_of((40.0, 100.0), rows(20));
+    let list = tree.find("list").unwrap();
+    scroll_list(&mut tree, 100.0);
+    tree.reconcile(Desc { children: rows(25), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let state = tree.scroll_state(list, Axis::Y).unwrap();
+    assert_eq!((state.position, state.target), (100.0, 100.0));
+}

@@ -148,6 +148,7 @@ pub enum EngineEvent {
         max: f32,
         offset_x: f32,
         max_x: f32,
+        following: bool,
     },
     Stick {
         view: usize,

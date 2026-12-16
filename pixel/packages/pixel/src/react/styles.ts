@@ -109,6 +109,9 @@ export interface Style {
   overflowX?: "visible" | "hidden" | "scroll";
   layout?: "flex" | "list";
   scrollAnchor?: "auto" | "end";
+  // fixme: placeholder copy
+  /** How a box with `scrollAnchor: "end"` follows content that grows while it is at its end: `"snap"` (the default) jumps to the new end in the same frame, `{ smooth: ms }` glides there, catching up with a time constant of `ms` milliseconds. Scrolling away from the end stops following. */
+  scrollFollow?: "snap" | { smooth: number };
   justifyContent?: "start" | "center" | "end" | "space-between";
   alignItems?: "start" | "center" | "end" | "stretch";
   background?: Color | LinearGradient;
@@ -210,6 +213,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     overflowX: style.overflowX,
     layout: style.layout,
     scrollAnchor: style.scrollAnchor,
+    scrollFollow: typeof style.scrollFollow === "object" ? style.scrollFollow.smooth : undefined,
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     background: style.background === undefined ? undefined : serializePaint(style.background),

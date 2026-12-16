@@ -30,6 +30,7 @@ export interface ScrollEvent {
   max: number;
   offsetX: number;
   maxX: number;
+  following: boolean;
 }
 
 export type ScrollAxis = "x" | "y";

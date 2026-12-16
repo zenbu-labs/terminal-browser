@@ -18,7 +18,7 @@ use crate::scrollbar::{self, BarState, ScrollbarRects};
 use crate::selection::{DocLayout, DocSelection, DocSelectionState};
 use crate::style::{
     Color, DEFAULT_SELECTION_COLOR, Dimension, Edges, FlexDirection, InsetValue, Layout, Overflow,
-    Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
+    Position, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, Style,
 };
 use crate::text_input::{
     CaretShape, Granularity, InputGeometry, TextInput, line_height, offset_to_point,
@@ -135,6 +135,15 @@ pub(crate) struct ScrollEmit {
     pub max: f32,
     pub offset_x: f32,
     pub max_x: f32,
+    pub following: bool,
+}
+
+fn follows_end(style: &Style, scroll: &crate::scroll::ScrollState, max: f32) -> bool {
+    style.scroll_anchor == ScrollAnchor::End
+        && match style.scroll_follow {
+            ScrollFollow::Snap => scroll.position >= max - 0.5,
+            ScrollFollow::Smooth(_) => scroll.target >= max - 0.5,
+        }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1392,6 +1401,7 @@ impl Tree {
             max: now[2],
             offset_x: now[1],
             max_x: now[3],
+            following: follows_end(&node.style, &node.scroll, node.scroll_max),
         };
         self.get_mut(id)?.last_scroll_emit = now;
         Some(emit)
@@ -1775,7 +1785,7 @@ impl Tree {
         let gap = node.style.gap;
         let rows = node.children.clone();
         let position = node.scroll.position;
-        let follow_end = node.style.scroll_anchor == ScrollAnchor::End && position >= node.scroll_max - 0.5;
+        let follow_end = follows_end(&node.style, &node.scroll, node.scroll_max);
         let mut estimate = if node.row_estimate > 0.0 { node.row_estimate } else { self.base_px * 3.0 };
         let stale = |tree: &Self, row: NodeId| {
             let node = tree.node(row);
@@ -1870,10 +1880,15 @@ impl Tree {
                 let node = self.node_mut(id);
                 let max = (node.content_height.unwrap_or(node.list_height) - view).max(0.0);
                 node.scroll_max = max;
-                let moved = if follow_end { max } else { position.min(max) };
-                if moved != position {
-                    node.scroll.position = moved;
-                    node.scroll.target += moved - position;
+                match (follow_end, node.style.scroll_follow) {
+                    (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, max, view),
+                    _ => {
+                        let moved = if follow_end { max } else { position.min(max) };
+                        if moved != position {
+                            node.scroll.position = moved;
+                            node.scroll.target += moved - position;
+                        }
+                    }
                 }
                 self.repaint.insert(id);
             }
@@ -1947,9 +1962,14 @@ impl Tree {
         let shift = top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;
-        if new_position != position {
-            node.scroll.position = new_position;
-            node.scroll.target += new_position - position;
+        match (follow_end, node.style.scroll_follow) {
+            (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, new_position, view),
+            _ => {
+                if new_position != position {
+                    node.scroll.position = new_position;
+                    node.scroll.target += new_position - position;
+                }
+            }
         }
         self.repaint.insert(id);
         measured
@@ -2383,11 +2403,16 @@ impl Tree {
             let list = node.style.layout == Layout::List;
             let content = node.content_height.unwrap_or(if list { node.list_height } else { layout.content_size.height });
             let max = (content - rect.h).max(0.0);
-            if node.style.scroll_anchor == ScrollAnchor::End && node.scroll.position >= node.scroll_max - 0.5 {
-                if node.scroll.target >= node.scroll_max - 0.5 {
-                    node.scroll.target = max;
+            if follows_end(&node.style, &node.scroll, node.scroll_max) {
+                match node.style.scroll_follow {
+                    ScrollFollow::Smooth(tau) => node.scroll.glide_to_end(tau, max, rect.h),
+                    ScrollFollow::Snap => {
+                        if node.scroll.target >= node.scroll_max - 0.5 {
+                            node.scroll.target = max;
+                        }
+                        node.scroll.position = max;
+                    }
                 }
-                node.scroll.position = max;
             }
             node.scroll_max = max;
             if node.scroll.position > max {

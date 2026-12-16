@@ -23,6 +23,7 @@ pub struct ScrollState {
     pub velocity: f32,
     pub anchored: i64,
     pub reveal: bool,
+    pub follow: Option<f32>,
     idle: f32,
 }
 
@@ -30,6 +31,7 @@ impl ScrollState {
     pub fn tick<P: ScrollProfile + ?Sized>(&mut self, profile: &P, delta: f32, max: f32) {
         self.idle = 0.0;
         self.reveal = true;
+        self.follow = None;
         profile.land(self, max);
         self.target = (self.target + delta).clamp(0.0, max);
         profile.tick(self, delta, max);
@@ -38,6 +40,7 @@ impl ScrollState {
     pub fn set_target(&mut self, pos: f32) {
         self.target = pos.max(0.0);
         self.velocity = 0.0;
+        self.follow = None;
     }
 
     pub fn shown(&self) -> f32 {
@@ -51,12 +54,26 @@ impl ScrollState {
     pub fn step<P: ScrollProfile + ?Sized>(&mut self, profile: &P, dt: f32, max: f32) -> bool {
         let before = self.position;
         self.idle += dt;
-        profile.step(self, dt, max);
+        match self.follow {
+            Some(tau) => {
+                self.velocity = 0.0;
+                self.chase(tau, dt);
+            }
+            None => profile.step(self, dt, max),
+        }
         self.position != before
     }
 
     pub fn idle(&self) -> f32 {
         self.idle
+    }
+
+    pub fn glide_to_end(&mut self, tau: f32, end: f32, view: f32) {
+        self.target = end;
+        if self.position > end || end - self.position > view {
+            self.position = end;
+        }
+        self.follow = Some(tau);
     }
 
     pub fn chase(&mut self, tau: f32, dt: f32) {

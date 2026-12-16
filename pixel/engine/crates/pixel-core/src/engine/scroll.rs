@@ -266,6 +266,7 @@ impl Engine {
                     max: emit.max,
                     offset_x: emit.offset_x,
                     max_x: emit.max_x,
+                    following: emit.following,
                 });
             }
         }
