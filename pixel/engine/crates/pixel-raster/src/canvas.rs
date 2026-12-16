@@ -694,7 +694,7 @@ impl Canvas {
     ) {
         let mut pen_x = x;
         for (i, ch) in text.char_indices() {
-            let advance = pixel_core::text_metrics::advance_at(layout, text, ch, i, px, marks);
+            let advance = pixel_core::text_metrics::advance_at(layout, text, ch, i, text.len(), px, marks);
             if ch == MARK_CHAR {
                 pen_x += advance;
                 continue;
@@ -747,7 +747,7 @@ impl Canvas {
                     note_size(font, px);
                     rasterize_glyph(font, ch, px)
                 });
-                let next = text.get(range.start + i + ch.len_utf8()..).and_then(|rest| rest.chars().next());
+                let next = text.get(range.start + i + ch.len_utf8()..range.end).and_then(|rest| rest.chars().next());
                 let kern = pixel_core::text_metrics::kern_after(font, ch, next, px);
                 let (whole, quarter) = quarter_pixel(pen_x);
                 let shifted;

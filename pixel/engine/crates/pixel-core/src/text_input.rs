@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Instant;
 
-use crate::text_metrics::{advance_at, char_advance, measure_marked};
+use crate::text_metrics::{advance_at, char_advance, measure_within};
 use crate::selection::{
     ClickGesture, ClickTracker, line_end, line_range_at, line_start, next_char, next_word_boundary,
     prev_char, prev_word_boundary, snap_to_boundary, word_range_at,
@@ -657,7 +657,7 @@ impl TextInput {
         let line = line_of_offset(&lines, self.cursor);
         let range = &lines[line];
         let x = self.goal_x.unwrap_or_else(|| {
-            measure_marked(font, &self.text, range.start..self.cursor, px, &self.marks)
+            measure_within(font, &self.text, range.start..self.cursor, range.end, px, &self.marks)
         });
         let target = if up {
             if line == 0 {
@@ -983,7 +983,7 @@ pub fn offset_to_point(
     let line = line_of_offset(&lines, offset);
     let start = lines[line].start;
     (
-        measure_marked(font, text, start..offset.max(start), px, marks),
+        measure_within(font, text, start..offset.max(start), lines[line].end, px, marks),
         line as f32 * line_height(font, px),
     )
 }
@@ -1016,7 +1016,7 @@ pub fn point_to_char(
     let line = lines[line].clone();
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        pen += advance_at(font, text, c, line.start + i, px, marks);
+        pen += advance_at(font, text, c, line.start + i, line.end, px, marks);
         if x < pen {
             return line.start + i..line.start + i + c.len_utf8();
         }
@@ -1034,7 +1034,7 @@ fn nearest_column(
 ) -> usize {
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        let advance = advance_at(font, text, c, line.start + i, px, marks);
+        let advance = advance_at(font, text, c, line.start + i, line.end, px, marks);
         if x < pen + advance / 2.0 {
             return line.start + i;
         }
@@ -1046,6 +1046,7 @@ fn nearest_column(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text_metrics::measure_marked;
 
     static FONT_BYTES: &[u8] =
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");

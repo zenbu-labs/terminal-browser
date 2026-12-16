@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::text_metrics::{advance_at, measure_marked};
+use crate::text_metrics::{char_advance, kern_after, measure_marked};
 use crate::text_input::Mark;
 
 pub const WRAP_SLACK: f32 = 1.0;
@@ -106,15 +106,19 @@ fn break_long_word(
     out: &mut Vec<Range<usize>>,
 ) -> f32 {
     let mut pen = 0.0f32;
+    let mut previous: Option<char> = None;
     for (i, c) in text[word.clone()].char_indices() {
         let at = word.start + i;
-        let advance = advance_at(font, text, c, at, px, marks);
-        if pen > 0.0 && pen + advance > max_width {
+        let advance = char_advance(font, c, at, px, marks);
+        let kern = previous.map_or(0.0, |previous| kern_after(font, previous, Some(c), px));
+        if pen > 0.0 && pen + kern + advance > max_width {
             out.push(*line_start..at);
             *line_start = at;
-            pen = 0.0;
+            pen = advance;
+        } else {
+            pen += kern + advance;
         }
-        pen += advance;
+        previous = Some(c);
     }
     pen
 }

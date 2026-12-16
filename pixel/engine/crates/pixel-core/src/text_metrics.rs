@@ -78,7 +78,12 @@ pub fn measure_text(font: &Font, text: &str, px: f32) -> f32 {
 }
 
 pub fn measure_marked(font: &Font, text: &str, range: Range<usize>, px: f32, marks: &[Mark]) -> f32 {
-    text[range.clone()].char_indices().map(|(i, ch)| advance_at(font, text, ch, range.start + i, px, marks)).sum()
+    let end = range.end;
+    measure_within(font, text, range, end, px, marks)
+}
+
+pub fn measure_within(font: &Font, text: &str, range: Range<usize>, end: usize, px: f32, marks: &[Mark]) -> f32 {
+    text[range.clone()].char_indices().map(|(i, ch)| advance_at(font, text, ch, range.start + i, end, px, marks)).sum()
 }
 
 pub fn char_advance(font: &Font, ch: char, offset: usize, px: f32, marks: &[Mark]) -> f32 {
@@ -88,8 +93,8 @@ pub fn char_advance(font: &Font, ch: char, offset: usize, px: f32, marks: &[Mark
     cached_advance(font, ch, px)
 }
 
-pub fn advance_at(font: &Font, text: &str, ch: char, offset: usize, px: f32, marks: &[Mark]) -> f32 {
-    let next = text.get(offset + ch.len_utf8()..).and_then(|rest| rest.chars().next());
+pub fn advance_at(font: &Font, text: &str, ch: char, offset: usize, end: usize, px: f32, marks: &[Mark]) -> f32 {
+    let next = text.get(offset + ch.len_utf8()..end).and_then(|rest| rest.chars().next());
     char_advance(font, ch, offset, px, marks) + kern_after(font, ch, next, px)
 }
 

@@ -11,7 +11,7 @@ use crate::scroll::Axis;
 use crate::style::{BlendMode, Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
 use crate::shader::{ShaderCell, ShaderClock, ShaderProps, ShaderSource, SpanShader};
-use crate::text_metrics::{char_advance, measure_marked, measure_text};
+use crate::text_metrics::{advance_at, measure_marked, measure_text, measure_within};
 use crate::tree::{NodeId, PaintedSelection, PxRect, SlotKind, TextSpan, Tree};
 use crate::wrap::wrap_lines;
 
@@ -473,8 +473,8 @@ impl Recorder<'_> {
                     if text.get(line.start..start).is_none() || text.get(start..end).is_none() {
                         continue;
                     }
-                    let x = origin.0 + measure_marked(font, text, line.start..start, px, marks);
-                    let w = measure_marked(font, text, start..end, px, marks);
+                    let x = origin.0 + measure_within(font, text, line.start..start, line.end, px, marks);
+                    let w = measure_within(font, text, start..end, line.end, px, marks);
                     out.push(Op::Rect { rect: rect_of(x, top, w, line_h), radius: [0.0; 4], color: bg });
                 }
             }
@@ -717,12 +717,12 @@ impl<'a> TextRuns<'a> {
                     let span = split_by_spans(at, self.spans, self.color).first().map_or(TextSpan { color: self.color, ..TextSpan::default() }, |(_, span)| *span);
                     vec![(None, marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
                 }
-                None => split_by_spans(piece, self.spans, self.color)
+                None => split_by_spans(piece.clone(), self.spans, self.color)
                     .into_iter()
                     .flat_map(|(range, span)| self.cut(range).into_iter().map(move |piece| (piece, span)))
                     .filter_map(|(range, span)| {
                         let segment = text.get(range.clone())?.to_string();
-                        Some((Some(range.start), segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
+                        Some((Some(range.start), segment, span, measure_within(font, text, range.clone(), piece.end, px, marks), rebased(marks, range)))
                     })
                     .collect(),
             };
@@ -780,7 +780,7 @@ fn shader_cells(runs: &TextRuns<'_>, lines: &[Range<usize>], range: Range<usize>
                 _ => t.x,
             };
             for (offset, ch) in t.text.char_indices() {
-                let advance = char_advance(font, ch, offset, px, &t.marks);
+                let advance = advance_at(font, &t.text, ch, offset, t.text.len(), px, &t.marks);
                 if range.contains(&(source + offset)) && ch != '\n' {
                     cells.push(ShaderCell { x: pen, y: row, w: advance, h: line_h });
                 }
@@ -940,8 +940,8 @@ fn selection_rects(
         if overlaps && top + line_h >= visible.y {
             let from = selection.start.max(line.start);
             let to = selection.end.min(line.end);
-            let x1 = measure_marked(font, text, line.start..from, px, marks);
-            let mut x2 = measure_marked(font, text, line.start..to, px, marks);
+            let x1 = measure_within(font, text, line.start..from, line.end, px, marks);
+            let mut x2 = measure_within(font, text, line.start..to, line.end, px, marks);
             if selection.end > line.end && text[line.end..].starts_with('\n') {
                 x2 += newline_w;
             }

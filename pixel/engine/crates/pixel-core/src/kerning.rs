@@ -143,4 +143,30 @@ mod tests {
             assert_eq!(crate::text_input::point_to_char(text, x, 1.0, &inter, px, None, &[]).start, i);
         }
     }
+
+    #[test]
+    fn a_long_word_wraps_into_lines_that_each_fit() {
+        let inter = font(include_bytes!("../../../assets/fonts/InterVariable.ttf"));
+        let (px, width) = (64.0, 80.0);
+        let text = "AVAVAVAV";
+        for line in crate::wrap::wrap_lines(text, &inter, px, Some(width), &[]) {
+            assert!(measure_text(&inter, &text[line.clone()], px) <= width, "{:?} does not fit", &text[line]);
+        }
+    }
+
+    #[test]
+    fn a_kept_prefix_is_not_kerned_against_the_text_cut_after_it() {
+        let inter = font(include_bytes!("../../../assets/fonts/InterVariable.ttf"));
+        let px = 64.0;
+        let text = "m_jaaaa";
+        assert_eq!(crate::text_metrics::measure_marked(&inter, text, 0..2, px, &[]), measure_text(&inter, "m_", px));
+    }
+
+    #[test]
+    fn a_position_inside_a_line_keeps_the_kerning_before_it() {
+        let inter = font(include_bytes!("../../../assets/fonts/InterVariable.ttf"));
+        let px = 64.0;
+        let before_v = crate::text_metrics::measure_within(&inter, "AV", 0..1, 2, px, &[]);
+        assert!(before_v < measure_text(&inter, "A", px) - 0.5);
+    }
 }
