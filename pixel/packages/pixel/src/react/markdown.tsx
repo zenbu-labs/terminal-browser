@@ -351,7 +351,7 @@ const Block = memo(
     const draw = () => <BlockBody {...props} />;
     const custom = nav?.renderBlock?.(block, index, draw);
     let body =
-      custom === undefined ? draw() : typeof custom === "string" || typeof custom === "number" ? <Text style={{ color: theme.fg }}>{custom}</Text> : custom;
+      custom === undefined ? draw() : typeof custom === "string" || typeof custom === "number" ? <Text id={props.textKey} style={{ color: theme.fg }}>{custom}</Text> : custom;
     if (highlightBg != null) {
       body = (
         <Box

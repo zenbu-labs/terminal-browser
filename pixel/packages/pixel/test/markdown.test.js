@@ -105,8 +105,9 @@ test("a layout value left undefined keeps its default", async () => {
 test("renderBlock can return plain text", async () => {
   const engine = fakeEngine();
   const root = createRoot({ engine, onEngineExit() {} });
-  root.render(h(Markdown, { text: "# Title", theme: THEME, rem: 10, renderBlock: (block) => block.text.toUpperCase() }));
+  root.render(h(Markdown, { id: "doc", text: "# Title", theme: THEME, rem: 10, renderBlock: (block) => block.text.toUpperCase() }));
   await until(() => texts(engine).includes("TITLE"));
+  assert.equal(created(engine).find((op) => op.props.text === "TITLE").props.key, "doc:0");
   root.stop();
 });
 
