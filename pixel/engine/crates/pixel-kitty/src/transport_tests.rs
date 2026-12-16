@@ -256,3 +256,29 @@ fn the_image_rate_env_var_reads_auto_uncapped_or_megabytes_and_ignores_the_rest(
     }
     assert_eq!(forced_image_rate(&Env::default()), None);
 }
+
+#[test]
+fn inline_frames_use_the_configured_image_rate_with_a_fixed_budget_fallback() {
+    let kitty = || Kitty::blank(Output::new(Box::new(io::sink()), None), Wrapper::None, None);
+    let fallback = 3_000_000.0;
+
+    let mut term = kitty();
+    assert_eq!(term.inline_byte_rate(fallback), Some(fallback));
+    term.set_image_rate_limit(Some(100_000_000.0));
+    assert_eq!(term.inline_byte_rate(fallback), Some(100_000_000.0));
+    term.set_image_rate_limit(None);
+    assert_eq!(term.inline_byte_rate(fallback), Some(fallback));
+
+    let mut term = kitty();
+    term.forced_image_rate = Some(ForcedImageRate::Auto);
+    term.set_image_rate_limit(Some(100_000_000.0));
+    assert_eq!(term.inline_byte_rate(fallback), Some(fallback));
+
+    let mut term = kitty();
+    term.forced_image_rate = Some(ForcedImageRate::BytesPerSec(200_000_000.0));
+    assert_eq!(term.inline_byte_rate(fallback), Some(200_000_000.0));
+
+    let mut term = kitty();
+    term.forced_image_rate = Some(ForcedImageRate::Uncapped);
+    assert_eq!(term.inline_byte_rate(fallback), None);
+}

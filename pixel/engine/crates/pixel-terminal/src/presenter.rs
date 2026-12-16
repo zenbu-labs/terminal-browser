@@ -201,7 +201,11 @@ impl Presenter for KittyPresenter {
     }
 
     fn byte_rate_limit(&self) -> Option<f32> {
-        self.kitty.frames_are_inline().then_some(INLINE_BYTES_PER_SEC)
+        if self.kitty.frames_are_inline() {
+            self.kitty.inline_byte_rate(INLINE_BYTES_PER_SEC)
+        } else {
+            None
+        }
     }
 
     fn image_rate_limit(&self) -> Option<f32> {
