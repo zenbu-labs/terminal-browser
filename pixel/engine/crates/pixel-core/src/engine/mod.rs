@@ -261,6 +261,7 @@ pub enum EngineEvent {
         x: f32,
         y: f32,
         mods: Mods,
+        offset: Option<usize>,
     },
     Selection {
         view: usize,

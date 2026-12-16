@@ -121,7 +121,20 @@ impl Engine {
                     return Ok(());
                 }
                 let tree = &self.comp.views[view].tree;
-                let drag_path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.drag_events);
+                let mut drag_path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.drag_events);
+                let mut drag_offset = None;
+                drag_path.retain(|&id| {
+                    let Some(node) = tree.get(id) else { return false };
+                    if !node.link_drag_only {
+                        return true;
+                    }
+                    let hit = tree.character_at_point(id, local, &self.fonts);
+                    let on_link = hit.is_some_and(|at| node.links.iter().any(|link| link.start <= at && at < link.end));
+                    if on_link {
+                        drag_offset = drag_offset.or(hit);
+                    }
+                    on_link
+                });
                 let covered = drag_path.first().is_some_and(|&id| match tree.hit_target(local.0, local.1) {
                     Some(HitTarget::Input(t)) | Some(HitTarget::Click(t)) => tree.drawn_after(t, id),
                     _ => false,
@@ -135,6 +148,7 @@ impl Engine {
                         x: local.0,
                         y: local.1,
                         mods: mouse.mods,
+                        offset: drag_offset,
                     });
                     return Ok(());
                 }
@@ -262,6 +276,7 @@ impl Engine {
                                 x: local.0,
                                 y: local.1,
                                 mods: mouse.mods,
+                                offset: None,
                             });
                         }
                     }
@@ -331,6 +346,7 @@ impl Engine {
                                 x: local.0,
                                 y: local.1,
                                 mods: mouse.mods,
+                                offset: None,
                             });
                         }
                     }
