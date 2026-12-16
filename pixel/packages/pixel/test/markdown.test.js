@@ -92,3 +92,36 @@ test("renderBlock replaces or wraps a block, and undefined keeps the default", a
   assert.deepEqual(seen.slice(0, 3), [["paragraph", 0], ["paragraph", 1], ["paragraph", 2]]);
   root.stop();
 });
+
+test("a layout value left undefined keeps its default", async () => {
+  const engine = fakeEngine();
+  const root = createRoot({ engine, onEngineExit() {} });
+  root.render(h(Markdown, { text: "# Title", theme: THEME, rem: 10, layout: { headingScale: undefined, blockGap: undefined } }));
+  await until(() => texts(engine).includes("Title"));
+  assert.ok(created(engine).some((op) => op.props.style.fontSize === 17));
+  root.stop();
+});
+
+test("renderBlock can return plain text", async () => {
+  const engine = fakeEngine();
+  const root = createRoot({ engine, onEngineExit() {} });
+  root.render(h(Markdown, { text: "# Title", theme: THEME, rem: 10, renderBlock: (block) => block.text.toUpperCase() }));
+  await until(() => texts(engine).includes("TITLE"));
+  root.stop();
+});
+
+test("renderBlock sees a block's new source range after earlier text grows", async () => {
+  const engine = fakeEngine();
+  const root = createRoot({ engine, onEngineExit() {} });
+  const starts = [];
+  const renderBlock = (block) => {
+    if (block.text === "second") starts.push(block.sourceStart);
+    return undefined;
+  };
+  root.render(h(Markdown, { text: "first\n\nsecond", theme: THEME, rem: 10, renderBlock }));
+  await until(() => starts.length === 1);
+  root.render(h(Markdown, { text: "first longer\n\nsecond", theme: THEME, rem: 10, renderBlock }));
+  await until(() => starts.length === 2);
+  assert.deepEqual(starts, [7, 14]);
+  root.stop();
+});

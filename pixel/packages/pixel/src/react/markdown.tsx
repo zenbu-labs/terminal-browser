@@ -163,7 +163,8 @@ export function Markdown({
   labels = CODE_COPY,
   renderBlock,
 }: MarkdownProps) {
-  const layout = useMemo(() => ({ ...MARKDOWN_LAYOUT, ...layoutOverrides }), [layoutKey(layoutOverrides)]);
+  const overrides = definedLayout(layoutOverrides);
+  const layout = useMemo(() => ({ ...MARKDOWN_LAYOUT, ...overrides }), [JSON.stringify(overrides)]);
   const ownId = useId();
   const prefix = id ?? ownId;
   const blocks = useMemo(() => parseMarkdown(text, streaming), [text, streaming]);
@@ -349,7 +350,8 @@ const Block = memo(
     const { block, index, layout, marker, theme, rem, nav, highlightBg, highlightRef } = props;
     const draw = () => <BlockBody {...props} />;
     const custom = nav?.renderBlock?.(block, index, draw);
-    let body = custom === undefined ? draw() : custom;
+    let body =
+      custom === undefined ? draw() : typeof custom === "string" || typeof custom === "number" ? <Text style={{ color: theme.fg }}>{custom}</Text> : custom;
     if (highlightBg != null) {
       body = (
         <Box
@@ -385,6 +387,8 @@ const Block = memo(
   (a, b) =>
     a.nav === b.nav &&
     a.index === b.index &&
+    a.block.sourceStart === b.block.sourceStart &&
+    a.block.sourceEnd === b.block.sourceEnd &&
     a.layout === b.layout &&
     a.marker === b.marker &&
     a.labels.copy === b.labels.copy &&
@@ -401,8 +405,8 @@ const Block = memo(
     blockEqual(a.block, b.block)
 );
 
-function layoutKey(layout: Partial<MarkdownLayout> | undefined): string {
-  return layout ? JSON.stringify(layout) : "";
+function definedLayout(layout: Partial<MarkdownLayout> | undefined): Partial<MarkdownLayout> {
+  return Object.fromEntries(Object.entries(layout ?? {}).filter(([, value]) => value !== undefined));
 }
 
 function defaultMarker(block: MarkdownBlock): string {
