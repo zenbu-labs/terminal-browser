@@ -26,6 +26,50 @@ export interface MarkdownTheme {
   syntax: Record<string, Color | undefined>;
 }
 
+// fixme: placeholder copy
+/** Sizes and spacing of a Markdown render, each a multiple of `rem`. */
+export interface MarkdownLayout {
+  /** Space between blocks, and between blocks inside a quote. */
+  blockGap: number;
+  /** Space between a quote's bars and its text. */
+  quoteGap: number;
+  quoteBarWidth: number;
+  /** Indent added per level of list nesting. */
+  listIndent: number;
+  /** Width of the column that holds a list item's marker. */
+  markerWidth: number;
+  codePaddingX: number;
+  codePaddingY: number;
+  codeRadius: number;
+  cellPaddingX: number;
+  cellPaddingY: number;
+  imageMaxHeight: number;
+  imageRadius: number;
+  /** Font size of headings by level, starting at level 1. */
+  headingScale: readonly number[];
+}
+
+export const MARKDOWN_LAYOUT: MarkdownLayout = {
+  blockGap: 0.55,
+  quoteGap: 0.6,
+  quoteBarWidth: 0.18,
+  listIndent: 1.3,
+  markerWidth: 1.4,
+  codePaddingX: 0.75,
+  codePaddingY: 0.5,
+  codeRadius: 0.35,
+  cellPaddingX: 0.6,
+  cellPaddingY: 0.35,
+  imageMaxHeight: 20,
+  imageRadius: 0.4,
+  headingScale: [1.7, 1.4, 1.2, 1.05, 1, 1],
+};
+
+export interface MarkdownLabels {
+  copy: string;
+  copied: string;
+}
+
 export interface MarkdownProps {
   text: string;
   theme: MarkdownTheme;
@@ -50,6 +94,18 @@ export interface MarkdownProps {
   id?: string;
   /** Span shaders on ranges of the rendered text, in the same keys and byte ranges selection parts report. */
   shaders?: MarkdownShader[];
+  // fixme: placeholder copy
+  /** Overrides any of the sizes in `MARKDOWN_LAYOUT`. */
+  layout?: Partial<MarkdownLayout>;
+  // fixme: placeholder copy
+  /** The marker drawn before a list item. Defaults to "•", "1." for ordered items and "☑"/"□" for tasks. */
+  marker?: (block: MarkdownBlock) => string;
+  // fixme: placeholder copy
+  /** Text of the copy button on code blocks. */
+  labels?: MarkdownLabels;
+  // fixme: placeholder copy
+  /** Draws a block in place of the default. Return `undefined` to keep the default, or call `draw()` to wrap it. List markers, indents and the search highlight still surround what it returns. */
+  renderBlock?: (block: MarkdownBlock, index: number, draw: () => ReactNode) => ReactNode | undefined;
 }
 
 /** A span shader on bytes `start`..`end` of the text node `key`, as a selection part names them. */
@@ -60,11 +116,10 @@ export interface MarkdownShader {
   shader: ShaderUse;
 }
 
-const CODE_COPY = { copy: "copy", copied: "copied" };
+// fixme: placeholder copy
+const CODE_COPY: MarkdownLabels = { copy: "copy", copied: "copied" };
 const COPIED_MS = 1200;
 const DRAG_SLOP_REM = 0.5;
-
-const HEADING_SCALE = [1.7, 1.4, 1.2, 1.05, 1, 1] as const;
 
 type Anchors = MutableRefObject<Map<string, NodeHandle>>;
 
@@ -81,6 +136,7 @@ interface Nav {
   copy: (code: string) => void;
   imageClick: MutableRefObject<((src: string) => void) | undefined>;
   renderImage: (src: string, alt: string) => ReactNode | null;
+  renderBlock?: MarkdownProps["renderBlock"];
 }
 
 export function Markdown({
@@ -102,7 +158,12 @@ export function Markdown({
   highlightBg,
   id,
   shaders,
+  layout: layoutOverrides,
+  marker = defaultMarker,
+  labels = CODE_COPY,
+  renderBlock,
 }: MarkdownProps) {
+  const layout = useMemo(() => ({ ...MARKDOWN_LAYOUT, ...layoutOverrides }), [layoutKey(layoutOverrides)]);
   const ownId = useId();
   const prefix = id ?? ownId;
   const blocks = useMemo(() => parseMarkdown(text, streaming), [text, streaming]);
@@ -168,8 +229,9 @@ export function Markdown({
       copy: (code) => copyCode.current?.(code),
       imageClick,
       renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
+      renderBlock,
     };
-  }, [contextEnabled, dragEnabled, renderImage, linkUnderline]);
+  }, [contextEnabled, dragEnabled, renderImage, renderBlock, linkUnderline]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
   const firstHighlighted = useRef<NodeHandle | null>(null);
@@ -184,6 +246,10 @@ export function Markdown({
     const key = textKey(prefix, index);
     return {
       block,
+      index,
+      layout,
+      marker,
+      labels,
       textKey: key,
       shaders: shaders?.filter((s) => s.key === key || s.key.startsWith(`${key}:`)),
       slug: slugs.get(index),
@@ -197,17 +263,17 @@ export function Markdown({
     };
   };
   return (
-    <Box style={{ flexDirection: "column", gap: rem * 0.55 }}>
+    <Box style={{ flexDirection: "column", gap: rem * layout.blockGap }}>
       {groups.map((group, i) =>
         group.quote > 0 ? (
-          <Box key={i} style={{ gap: rem * 0.6 }}>
+          <Box key={i} style={{ gap: rem * layout.quoteGap }}>
             {Array.from({ length: group.quote }, (_, bar) => (
               <Box
                 key={bar}
-                style={{ width: Math.max(2, rem * 0.18), background: theme.separator }}
+                style={{ width: Math.max(2, rem * layout.quoteBarWidth), background: theme.separator }}
               />
             ))}
-            <Box style={{ flexDirection: "column", gap: rem * 0.55, flexShrink: 1 }}>
+            <Box style={{ flexDirection: "column", gap: rem * layout.blockGap, flexShrink: 1 }}>
               {group.blocks.map(({ block, index }, j) => (
                 <Block key={j} {...blockProps(block, index)} />
               ))}
@@ -262,6 +328,10 @@ function headingSlugs(blocks: MarkdownBlock[]): Map<number, string> {
 
 interface BlockProps {
   block: MarkdownBlock;
+  index: number;
+  layout: MarkdownLayout;
+  marker: (block: MarkdownBlock) => string;
+  labels: MarkdownLabels;
   textKey: string;
   shaders?: MarkdownShader[];
   theme: MarkdownTheme;
@@ -275,32 +345,11 @@ interface BlockProps {
 }
 
 const Block = memo(
-  function Block({
-    block,
-    textKey,
-    shaders,
-    theme,
-    rem,
-    codeFamily,
-    copyable,
-    slug,
-    nav,
-    highlightBg,
-    highlightRef,
-  }: BlockProps) {
-    let body = (
-      <BlockBody
-        block={block}
-        textKey={textKey}
-        shaders={shaders}
-        theme={theme}
-        rem={rem}
-        codeFamily={codeFamily}
-        copyable={copyable}
-        slug={slug}
-        nav={nav}
-      />
-    );
+  function Block(props: BlockProps) {
+    const { block, index, layout, marker, theme, rem, nav, highlightBg, highlightRef } = props;
+    const draw = () => <BlockBody {...props} />;
+    const custom = nav?.renderBlock?.(block, index, draw);
+    let body = custom === undefined ? draw() : custom;
     if (highlightBg != null) {
       body = (
         <Box
@@ -319,10 +368,10 @@ const Block = memo(
       );
     }
     if (block.listDepth == null) return body;
-    const indent = block.listDepth * rem * 1.3;
+    const indent = block.listDepth * rem * layout.listIndent;
     return (
       <Box style={{ margin: { left: indent } }}>
-        <Box style={{ minWidth: rem * 1.4, flexShrink: 0 }}>
+        <Box style={{ minWidth: rem * layout.markerWidth, flexShrink: 0 }}>
           {block.itemStart && (
             <Text style={{ color: block.task != null ? theme.link : theme.muted }}>
               {marker(block)}
@@ -335,6 +384,11 @@ const Block = memo(
   },
   (a, b) =>
     a.nav === b.nav &&
+    a.index === b.index &&
+    a.layout === b.layout &&
+    a.marker === b.marker &&
+    a.labels.copy === b.labels.copy &&
+    a.labels.copied === b.labels.copied &&
     a.theme === b.theme &&
     a.rem === b.rem &&
     a.codeFamily === b.codeFamily &&
@@ -347,7 +401,11 @@ const Block = memo(
     blockEqual(a.block, b.block)
 );
 
-function marker(block: MarkdownBlock): string {
+function layoutKey(layout: Partial<MarkdownLayout> | undefined): string {
+  return layout ? JSON.stringify(layout) : "";
+}
+
+function defaultMarker(block: MarkdownBlock): string {
   if (block.task != null) return block.task ? "☑" : "□";
   if (block.ordinal != null) return `${block.ordinal}.`;
   return "•";
@@ -452,11 +510,12 @@ function shaded(spans: TextSpan[] | undefined, key: string, shaders: MarkdownSha
   return [...(spans ?? []), ...own.map(({ start, end, shader }) => ({ start, end, shader }))];
 }
 
-function BlockBody({ block, textKey, shaders, theme, rem, codeFamily, copyable, slug, nav }: BlockProps) {
+function BlockBody(props: BlockProps) {
+  const { block, textKey, shaders, theme, rem, layout, slug, nav } = props;
   const hover = useLinkHover(nav);
   switch (block.kind) {
     case "heading": {
-      const scale = HEADING_SCALE[block.level - 1] ?? 1;
+      const scale = layout.headingScale[block.level - 1] ?? 1;
       return (
         <Text
           id={textKey}
@@ -476,30 +535,30 @@ function BlockBody({ block, textKey, shaders, theme, rem, codeFamily, copyable, 
     }
     case "code":
       return (
-        <CodeBlock block={block} textKey={textKey} shaders={shaders} theme={theme} rem={rem} codeFamily={codeFamily} copyable={copyable} nav={nav} />
+        <CodeBlock {...props} />
       );
     case "rule":
       return <Box style={{ height: theme.separatorWidth ?? 1, background: theme.separator }} />;
     case "image":
       return (
         <Box style={{ flexDirection: "column", alignItems: "start" }}>
-          <ImageView src={block.src} alt={block.text} theme={theme} rem={rem} nav={nav} />
+          <ImageView src={block.src} alt={block.text} theme={theme} rem={rem} layout={layout} nav={nav} />
         </Box>
       );
     case "table":
-      return <Table block={block} textKey={textKey} shaders={shaders} theme={theme} rem={rem} nav={nav} />;
+      return <Table {...props} />;
     default:
       return <Paragraph text={block.text} spans={block.spans} theme={theme} nav={nav} textKey={textKey} shaders={shaders} />;
   }
 }
 
-function ImageView({ src, alt, theme, rem, nav }: { src: string; alt: string; theme: MarkdownTheme; rem: number; nav?: Nav }) {
+function ImageView({ src, alt, theme, rem, layout, nav }: { src: string; alt: string; theme: MarkdownTheme; rem: number; layout: MarkdownLayout; nav?: Nav }) {
   const custom = nav?.renderImage(src, alt);
   if (custom != null) return <>{custom}</>;
   return (
     <Image
       src={src}
-      style={{ maxWidth: "100%", maxHeight: rem * 20, cornerRadius: rem * 0.4 }}
+      style={{ maxWidth: "100%", maxHeight: rem * layout.imageMaxHeight, cornerRadius: rem * layout.imageRadius }}
       onClick={nav?.imageClick.current ? () => nav.imageClick.current?.(src) : undefined}
       placeholder={<Box style={{ background: theme.codeBg }} />}
     />
@@ -657,7 +716,7 @@ function styledSpans(
 
 const CELL_JUSTIFY = { left: "start", center: "center", right: "end", none: "start" } as const;
 
-function Table({ block, textKey, shaders, theme, rem, nav }: BlockProps) {
+function Table({ block, textKey, shaders, theme, rem, layout, nav }: BlockProps) {
   const columns = block.rows[0]?.cells.length ?? 0;
   const weights = Array.from({ length: columns }, (_, c) =>
     Math.min(
@@ -697,17 +756,17 @@ function Table({ block, textKey, shaders, theme, rem, nav }: BlockProps) {
                     : { justifyContent: CELL_JUSTIFY[align] }),
                   border: c > 0 ? { left: [theme.separatorWidth ?? 1, theme.separator] } : undefined,
                   padding: {
-                    left: rem * 0.6,
-                    right: rem * 0.6,
-                    top: rem * 0.35,
-                    bottom: rem * 0.35,
+                    left: rem * layout.cellPaddingX,
+                    right: rem * layout.cellPaddingX,
+                    top: rem * layout.cellPaddingY,
+                    bottom: rem * layout.cellPaddingY,
                   },
                 }}
               >
                 {cell &&
                   cellRuns(cell).map((run, i) =>
                     "src" in run ? (
-                      <ImageView key={i} src={run.src} alt={run.alt} theme={theme} rem={rem} nav={nav} />
+                      <ImageView key={i} src={run.src} alt={run.alt} theme={theme} rem={rem} layout={layout} nav={nav} />
                     ) : (
                       <Paragraph
                         key={i}
@@ -756,7 +815,7 @@ function cellRuns(cell: MarkdownCell): CellRun[] {
   return runs;
 }
 
-function CodeBlock({ block, textKey, shaders, theme, rem, codeFamily, copyable, nav }: BlockProps) {
+function CodeBlock({ block, textKey, shaders, theme, rem, layout, labels, codeFamily, copyable, nav }: BlockProps) {
   const spans = useMemo(
     () =>
       highlight(block.text, block.language).map((s) => ({
@@ -778,8 +837,8 @@ function CodeBlock({ block, textKey, shaders, theme, rem, codeFamily, copyable, 
       style={{
         flexDirection: "column",
         background: theme.codeBg,
-        cornerRadius: rem * 0.35,
-        padding: { left: rem * 0.75, right: rem * 0.75, top: rem * 0.5, bottom: rem * 0.5 },
+        cornerRadius: rem * layout.codeRadius,
+        padding: { left: rem * layout.codePaddingX, right: rem * layout.codePaddingX, top: rem * layout.codePaddingY, bottom: rem * layout.codePaddingY },
         overflow: "hidden",
       }}
       onMouseEnter={() => setHovered(true)}
@@ -808,7 +867,7 @@ function CodeBlock({ block, textKey, shaders, theme, rem, codeFamily, copyable, 
           }}
         >
           <Text style={{ color: theme.muted, fontSize: rem * 0.85, wrap: false, selectable: false }}>
-            {copied ? CODE_COPY.copied : CODE_COPY.copy}
+            {copied ? labels.copied : labels.copy}
           </Text>
         </Box>
       )}

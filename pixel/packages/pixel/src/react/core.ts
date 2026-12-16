@@ -142,8 +142,8 @@ export type {
   CaptureFrameMeta,
   CaptureIndex,
 } from "./surface";
-export { Markdown } from "./markdown";
-export type { MarkdownProps, MarkdownShader, MarkdownTheme } from "./markdown";
+export { Markdown, MARKDOWN_LAYOUT } from "./markdown";
+export type { MarkdownLabels, MarkdownLayout, MarkdownProps, MarkdownShader, MarkdownTheme } from "./markdown";
 export { openDevtools, closeDevtools, toggleDevtools, requestLayout, engineOp };
 
 export function requestClipboardImage(): void {
