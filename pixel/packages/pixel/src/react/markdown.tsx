@@ -11,7 +11,8 @@ import {
   type MarkdownSpan,
 } from "./native";
 import type { Color, FontFamily } from "./styles";
-import type { ClickEvent, ContextMenuEvent, MouseMoveEvent, TextSpan } from "./reconciler-config";
+import type { ClickEvent, ContextMenuEvent, DragEvent, MouseMoveEvent, TextSpan } from "./reconciler-config";
+import { propagatingEvent } from "./events";
 import type { ShaderUse } from "./shader";
 
 export interface MarkdownTheme {
@@ -34,6 +35,9 @@ export interface MarkdownProps {
   codeFamily?: FontFamily;
   onLinkContextMenu?: (href: string, event: ContextMenuEvent) => void;
   onLinkClick?: (href: string) => void;
+  // fixme: placeholder copy
+  /** Called with every phase of a drag that starts on a link, once the pointer moves past a small threshold. A press that never moves is a click. */
+  onLinkDrag?: (href: string, event: DragEvent) => void;
   linkMark?: (href: string) => ReactNode | null;
   underlineMarkedLink?: (href: string) => boolean;
   linkUnderline?: "always" | "hover";
@@ -58,6 +62,7 @@ export interface MarkdownShader {
 
 const CODE_COPY = { copy: "copy", copied: "copied" };
 const COPIED_MS = 1200;
+const DRAG_SLOP_REM = 0.5;
 
 const HEADING_SCALE = [1.7, 1.4, 1.2, 1.05, 1, 1] as const;
 
@@ -68,6 +73,8 @@ interface Nav {
   contextEnabled: boolean;
   context: React.RefObject<MarkdownProps["onLinkContextMenu"]>;
   follow: (href: string) => void;
+  dragEnabled: boolean;
+  drag: (spans: MarkdownSpan[], event: DragEvent) => void;
   linkMark: (href: string) => ReactNode | null;
   underlineMarked: (href: string) => boolean;
   hoverUnderline: boolean;
@@ -84,6 +91,7 @@ export function Markdown({
   codeFamily,
   onLinkClick,
   onLinkContextMenu,
+  onLinkDrag,
   linkMark,
   underlineMarkedLink,
   linkUnderline = "always",
@@ -113,25 +121,55 @@ export function Markdown({
   mark.current = linkMark;
   const underlineMarked = useRef(underlineMarkedLink);
   underlineMarked.current = underlineMarkedLink;
+  const linkDrag = useRef(onLinkDrag);
+  linkDrag.current = onLinkDrag;
+  const slop = useRef(rem * DRAG_SLOP_REM);
+  slop.current = rem * DRAG_SLOP_REM;
   const contextEnabled = Boolean(onLinkContextMenu);
-  const nav = useMemo<Nav>(() => ({
-    contextEnabled,
-    anchors,
-    context,
-    follow: (href) => {
+  const dragEnabled = Boolean(onLinkDrag);
+  const nav = useMemo<Nav>(() => {
+    let held: { href: string; x: number; y: number; moved: boolean } | null = null;
+    const follow = (href: string) => {
       if (href.startsWith("#")) {
         anchors.current.get(href.slice(1))?.scrollIntoView(true); // bad api
       } else {
         external.current?.(href);
       }
-    },
-    linkMark: (href) => mark.current?.(href) ?? null,
-    underlineMarked: (href) => underlineMarked.current?.(href) ?? false,
-    hoverUnderline: linkUnderline === "hover",
-    copy: (code) => copyCode.current?.(code),
-    imageClick,
-    renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
-  }), [contextEnabled, renderImage, linkUnderline]);
+    };
+    const drag = (spans: MarkdownSpan[], event: DragEvent) => {
+      if (event.phase === "start") {
+        const at = event.offset;
+        const hit = at == null ? undefined : spans.find((s) => s.link && s.start <= at && at < s.end);
+        held = hit?.link ? { href: hit.link, x: event.x, y: event.y, moved: false } : null;
+        if (held) event.stopPropagation();
+        return;
+      }
+      if (!held) return;
+      event.stopPropagation();
+      const press = held;
+      if (!press.moved && Math.hypot(event.x - press.x, event.y - press.y) >= slop.current) {
+        press.moved = true;
+        linkDrag.current?.(press.href, propagatingEvent({ phase: "start" as const, x: press.x, y: press.y, mods: event.mods }));
+      }
+      if (event.phase === "end") held = null;
+      if (press.moved) linkDrag.current?.(press.href, event);
+      else if (event.phase === "end") follow(press.href);
+    };
+    return {
+      contextEnabled,
+      dragEnabled,
+      drag,
+      anchors,
+      context,
+      follow,
+      linkMark: (href) => mark.current?.(href) ?? null,
+      underlineMarked: (href) => underlineMarked.current?.(href) ?? false,
+      hoverUnderline: linkUnderline === "hover",
+      copy: (code) => copyCode.current?.(code),
+      imageClick,
+      renderImage: (src, alt) => renderImage?.(src, alt) ?? null,
+    };
+  }, [contextEnabled, dragEnabled, renderImage, linkUnderline]);
   const highlighted = (block: MarkdownBlock) =>
     highlight != null && block.sourceEnd > highlight.start && block.sourceStart < highlight.end;
   const firstHighlighted = useRef<NodeHandle | null>(null);
@@ -581,6 +619,8 @@ function linkHandlers(spans: MarkdownSpan[], nav?: Nav) {
     onContextMenu: nav.contextEnabled
       ? (event: ContextMenuEvent) => handle(event, event.offset, (href) => nav.context.current?.(href, event))
       : undefined,
+    linkDragOnly: nav.dragEnabled,
+    onDrag: nav.dragEnabled ? (event: DragEvent) => nav.drag(spans, event) : undefined,
   };
 }
 

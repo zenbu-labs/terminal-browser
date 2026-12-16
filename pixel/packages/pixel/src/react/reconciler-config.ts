@@ -67,6 +67,7 @@ export interface DragEvent extends PropagatingEvent {
   phase: "start" | "move" | "end";
   x: number;
   y: number;
+  offset?: number;
   mods: EventMods;
 }
 
@@ -184,6 +185,7 @@ export interface TextSpan {
 
 export interface TextProps extends PointerHandlers {
   linkMenuOnly?: boolean;
+  linkDragOnly?: boolean;
   style?: Style;
   id?: string;
   onShaderEnd?: (id: string) => void;
@@ -277,6 +279,7 @@ export interface InputProps extends PointerHandlers {
 
 export interface MarkedTextProps {
   linkMenuOnly?: boolean;
+  linkDragOnly?: boolean;
   style?: Style;
   id?: string;
   text: string;
@@ -489,6 +492,7 @@ function serializeProps(
     outsideClickEvents: !!props.onClickOutside,
     contextMenuEvents: listens(props, "onContextMenu"),
     linkMenuOnly: "linkMenuOnly" in props && props.linkMenuOnly,
+    linkDragOnly: "linkDragOnly" in props && props.linkDragOnly,
     modal: !!props.modal,
     dragEvents: listens(props, "onDrag"),
     selectionEvents: !!props.onSelection,

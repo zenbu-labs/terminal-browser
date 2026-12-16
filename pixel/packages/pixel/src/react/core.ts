@@ -663,6 +663,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           x: event.x!,
           y: event.y!,
           mods: event.mods ?? { shift: false, alt: false, ctrl: false, super: false },
+          offset: event.offset ?? undefined,
         });
         propagate(propsOf(view), event.targets ?? [], "onDrag", drag);
         break;

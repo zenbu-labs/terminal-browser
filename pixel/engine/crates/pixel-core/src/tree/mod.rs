@@ -263,6 +263,7 @@ pub struct Props {
     pub outside_click_events: bool,
     pub context_menu_events: bool,
     pub link_menu_only: bool,
+    pub link_drag_only: bool,
     pub modal: bool,
     pub drag_events: bool,
     pub selection_events: bool,
@@ -349,6 +350,7 @@ pub(crate) struct RNode {
     pub outside_click_events: bool,
     pub context_menu_events: bool,
     pub link_menu_only: bool,
+    pub link_drag_only: bool,
     pub modal: bool,
     pub drag_events: bool,
     pub selection_events: bool,
@@ -785,6 +787,7 @@ impl Tree {
             outside_click_events: props.outside_click_events,
             context_menu_events: props.context_menu_events,
             link_menu_only: props.link_menu_only,
+            link_drag_only: props.link_drag_only,
             modal: props.modal,
             drag_events: props.drag_events,
             selection_events: props.selection_events,
@@ -1010,6 +1013,7 @@ impl Tree {
         node.outside_click_events = props.outside_click_events;
         node.context_menu_events = props.context_menu_events;
         node.link_menu_only = props.link_menu_only;
+        node.link_drag_only = props.link_drag_only;
         let modal_changed = node.modal != props.modal;
         node.modal = props.modal;
         node.drag_events = props.drag_events;

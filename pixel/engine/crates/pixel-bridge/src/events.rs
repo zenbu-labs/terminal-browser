@@ -357,8 +357,9 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "node": ids.get(*view)?.ext(*node)?,
             "key": key,
         }),
-        EngineEvent::Drag { view, path, phase, x, y, mods } => json!({
+        EngineEvent::Drag { view, path, phase, x, y, mods, offset } => json!({
             "type": "drag",
+            "offset": offset,
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
             "phase": match phase {
