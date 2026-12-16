@@ -138,6 +138,10 @@ pub(crate) struct ScrollEmit {
     pub following: bool,
 }
 
+fn follows_hidden(style: &Style) -> bool {
+    style.overflow == Overflow::Hidden && style.scroll_anchor == ScrollAnchor::End
+}
+
 fn follows_end(style: &Style, scroll: &crate::scroll::ScrollState, max: f32) -> bool {
     style.scroll_anchor == ScrollAnchor::End
         && match style.scroll_follow {
@@ -433,6 +437,10 @@ fn snap(raw: PxRect, (x, y): (f32, f32), paints: bool) -> PxRect {
 
 impl RNode {
     pub(crate) fn scrolls(&self, axis: Axis) -> bool {
+        self.user_scrolls(axis) || (axis == Axis::Y && follows_hidden(&self.style))
+    }
+
+    pub(crate) fn user_scrolls(&self, axis: Axis) -> bool {
         let overflow = match axis {
             Axis::Y => self.style.overflow,
             Axis::X => self.style.overflow_x,
@@ -998,7 +1006,7 @@ impl Tree {
         let controlled_text = props.input.as_ref().and_then(|p| p.value.clone().map(|value| (value, p.seen_change)));
         let node = self.node_mut(id);
         let style_changed = node.style != props.style || node.hidden != props.hidden;
-        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll;
+        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll || follows_hidden(&props.style);
         let list = props.style.layout == Layout::List;
         let relisted = node.style.layout != props.style.layout;
         let mut changed = style_changed || node.clickable != props.clickable;
@@ -2648,7 +2656,7 @@ impl Tree {
                 self.taffy.layout(node.taffy).ok()?.location.y
             };
             let parent_node = self.get(parent)?;
-            if parent != ancestor && parent_node.style.overflow == Overflow::Scroll {
+            if parent != ancestor && parent_node.scrolls(Axis::Y) {
                 y -= parent_node.scroll.shown();
             }
             current = parent;
@@ -2704,7 +2712,7 @@ impl Tree {
         }
         let placed = self.get(skipped?)?.parent?;
         let parent = self.get(placed)?;
-        let scroll = if parent.style.overflow == Overflow::Scroll { parent.scroll.shown() } else { 0.0 };
+        let scroll = if parent.scrolls(Axis::Y) { parent.scroll.shown() } else { 0.0 };
         Some(parent.abs.y - scroll + self.content_y(id, placed)?)
     }
 
@@ -2940,7 +2948,7 @@ impl Tree {
 
     pub fn scroller_at(&self, x: f32, y: f32, axis: Axis) -> Option<NodeId> {
         self.scrollers_topmost_first().into_iter().find(|&id| {
-            !self.inert(id) && self.get(id).is_some_and(|node| node.scrolls(axis) && node.visible.contains(x, y))
+            !self.inert(id) && self.get(id).is_some_and(|node| node.user_scrolls(axis) && node.visible.contains(x, y))
         })
     }
 
@@ -3010,7 +3018,7 @@ impl Tree {
 
     pub fn scrollbar_rects(&self, id: NodeId, axis: Axis) -> Option<ScrollbarRects> {
         let node = self.get(id)?;
-        if !node.scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
+        if !node.user_scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
             return None;
         }
         let bar = self.scrollbar_style(id)?;

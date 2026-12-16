@@ -3302,3 +3302,34 @@ fn a_list_following_its_end_smoothly_stops_once_scrolled_away() {
     let state = tree.scroll_state(list, Axis::Y).unwrap();
     assert_eq!((state.position, state.target), (100.0, 100.0));
 }
+
+#[test]
+fn a_hidden_box_anchored_to_its_end_follows_growth_without_taking_the_wheel() {
+    let rows = |count: usize| {
+        vec![Desc {
+            style: Style {
+                width: Dimension::Px(40.0),
+                height: Dimension::Px(100.0),
+                overflow: Overflow::Hidden,
+                scroll_anchor: ScrollAnchor::End,
+                scroll_follow: ScrollFollow::Smooth(0.06),
+                flex_direction: crate::style::FlexDirection::Column,
+                ..Style::default()
+            },
+            key: Some("clip".into()),
+            children: (0..count)
+                .map(|i| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() })
+                .collect(),
+            ..Desc::default()
+        }]
+    };
+    let mut tree = tree_of((40.0, 100.0), rows(12));
+    let clip = tree.find("clip").unwrap();
+    assert_eq!(tree.scroll_state(clip, Axis::Y).unwrap().position, 140.0, "starts at the end");
+    tree.reconcile(Desc { children: rows(13), ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    let state = *tree.scroll_state(clip, Axis::Y).unwrap();
+    assert_eq!((state.position, state.target), (140.0, 160.0), "glides to the new end");
+    assert_eq!(tree.scroller_at(20.0, 50.0, Axis::Y), None, "the wheel passes it by");
+    assert!(tree.scrollbar_rects(clip, Axis::Y).is_none(), "no scrollbar");
+}
