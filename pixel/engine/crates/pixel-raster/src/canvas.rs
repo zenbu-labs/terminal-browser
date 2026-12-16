@@ -51,6 +51,27 @@ fn glyph_key(font: &pixel_core::fonts::Font, ch: char, px: f32) -> GlyphKey {
     (font.id(), ch, px.to_bits())
 }
 
+fn quarter_pixel(x: f32) -> (i32, u8) {
+    let quarters = (x * 4.0).round() as i32;
+    (quarters.div_euclid(4), quarters.rem_euclid(4) as u8)
+}
+
+// Moves a glyph's coverage right by `fraction` of a pixel, spreading each column over the two pixels it now spans.
+fn shift_glyph(glyph: &Glyph, fraction: f32) -> Glyph {
+    let (width, height) = (glyph.metrics.width, glyph.metrics.height);
+    let mut pixels = vec![0u8; (width + 1) * height];
+    for row in 0..height {
+        for col in 0..=width {
+            let here = if col < width { f32::from(glyph.pixels[row * width + col]) } else { 0.0 };
+            let left = if col > 0 { f32::from(glyph.pixels[row * width + col - 1]) } else { 0.0 };
+            pixels[row * (width + 1) + col] = (here * (1.0 - fraction) + left * fraction).round() as u8;
+        }
+    }
+    let mut metrics = glyph.metrics;
+    metrics.width = width + 1;
+    Glyph { metrics, pixels, color: false }
+}
+
 fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Glyph {
     if ch == '\t' {
         return rasterize_glyph(font, ' ', px);
@@ -104,6 +125,7 @@ fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
 type GlyphCache = std::collections::HashMap<GlyphKey, Glyph>;
 std::thread_local! {
     static GLYPH_CACHE: std::cell::RefCell<GlyphCache> = std::cell::RefCell::new(GlyphCache::new());
+    static SHIFTED_GLYPHS: std::cell::RefCell<std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(usize, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static TO_WARM: std::cell::RefCell<Vec<(usize, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -672,14 +694,14 @@ impl Canvas {
     ) {
         let mut pen_x = x;
         for (i, ch) in text.char_indices() {
-            let advance = char_advance(layout, ch, i, px, marks);
+            let advance = pixel_core::text_metrics::advance_at(layout, text, ch, i, px, marks);
             if ch == MARK_CHAR {
                 pen_x += advance;
                 continue;
             }
-            let glyph_x = (pen_x + ((advance - char_advance(face, ch, i, px, marks)) / 2.0).round()).round();
+            let glyph_x = pen_x + (char_advance(layout, ch, i, px, marks) - char_advance(face, ch, i, px, marks)) / 2.0;
             let mut buf = [0u8; 4];
-            self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear);
+            self.draw_glyphs(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x, baseline, px, color, &[], shear);
             pen_x += advance;
         }
     }
@@ -697,19 +719,46 @@ impl Canvas {
         marks: &[Mark],
         shear: f32,
     ) {
-        let mut pen_x = x as f32;
+        self.draw_glyphs(font, text, range, x as f32, baseline, px, color, marks, shear);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_glyphs(
+        &mut self,
+        font: &pixel_core::fonts::Font,
+        text: &str,
+        range: std::ops::Range<usize>,
+        x: f32,
+        baseline: i32,
+        px: f32,
+        color: [u8; 4],
+        marks: &[Mark],
+        shear: f32,
+    ) {
+        let mut pen_x = x;
         GLYPH_CACHE.with_borrow_mut(|cache| {
             for (i, ch) in text[range.clone()].char_indices() {
                 if ch == MARK_CHAR {
                     pen_x += mark_advance_at(marks, range.start + i);
                     continue;
                 }
-                let glyph = cache.entry(glyph_key(font, ch, px)).or_insert_with(|| {
+                let key = glyph_key(font, ch, px);
+                let glyph = cache.entry(key).or_insert_with(|| {
                     note_size(font, px);
                     rasterize_glyph(font, ch, px)
                 });
+                let next = text.get(range.start + i + ch.len_utf8()..).and_then(|rest| rest.chars().next());
+                let kern = pixel_core::text_metrics::kern_after(font, ch, next, px);
+                let (whole, quarter) = quarter_pixel(pen_x);
+                let shifted;
+                let glyph: &Glyph = if glyph.color || quarter == 0 {
+                    glyph
+                } else {
+                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(shift_glyph(glyph, f32::from(quarter) / 4.0))).clone());
+                    &shifted
+                };
                 let metrics = glyph.metrics;
-                let glyph_x = pen_x.round() as i32 + metrics.xmin;
+                let glyph_x = if glyph.color { pen_x.round() as i32 + metrics.xmin } else { whole + metrics.xmin };
                 // ymin is the bottom edge's offset from the baseline (positive = up),
                 // so the bitmap's top row sits at baseline - height - ymin.
                 let glyph_y = baseline - metrics.height as i32 - metrics.ymin;
@@ -727,7 +776,7 @@ impl Canvas {
                         shear,
                     );
                 }
-                pen_x += metrics.advance_width;
+                pen_x += metrics.advance_width + kern;
             }
         });
     }
@@ -1546,6 +1595,30 @@ pub(crate) fn blend_picture_row(dst: &mut [u8], line: &[u8], columns: std::ops::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ink_center(canvas: &Canvas) -> f32 {
+        let (mut sum, mut weight) = (0.0f32, 0.0f32);
+        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
+            let ink = f32::from(px[0]);
+            sum += ink * (i as u32 % canvas.width) as f32;
+            weight += ink;
+        }
+        sum / weight
+    }
+
+    #[test]
+    fn a_glyph_moves_by_the_fraction_of_a_pixel_its_pen_moves() {
+        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..], fontdue::FontSettings::default()).unwrap());
+        let drawn_at = |x: f32| {
+            let mut canvas = Canvas::new(40, 40);
+            canvas.draw_glyphs(&font, "l", 0..1, x, 30, 24.0, [255, 255, 255, 255], &[], 0.0);
+            ink_center(&canvas)
+        };
+        let whole = drawn_at(10.0);
+        assert!((drawn_at(10.5) - whole - 0.5).abs() < 0.1);
+        assert!((drawn_at(10.25) - whole - 0.25).abs() < 0.1);
+        assert!((drawn_at(11.0) - whole - 1.0).abs() < 0.01);
+    }
 
     #[test]
     fn a_tab_draws_as_blank_space_and_other_control_characters_draw_nothing() {

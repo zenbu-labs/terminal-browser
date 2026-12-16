@@ -1,6 +1,6 @@
 use super::{NodeId, PxRect, Tree};
 use crate::text_input::line_height;
-use crate::text_metrics::char_advance;
+use crate::text_metrics::advance_at;
 use crate::wrap::wrap_lines;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,7 +74,7 @@ impl Tree {
                 let mut pen = geometry.origin.0;
                 let mut carets = vec![pen];
                 for (i, c) in text[range.clone()].char_indices() {
-                    pen += char_advance(font, c, range.start + i, geometry.px, marks);
+                    pen += advance_at(font, text, c, range.start + i, geometry.px, marks);
                     carets.push(pen);
                 }
                 TextLine { start: range.start, end: range.end, y: geometry.origin.1 + row as f32 * height, height, carets }

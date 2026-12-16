@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Instant;
 
-use crate::text_metrics::{char_advance, measure_marked};
+use crate::text_metrics::{advance_at, char_advance, measure_marked};
 use crate::selection::{
     ClickGesture, ClickTracker, line_end, line_range_at, line_start, next_char, next_word_boundary,
     prev_char, prev_word_boundary, snap_to_boundary, word_range_at,
@@ -1016,7 +1016,7 @@ pub fn point_to_char(
     let line = lines[line].clone();
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        pen += char_advance(font, c, line.start + i, px, marks);
+        pen += advance_at(font, text, c, line.start + i, px, marks);
         if x < pen {
             return line.start + i..line.start + i + c.len_utf8();
         }
@@ -1034,7 +1034,7 @@ fn nearest_column(
 ) -> usize {
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        let advance = char_advance(font, c, line.start + i, px, marks);
+        let advance = advance_at(font, text, c, line.start + i, px, marks);
         if x < pen + advance / 2.0 {
             return line.start + i;
         }

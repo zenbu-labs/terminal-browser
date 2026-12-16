@@ -268,8 +268,9 @@ struct RichClipMarkDto {
 
 fn register_font(engine: &mut Engine, request: u64, family: &str, path: &str, weight: u16, italic: bool) -> String {
     let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| {
-        pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default())
-            .map_err(str::to_string)
+        let font = pixel_core::fontdue::Font::from_bytes(bytes.as_slice(), pixel_core::fontdue::FontSettings::default()).map_err(str::to_string)?;
+        pixel_core::kerning::remember(&bytes, &font);
+        Ok(font)
     });
     match loaded {
         Ok(font) => {

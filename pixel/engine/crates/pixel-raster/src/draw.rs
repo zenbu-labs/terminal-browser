@@ -36,10 +36,10 @@ pub(crate) fn draw_glyphs(canvas: &mut Canvas, fonts: &[Font], t: &Text, baselin
     let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
     let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.px / 24.0).max(1.0) as i32));
     match t.style {
-        TextStyle::Label => canvas.draw_marked_sheared(font, &t.text, 0..t.text.len(), t.x as i32, baseline, t.px, t.color, &[], 0.0),
+        TextStyle::Label => canvas.draw_glyphs(font, &t.text, 0..t.text.len(), t.x, baseline, t.px, t.color, &[], 0.0),
         TextStyle::Run => {
             for dx in passes {
-                canvas.draw_marked_sheared(face, &t.text, 0..t.text.len(), t.x as i32 + dx, baseline, t.px, t.color, &t.marks, shear);
+                canvas.draw_glyphs(face, &t.text, 0..t.text.len(), t.x + dx as f32, baseline, t.px, t.color, &t.marks, shear);
             }
         }
         TextStyle::Span { .. } => {
