@@ -3235,3 +3235,36 @@ fn an_image_with_frames_draws_its_still_until_the_first_frame_arrives() {
     crate::surfaces::remove(FRAMES);
     assert_eq!(record(&tree), ["frames", "still"]);
 }
+
+#[test]
+fn a_column_sized_to_its_content_is_as_tall_as_its_rows_at_the_width_it_gets() {
+    let cell = |text: &str, grow: f32| Desc {
+        style: Style { flex_grow: grow, flex_basis: Dimension::Px(0.0), padding: Edges::all(4.0), ..Style::default() },
+        children: vec![Desc { text: Some(text.into()), ..Desc::default() }],
+        ..Desc::default()
+    };
+    let row = |key: &str, a: &str, b: &str| Desc { key: Some(key.into()), children: vec![cell(a, 8.0), cell(b, 30.0)], ..Desc::default() };
+    let table = Desc {
+        key: Some("table".into()),
+        style: Style { flex_direction: FlexDirection::Column, ..Style::default() },
+        children: vec![
+            row("header", "case", "what gets measured"),
+            row("tools", "tools", "random scrolling up and down the whole transcript of the chat"),
+            row("last", "stream", "a new 400-call turn streams in while it scrolls past the end"),
+        ],
+        ..Desc::default()
+    };
+    let item = Desc {
+        children: vec![
+            Desc { style: Style { min_width: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, ..Desc::default() },
+            Desc { style: Style { flex_direction: FlexDirection::Column, ..Style::default() }, children: vec![table], ..Desc::default() },
+        ],
+        ..Desc::default()
+    };
+    let tree = tree_of((700.0, 1000.0), vec![Desc { style: Style { flex_direction: FlexDirection::Column, ..Style::default() }, children: vec![item], ..Desc::default() }]);
+    let rect = |key: &str| tree.rect(tree.find(key).unwrap()).unwrap();
+    let (table, header, last) = (rect("table"), rect("header"), rect("last"));
+    assert!(table.w < 680.0, "the table is as wide as its widest row, {table:?}");
+    assert!(header.h < 30.0, "the header fits on one line at the table's width, {header:?}");
+    assert_eq!(table.y + table.h, last.y + last.h, "the table ends at its last row");
+}
