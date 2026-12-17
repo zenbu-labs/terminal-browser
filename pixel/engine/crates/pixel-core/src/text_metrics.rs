@@ -31,7 +31,7 @@ impl TextMetrics for FontMetrics {
         if draws_itself(font, ch) {
             let natural = font.metrics(ch, px).advance_width;
             return match (monospace_advance(font, px), grid_advance(font, px)) {
-                (Some(cell), Some(grid)) if natural == cell => grid,
+                (Some(cell), Some(grid)) => on_grid(natural, cell, grid),
                 _ => natural,
             };
         }
@@ -44,6 +44,11 @@ impl TextMetrics for FontMetrics {
     fn line(&self, font: &Font, px: f32) -> LineMetrics {
         font.primary().horizontal_line_metrics(px).expect("font has horizontal metrics")
     }
+}
+
+fn on_grid(natural: f32, cell: f32, grid: f32) -> f32 {
+    let cells = natural / cell;
+    if (cells - cells.round()).abs() < 0.01 { cells.round() * grid } else { natural }
 }
 
 pub fn grid_advance(font: &Font, px: f32) -> Option<f32> {
@@ -121,4 +126,16 @@ pub fn kern_after(font: &Font, ch: char, next: Option<char>, px: f32) -> f32 {
     KERN_CACHE.with_borrow_mut(|cache| {
         *cache.entry((font.id(), ch, next, px.to_bits())).or_insert_with(|| font.text_metrics().kern(font, ch, next, px))
     })
+}
+
+#[cfg(test)]
+mod grid_tests {
+    #[test]
+    fn a_glyph_spanning_whole_cells_takes_that_many_rounded_cells() {
+        let (cell, grid) = (9.6, 10.0);
+        assert_eq!(super::on_grid(9.6, cell, grid), 10.0);
+        assert_eq!(super::on_grid(19.2, cell, grid), 20.0);
+        assert_eq!(super::on_grid(0.0, cell, grid), 0.0);
+        assert_eq!(super::on_grid(7.0, cell, grid), 7.0);
+    }
 }
