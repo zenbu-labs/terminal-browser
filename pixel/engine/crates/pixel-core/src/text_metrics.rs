@@ -29,9 +29,13 @@ impl TextMetrics for FontMetrics {
             return 0.0;
         }
         if draws_itself(font, ch) {
-            return font.metrics(ch, px).advance_width;
+            let natural = font.metrics(ch, px).advance_width;
+            return match (monospace_advance(font, px), grid_advance(font, px)) {
+                (Some(cell), Some(grid)) if natural == cell => grid,
+                _ => natural,
+            };
         }
-        match monospace_advance(font, px) {
+        match grid_advance(font, px) {
             Some(cell) => cell * columns(ch) as f32,
             None => natural_fallback_advance(font, ch, px),
         }
@@ -40,6 +44,10 @@ impl TextMetrics for FontMetrics {
     fn line(&self, font: &Font, px: f32) -> LineMetrics {
         font.primary().horizontal_line_metrics(px).expect("font has horizontal metrics")
     }
+}
+
+pub fn grid_advance(font: &Font, px: f32) -> Option<f32> {
+    monospace_advance(font, px).map(|cell| cell.round().max(1.0))
 }
 
 pub fn monospace_advance(font: &Font, px: f32) -> Option<f32> {

@@ -1,7 +1,7 @@
 use pixel_core::surfaces::{OpaqueArea, Rect};
 use crate::glyphs::{self as system_fonts, Glyph};
 use pixel_core::{MARK_CHAR, Mark, mark_advance_at, rounded_rect_path};
-use pixel_core::text_metrics::{char_advance, columns, draws_itself, monospace_advance};
+use pixel_core::text_metrics::{char_advance, columns, draws_itself, grid_advance};
 #[cfg(test)]
 use pixel_core::text_metrics::measure_text;
 
@@ -83,7 +83,7 @@ fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Glyph {
         let (metrics, pixels) = font.rasterize(ch, px);
         return Glyph { metrics, pixels, color: false };
     }
-    let cell = monospace_advance(font, px);
+    let cell = grid_advance(font, px);
     let span = cell.map(|cell| cell * columns(ch) as f32);
     let mut glyph = borrowed_glyph(font, ch, px);
     if let (Some(span), Some(drawn)) = (span, &glyph)
@@ -777,7 +777,7 @@ impl Canvas {
                         shear,
                     );
                 }
-                pen_x += metrics.advance_width + kern;
+                pen_x += pixel_core::text_metrics::char_advance(font, ch, range.start + i, px, marks) + kern;
             }
         });
     }
@@ -1608,6 +1608,25 @@ mod tests {
     }
 
     #[test]
+    fn a_monospace_character_is_a_whole_number_of_pixels_wide_and_draws_the_same_in_every_cell() {
+        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap());
+        for px in [13.0, 17.3, 25.7576] {
+            let cell = pixel_core::text_metrics::measure_text(&font, "e", px);
+            assert_eq!(cell, cell.round(), "{px}px gives a {cell}px cell");
+            assert_eq!(pixel_core::text_metrics::measure_text(&font, "eeee", px), cell * 4.0);
+            let mut canvas = Canvas::new(200, 60);
+            canvas.draw_glyphs(&font, "eeee", 0..4, 10.3, 40, px, [255, 255, 255, 255], &[], 0.0);
+            let cell_pixels = |n: u32| -> Vec<u8> {
+                let x0 = 10 + n * cell as u32;
+                (0..60).flat_map(|y| (x0..x0 + cell as u32).map(move |x| (x, y))).map(|(x, y)| canvas.pixels[((y * 200 + x) * 4) as usize]).collect()
+            };
+            for n in 1..4 {
+                assert_eq!(cell_pixels(n), cell_pixels(0), "cell {n} at {px}px");
+            }
+        }
+    }
+
+    #[test]
     fn a_glyph_moves_by_the_fraction_of_a_pixel_its_pen_moves() {
         let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..], fontdue::FontSettings::default()).unwrap());
         let drawn_at = |x: f32| {
@@ -1627,10 +1646,9 @@ mod tests {
             fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap(),
         );
         let px = 16.0;
-        let space = pixel_core::text_metrics::measure_text(&font, " ", px);
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "a\tb", px), pixel_core::text_metrics::measure_text(&font, "a b", px));
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "\r\x1b", px), 0.0);
-        assert_eq!(rasterize_glyph(&font, '\t', px).metrics.advance_width, space);
+        assert_eq!(rasterize_glyph(&font, '\t', px).metrics.advance_width, rasterize_glyph(&font, ' ', px).metrics.advance_width);
         for ch in ['\t', '\r', '\x1b'] {
             let mut canvas = Canvas::new(40, 30);
             canvas.fill([0, 0, 0, 255]);

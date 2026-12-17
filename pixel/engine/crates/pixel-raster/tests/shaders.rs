@@ -237,7 +237,7 @@ fn fixed_time_frames_are_deterministic_and_pinned() {
     assert_eq!(format!("{hash:016x}"), PINNED_FRAMES);
 }
 
-const PINNED_FRAMES: &str = "38aff281dca7b552";
+const PINNED_FRAMES: &str = "7d96dce0361dc428";
 
 #[test]
 fn a_running_shader_ends_once_then_frames_stop() {
