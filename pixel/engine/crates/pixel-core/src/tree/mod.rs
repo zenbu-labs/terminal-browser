@@ -3053,7 +3053,7 @@ impl Tree {
         let mut current = Some(id);
         while let Some(id) = current {
             let node = self.get(id)?;
-            if node.scrolls(axis) {
+            if node.user_scrolls(axis) || (node.scrolls(axis) && node.scroll_max_on(axis) > 0.0) {
                 return Some(id);
             }
             current = node.parent;

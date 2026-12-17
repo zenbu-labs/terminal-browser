@@ -31,7 +31,9 @@ impl ScrollState {
     pub fn tick<P: ScrollProfile + ?Sized>(&mut self, profile: &P, delta: f32, max: f32) {
         self.idle = 0.0;
         self.reveal = true;
-        self.follow = None;
+        if self.follow.take().is_some() {
+            self.target = self.position;
+        }
         profile.land(self, max);
         self.target = (self.target + delta).clamp(0.0, max);
         profile.tick(self, delta, max);
@@ -78,11 +80,8 @@ impl ScrollState {
 
     pub fn chase(&mut self, tau: f32, dt: f32) {
         let gap = self.target - self.position;
-        self.position = if gap.abs() < 0.5 {
-            self.target
-        } else {
-            self.position + gap * (1.0 - (-dt / tau).exp())
-        };
+        let next = self.position + gap * (1.0 - (-dt / tau).exp());
+        self.position = if gap.abs() < 0.5 || next == self.position { self.target } else { next };
     }
 }
 
@@ -99,6 +98,28 @@ pub(crate) fn settle(state: &mut ScrollState, profile: &dyn ScrollProfile, max: 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wheel_tick_during_a_follow_glide_moves_from_where_the_box_is() {
+        let notch = crate::scroll::profiles::Notch { rows: 1.0, tau: 0.05 };
+        let mut state = ScrollState { position: 320.0, target: 400.0, follow: Some(0.06), ..ScrollState::default() };
+        state.tick(&notch, -20.0, 400.0);
+        assert_eq!(state.target, 300.0);
+        assert_eq!(state.follow, None);
+    }
+
+    #[test]
+    fn a_slow_glide_far_down_a_long_list_settles_on_its_target() {
+        let profile = crate::scroll::profiles::Smooth { tau: 0.08, brake: 0.025 };
+        let mut state = ScrollState { position: 439_400.0, target: 439_444.0, follow: Some(2.0), ..ScrollState::default() };
+        let mut steps = 0;
+        while !state.settled() {
+            state.step(&profile, 0.001, 500_000.0);
+            steps += 1;
+            assert!(steps < 100_000, "never settled at {}", state.position);
+        }
+        assert_eq!(state.position, 439_444.0);
+    }
+
     use super::profiles::Smooth;
     use super::*;
 

@@ -3333,3 +3333,22 @@ fn a_hidden_box_anchored_to_its_end_follows_growth_without_taking_the_wheel() {
     assert_eq!(tree.scroller_at(20.0, 50.0, Axis::Y), None, "the wheel passes it by");
     assert!(tree.scrollbar_rects(clip, Axis::Y).is_none(), "no scrollbar");
 }
+
+#[test]
+fn a_hidden_box_following_its_end_with_nothing_to_scroll_is_not_a_scroll_parent() {
+    let tree = tree_of(
+        (40.0, 100.0),
+        vec![Desc {
+            style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, flex_direction: crate::style::FlexDirection::Column, ..Style::default() },
+            key: Some("panel".into()),
+            children: vec![Desc {
+                style: Style { height: Dimension::Px(200.0), flex_shrink: 0.0, overflow: Overflow::Hidden, scroll_anchor: ScrollAnchor::End, flex_direction: crate::style::FlexDirection::Column, ..Style::default() },
+                key: Some("clip".into()),
+                children: vec![Desc { style: Style { height: Dimension::Px(150.0), flex_shrink: 0.0, ..Style::default() }, key: Some("inner".into()), ..Desc::default() }],
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        }],
+    );
+    assert_eq!(tree.scroll_parent(tree.find("inner").unwrap(), Axis::Y), tree.find("panel"));
+}
