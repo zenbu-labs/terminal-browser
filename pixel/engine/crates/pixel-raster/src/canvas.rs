@@ -736,6 +736,7 @@ impl Canvas {
         shear: f32,
     ) {
         let mut pen_x = x;
+        let on_grid = pixel_core::text_metrics::monospace_advance(font, px).is_some();
         GLYPH_CACHE.with_borrow_mut(|cache| {
             for (i, ch) in text[range.clone()].char_indices() {
                 if ch == MARK_CHAR {
@@ -749,7 +750,7 @@ impl Canvas {
                 });
                 let next = text.get(range.start + i + ch.len_utf8()..range.end).and_then(|rest| rest.chars().next());
                 let kern = pixel_core::text_metrics::kern_after(font, ch, next, px);
-                let (whole, quarter) = quarter_pixel(pen_x);
+                let (whole, quarter) = if on_grid { (pen_x.round() as i32, 0) } else { quarter_pixel(pen_x) };
                 let shifted;
                 let glyph: &Glyph = if glyph.color || quarter == 0 {
                     glyph
