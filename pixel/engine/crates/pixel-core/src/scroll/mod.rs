@@ -31,7 +31,7 @@ impl ScrollState {
     pub fn tick<P: ScrollProfile + ?Sized>(&mut self, profile: &P, delta: f32, max: f32) {
         self.idle = 0.0;
         self.reveal = true;
-        if self.follow.take().is_some() {
+        if self.follow.take().is_some() && delta < 0.0 {
             self.target = self.position;
         }
         profile.land(self, max);
@@ -105,6 +105,14 @@ mod tests {
         state.tick(&notch, -20.0, 400.0);
         assert_eq!(state.target, 300.0);
         assert_eq!(state.follow, None);
+    }
+
+    #[test]
+    fn a_downward_wheel_tick_during_a_follow_glide_keeps_heading_for_the_end() {
+        let notch = crate::scroll::profiles::Notch { rows: 1.0, tau: 0.05 };
+        let mut state = ScrollState { position: 320.0, target: 400.0, follow: Some(0.06), ..ScrollState::default() };
+        state.tick(&notch, 20.0, 400.0);
+        assert_eq!(state.target, 400.0);
     }
 
     #[test]
