@@ -316,6 +316,7 @@ interface EngineEventJson {
   max?: number;
   offsetX?: number;
   maxX?: number;
+  following?: boolean;
   stuck?: boolean;
   width?: number;
   height?: number;
@@ -632,7 +633,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "scroll": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX! });
+        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX!, following: !!event.following });
         break;
       }
       case "stick": {

@@ -227,6 +227,7 @@ impl Engine {
         let tree = &self.comp.views[view].tree;
         tree.scrollers_topmost_first().into_iter().find(|&id| {
             !tree.inert(id)
+                && tree.get(id).is_some_and(|node| node.user_scrolls(Axis::Y))
                 && tree.scroll_max(id, Axis::Y) > 0.0
                 && tree.scroll_area(id).is_some_and(|area| area.rect.contains(local.0, local.1))
         })

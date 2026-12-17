@@ -5,7 +5,7 @@ use pixel_core::{
     Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
     CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
-    Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
+    Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
 use serde::Deserialize;
@@ -827,6 +827,7 @@ struct StyleDto {
     overflow_x: Option<String>,
     layout: Option<String>,
     scroll_anchor: Option<String>,
+    scroll_follow: Option<f32>,
     justify_content: Option<String>,
     align_items: Option<String>,
     background: Option<PaintDto>,
@@ -961,6 +962,7 @@ impl StyleDto {
                 Some("end") => ScrollAnchor::End,
                 _ => ScrollAnchor::Auto,
             },
+            scroll_follow: self.scroll_follow.map_or(ScrollFollow::Snap, |ms| ScrollFollow::Smooth(ms.max(1.0) / 1000.0)),
             justify_content: self.justify_content.as_deref().and_then(|j| match j {
                 "start" => Some(Justify::Start),
                 "center" => Some(Justify::Center),

@@ -195,6 +195,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             max,
             offset_x,
             max_x,
+            following,
         } => json!({
             "type": "scroll",
             "view": view,
@@ -204,6 +205,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "max": max,
             "offsetX": offset_x,
             "maxX": max_x,
+            "following": following,
         }),
         EngineEvent::Stick {
             view,

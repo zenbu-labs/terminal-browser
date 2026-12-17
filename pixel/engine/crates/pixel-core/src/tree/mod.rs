@@ -18,7 +18,7 @@ use crate::scrollbar::{self, BarState, ScrollbarRects};
 use crate::selection::{DocLayout, DocSelection, DocSelectionState};
 use crate::style::{
     Color, DEFAULT_SELECTION_COLOR, Dimension, Edges, FlexDirection, InsetValue, Layout, Overflow,
-    Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
+    Position, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, Style,
 };
 use crate::text_input::{
     CaretShape, Granularity, InputGeometry, TextInput, line_height, offset_to_point,
@@ -135,6 +135,19 @@ pub(crate) struct ScrollEmit {
     pub max: f32,
     pub offset_x: f32,
     pub max_x: f32,
+    pub following: bool,
+}
+
+fn follows_hidden(style: &Style) -> bool {
+    style.overflow == Overflow::Hidden && style.scroll_anchor == ScrollAnchor::End
+}
+
+fn follows_end(style: &Style, scroll: &crate::scroll::ScrollState, max: f32) -> bool {
+    style.scroll_anchor == ScrollAnchor::End
+        && match style.scroll_follow {
+            ScrollFollow::Snap => scroll.position >= max - 0.5,
+            ScrollFollow::Smooth(_) => scroll.target >= max - 0.5,
+        }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -424,6 +437,10 @@ fn snap(raw: PxRect, (x, y): (f32, f32), paints: bool) -> PxRect {
 
 impl RNode {
     pub(crate) fn scrolls(&self, axis: Axis) -> bool {
+        self.user_scrolls(axis) || (axis == Axis::Y && follows_hidden(&self.style))
+    }
+
+    pub(crate) fn user_scrolls(&self, axis: Axis) -> bool {
         let overflow = match axis {
             Axis::Y => self.style.overflow,
             Axis::X => self.style.overflow_x,
@@ -989,7 +1006,7 @@ impl Tree {
         let controlled_text = props.input.as_ref().and_then(|p| p.value.clone().map(|value| (value, p.seen_change)));
         let node = self.node_mut(id);
         let style_changed = node.style != props.style || node.hidden != props.hidden;
-        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll;
+        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll || follows_hidden(&props.style);
         let list = props.style.layout == Layout::List;
         let relisted = node.style.layout != props.style.layout;
         let mut changed = style_changed || node.clickable != props.clickable;
@@ -1392,6 +1409,7 @@ impl Tree {
             max: now[2],
             offset_x: now[1],
             max_x: now[3],
+            following: follows_end(&node.style, &node.scroll, node.scroll_max),
         };
         self.get_mut(id)?.last_scroll_emit = now;
         Some(emit)
@@ -1775,7 +1793,7 @@ impl Tree {
         let gap = node.style.gap;
         let rows = node.children.clone();
         let position = node.scroll.position;
-        let follow_end = node.style.scroll_anchor == ScrollAnchor::End && position >= node.scroll_max - 0.5;
+        let follow_end = follows_end(&node.style, &node.scroll, node.scroll_max);
         let mut estimate = if node.row_estimate > 0.0 { node.row_estimate } else { self.base_px * 3.0 };
         let stale = |tree: &Self, row: NodeId| {
             let node = tree.node(row);
@@ -1870,10 +1888,15 @@ impl Tree {
                 let node = self.node_mut(id);
                 let max = (node.content_height.unwrap_or(node.list_height) - view).max(0.0);
                 node.scroll_max = max;
-                let moved = if follow_end { max } else { position.min(max) };
-                if moved != position {
-                    node.scroll.position = moved;
-                    node.scroll.target += moved - position;
+                match (follow_end, node.style.scroll_follow) {
+                    (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, max, view),
+                    _ => {
+                        let moved = if follow_end { max } else { position.min(max) };
+                        if moved != position {
+                            node.scroll.position = moved;
+                            node.scroll.target += moved - position;
+                        }
+                    }
                 }
                 self.repaint.insert(id);
             }
@@ -1947,9 +1970,14 @@ impl Tree {
         let shift = top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;
-        if new_position != position {
-            node.scroll.position = new_position;
-            node.scroll.target += new_position - position;
+        match (follow_end, node.style.scroll_follow) {
+            (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, new_position, view),
+            _ => {
+                if new_position != position {
+                    node.scroll.position = new_position;
+                    node.scroll.target += new_position - position;
+                }
+            }
         }
         self.repaint.insert(id);
         measured
@@ -2383,11 +2411,16 @@ impl Tree {
             let list = node.style.layout == Layout::List;
             let content = node.content_height.unwrap_or(if list { node.list_height } else { layout.content_size.height });
             let max = (content - rect.h).max(0.0);
-            if node.style.scroll_anchor == ScrollAnchor::End && node.scroll.position >= node.scroll_max - 0.5 {
-                if node.scroll.target >= node.scroll_max - 0.5 {
-                    node.scroll.target = max;
+            if follows_end(&node.style, &node.scroll, node.scroll_max) {
+                match node.style.scroll_follow {
+                    ScrollFollow::Smooth(tau) => node.scroll.glide_to_end(tau, max, rect.h),
+                    ScrollFollow::Snap => {
+                        if node.scroll.target >= node.scroll_max - 0.5 {
+                            node.scroll.target = max;
+                        }
+                        node.scroll.position = max;
+                    }
                 }
-                node.scroll.position = max;
             }
             node.scroll_max = max;
             if node.scroll.position > max {
@@ -2623,7 +2656,7 @@ impl Tree {
                 self.taffy.layout(node.taffy).ok()?.location.y
             };
             let parent_node = self.get(parent)?;
-            if parent != ancestor && parent_node.style.overflow == Overflow::Scroll {
+            if parent != ancestor && parent_node.scrolls(Axis::Y) {
                 y -= parent_node.scroll.shown();
             }
             current = parent;
@@ -2679,7 +2712,7 @@ impl Tree {
         }
         let placed = self.get(skipped?)?.parent?;
         let parent = self.get(placed)?;
-        let scroll = if parent.style.overflow == Overflow::Scroll { parent.scroll.shown() } else { 0.0 };
+        let scroll = if parent.scrolls(Axis::Y) { parent.scroll.shown() } else { 0.0 };
         Some(parent.abs.y - scroll + self.content_y(id, placed)?)
     }
 
@@ -2915,7 +2948,7 @@ impl Tree {
 
     pub fn scroller_at(&self, x: f32, y: f32, axis: Axis) -> Option<NodeId> {
         self.scrollers_topmost_first().into_iter().find(|&id| {
-            !self.inert(id) && self.get(id).is_some_and(|node| node.scrolls(axis) && node.visible.contains(x, y))
+            !self.inert(id) && self.get(id).is_some_and(|node| node.user_scrolls(axis) && node.visible.contains(x, y))
         })
     }
 
@@ -2985,7 +3018,7 @@ impl Tree {
 
     pub fn scrollbar_rects(&self, id: NodeId, axis: Axis) -> Option<ScrollbarRects> {
         let node = self.get(id)?;
-        if !node.scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
+        if !node.user_scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
             return None;
         }
         let bar = self.scrollbar_style(id)?;
@@ -3020,7 +3053,7 @@ impl Tree {
         let mut current = Some(id);
         while let Some(id) = current {
             let node = self.get(id)?;
-            if node.scrolls(axis) {
+            if node.user_scrolls(axis) || (node.scrolls(axis) && node.scroll_max_on(axis) > 0.0) {
                 return Some(id);
             }
             current = node.parent;
