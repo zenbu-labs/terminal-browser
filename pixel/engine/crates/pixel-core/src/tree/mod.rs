@@ -3265,8 +3265,8 @@ impl Tree {
                 if from >= to || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
                     return None;
                 }
-                let x1 = crate::text_metrics::measure_marked(font, text, line.start..from, px, marks);
-                let x2 = crate::text_metrics::measure_marked(font, text, line.start..to, px, marks);
+                let x1 = crate::text_metrics::measure_within(font, text, line.start..from, line.end, px, marks);
+                let x2 = crate::text_metrics::measure_within(font, text, line.start..to, line.end, px, marks);
                 Some(PxRect { x: geometry.origin.0 + x1, y: geometry.origin.1 + line_h * i as f32, w: x2 - x1, h: line_h })
             })
             .collect()

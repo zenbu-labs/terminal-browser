@@ -28,6 +28,9 @@ impl TextMetrics for CellMetrics {
         let height = self.cell.1;
         LineMetrics { ascent: height * 0.8, descent: -height * 0.2, line_gap: 0.0, new_line_size: height }
     }
+    fn kern(&self, _font: &Font, _left: char, _right: char, _px: f32) -> f32 {
+        0.0
+    }
 }
 
 pub const WHEEL_LINES: f32 = 3.0;

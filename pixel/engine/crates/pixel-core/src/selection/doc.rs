@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use crate::text_metrics::measure_marked;
 use crate::selection::{
     ClickGesture, ClickTracker, DocPos, DocSelection, line_end, line_range_at, line_start,
     next_char, next_word_boundary, prev_char, prev_word_boundary, word_range_at,
@@ -432,7 +431,7 @@ impl DocSelectionState {
         let lines = wrap_lines(text, font, px, geometry.max_width, marks);
         let line = line_of_offset(&lines, focus.offset);
         let line_h = line_height(font, px);
-        let local_x = measure_marked(font, text, lines[line].start..focus.offset, px, marks);
+        let local_x = crate::text_metrics::measure_within(font, text, lines[line].start..focus.offset, lines[line].end, px, marks);
         let goal_x = self.goal_x.unwrap_or(geometry.origin.0 + local_x);
         let within = if up { line > 0 } else { line + 1 < lines.len() };
         let target = if within {

@@ -23,7 +23,11 @@ const SYSTEM_UI_FONTS: &[&str] = &[
 ];
 
 fn load_font(candidates: &[&str], fallback: &'static [u8]) -> fontdue::Font {
-    let parse = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default());
+    let parse = |bytes: &[u8]| {
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())?;
+        pixel_core::kerning::remember(bytes, &font);
+        Ok::<_, &str>(font)
+    };
     if cfg!(target_os = "macos") {
         for path in candidates {
             if let Ok(bytes) = std::fs::read(path)
