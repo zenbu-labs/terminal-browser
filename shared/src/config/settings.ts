@@ -180,6 +180,9 @@ export const SETTINGS = {
       .transform((value) => String(parsePageZoom(value))),
     default: "1",
     choices: [
+      plain("0.5", "50%"),
+      plain("0.67", "67%"),
+      plain("0.75", "75%"),
       plain("0.8", "80%"),
       plain("0.9", "90%"),
       plain("1", "100%"),
