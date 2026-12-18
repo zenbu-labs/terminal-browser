@@ -49,7 +49,7 @@ import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from 
 import { memoryPartition, persistentPartition, type ProxySetting } from "./web/browser-session";
 import { initialWebViewState, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
-import type { ZoomDirection } from "./web/zoom";
+import type { SiteZoom, ZoomDirection } from "./web/zoom";
 
 export type {
   BrowserWindowOptions,
@@ -75,6 +75,7 @@ export interface WebViewProps {
   clipboardRead?: boolean;
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
+  siteZoom?: SiteZoom;
   autoFocus?: boolean;
   passWheel?: boolean;
   devtools?: boolean | DevtoolsDock;
@@ -101,6 +102,7 @@ export interface WebViewHandle {
   forward(): void;
   reload(): void;
   zoom(direction: ZoomDirection): number;
+  refreshZoom(): void;
   setAudioMuted(muted: boolean): void;
   find(text: string): void;
   findNext(forward: boolean): void;
@@ -255,7 +257,6 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     const browserWindowOptions = {
       ...passthrough,
       webPreferences: {
-        zoomFactor: registry.pageZoom,
         ...passthrough.webPreferences,
         ...(initial.partition
           ? { partition: initial.persist === false ? memoryPartition(initial.partition) : persistentPartition(initial.partition) }
@@ -274,6 +275,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         clipboardRead: !!initial.clipboardRead,
         proxy: initial.proxy ?? null,
         browserWindowOptions,
+        siteZoom: initial.siteZoom ?? registry.siteZoom(browserWindowOptions.webPreferences.partition ?? ""),
+        pageZoom: () => registry.pageZoom,
       },
       (state) => {
         debug("state", state);
@@ -518,7 +521,13 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         back: () => host().back(),
         forward: () => host().forward(),
         reload: () => host().reload(),
-        zoom: (direction) => host().zoom(direction),
+        zoom: (direction) => {
+          const factor = host().zoom(direction);
+          // other views on the same site follow, as they do in Chromium
+          registry.refreshZoom();
+          return factor;
+        },
+        refreshZoom: () => host().refreshZoom(),
         setAudioMuted: (muted) => host().setAudioMuted(muted),
         find: (text) => host().find(text),
         findNext: (forward) => host().findNext(forward),
