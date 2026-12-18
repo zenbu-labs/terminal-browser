@@ -23,12 +23,17 @@ Options:
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
+  --zoom <level>        Page zoom for this browser, as a factor (1.5) or percent (150%).
+                        Also becomes the remembered zoom for each site it opens.
+                        For a default that leaves remembered zoom alone, use
+                        terminal-browser config set page.zoom 1.5
 
 Examples:
   terminal-browser open localhost:3000
   terminal-browser open ./report.html --split right
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
+  terminal-browser open example.com --zoom 150%
 `,
   },
   ls: {
