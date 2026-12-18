@@ -192,7 +192,13 @@ enum Markup {
         #[serde(rename = "fontPx")]
         font_px: f32,
         color: String,
+        #[serde(default = "scrim_default")]
+        scrim: bool,
     },
+}
+
+fn scrim_default() -> bool {
+    true
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -924,11 +930,12 @@ fn composite(canvas: &mut Canvas, objects: &[Markup], font: &pixel_core::fonts::
                 pos,
                 font_px,
                 color,
+                scrim,
             } => {
                 let Some(metrics) = font.horizontal_line_metrics(*font_px) else {
                     continue;
                 };
-                if !text.is_empty() {
+                if *scrim && !text.is_empty() {
                     draw_text_scrim(canvas, text, *pos, *font_px, &metrics, font);
                 }
                 let mut baseline = pos.y + metrics.ascent;

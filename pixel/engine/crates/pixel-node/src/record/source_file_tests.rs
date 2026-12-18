@@ -534,3 +534,29 @@ fn exports_a_video_file_inside_a_region_with_keyframes_found_by_time() {
     assert_eq!(track.sample_count() as usize, build_samples(&parsed, &source.times).len());
     fs::remove_dir_all(&dir).unwrap();
 }
+#[test]
+fn text_without_a_scrim_leaves_the_image_around_its_glyphs() {
+    let dir = Scratch::new("text-scrim");
+    let page = [200, 210, 220, 255];
+    let source = dir.path("page.png");
+    RgbaImage::from_pixel(160, 60, Rgba(page)).save(&source).unwrap();
+    let text = |scrim: Option<bool>| {
+        let mut object = json!({ "kind": "text", "color": "#000000", "text": "hi", "pos": { "x": 20.0, "y": 20.0 }, "fontPx": 20.0 });
+        if let Some(scrim) = scrim {
+            object["scrim"] = json!(scrim);
+        }
+        object
+    };
+    let render = |name: &str, scrim: Option<bool>| {
+        let out = dir.path(&format!("edit/{name}.png"));
+        let markup = json!([{ "atMs": 0, "untilMs": 1, "objects": [text(scrim)] }]);
+        run(&image_job(&dir, &source, markup, json!([crop(0, &out, [0.0, 0.0, 160.0, 60.0])])).to_string(), &|_| {}).unwrap();
+        open_png(&out)
+    };
+    let corner = (16, 16);
+    let boxed = render("boxed", None);
+    assert!(!near(boxed.get_pixel(corner.0, corner.1).0, page, 8), "text keeps its scrim by default");
+    let plain = render("plain", Some(false));
+    assert_eq!(plain.get_pixel(corner.0, corner.1).0, page, "the page shows where the scrim would be");
+    assert!(plain.pixels().any(|pixel| near(pixel.0, [0, 0, 0, 255], 40)), "the glyphs are still drawn");
+}
