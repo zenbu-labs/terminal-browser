@@ -15,6 +15,8 @@ const PRESENT_RELAX_PER_FRAME: Duration = Duration::from_micros(50);
 const RECENT_FRAMES: usize = 120;
 pub(super) const DEFAULT_MAX_FPS: f32 = 0.0;
 
+const IMAGE_CHECK_INTERVAL: Duration = Duration::from_millis(16);
+
 impl Engine {
     pub fn set_max_fps(&mut self, fps: f32) {
         self.max_fps = fps.max(0.0);
@@ -82,8 +84,9 @@ impl Engine {
         }
     }
 
-    pub(super) fn checking_images(&self) -> bool {
-        self.host_visible && self.comp.active_views().iter().any(|&i| self.comp.views[i].tree.checking_images())
+    pub(super) fn next_image_check(&self) -> Option<Instant> {
+        let checking = self.host_visible && self.comp.active_views().iter().any(|&i| self.comp.views[i].tree.checking_images());
+        (checking && !self.draws_something()).then(|| Instant::now() + IMAGE_CHECK_INTERVAL)
     }
 
     pub(super) fn draws_something(&self) -> bool {
