@@ -3352,3 +3352,133 @@ fn a_hidden_box_following_its_end_with_nothing_to_scroll_is_not_a_scroll_parent(
     );
     assert_eq!(tree.scroll_parent(tree.find("inner").unwrap(), Axis::Y), tree.find("panel"));
 }
+
+fn image_node(tree: &mut Tree, path: &std::path::Path) -> NodeId {
+    let image = tree.create(Props {
+        image: Some(ImageProps { src: path.to_string_lossy().to_string(), equal_to: Vec::new(), glyph: None }),
+        style: Style { width: Dimension::Px(10.0), height: Dimension::Px(10.0), flex_shrink: 0.0, ..Style::default() },
+        ..Props::default()
+    });
+    tree.append(tree.root(), image);
+    image
+}
+
+#[test]
+fn an_image_on_screen_whose_file_changes_is_laid_out_and_repainted_on_the_next_frame() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-rewritten-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shot.png");
+    image::RgbaImage::from_pixel(30, 60, image::Rgba([200, 0, 0, 255])).save(&path).unwrap();
+    let mut tree = Tree::new((300.0, 200.0));
+    let image = tree.create(Props {
+        image: Some(ImageProps { src: path.to_string_lossy().to_string(), equal_to: Vec::new(), glyph: None }),
+        style: Style { flex_shrink: 0.0, ..Style::default() },
+        ..Props::default()
+    });
+    let sibling = tree.create(Props::default());
+    tree.append(tree.root(), image);
+    tree.append(tree.root(), sibling);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.rect(image).map(|r| r.h / r.w), Some(2.0));
+    tree.take_repaint();
+    assert!(!tree.refresh_changed_images(), "an unchanged file is left alone");
+
+    image::RgbaImage::from_pixel(60, 30, image::Rgba([0, 0, 200, 255])).save(&path).unwrap();
+    assert!(!tree.refresh_changed_images(), "nothing is checked until a frame starts a sweep");
+    tree.start_image_sweep();
+    assert!(tree.refresh_changed_images());
+    assert!(tree.take_repaint().nodes.contains(&image));
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert_eq!(tree.rect(image).map(|r| r.h / r.w), Some(0.5));
+    tree.start_image_sweep();
+    assert!(!tree.refresh_changed_images(), "the new file is only picked up once");
+
+    tree.remove(image);
+    image::RgbaImage::from_pixel(30, 30, image::Rgba([0, 200, 0, 255])).save(&path).unwrap();
+    tree.start_image_sweep();
+    assert!(!tree.refresh_changed_images(), "removed images are not checked");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_frame_checks_a_bounded_number_of_images_on_screen_and_takes_turns() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-turns-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paths: Vec<_> = (0..40).map(|i| dir.join(format!("shot-{i}.png"))).collect();
+    let mut tree = Tree::new((300.0, 200.0));
+    tree.update(tree.root(), Props { style: Style { flex_direction: crate::style::FlexDirection::Row, flex_wrap: true, ..Style::default() }, ..Props::default() });
+    for path in &paths {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 0, 0, 255])).save(path).unwrap();
+        image_node(&mut tree, path);
+    }
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(!tree.refresh_changed_images());
+    tree.take_repaint();
+    for path in &paths {
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 200, 255])).save(path).unwrap();
+    }
+    tree.start_image_sweep();
+    let mut checks = 0;
+    let mut picked_up = HashSet::new();
+    while tree.checking_images() {
+        checks += 1;
+        assert!(checks <= 3, "the sweep finishes within three checks");
+        assert!(tree.refresh_changed_images());
+        let repainted = tree.take_repaint().nodes;
+        assert!(repainted.len() <= 16, "{} images checked at once", repainted.len());
+        picked_up.extend(repainted);
+    }
+    assert_eq!(picked_up.len(), paths.len(), "one sweep covers every image on screen");
+    assert!(!tree.refresh_changed_images(), "a finished sweep checks nothing more");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_newly_mounted_image_of_a_rewritten_file_is_checked_before_it_is_drawn() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-remounted-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shot.png");
+    image::RgbaImage::from_pixel(30, 60, image::Rgba([200, 0, 0, 255])).save(&path).unwrap();
+    let mut tree = Tree::new((300.0, 200.0));
+    let first = image_node(&mut tree, &path);
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(!tree.refresh_changed_images());
+    tree.update(first, Props { style: Style { flex_shrink: 0.0, ..Style::default() }, ..Props::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    tree.take_repaint();
+
+    image::RgbaImage::from_pixel(60, 30, image::Rgba([0, 0, 200, 255])).save(&path).unwrap();
+    let second = image_node(&mut tree, &path);
+    assert!(tree.refresh_changed_images());
+    assert!(tree.take_repaint().nodes.contains(&second));
+    assert_eq!(crate::image_cache::image_size(&path.to_string_lossy(), &[]), Some((60, 30)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_image_coming_back_into_view_is_checked_before_it_is_drawn() {
+    let dir = std::env::temp_dir().join(format!("pixel-tree-into-view-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shot.png");
+    image::RgbaImage::from_pixel(30, 60, image::Rgba([200, 0, 0, 255])).save(&path).unwrap();
+    let mut tree = Tree::new((300.0, 200.0));
+    let image = image_node(&mut tree, &path);
+    let at = |top: f32| Props {
+        image: Some(ImageProps { src: path.to_string_lossy().to_string(), equal_to: Vec::new(), glyph: None }),
+        style: Style { width: Dimension::Px(10.0), height: Dimension::Px(10.0), flex_shrink: 0.0, margin: Edges { top, ..Edges::default() }, ..Style::default() },
+        ..Props::default()
+    };
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(!tree.refresh_changed_images());
+    tree.update(image, at(1000.0));
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(tree.node(image).visible.is_empty(), "moved off screen");
+
+    image::RgbaImage::from_pixel(60, 30, image::Rgba([0, 0, 200, 255])).save(&path).unwrap();
+    tree.start_image_sweep();
+    assert!(!tree.refresh_changed_images(), "images off screen are not checked");
+    tree.update(image, at(0.0));
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+    assert!(tree.refresh_changed_images(), "checked as soon as it is placed back on screen");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

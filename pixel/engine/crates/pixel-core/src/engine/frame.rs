@@ -82,6 +82,10 @@ impl Engine {
         }
     }
 
+    pub(super) fn checking_images(&self) -> bool {
+        self.host_visible && self.comp.active_views().iter().any(|&i| self.comp.views[i].tree.checking_images())
+    }
+
     pub(super) fn draws_something(&self) -> bool {
         self.comp.dirty
             || self.backend.pending_present()
@@ -102,6 +106,14 @@ impl Engine {
                 return Ok(());
             }
             self.reveal_hold = None;
+        }
+        if !self.draws_something() {
+            for i in self.comp.active_views() {
+                let tree = &mut self.comp.views[i].tree;
+                if tree.checking_images() {
+                    tree.refresh_changed_images();
+                }
+            }
         }
         let now = Instant::now();
         if let Some(due) = self.next_frame_at()
@@ -157,6 +169,10 @@ impl Engine {
                 let mut parts = std::mem::take(&mut view.damage_parts);
                 let shader_pass = std::mem::take(&mut view.shader_pass);
                 view.tree.flush_layout(fonts, base_px);
+                view.tree.start_image_sweep();
+                if view.tree.refresh_changed_images() {
+                    view.tree.flush_layout(fonts, base_px);
+                }
                 for surface in view.tree.take_changed_surfaces() {
                     for (abs, visible) in view.tree.surface_rects(surface) {
                         let whole_node = Rect::sized(abs.w.max(0.0) as u32, abs.h.max(0.0) as u32);
