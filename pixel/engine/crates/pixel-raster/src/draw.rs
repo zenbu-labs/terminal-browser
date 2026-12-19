@@ -296,10 +296,29 @@ impl Painter<'_> {
         if scale <= 0.0 {
             return;
         }
-        let Some(path) = pixel_core::build_path(&props.cmds) else { return };
         let to_screen = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, rect.x, rect.y);
-        let Some(path) = path.transform(to_screen) else { return };
-        self.canvas.stroke_path(&path, props.stroke.color, pixel_core::skia_stroke(&props.stroke, scale));
+        let on_screen = |cmds: &[pixel_core::PathCmd]| pixel_core::build_path(cmds).and_then(|path| path.transform(to_screen));
+        if let Some(fill) = props.fill
+            && let Some(path) = on_screen(&props.cmds)
+        {
+            self.canvas.fill_path(&path, fill);
+        }
+        let Some(stroke) = &props.stroke else { return };
+        let skia = pixel_core::skia_stroke(stroke, scale);
+        let Some(dash) = skia.dash.clone() else {
+            if let Some(path) = on_screen(&props.cmds) {
+                self.canvas.stroke_path(&path, stroke.color, skia);
+            }
+            return;
+        };
+        let (lines, dots) = pixel_core::split_dots(&props.cmds);
+        let mut builder = tiny_skia::PathBuilder::new();
+        for part in [on_screen(&lines).and_then(|path| path.dash(&dash, 1.0)), on_screen(&dots)].into_iter().flatten() {
+            builder.push_path(&part);
+        }
+        if let Some(path) = builder.finish() {
+            self.canvas.stroke_path(&path, stroke.color, tiny_skia::Stroke { dash: None, ..skia });
+        }
     }
 }
 

@@ -1506,7 +1506,7 @@ impl Canvas {
         if cx1 == cx2 || cy1 == cy2 {
             return;
         }
-        let pad = stroke.as_ref().map_or(0.0, |s| s.width) / 2.0 + 1.0;
+        let pad = stroke.as_ref().map_or(0.0, stroke_reach) + 1.0;
         let bounds = path.bounds();
         if bounds.right() + pad <= cx1 as f32
             || bounds.bottom() + pad <= cy1 as f32
@@ -1591,6 +1591,12 @@ pub(crate) fn blend_picture_row(dst: &mut [u8], line: &[u8], columns: std::ops::
             }
         }
     }
+}
+
+fn stroke_reach(stroke: &tiny_skia::Stroke) -> f32 {
+    let miter = if stroke.line_join == tiny_skia::LineJoin::Miter { stroke.miter_limit.max(1.0) } else { 1.0 };
+    let cap = if stroke.line_cap == tiny_skia::LineCap::Square { std::f32::consts::SQRT_2 } else { 1.0 };
+    stroke.width / 2.0 * miter.max(cap)
 }
 
 #[cfg(test)]
