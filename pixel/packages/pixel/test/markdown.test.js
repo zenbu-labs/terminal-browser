@@ -55,10 +55,21 @@ test("layout overrides the default sizes and keeps the rest", async () => {
   root.render(h(Markdown, { text: "first\n\n- item", theme: THEME, rem: 10, layout: { blockGap: 1.2, markerWidth: 2 } }));
   await until(() => texts(engine).includes("item"));
   const styles = created(engine).map((op) => op.props.style);
-  assert.ok(styles.some((style) => style.flexDirection === "column" && style.gap === 12));
+  assert.ok(styles.some((style) => style.height === 12));
   assert.ok(styles.some((style) => style.minWidth === 20));
   assert.ok(styles.some((style) => style.margin?.left === 0));
   assert.equal(MARKDOWN_LAYOUT.blockGap, 0.55);
+  root.stop();
+});
+
+test("listGap spaces the items of a list and blockGap the other blocks", async () => {
+  const engine = fakeEngine();
+  const root = createRoot({ engine, onEngineExit() {} });
+  root.render(h(Markdown, { text: "first\n\n- one\n- two\n- three\n\nlast", theme: THEME, rem: 10, layout: { blockGap: 1, listGap: 0.3 } }));
+  await until(() => texts(engine).includes("last"));
+  const gaps = created(engine).flatMap((op) => (op.props.style?.height != null && op.props.style.flexShrink === 0 ? [op.props.style.height] : []));
+  assert.deepEqual(gaps, [10, 3, 3, 10]);
+  assert.equal(MARKDOWN_LAYOUT.listGap, MARKDOWN_LAYOUT.blockGap);
   root.stop();
 });
 
