@@ -18,6 +18,32 @@ struct Decoding {
     seq: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileVersion {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    inode: u64,
+}
+
+fn file_version(src: &str) -> Option<FileVersion> {
+    let meta = std::fs::metadata(src).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+    #[cfg(not(unix))]
+    let inode = 0;
+    Some(FileVersion { modified: meta.modified().ok(), len: meta.len(), inode })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnDisk {
+    Unseen,
+    BeingWritten,
+    Seen(FileVersion),
+}
+
 struct Entry {
     dims: Option<(u32, u32)>,
     status: ImageStatus,
@@ -26,6 +52,7 @@ struct Entry {
     scaled: HashMap<ScaledKey, Arc<tiny_skia::Pixmap>>,
     revision: u64,
     drawn_in_frame: u64,
+    on_disk: OnDisk,
 }
 
 impl Entry {
@@ -38,6 +65,7 @@ impl Entry {
             scaled: HashMap::new(),
             drawn_in_frame: 0,
             revision: 0,
+            on_disk: OnDisk::Unseen,
         }
     }
 }
@@ -413,6 +441,41 @@ fn jobs_sender(cache: &mut Cache) -> &Sender<Job> {
     cache.jobs.as_ref().expect("jobs sender just created")
 }
 
+fn insert_fresh(cache: &mut Cache, src: &str, on_disk: Option<FileVersion>, revision: u64) {
+    let dims = crate::profiler::span_labeled(
+        "image.sniff",
+        || basename(src).to_string(),
+        || sniff_dims(src),
+    );
+    let entry = Entry {
+        on_disk: on_disk.map_or(OnDisk::Unseen, OnDisk::Seen),
+        revision,
+        ..Entry::new(dims)
+    };
+    cache.entries.insert(src.to_string(), entry);
+    if dims.is_none() {
+        request_pixels(cache, src, None);
+    }
+}
+
+pub fn refresh(src: &str) -> Option<bool> {
+    CACHE.with_borrow_mut(|cache| {
+        let OnDisk::Seen(seen) = cache.entries.get(src)?.on_disk else {
+            return None;
+        };
+        let version = file_version(src)?;
+        if version == seen {
+            return Some(false);
+        }
+        let old = cache.entries.remove(src).expect("looked up above");
+        cache.bytes -= entry_bytes(&old);
+        cache.revisions += 1;
+        let revision = cache.revisions;
+        insert_fresh(cache, src, Some(version), revision);
+        Some(true)
+    })
+}
+
 fn known(cache: &mut Cache, src: &str, equal_to: &[String]) {
     if cache.entries.contains_key(src) {
         return;
@@ -426,6 +489,7 @@ fn known(cache: &mut Cache, src: &str, equal_to: &[String]) {
             pixels: alias.pixels.clone(),
             scaled: alias.scaled.clone(),
             status: ImageStatus::Ready,
+            on_disk: file_version(src).map_or(OnDisk::Unseen, OnDisk::Seen),
             ..Entry::new(alias.dims)
         };
         cache.bytes += entry_bytes(&seeded);
@@ -433,15 +497,7 @@ fn known(cache: &mut Cache, src: &str, equal_to: &[String]) {
         evict_over_budget(cache);
         return;
     }
-    let dims = crate::profiler::span_labeled(
-        "image.sniff",
-        || basename(src).to_string(),
-        || sniff_dims(src),
-    );
-    cache.entries.insert(src.to_string(), Entry::new(dims));
-    if dims.is_none() {
-        request_pixels(cache, src, None);
-    }
+    insert_fresh(cache, src, file_version(src), 0);
 }
 
 fn request_pixels(cache: &mut Cache, src: &str, fit: Option<(u32, u32)>) {
@@ -735,6 +791,9 @@ pub fn drain_completed() -> Drained {
                     let was = entry.status;
                     match result.pixmap {
                         Some(pixmap) => {
+                            if entry.on_disk == OnDisk::Unseen {
+                                entry.on_disk = file_version(&result.src).map_or(OnDisk::Unseen, OnDisk::Seen);
+                            }
                             let old = entry_bytes(entry);
                             entry.dims = result.full.or(entry.dims);
                             entry.status = ImageStatus::Ready;
@@ -770,6 +829,7 @@ pub fn drain_completed() -> Drained {
                             pasted.path.clone(),
                             Entry {
                                 decoding: Some(Decoding { queued, seq }),
+                                on_disk: OnDisk::BeingWritten,
                                 ..Entry::new(Some((pasted.width, pasted.height)))
                             },
                         );
@@ -782,6 +842,11 @@ pub fn drain_completed() -> Drained {
                     started,
                     finished,
                 } => {
+                    if let Some(entry) = cache.entries.get_mut(&src)
+                        && entry.on_disk == OnDisk::BeingWritten
+                    {
+                        entry.on_disk = file_version(&src).map_or(OnDisk::Unseen, OnDisk::Seen);
+                    }
                     if let Some(start_ms) = crate::profiler::ms_of(started) {
                         let dur =
                             finished.saturating_duration_since(started).as_secs_f64() * 1000.0;
@@ -1077,6 +1142,55 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(with_image(&src, &[], |p| (p.width(), p.height())), Some((200, 400)));
+    }
+
+    #[test]
+    fn refreshing_a_rewritten_file_decodes_it_again() {
+        let red = image::RgbaImage::from_pixel(4, 2, image::Rgba([230, 0, 0, 255]));
+        let blue = image::RgbaImage::from_pixel(6, 3, image::Rgba([0, 0, 230, 255]));
+        let path = temp_png("rewritten.png", &red);
+        let src = path.to_string_lossy().to_string();
+        let first_pixel = || with_image(&src, &[], |p| (p.pixels()[0].red(), p.pixels()[0].blue()));
+
+        assert_eq!(drawn_status(&src, &[], 4, 2), ImageStatus::Pending);
+        drain_until_landed();
+        assert_eq!(first_pixel(), Some((230, 0)));
+        assert_eq!(refresh(&src), Some(false), "an unchanged file is left alone");
+        let before = revision(&src, &[]);
+        let bytes = CACHE.with_borrow(|c| c.bytes);
+
+        blue.save(&path).unwrap();
+        assert_eq!(status(&src, &[]), ImageStatus::Ready, "drawing never reads the disk");
+        assert_eq!(refresh(&src), Some(true));
+        assert_eq!(image_size(&src, &[]), Some((6, 3)));
+        assert_eq!(status(&src, &[]), ImageStatus::Pending);
+        assert!(revision(&src, &[]) > before);
+        assert_eq!(CACHE.with_borrow(|c| c.bytes), bytes - 4 * 2 * 4);
+        assert_eq!(drawn_status(&src, &[], 6, 3), ImageStatus::Pending);
+        drain_until_landed();
+        assert_eq!(first_pixel(), Some((0, 230)));
+        assert_eq!(refresh(&src), Some(false));
+
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(refresh(&src), None, "a deleted file keeps its last pixels");
+        assert_eq!(status(&src, &[]), ImageStatus::Ready);
+        assert_eq!(first_pixel(), Some((0, 230)));
+        insert_decoded("mem://never-on-disk".into(), &red);
+        assert_eq!(refresh("mem://never-on-disk"), None);
+    }
+
+    #[test]
+    fn a_file_that_was_missing_when_first_asked_for_is_tracked_once_it_decodes() {
+        let path = temp_png("late.png", &image::RgbaImage::from_pixel(4, 2, image::Rgba([230, 0, 0, 255])));
+        let src = path.to_string_lossy().to_string();
+        assert_eq!(status(&src, &[]), ImageStatus::Pending);
+        CACHE.with_borrow_mut(|cache| cache.entries.get_mut(&src).unwrap().on_disk = OnDisk::Unseen);
+        assert_eq!(refresh(&src), None);
+        assert_eq!(drawn_status(&src, &[], 4, 2), ImageStatus::Pending);
+        drain_until_landed();
+        assert_eq!(refresh(&src), Some(false));
+        image::RgbaImage::from_pixel(6, 3, image::Rgba([0, 0, 230, 255])).save(&path).unwrap();
+        assert_eq!(refresh(&src), Some(true));
     }
 
     #[test]
