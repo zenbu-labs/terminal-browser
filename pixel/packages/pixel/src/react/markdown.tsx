@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 
 import { Box, Image, MarkedText, Text, type NodeHandle } from "./components";
 import {
@@ -31,6 +31,9 @@ export interface MarkdownTheme {
 export interface MarkdownLayout {
   /** Space between blocks, and between blocks inside a quote. */
   blockGap: number;
+  // fixme: placeholder copy
+  /** Space between two items of a list. */
+  listGap: number;
   /** Space between a quote's bars and its text. */
   quoteGap: number;
   quoteBarWidth: number;
@@ -51,6 +54,7 @@ export interface MarkdownLayout {
 
 export const MARKDOWN_LAYOUT: MarkdownLayout = {
   blockGap: 0.55,
+  listGap: 0.55,
   quoteGap: 0.6,
   quoteBarWidth: 0.18,
   listIndent: 1.3,
@@ -263,26 +267,44 @@ export function Markdown({
       highlightRef: first ? firstHighlighted : undefined,
     };
   };
+  const gapBefore = (prev: MarkdownBlock | undefined, block: MarkdownBlock) =>
+    rem * (prev?.listDepth != null && block.listDepth != null && block.itemStart ? layout.listGap : layout.blockGap);
+  const spaced = (items: { block: MarkdownBlock; prev?: MarkdownBlock; node: ReactNode }[]) =>
+    items.map(({ block, prev, node }, i) => (
+      <Fragment key={i}>
+        {i > 0 && <Box style={{ height: gapBefore(prev, block), flexShrink: 0 }} />}
+        {node}
+      </Fragment>
+    ));
   return (
-    <Box style={{ flexDirection: "column", gap: rem * layout.blockGap }}>
-      {groups.map((group, i) =>
-        group.quote > 0 ? (
-          <Box key={i} style={{ gap: rem * layout.quoteGap }}>
-            {Array.from({ length: group.quote }, (_, bar) => (
-              <Box
-                key={bar}
-                style={{ width: Math.max(2, rem * layout.quoteBarWidth), background: theme.separator }}
-              />
-            ))}
-            <Box style={{ flexDirection: "column", gap: rem * layout.blockGap, flexShrink: 1 }}>
-              {group.blocks.map(({ block, index }, j) => (
-                <Block key={j} {...blockProps(block, index)} />
-              ))}
-            </Box>
-          </Box>
-        ) : (
-          <Block key={i} {...blockProps(group.blocks[0].block, group.blocks[0].index)} />
-        )
+    <Box style={{ flexDirection: "column" }}>
+      {spaced(
+        groups.map((group, i) => ({
+          block: group.blocks[0].block,
+          prev: groups[i - 1]?.blocks[groups[i - 1].blocks.length - 1].block,
+          node:
+            group.quote > 0 ? (
+              <Box style={{ gap: rem * layout.quoteGap }}>
+                {Array.from({ length: group.quote }, (_, bar) => (
+                  <Box
+                    key={bar}
+                    style={{ width: Math.max(2, rem * layout.quoteBarWidth), background: theme.separator }}
+                  />
+                ))}
+                <Box style={{ flexDirection: "column", flexShrink: 1 }}>
+                  {spaced(
+                    group.blocks.map(({ block, index }, j) => ({
+                      block,
+                      prev: group.blocks[j - 1]?.block,
+                      node: <Block {...blockProps(block, index)} />,
+                    }))
+                  )}
+                </Box>
+              </Box>
+            ) : (
+              <Block {...blockProps(group.blocks[0].block, group.blocks[0].index)} />
+            ),
+        }))
       )}
     </Box>
   );
