@@ -54,7 +54,7 @@ export function agentBrowserPath(): string {
   return execFileSync(script, ["--path"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 }
 
-function sessionName(browser: Browser): string {
+export function sessionName(browser: Browser): string {
   return agentBrowserSession(recordKey(browser));
 }
 
