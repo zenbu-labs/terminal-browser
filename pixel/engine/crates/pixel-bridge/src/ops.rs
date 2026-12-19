@@ -430,13 +430,18 @@ struct StrokeDto {
     cap: Option<String>,
     #[serde(default)]
     join: Option<String>,
+    #[serde(default)]
+    dash: Vec<f32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ShapeDto {
     d: String,
-    stroke: StrokeDto,
+    #[serde(default)]
+    stroke: Option<StrokeDto>,
+    #[serde(default)]
+    fill: Option<Color>,
     #[serde(default)]
     view_box: Option<f32>,
     #[serde(default)]
@@ -449,20 +454,22 @@ impl ShapeDto {
             cmds: parse_path_data(&self.d),
             view_box: self.view_box,
             glyph: self.glyph,
-            stroke: ShapeStroke {
-                width: self.stroke.width,
-                color: self.stroke.color,
-                cap: match self.stroke.cap.as_deref() {
+            fill: self.fill,
+            stroke: self.stroke.map(|stroke| ShapeStroke {
+                width: stroke.width,
+                color: stroke.color,
+                cap: match stroke.cap.as_deref() {
                     Some("butt") => LineCap::Butt,
                     Some("square") => LineCap::Square,
                     _ => LineCap::Round,
                 },
-                join: match self.stroke.join.as_deref() {
+                join: match stroke.join.as_deref() {
                     Some("miter") => LineJoin::Miter,
                     Some("bevel") => LineJoin::Bevel,
                     _ => LineJoin::Round,
                 },
-            },
+                dash: stroke.dash,
+            }),
         }
     }
 }

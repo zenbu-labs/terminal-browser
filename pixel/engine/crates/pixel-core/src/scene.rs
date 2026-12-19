@@ -304,7 +304,7 @@ impl Op {
                     w: b.width() * scale,
                     h: b.height() * scale,
                 });
-                path.map_or(icon.rect, |path| path.union(icon.rect)).outset(icon.path.stroke.width * scale * 2.0)
+                path.map_or(icon.rect, |path| path.union(icon.rect)).outset(icon.path.stroke.as_ref().map_or(1.0, |stroke| stroke.width * scale * 2.0))
             }
             Op::Caret(caret) => caret.rect.outset(caret.px * 0.5),
             Op::Scrollbar(bar) => bar.track.map_or(bar.thumb.0, |(track, _)| track.union(bar.thumb.0)),

@@ -41,7 +41,7 @@ pub use record::{Recorded, record_changes, record_scene};
 pub use image_cache::scaled_rgba;
 pub use shape::rounded_rect_path;
 pub use profiler::{CounterRecord, ProfileData, SpanRecord};
-pub use shape::{LineCap, LineJoin, PathCmd, ShapeProps, ShapeStroke, build_path, parse_path_data, skia_stroke};
+pub use shape::{LineCap, LineJoin, PathCmd, ShapeProps, ShapeStroke, build_path, parse_path_data, skia_stroke, split_dots};
 pub use scroll::profiles::{Glide, Smooth, Step};
 pub use scroll::{Axis, ScrollProfile, ScrollState};
 pub use scrollbar::ScrollbarRects;

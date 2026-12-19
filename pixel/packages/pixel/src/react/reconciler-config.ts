@@ -159,6 +159,7 @@ export interface ShapeStroke {
   color: Color;
   cap?: "butt" | "round" | "square";
   join?: "miter" | "round" | "bevel";
+  dash?: number[];
 }
 
 export interface PathProps extends PointerHandlers {
@@ -166,7 +167,8 @@ export interface PathProps extends PointerHandlers {
   id?: string;
   hidden?: boolean;
   d: string;
-  stroke: ShapeStroke;
+  stroke?: ShapeStroke;
+  fill?: Color;
   viewBox?: number;
   glyph?: string;
 }
@@ -523,16 +525,18 @@ function serializeProps(
     if (shaded.length) base.shaders = shaded.map((s) => ({ start: s.start, end: s.end, ...serializeShader(s.shader!) }));
   }
   if (type === "box" && props.shader) base.shader = serializeShader(props.shader);
-  if (type === "shape-path" && props.stroke) {
+  if (type === "shape-path" && (props.stroke || props.fill)) {
     base.shape = {
       d: props.d ?? "",
       viewBox: props.viewBox,
       glyph: props.glyph,
-      stroke: {
+      fill: props.fill && parseColor(props.fill),
+      stroke: props.stroke && {
         width: props.stroke.width,
         color: parseColor(props.stroke.color),
         cap: props.stroke.cap,
         join: props.stroke.join,
+        dash: props.stroke.dash,
       },
     };
   }

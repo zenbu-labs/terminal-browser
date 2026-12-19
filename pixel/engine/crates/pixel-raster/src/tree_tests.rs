@@ -1403,3 +1403,55 @@ fn a_list_keeps_no_scroll_layer_while_a_shader_runs_in_it() {
     assert_eq!(rows(None), 1);
     assert_eq!(rows(Some(0.0)), 0);
 }
+
+fn path_tree(d: &str, fill: Option<Color>, stroke: Option<ShapeStroke>) -> Tree {
+    let style = Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), ..Style::default() };
+    let mut tree = tree_of((40.0, 40.0), vec![Desc { style: style.clone(), key: Some("path".into()), ..Desc::default() }]);
+    let id = tree.find("path").unwrap();
+    let shape = ShapeProps { cmds: parse_path_data(d), stroke, fill, view_box: None, glyph: None };
+    tree.update(id, Props { style, key: Some("path".into()), shape: Some(shape), ..Props::default() });
+    tree
+}
+
+#[test]
+fn a_filled_path_paints_its_inside() {
+    let mut tree = path_tree("M20 2 L38 20 L20 38 L2 20 Z", Some([200, 0, 0, 255]), None);
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 20, 20), [200, 0, 0, 255]);
+    assert_eq!(pixel(&canvas, 3, 3), [0, 0, 0, 0], "the corner sits outside the diamond");
+}
+
+#[test]
+fn a_dashed_stroke_leaves_gaps() {
+    let stroke = ShapeStroke { width: 2.0, color: [0, 200, 0, 255], cap: LineCap::Butt, join: LineJoin::Miter, dash: vec![4.0, 4.0] };
+    let mut tree = path_tree("M0 20 H40", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 2, 20), [0, 200, 0, 255]);
+    assert_eq!(pixel(&canvas, 6, 20), [0, 0, 0, 0], "the first gap runs from 4 to 8");
+}
+
+#[test]
+fn a_dashed_stroke_still_draws_its_dots() {
+    let stroke = ShapeStroke { width: 4.0, color: [0, 0, 200, 255], cap: LineCap::Round, join: LineJoin::Round, dash: vec![4.0, 4.0] };
+    let mut tree = path_tree("M10 10 H10 M20 20 H36", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 10, 10), [0, 0, 200, 255], "the zero-length subpath draws a round dot");
+    assert_eq!(pixel(&canvas, 21, 20), [0, 0, 200, 255]);
+}
+
+#[test]
+fn a_dot_over_a_dash_is_painted_once() {
+    let stroke = ShapeStroke { width: 4.0, color: [0, 0, 200, 128], cap: LineCap::Round, join: LineJoin::Round, dash: vec![8.0, 4.0] };
+    let mut tree = path_tree("M10 10 H10 M8 10 H28", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    let alpha = pixel(&canvas, 10, 10)[3];
+    assert!((120..=136).contains(&alpha), "the overlap keeps the stroke's own alpha, found {alpha}");
+}
+
+#[test]
+fn a_dashed_miter_tip_is_not_clipped() {
+    let stroke = ShapeStroke { width: 8.0, color: [200, 0, 0, 255], cap: LineCap::Butt, join: LineJoin::Miter, dash: vec![20.0, 40.0] };
+    let mut tree = path_tree("M20 30 L25 20 L30 30 L30 5", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 24, 14), [200, 0, 0, 255], "the miter tip above the dash's own bounds still paints");
+}
