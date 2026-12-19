@@ -28,10 +28,12 @@ const proxied = new WeakSet<Session>();
 let webrtcGuard = false;
 
 
-export type ProxySetting = string | { rules: string; bypass?: string[] };
+export type ProxySetting =
+  | string
+  | { rules: string; bypass?: string[] }
+  | { pacScript: string; bypass?: string[] };
 
 export function routeThroughProxy(target: Session, proxy: ProxySetting): Promise<void> {
-  const { rules, bypass = [] } = typeof proxy === "string" ? { rules: proxy } : proxy;
   proxied.add(target);
   if (!webrtcGuard) {
     webrtcGuard = true;
@@ -39,6 +41,15 @@ export function routeThroughProxy(target: Session, proxy: ProxySetting): Promise
       if (proxied.has(contents.session)) contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
     });
   }
+  if (typeof proxy !== "string" && "pacScript" in proxy) {
+    const bypass = proxy.bypass ?? [];
+    return target.setProxy({
+      mode: "pac_script",
+      pacScript: proxy.pacScript,
+      proxyBypassRules: ["<-loopback>", ...bypass].join(","),
+    });
+  }
+  const { rules, bypass = [] } = typeof proxy === "string" ? { rules: proxy } : proxy;
   return target.setProxy({ proxyRules: rules, proxyBypassRules: ["<-loopback>", ...bypass].join(",") });
 }
 const clipboardReaders = new WeakSet<WebContents>();
