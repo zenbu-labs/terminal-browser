@@ -137,6 +137,7 @@ jobs:
             pixel/packages/native/${{ matrix.platform }}/pixel.node
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
           if-no-files-found: error
+          retention-days: 3
 
   node-tests:
     needs: prepare
