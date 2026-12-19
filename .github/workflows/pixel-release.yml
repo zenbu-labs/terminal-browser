@@ -183,6 +183,19 @@ jobs:
             cp "$dir"/* "pixel/packages/native/$platform/"
           done
           chmod +x pixel/packages/native/darwin-*/native-scroll-helper
+      - name: Check every platform was built
+        run: |
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            files="pixel.node"
+            case "$platform" in darwin-*) files="$files native-scroll-helper" ;; esac
+            for file in $files; do
+              if [ ! -f "pixel/packages/native/$platform/$file" ]; then
+                # fixme: placeholder copy
+                echo "::error::$platform/$file is missing. Its build artifact may have expired, so re-run all jobs instead of only the failed ones."
+                exit 1
+              fi
+            done
+          done
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - name: Stamp versions from the tag
