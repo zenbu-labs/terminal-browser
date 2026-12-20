@@ -14,11 +14,13 @@ pub const MARK_TOKEN_CLOSE: char = '⟧';
 /**
  * meh this is not great, the mime type we prefer in the clipboard
  */
-const PASTE_IMAGE_MIMES: [(&str, &str); 4] = [
+const PASTE_IMAGE_MIMES: [(&str, &str); 6] = [
     ("image/png", "png"),
     ("image/jpeg", "jpg"),
-    ("image/gif", "gif"),
     ("image/webp", "webp"),
+    ("image/gif", "gif"),
+    ("image/tiff", "tiff"),
+    ("image/bmp", "bmp"),
 ];
 
 struct TypedPaste {
@@ -237,6 +239,7 @@ impl ClipboardFlows {
         let (mime, stage, wait) = match image {
             _ if offered(TEXT_MIME) => (TEXT_MIME, TypedPasteStage::Text, 5),
             Some(&(mime, ext)) => (mime, TypedPasteStage::Data { ext }, 20),
+            None if mimes.iter().any(|mime| mime.starts_with("image/")) => return self.request_paste(host, view, node),
             None => return,
         };
         match host.read_clipboard(ClipboardRead::Item { mime, password, primary }) {

@@ -820,6 +820,99 @@ fn an_image_from_a_terminal_paste_event_is_read_with_the_password_of_the_event()
     assert_eq!(reads.lock().unwrap().len(), 1);
 }
 
+fn pasted_image(engine: &mut Engine, mut events: Vec<EngineEvent>) -> (u32, u32, crate::clipboard_image::PasteSource) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let pasted = events.iter().find_map(|event| match event {
+            EngineEvent::PasteImage { width, height, source, .. } => Some((*width, *height, *source)),
+            _ => None,
+        });
+        if let Some(pasted) = pasted {
+            return pasted;
+        }
+        assert!(std::time::Instant::now() < deadline, "the pasted image never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+        events = pump(engine);
+    }
+}
+
+fn encoded(format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut bytes, format).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn tiff_and_bmp_images_from_a_terminal_paste_event_are_read_and_pasted() {
+    for (mime, format) in [("image/tiff", image::ImageFormat::Tiff), ("image/bmp", image::ImageFormat::Bmp)] {
+        let reads = ClipReads::default();
+        let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
+        let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+        pump(&mut engine);
+        engine.set_focus(0, Some(input));
+
+        send(&mut engine, pasted_by_terminal(&["text/html", mime]));
+        assert_eq!(*reads.lock().unwrap(), [(mime.to_string(), Some("once".to_string()))]);
+
+        let data = crate::backend::Event::ClipboardData { items: vec![(mime.into(), encoded(format))], ok: true };
+        let events = send(&mut engine, data);
+        assert_eq!(pasted_image(&mut engine, events), (3, 2, crate::clipboard_image::PasteSource::Osc), "{mime}");
+    }
+}
+
+struct RedPixel;
+
+impl crate::backend::SystemClipboard for RedPixel {
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    fn image(&self) -> Option<crate::backend::ClipboardImage> {
+        Some(crate::backend::ClipboardImage { width: 1, height: 1, rgba: vec![255, 0, 0, 255] })
+    }
+}
+
+struct SystemClipBackend(ClipReads);
+
+impl Backend for SystemClipBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        StillBackend.start()
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _timeout: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _frame: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn read_clipboard(&mut self, read: crate::backend::ClipboardRead<'_>) -> io::Result<()> {
+        ClipBackend(self.0.clone()).read_clipboard(read)
+    }
+
+    fn system_clipboard(&self) -> Option<std::sync::Arc<dyn crate::backend::SystemClipboard>> {
+        Some(std::sync::Arc::new(RedPixel))
+    }
+}
+
+#[test]
+fn an_image_type_the_engine_cannot_decode_from_a_terminal_paste_event_is_read_from_the_system_clipboard() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(SystemClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let events = send(&mut engine, pasted_by_terminal(&["image/heic"]));
+    assert!(reads.lock().unwrap().is_empty(), "the terminal is not asked for a type the engine cannot decode");
+    assert_eq!(pasted_image(&mut engine, events), (1, 1, crate::clipboard_image::PasteSource::Clipboard));
+}
+
 #[test]
 fn an_empty_text_reply_from_a_terminal_paste_event_keeps_the_selection() {
     let reads = ClipReads::default();
