@@ -57,3 +57,32 @@ export type NewInstanceRow = typeof instances.$inferInsert;
 export type SettingsRow = typeof settings.$inferSelect;
 export type SitePermissionRow = typeof sitePermissions.$inferSelect;
 export type DevtoolsDock = SettingsRow["devtoolsDock"];
+
+export const extensions = sqliteTable("extensions", {
+  id: text("id").primaryKey(),
+  path: text("path").notNull(),
+  version: text("version").notNull(),
+  name: text("name").notNull(),
+  source: text("source", { enum: ["webstore", "unpacked", "crx"] }).notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  disabledReason: text("disabled_reason", { enum: ["user", "permissions_increase", "load_error"] }),
+  pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
+  grantedPermissions: text("granted_permissions", { mode: "json" }).$type<string[]>().notNull().default([]),
+  grantedOrigins: text("granted_origins", { mode: "json" }).$type<string[]>().notNull().default([]),
+  shortcuts: text("shortcuts", { mode: "json" }).$type<Record<string, string>>().notNull().default({}),
+  installedAt: integer("installed_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+  lastUpdateCheck: integer("last_update_check"),
+  openPanelOnActionClick: integer("open_panel_on_action_click", { mode: "boolean" }).notNull().default(false),
+});
+
+export const extensionEvents = sqliteTable(
+  "extension_events",
+  {
+    extensionId: text("extension_id").notNull(),
+    event: text("event").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.extensionId, table.event] })],
+);
+
+export type ExtensionRow = typeof extensions.$inferSelect;

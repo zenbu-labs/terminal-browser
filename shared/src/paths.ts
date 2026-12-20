@@ -63,6 +63,7 @@ export const INSTANCES_DIR = path.join(SOCKETS_DIR, "instances");
 export const agentBrowserSession = (browserKey: string) => `tb-${browserKey}`;
 export const DAEMON_SOCKET = path.join(SOCKETS_DIR, "daemon.sock");
 export const DB_FILE = path.join(DATA_DIR, "terminal-browser.db");
+export const EXTENSIONS_DIR = path.join(DATA_DIR, "extensions");
 
 function configDir(): string {
   const override = process.env.TERMINAL_BROWSER_CONFIG_DIR;

@@ -169,6 +169,16 @@ export const SETTINGS = {
     unit: "sites",
     choices: [plain("1000"), plain("5000"), plain("20000")],
   }),
+  "toolbar.extensions": setting({
+    group: "appearance",
+    // fixme: placeholder copy
+    label: "Show extensions in toolbar",
+    // fixme: placeholder copy
+    hint: "Pinned extensions get an icon next to the address bar, the rest live in the puzzle menu.",
+    schema: z.enum(["on", "off"]),
+    default: "off",
+    choices: onOff,
+  }),
   "render.fps": setting({
     group: "advanced",
     label: "Frame rate",
