@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Box, WebView } from "@zenbu-labs/pixel";
-import type { NodeHandle, Rgba, WebViewHandle } from "@zenbu-labs/pixel";
+import { Box, Text, WebView } from "@zenbu-labs/pixel";
+import type { DragEvent, NodeHandle, Rgba, WebViewHandle } from "@zenbu-labs/pixel";
+import { DEFAULT_POPUP_WINDOW_SIZE } from "../extensions/window";
 import { alignToAnchor, useAnchor } from "./anchor";
+import { Icon } from "./icons";
+import { popupWindowHeading } from "./surface-origin";
+import type { SurfaceHeading } from "./surface-origin";
+import { mix } from "./theme";
 import type { Theme } from "./theme";
-import type { ExtensionActions, ExtensionPopupView } from "./extension-types";
+import type { ExtensionActions, ExtensionPopupView, ExtensionPopupWindowView } from "./extension-types";
 import type { ChromeLayout } from "./types";
 
 // Chrome's bounds for an action popup, in CSS pixels.
@@ -49,7 +54,8 @@ const SHRINK_SLACK = 2;
 
 // Marked transparent so nothing is painted under the page; the page itself still
 // starts white like Chrome's.
-const POPUP_WINDOW = { transparent: true, backgroundColor: "#ffffff", webPreferences: { enablePreferredSizeMode: true } };
+const WHITE_PAGE = { transparent: true, backgroundColor: "#ffffff" };
+const POPUP_WINDOW = { ...WHITE_PAGE, webPreferences: { enablePreferredSizeMode: true } };
 
 // Pages keep square corners, like Chrome's popup windows, so they're inset far
 // enough that the card's rounded corner (and its anti-aliasing) never cuts them.
@@ -382,5 +388,166 @@ function Outline({
         pointerEvents: "none",
       }}
     />
+  );
+}
+
+const DEFAULT_WINDOW = DEFAULT_POPUP_WINDOW_SIZE;
+
+export function PopupWindows({
+  windows,
+  scale,
+  layout,
+  theme,
+  actions,
+}: {
+  windows: ExtensionPopupWindowView[];
+  scale: number;
+  layout: ChromeLayout;
+  theme: Theme;
+  actions: ExtensionActions;
+}) {
+  return (
+    <>
+      {windows.map((entry, index) => (
+        <PopupWindow
+          key={entry.key}
+          entry={entry}
+          cascade={index}
+          scale={scale}
+          layout={layout}
+          theme={theme}
+          actions={actions}
+        />
+      ))}
+    </>
+  );
+}
+
+// A web address keeps its registrable domain whole and in full colour; the
+// rest is dimmed and gives way first when space runs out.
+export function HeadingText({ heading, fontSize, theme }: { heading: SurfaceHeading; fontSize: number; theme: Theme }) {
+  const text = { fontSize, wrap: false, ellipsis: true, selectable: false } as const;
+  if (heading.kind === "text") {
+    return <Text style={{ ...text, flexGrow: 1, flexBasis: 0 }}>{heading.text}</Text>;
+  }
+  const { before, domain, after } = heading.location;
+  return (
+    <Box style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, alignItems: "center" }}>
+      {before && <Text style={{ ...text, flexShrink: 1, minWidth: 0, color: theme.muted }}>{before}</Text>}
+      <Text style={{ ...text, flexShrink: 0, color: theme.fg }}>{domain}</Text>
+      {after && <Text style={{ ...text, flexShrink: 1000, minWidth: 0, color: theme.muted }}>{after}</Text>}
+    </Box>
+  );
+}
+
+function PopupWindow({
+  entry,
+  cascade,
+  scale,
+  layout,
+  theme,
+  actions,
+}: {
+  entry: ExtensionPopupWindowView;
+  cascade: number;
+  scale: number;
+  layout: ChromeLayout;
+  theme: Theme;
+  actions: ExtensionActions;
+}) {
+  const rem = layout.rem;
+  const view = useRef<WebViewHandle>(null);
+  const [title, setTitle] = useState("");
+  const [url, setUrl] = useState(entry.url);
+  const [moved, setMoved] = useState<{ x: number; y: number } | null>(null);
+  const grab = useRef({ dx: 0, dy: 0 });
+  useEffect(() => {
+    const contents = view.current?.webContents;
+    if (contents) actions.popupWindowMounted(entry.windowId, contents);
+  }, []);
+  const page = layout.page;
+  const headerH = Math.round(rem * 1.7);
+  const radius = Math.round(rem * 0.5);
+  const inset = pageInset(radius, scale);
+  const pageWidth = Math.min(Math.round((entry.width ?? DEFAULT_WINDOW.width) * scale), Math.round(page.width * 0.94) - inset * 2);
+  const bodyH = Math.min(Math.round((entry.height ?? DEFAULT_WINDOW.height) * scale), Math.round(page.height * 0.94) - headerH - inset);
+  const width = pageWidth + inset * 2;
+  const cardH = headerH + bodyH + inset;
+  const offset = Math.round(cascade * rem * 1.5);
+  const centered = {
+    x: page.x + Math.round((page.width - width) / 2) + offset,
+    y: page.y + Math.max(Math.round(rem * 0.5), Math.round((page.height - cardH) / 2)) + offset,
+  };
+  const at = moved ?? centered;
+  const left = clamp(at.x, 0, layout.width - width);
+  const top = clamp(at.y, layout.toolbarHeight, Math.max(layout.toolbarHeight, layout.height - cardH));
+  const drag = (event: DragEvent) => {
+    if (event.phase === "start") grab.current = { dx: event.x - left, dy: event.y - top };
+    else setMoved({ x: event.x - grab.current.dx, y: event.y - grab.current.dy });
+  };
+  return (
+    <>
+      <Shadow x={left} y={top} width={width} height={cardH} radius={radius} rem={rem} />
+      <Box
+        style={{
+          position: "absolute",
+          inset: { top, left },
+          width,
+          height: cardH,
+          flexDirection: "column",
+          cornerRadius: radius,
+          background: theme.overlay,
+          overflow: "hidden",
+        }}
+      >
+        <Box
+          style={{
+            height: headerH,
+            flexShrink: 0,
+            alignItems: "center",
+            gap: rem * 0.5,
+            padding: { left: rem * 0.65, right: rem * 0.35 },
+            cornerRadius: { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 },
+            background: mix(theme.overlay, theme.fg, 0.06),
+            border: { bottom: [1, theme.hairline] },
+          }}
+          onDrag={drag}
+        >
+          <HeadingText heading={popupWindowHeading(url, title, entry)} fontSize={rem * 0.78} theme={theme} />
+          <Box
+            style={{
+              width: rem * 1.15,
+              height: rem * 1.15,
+              alignItems: "center",
+              justifyContent: "center",
+              cornerRadius: rem * 0.3,
+              hoverBackground: theme.hover,
+              flexShrink: 0,
+            }}
+            onClick={() => actions.popupWindowClose(entry.windowId)}
+          >
+            <Icon icon="close" size={rem * 0.8} color={theme.muted} />
+          </Box>
+        </Box>
+        <WebView
+          ref={view}
+          src={entry.url}
+          autoFocus
+          devtools={false}
+          browserWindowOptions={WHITE_PAGE}
+          style={{ width: pageWidth, height: bodyH, margin: { left: inset }, flexShrink: 0 }}
+          onOpenWindow={actions.openWindow}
+          onContextMenu={ignoreContextMenu}
+          onChange={(state) => {
+            setTitle(state.title);
+            setUrl(state.url);
+          }}
+          onPointer={(event) => {
+            if (event.kind === "down") actions.popupWindowFocus(entry.windowId);
+          }}
+        />
+      </Box>
+      <Outline x={left} y={top} width={width} height={cardH} radius={radius} theme={theme} />
+    </>
   );
 }

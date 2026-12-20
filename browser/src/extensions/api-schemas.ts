@@ -472,6 +472,75 @@ export const API_SCHEMAS: ApiSchemas = {
         "type": "function"
       }
     ],
+    "sidePanel.close": [
+      {
+        "$ref": "sidePanel.CloseOptions",
+        "name": "options"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.getLayout": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.getOptions": [
+      {
+        "$ref": "sidePanel.GetPanelOptions",
+        "name": "options"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.getPanelBehavior": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.open": [
+      {
+        "$ref": "sidePanel.OpenOptions",
+        "name": "options"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.setOptions": [
+      {
+        "$ref": "sidePanel.PanelOptions",
+        "name": "options"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "sidePanel.setPanelBehavior": [
+      {
+        "$ref": "sidePanel.PanelBehavior",
+        "name": "behavior"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
     "tabs.captureVisibleTab": [
       {
         "minimum": -2,
@@ -877,6 +946,77 @@ export const API_SCHEMAS: ApiSchemas = {
         "type": "function"
       }
     ],
+    "windows.create": [
+      {
+        "name": "createData",
+        "optional": true,
+        "properties": {
+          "focused": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "height": {
+            "minimum": 0,
+            "optional": true,
+            "type": "integer"
+          },
+          "incognito": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "left": {
+            "optional": true,
+            "type": "integer"
+          },
+          "setSelfAsOpener": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "windows.WindowState",
+            "optional": true
+          },
+          "tabId": {
+            "minimum": 0,
+            "optional": true,
+            "type": "integer"
+          },
+          "top": {
+            "optional": true,
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "windows.CreateType",
+            "optional": true
+          },
+          "url": {
+            "choices": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "optional": true
+          },
+          "width": {
+            "minimum": 0,
+            "optional": true,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
     "windows.get": [
       {
         "minimum": -2,
@@ -923,6 +1063,66 @@ export const API_SCHEMAS: ApiSchemas = {
         "$ref": "windows.QueryOptions",
         "name": "queryOptions",
         "optional": true
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "windows.remove": [
+      {
+        "minimum": 0,
+        "name": "windowId",
+        "type": "integer"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "windows.update": [
+      {
+        "minimum": -2,
+        "name": "windowId",
+        "type": "integer"
+      },
+      {
+        "name": "updateInfo",
+        "properties": {
+          "drawAttention": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "focused": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "height": {
+            "minimum": 0,
+            "optional": true,
+            "type": "integer"
+          },
+          "left": {
+            "optional": true,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "windows.WindowState",
+            "optional": true
+          },
+          "top": {
+            "optional": true,
+            "type": "integer"
+          },
+          "width": {
+            "minimum": 0,
+            "optional": true,
+            "type": "integer"
+          }
+        },
+        "type": "object"
       },
       {
         "name": "callback",
@@ -1038,6 +1238,76 @@ export const API_SCHEMAS: ApiSchemas = {
       },
       "type": "object"
     },
+    "sidePanel.CloseOptions": {
+      "properties": {
+        "tabId": {
+          "name": "tabId",
+          "optional": true,
+          "type": "integer"
+        },
+        "windowId": {
+          "name": "windowId",
+          "optional": true,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "sidePanel.GetPanelOptions": {
+      "properties": {
+        "tabId": {
+          "name": "tabId",
+          "optional": true,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "sidePanel.OpenOptions": {
+      "properties": {
+        "tabId": {
+          "name": "tabId",
+          "optional": true,
+          "type": "integer"
+        },
+        "windowId": {
+          "name": "windowId",
+          "optional": true,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "sidePanel.PanelBehavior": {
+      "properties": {
+        "openPanelOnActionClick": {
+          "name": "openPanelOnActionClick",
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "sidePanel.PanelOptions": {
+      "properties": {
+        "enabled": {
+          "name": "enabled",
+          "optional": true,
+          "type": "boolean"
+        },
+        "path": {
+          "name": "path",
+          "optional": true,
+          "type": "string"
+        },
+        "tabId": {
+          "name": "tabId",
+          "optional": true,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "tabs.TabStatus": {
       "enum": [
         "unloaded",
@@ -1057,6 +1327,14 @@ export const API_SCHEMAS: ApiSchemas = {
       ],
       "type": "string"
     },
+    "windows.CreateType": {
+      "enum": [
+        "normal",
+        "popup",
+        "panel"
+      ],
+      "type": "string"
+    },
     "windows.QueryOptions": {
       "properties": {
         "populate": {
@@ -1072,6 +1350,16 @@ export const API_SCHEMAS: ApiSchemas = {
         }
       },
       "type": "object"
+    },
+    "windows.WindowState": {
+      "enum": [
+        "normal",
+        "minimized",
+        "maximized",
+        "fullscreen",
+        "locked-fullscreen"
+      ],
+      "type": "string"
     },
     "windows.WindowType": {
       "enum": [

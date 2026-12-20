@@ -45,7 +45,7 @@ export const API_SPEC = {
     ],
   },
   windows: {
-    methods: ["get", "getCurrent", "getLastFocused", "getAll", "closeSelf"],
+    methods: ["get", "getCurrent", "getLastFocused", "getAll", "create", "update", "remove", "closeSelf"],
     events: ["onCreated", "onRemoved", "onFocusChanged", "onBoundsChanged"],
   },
   management: {
@@ -89,6 +89,10 @@ export const API_SPEC = {
       "getUserSettings",
     ],
     events: ["onClicked", "onUserSettingsChanged"],
+  },
+  sidePanel: {
+    methods: ["setOptions", "getOptions", "setPanelBehavior", "getPanelBehavior", "open", "close", "getLayout"],
+    events: ["onOpened", "onClosed"],
   },
 } satisfies Record<string, ApiNamespace>;
 

@@ -502,6 +502,10 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     pageAction.hide = method("action.disable");
   }
 
+  gated("sidePanel", () => has("sidePanel"), () => {
+    namespace("sidePanel", { methods: spec.sidePanel.methods, events: spec.sidePanel.events });
+  });
+
   // Without the permission Chrome only exposes the calls about the extension itself.
   namespace(
     "management",

@@ -1,6 +1,7 @@
 import type { ExtensionService } from "../service";
 import { installManagement } from "./management";
 import { installRuntime } from "./runtime";
+import { installSidePanel } from "./side-panel";
 import { installTabs } from "./tabs";
 import { installWindows } from "./windows";
 
@@ -11,4 +12,5 @@ export function installApis(service: ExtensionService) {
   installWindows(service);
   installManagement(service);
   installRuntime(service);
+  installSidePanel(service);
 }
