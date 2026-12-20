@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Dock panel</title><style>
+body{margin:0;padding:14px;font:16px sans-serif;background:#e8f5e9;color:#1b5e20}
+.button{display:block;height:40px;margin:8px 0;color:#fff;font-weight:bold;line-height:40px;text-align:center;cursor:pointer;border-radius:6px;text-decoration:none}
+#pin{background:#2e7d32}#web{background:#00897b}#close{background:#c62828}
+#tab{font-size:22px;font-weight:bold;margin:8px 0 14px}
+</style></head>
+<body>
+<div>Global panel, active tab:</div>
+<div id="tab">?</div>
+<div class="button" id="pin">Only this tab</div>
+<a class="button" id="web" href="about:blank">Open web page</a>
+<div class="button" id="close">Close</div>
+<script src="panel.js"></script>
+</body>
+</html>
