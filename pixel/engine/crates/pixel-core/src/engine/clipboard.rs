@@ -239,7 +239,7 @@ impl ClipboardFlows {
         let (mime, stage, wait) = match image {
             _ if offered(TEXT_MIME) => (TEXT_MIME, TypedPasteStage::Text, 5),
             Some(&(mime, ext)) => (mime, TypedPasteStage::Data { ext }, 20),
-            None if mimes.iter().any(|mime| mime.starts_with("image/")) => return self.request_paste(host, view, node),
+            None if !primary && mimes.iter().any(|mime| mime.starts_with("image/")) => return self.request_paste(host, view, node),
             None => return,
         };
         match host.read_clipboard(ClipboardRead::Item { mime, password, primary }) {

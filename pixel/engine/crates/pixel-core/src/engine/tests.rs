@@ -914,6 +914,24 @@ fn an_image_type_the_engine_cannot_decode_from_a_terminal_paste_event_is_read_fr
 }
 
 #[test]
+fn an_image_type_the_engine_cannot_decode_from_the_primary_selection_does_not_paste_the_clipboard_image() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(SystemClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let primary = crate::backend::Event::ClipboardPaste { mimes: vec!["image/avif".into()], password: None, primary: true };
+    let mut events = send(&mut engine, primary);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        events.extend(pump(&mut engine));
+    }
+    assert!(reads.lock().unwrap().is_empty());
+    assert!(!events.iter().any(|event| matches!(event, EngineEvent::PasteImage { .. })), "{events:?}");
+}
+
+#[test]
 fn an_empty_text_reply_from_a_terminal_paste_event_keeps_the_selection() {
     let reads = ClipReads::default();
     let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
