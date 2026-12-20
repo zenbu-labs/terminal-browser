@@ -471,7 +471,9 @@ test("uBlock Origin Lite loads unpacked and its service worker keeps running", a
       return out;
     })()`);
     console.log("uBOL probe:", JSON.stringify(probe));
-    console.log("uBOL errors:", JSON.stringify(JSON.parse(await browser.cli(["list", "--json"]))[0].errors, null, 1));
+    const errors = JSON.parse(await browser.cli(["list", "--json"]))[0].errors;
+    console.log("uBOL errors:", JSON.stringify(errors, null, 1));
+    expect(errors).toEqual([]);
     await pause(PAUSE_MS * 3);
     const contexts = await evaluate(browser.cdpPort, page("dashboard.html"), "chrome.runtime.getContexts({}).then((all) => all.map((c) => c.contextType))");
     console.log("uBOL contexts:", JSON.stringify(contexts));

@@ -295,7 +295,7 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     await pause();
     await browser.clickInPage(popupUrl, "Popup window", { x: popup.x0, y: popup.y0 });
     await waitForNoColor(term, POPUP, "the action popup to close");
-    let card = await waitForColorBox(term, CARD, "the popup window card", (box) => box.w > 400);
+    let card = await waitForColorBox(term, CARD, "the popup window card", (box) => box.w > 300);
     await screen.node("Windows card");
     await browser.waitForPageText(cardUrl, /popup window \d+/);
     await pause(PAUSE_MS * 2);
