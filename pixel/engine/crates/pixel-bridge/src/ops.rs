@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use pixel_core::{
     Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
-    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MenuMode, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
@@ -140,8 +140,11 @@ enum Op {
         #[serde(default)]
         view: usize,
     },
-    SetDefaultMenu {
-        on: bool,
+    SetMenuMode {
+        mode: MenuModeOp,
+    },
+    ChooseMenuItem {
+        key: Option<String>,
     },
     SetFocusClick {
         on: bool,
@@ -910,6 +913,24 @@ fn overflow(value: Option<&str>) -> Overflow {
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MenuModeOp {
+    Off,
+    Draw,
+    Delegate,
+}
+
+impl From<MenuModeOp> for MenuMode {
+    fn from(mode: MenuModeOp) -> Self {
+        match mode {
+            MenuModeOp::Off => MenuMode::Off,
+            MenuModeOp::Draw => MenuMode::Draw,
+            MenuModeOp::Delegate => MenuMode::Delegate,
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum AxisDto {
@@ -1257,7 +1278,10 @@ fn apply_op(
             engine.set_inspect_view(view);
             engine.set_inspect_mode(on);
         }
-        Op::SetDefaultMenu { on } => engine.set_default_menu(on),
+        Op::SetMenuMode { mode } => engine.set_menu_mode(mode.into()),
+        Op::ChooseMenuItem { key } => {
+            let _ = engine.choose_menu_item(key.as_deref());
+        }
         Op::SetFocusClick { on } => engine.set_focus_click(on),
         Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
         Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),

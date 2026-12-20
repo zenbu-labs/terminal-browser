@@ -29,7 +29,7 @@ pub use overlay::HighlightArea;
 
 use crate::backend::{Backend, HostColors, Metrics};
 use crate::logging;
-use crate::menu::MenuController;
+use crate::menu::{MenuController, MenuEntry, MenuMode};
 use crate::profiler::ProfileData;
 use crate::scroll::ScrollProfile;
 use crate::style::Color;
@@ -165,6 +165,12 @@ pub enum EngineEvent {
     },
     Colors {
         colors: HostColors,
+    },
+    Menu {
+        view: usize,
+        entries: Vec<MenuEntry>,
+        x: f32,
+        y: f32,
     },
     Inspect {
         view: usize,
@@ -312,7 +318,7 @@ pub struct Engine {
     host_visible: bool,
     reveal_hold: Option<Instant>,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
-    default_menu: bool,
+    menu_mode: MenuMode,
     copy_on_select: bool,
     shader_fps: f32,
     menu: MenuController,
@@ -420,7 +426,7 @@ impl Engine {
             host_visible: true,
             reveal_hold: None,
             profile: info.device.scroll.clone(),
-            default_menu: false,
+            menu_mode: MenuMode::Off,
             copy_on_select: false,
             shader_fps: 0.0,
             menu: MenuController::default(),
@@ -523,10 +529,13 @@ impl Engine {
         }
     }
 
-    pub fn set_default_menu(&mut self, enabled: bool) {
-        self.default_menu = enabled;
-        if !enabled {
+    pub fn set_menu_mode(&mut self, mode: MenuMode) {
+        self.menu_mode = mode;
+        if mode != MenuMode::Draw {
             self.close_menu();
+        }
+        if mode != MenuMode::Delegate {
+            self.menu.dismiss_delegated();
         }
     }
 

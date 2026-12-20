@@ -773,7 +773,7 @@ impl PixelEngine {
         self.thread = Some(std::thread::spawn(move || {
             let cell = cell;
             let mut engine = cell.0;
-            engine.set_default_menu(true);
+            engine.set_menu_mode(pixel_core::MenuMode::Draw);
             let mut ids: Vec<IdMap> = (0..engine.comp.views.len())
                 .map(|view| IdMap::new(engine.comp.views[view].tree.root()))
                 .collect();
