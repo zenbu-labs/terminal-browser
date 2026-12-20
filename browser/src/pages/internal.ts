@@ -20,7 +20,7 @@ type InternalMethod<H extends InternalHost> = (typeof INTERNAL_API)[H][number];
 // The calls a page may make on its own, e.g. as it loads. Every other call
 // changes something, so it needs the user's click or keypress in the page first.
 export const CALLS_WITHOUT_USER_ACTIVATION: { [H in InternalHost]: readonly InternalMethod<H>[] } = {
-  extensions: ["list", "developerMode", "completePath"],
+  extensions: ["list", "developerMode", "completePath", "importFind", "importInstall"],
 };
 
 function preloadPath(): string {

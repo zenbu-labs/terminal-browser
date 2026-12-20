@@ -59,6 +59,7 @@ export function pageStyles(theme: Theme | null): string {
   button.fixed-status { min-width: calc(10ch + 22px); }
   button.fixed-shortcut { min-width: calc(17ch + 22px); }
   button.recording { border-color: var(--accent); color: var(--accent); }
+  button.fixed-import { min-width: calc(11ch + 22px); }
   h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
   h2 { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 6px; }
   section + section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--hairline); }

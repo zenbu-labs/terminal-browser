@@ -1,4 +1,4 @@
-import { getExtension, listExtensions, readManifestFile } from "shared";
+import { getExtension, listExtensions, newPermissionWarnings, readManifestFile } from "shared";
 import type { ExtensionRecord } from "shared";
 
 import { extensionIcon } from "../action";
@@ -91,6 +91,19 @@ export function installManagement(service: ExtensionService) {
     "management.setEnabled",
     async (caller, id, enabled) => {
       const record = find(id);
+      if (enabled && record.disabledReason === "permissions_increase") {
+        if (!hasUserGesture(caller)) {
+          // fixme: placeholder copy
+          throw new Error("Re-enabling an extension disabled due to permissions increase requires a user gesture.");
+        }
+        const window = service.currentWindow(caller);
+        const accepted = window
+          ? await window.host.prompt({ kind: "permissions", extensionId: record.id, name: record.name, icon: null, warnings: newPermissionWarnings(record.id, readManifestFile(record.path)) })
+          : false;
+        // fixme: placeholder copy
+        if (!accepted) throw new Error("The user did not accept the re-enable dialog.");
+        return service.installer.acceptNewPermissions(record.id);
+      }
       if (record.enabled === Boolean(enabled)) return;
       if (!enabled && record.id === caller.extension.id) {
         setTimeout(() => void manager.setEnabled(record.id, false).catch(() => {}), 0);

@@ -1,4 +1,5 @@
 import { api, backLink, bytes, h, linkButton, live, mount, toggle } from "./dom.js";
+import { startImportPage } from "./extensions-import.js";
 
 // fixme: placeholder copy
 const COPY = {
@@ -35,6 +36,11 @@ const COPY = {
   removeExtension: "Remove extension",
   notFound: "This extension isn't installed",
   enabled: "On",
+  update: "Update",
+  updating: "Updating…",
+  updated: (count) => (count === 0 ? "Up to date" : `Updated ${count}`),
+  needsApproval: "Needs approval",
+  import: "Import",
 };
 
 // fixme: placeholder copy
@@ -55,6 +61,7 @@ const state = {
   loadError: "",
   loadPath: "",
   confirming: null,
+  updateStatus: "",
   error: "",
   recording: null,
 };
@@ -63,6 +70,7 @@ const MAC = navigator.platform.startsWith("Mac");
 const onShortcutsPage = location.pathname.startsWith("/shortcuts");
 
 const detailsId = new URLSearchParams(location.search).get("id");
+const UPDATE_RESULT_MS = 2000;
 
 async function load() {
   try {
@@ -198,6 +206,22 @@ async function submitLoad(path) {
 function developerButtons() {
   return [
     h("button", { id: "load-unpacked", onclick: () => { state.loadOpen = !state.loadOpen; state.loadError = ""; render(); } }, COPY.loadUnpacked),
+    h("button", {
+      class: "fixed-status",
+      disabled: Boolean(state.updateStatus),
+      onclick: () => run(async () => {
+        state.updateStatus = COPY.updating;
+        render();
+        try {
+          state.updateStatus = COPY.updated(await api.update());
+          render();
+          await new Promise((resolve) => setTimeout(resolve, UPDATE_RESULT_MS));
+        } finally {
+          state.updateStatus = "";
+          render();
+        }
+      }),
+    }, state.updateStatus || COPY.update),
   ];
 }
 
@@ -237,6 +261,9 @@ function extensionRow(extension) {
       " ",
       h("span", { class: "muted" }, extension.version),
       errors ? [" ", h("a", { class: "badge", href: `terminal-browser://extensions/?id=${extension.id}` }, COPY.errors(errors))] : null,
+      extension.disabledReason === "permissions_increase"
+        ? [" ", h("button", { class: "link", onclick: () => run(() => api.setEnabled(extension.id, true)) }, COPY.needsApproval)]
+        : null,
     ),
     h(
       "div",
@@ -250,7 +277,10 @@ function extensionRow(extension) {
 }
 
 // Links other extension pages (like keyboard shortcuts) add to the bar under the title.
-const pageLinks = [{ href: "terminal-browser://extensions/shortcuts", label: SHORTCUTS_COPY.title }];
+const pageLinks = [
+  { href: "terminal-browser://extensions/shortcuts", label: SHORTCUTS_COPY.title },
+  { href: "terminal-browser://extensions/import", label: COPY.import },
+];
 
 function listView() {
   return [
@@ -302,7 +332,7 @@ function detailsView() {
   rows.push([
     COPY.source,
     extension.source === "webstore"
-      ? h("span", null, COPY.webStore)
+      ? linkButton(COPY.webStore, () => run(() => api.openUrl(`https://chromewebstore.google.com/detail/${extension.id}`)))
       : h("span", null, COPY.unpacked, h("br"), h("span", { class: "muted" }, extension.path)),
   ]);
   rows.push(["", removeButton(extension, COPY.removeExtension)]);
@@ -430,4 +460,5 @@ function render() {
   else mount(detailsId ? detailsView() : listView());
 }
 
-live(load);
+if (location.pathname.startsWith("/import")) startImportPage();
+else live(load);

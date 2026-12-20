@@ -7,6 +7,7 @@ export interface ExtensionCommand {
   action: string;
   id?: string;
   dir?: string;
+  previousVersion?: string;
 }
 
 function requireId(message: ExtensionCommand): string {
@@ -26,6 +27,15 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
     case "reconcile":
       await service.reconcile();
       return null;
+    case "installed": {
+      const record = getExtension(requireId(message));
+      if (!record?.enabled) {
+        service.changed();
+        return null;
+      }
+      await service.manager.start(record, message.previousVersion ? "update" : "install", message.previousVersion);
+      return null;
+    }
     case "load": {
       // fixme: placeholder copy
       if (!message.dir) throw new Error("load needs a directory");
@@ -49,9 +59,12 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
     case "remove":
       await service.manager.remove(requireId(message));
       return null;
-    case "enable":
-      await service.manager.setEnabled(requireId(message), true);
+    case "enable": {
+      const id = requireId(message);
+      if (getExtension(id)?.disabledReason === "permissions_increase") await service.installer.acceptNewPermissions(id);
+      else await service.manager.setEnabled(id, true);
       return null;
+    }
     case "disable":
       await service.manager.setEnabled(requireId(message), false);
       return null;
@@ -63,6 +76,9 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
       else if (updateExtension(id, { pinned })) service.changed();
       return null;
     }
+    case "update":
+      if (message.id) requireId(message);
+      return service.installer.update(message.id);
     default:
       // fixme: placeholder copy
       throw new Error(`unknown extensions action ${message.action}`);

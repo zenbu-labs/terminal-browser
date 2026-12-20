@@ -24,6 +24,8 @@ import { OmniboxStore } from "./api/omnibox";
 import { CommandStore } from "./commands";
 import { EventHub } from "./events";
 import type { EventFilterMatch } from "./events";
+import { Importer } from "./import";
+import { Installer } from "./install";
 import { ExtensionManager } from "./manage";
 import { LoadedExtension, allowsFileAccess } from "./loaded";
 import { MenuStore } from "./menus";
@@ -79,6 +81,8 @@ export class ExtensionService {
   readonly events: EventHub;
   readonly actions: ActionStore;
   readonly manager: ExtensionManager;
+  readonly installer: Installer;
+  readonly importer: Importer;
   readonly senderTabs: SenderTabs;
   readonly menus: MenuStore;
   readonly commands: CommandStore;
@@ -112,12 +116,15 @@ export class ExtensionService {
     this.events = new EventHub(session, this.router, (id) => this.loaded.has(id));
     this.actions = new ActionStore(this);
     this.manager = new ExtensionManager(this);
+    this.installer = new Installer(this);
+    this.importer = new Importer(this);
     this.senderTabs = new SenderTabs(this);
     this.menus = new MenuStore(this);
     this.commands = new CommandStore(this);
     this.omnibox = new OmniboxStore(this);
     this.sidePanels = new SidePanelStore(this);
     this.popupWindows = new PopupWindowStore(this);
+    session.registerPreloadScript({ type: "frame", filePath: preloadPath("chrome-web-store-preload.js") });
     listenForUserActivation();
     this.ready = this.loadAll();
   }
