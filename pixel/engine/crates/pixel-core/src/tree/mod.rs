@@ -3502,6 +3502,14 @@ impl Tree {
         selected
     }
 
+    pub fn doc_restore(&mut self, saved: DocSelection) -> bool {
+        let restored = self.with_doc(|doc, tree| doc.restore(tree, saved));
+        if restored {
+            self.selection_moved = true;
+        }
+        restored
+    }
+
     pub fn doc_collapse(&mut self) -> bool {
         let (had, changed) = if self.doc.has_selection() {
             self.with_doc(|doc, tree| doc.collapse(tree))

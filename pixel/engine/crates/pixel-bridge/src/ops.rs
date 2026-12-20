@@ -1726,9 +1726,11 @@ mod paste_tests {
 
         let items = handed_off_items(&prompt.send(vec![right_click()]));
         assert!(items.contains(&("menu:cut".into(), true)), "{items:?}");
+        let press = |kind| Event::Mouse(pixel_core::Mouse { kind, button: pixel_core::MouseButton::Left, mods: Mods::default(), x: 10, y: 10 });
+        prompt.send(vec![press(pixel_core::MouseKind::Down), press(pixel_core::MouseKind::Up)]);
         prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:cut"}"#);
         prompt.pump();
-        assert_eq!(prompt.text(), "");
+        assert_eq!(prompt.text(), "", "the selection from when the menu opened is cut, even after a click collapsed it");
 
         prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:undo"}"#);
         prompt.pump();

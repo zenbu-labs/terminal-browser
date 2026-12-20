@@ -811,11 +811,13 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           bridge.push(APP_VIEW, { op: "chooseMenuItem", key });
           bridge.flush();
         };
+        // The app usually closes its menu in the same click; run the choice once that menu is gone so Select All does not reach into it.
+        const sendAfterClose = (key: string | null) => setTimeout(() => send(key), 0);
         if (items.length === 0) {
           send(null);
           break;
         }
-        options.onDefaultMenu({ x: event.x!, y: event.y!, items, choose: (key) => send(key), dismiss: () => send(null) });
+        options.onDefaultMenu({ x: event.x!, y: event.y!, items, choose: (key) => sendAfterClose(key), dismiss: () => sendAfterClose(null) });
         break;
       }
       case "paste": {

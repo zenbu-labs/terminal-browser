@@ -131,9 +131,15 @@ struct OpenMenu {
 pub(crate) struct DelegatedMenu {
     pub(crate) view: usize,
     pub(crate) input: Option<NodeId>,
-    pub(crate) selected_text: Option<String>,
+    pub(crate) input_selection: Option<SavedInputSelection>,
+    pub(crate) doc_selection: Option<crate::selection::DocSelection>,
     target: Option<NodeId>,
     at: (f32, f32),
+}
+
+pub(crate) struct SavedInputSelection {
+    pub(crate) text: String,
+    pub(crate) range: std::ops::Range<usize>,
 }
 
 pub(crate) struct MenuContents {
@@ -248,10 +254,17 @@ impl MenuController {
         include_inspect: bool,
     ) -> MenuContents {
         let contents = menu_contents(tree, at, include_inspect);
+        let input_selection = contents.input.and_then(|id| tree.input(id)).and_then(|input| {
+            Some(SavedInputSelection {
+                range: input.selection()?,
+                text: input.text().to_string(),
+            })
+        });
         self.delegated = (!contents.entries.is_empty()).then(|| DelegatedMenu {
             view,
             input: contents.input,
-            selected_text: tree.doc_selected_text(),
+            input_selection,
+            doc_selection: tree.doc_selection(),
             target: tree.hit_any(at.0, at.1),
             at,
         });

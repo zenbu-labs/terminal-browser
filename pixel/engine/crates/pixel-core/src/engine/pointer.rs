@@ -4,7 +4,6 @@ use std::time::Instant;
 use super::{DragPhase, Engine, EngineEvent, FOCUS_CLICK_POINTER_WINDOW};
 use crate::backend::Event;
 use crate::menu::{MenuClick, MenuMode};
-use crate::text_input::InputAction;
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
 use crate::tree::{HitTarget, NodeId};
@@ -557,20 +556,25 @@ impl Engine {
             MenuClick::Action(action) => match menu.input {
                 Some(input) if self.comp.views[menu.view].tree.input(input).is_some() => {
                     self.set_focus(menu.view, Some(input));
+                    let tree = &mut self.comp.views[menu.view].tree;
+                    if let Some(saved) = menu.input_selection
+                        && let Some(field) = tree.input_mut(input)
+                        && field.text() == saved.text
+                    {
+                        field.set_cursor(saved.range.start, false);
+                        field.set_cursor(saved.range.end, true);
+                        tree.invalidate(input, crate::tree::Invalidation::Paint);
+                    }
                     self.apply_input_action(action, &mut out)?;
                 }
                 Some(_) => {}
-                None => match action {
-                    InputAction::Copy => {
-                        if let Some(text) = menu.selected_text {
-                            self.backend.write_clipboard(&text)?;
-                        }
+                None => {
+                    self.active_view = menu.view;
+                    if let Some(saved) = menu.doc_selection {
+                        self.comp.views[menu.view].tree.doc_restore(saved);
                     }
-                    _ => {
-                        self.active_view = menu.view;
-                        self.apply_doc_action(action)?;
-                    }
-                },
+                    self.apply_doc_action(action)?;
+                }
             },
             MenuClick::Devtools { target, at } => {
                 if let Some(node) = target {

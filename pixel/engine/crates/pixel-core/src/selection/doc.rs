@@ -281,6 +281,18 @@ impl DocSelectionState {
         true
     }
 
+    pub(crate) fn restore(&mut self, doc: &impl DocLayout, saved: DocSelection) -> bool {
+        let valid = |pos: DocPos| doc.text_of(pos.node).is_some_and(|t| t.is_char_boundary(pos.offset));
+        if !valid(saved.anchor) || !valid(saved.focus) {
+            return false;
+        }
+        self.selection = Some(saved);
+        self.selecting = false;
+        self.goal_x = None;
+        self.scope = None;
+        true
+    }
+
     pub(crate) fn collapse(&mut self, doc: &impl DocLayout) -> (bool, bool) {
         let had = self.range(doc).is_some();
         let changed = self.selection.take().is_some();
