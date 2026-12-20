@@ -2146,7 +2146,7 @@ class Session {
       return true;
     };
     if (step) {
-      if (path.length === 0) path.push(-1);
+      if (path.length === 0) path.push(step > 0 ? -1 : rows.length);
       let at = path[path.length - 1];
       for (let tries = 0; tries < rows.length; tries++) {
         at = (at + step + rows.length) % rows.length;
