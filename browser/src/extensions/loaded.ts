@@ -6,6 +6,38 @@ import { canonicalUrl } from "../canonical-url";
 import type { CanonicalUrl } from "../canonical-url";
 
 const USER_GESTURE_MS = 5_000;
+const PAGE_SCHEMES = new Set(["http:", "https:", "file:", "ftp:", "ws:", "wss:", "chrome:", "chrome-extension:", "filesystem:", "data:", "uuid-in-package:"]);
+const WEBSTORE_HOSTS = ["chrome.google.com", "chromewebstore.google.com"];
+
+// fixme: placeholder copy
+export const CANNOT_ACCESS_PAGE = "Cannot access contents of the page. Extension manifest must request permission to access the respective host.";
+
+function cannotAccess(url: string, hasTabs: boolean): string {
+  // fixme: placeholder copy
+  return hasTabs ? `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.` : CANNOT_ACCESS_PAGE;
+}
+
+// Chromium's PermissionsData::IsRestrictedUrl: no host permission reaches these.
+// Returns Chrome's error for the page, or null when it isn't restricted.
+export function restrictedUrlError(url: string, extensionId: string, hasTabs: boolean): string | null {
+  if (url === "about:blank" || url === "about:srcdoc") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return cannotAccess(url, hasTabs);
+  }
+  if (!PAGE_SCHEMES.has(parsed.protocol)) return cannotAccess(url, hasTabs);
+  if (WEBSTORE_HOSTS.some((host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`))) {
+    // fixme: placeholder copy
+    return "The extensions gallery cannot be scripted.";
+  }
+  // fixme: placeholder copy
+  if (parsed.protocol === "chrome:") return "Cannot access a chrome:// URL";
+  // fixme: placeholder copy
+  if (parsed.protocol === "chrome-extension:" && parsed.host !== extensionId) return "Cannot access a chrome-extension:// URL of different extension";
+  return null;
+}
 
 // Chrome lets extensions the user loaded unpacked read file:// URLs from the start.
 export function allowsFileAccess(record: ExtensionRecord): boolean {
@@ -91,6 +123,21 @@ export class LoadedExtension {
     if (this.isOwnUrl(parsed)) return true;
     if (parsed.scheme === "file" && !this.allowsFileAccess) return false;
     return this.hostAccess.some((pattern) => patternMatches(pattern, parsed.href));
+  }
+
+  pageAccessError(url: string): string | null {
+    const hasTabs = this.hasApiPermission("tabs");
+    const restricted = restrictedUrlError(url, this.id, hasTabs);
+    if (restricted) return restricted;
+    const parsed = canonicalUrl(url);
+    if (parsed && !this.isOwnUrl(parsed) && this.hasHostAccess(url)) return null;
+    return cannotAccess(url, hasTabs);
+  }
+
+  // The pages Chromium's ContentWatcher reports CSS matches from: those the extension could run on once granted activeTab.
+  couldRunOn(url: string): boolean {
+    if (restrictedUrlError(url, this.id, false)) return false;
+    return canonicalUrl(url)?.scheme !== "file" || this.allowsFileAccess;
   }
 
   private isOwnUrl(url: CanonicalUrl): boolean {

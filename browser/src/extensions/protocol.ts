@@ -23,7 +23,9 @@ export const API_SPEC = {
       "remove",
       "reload",
       "duplicate",
+      "move",
       "highlight",
+      "discard",
       "goBack",
       "goForward",
       "captureVisibleTab",
@@ -31,6 +33,8 @@ export const API_SPEC = {
       "setZoom",
       "getZoomSettings",
       "detectLanguage",
+      "group",
+      "ungroup",
     ],
     events: [
       "onCreated",
@@ -66,8 +70,18 @@ export const API_SPEC = {
     events: ["onInstalled", "onUninstalled", "onEnabled", "onDisabled"],
   },
   runtime: {
-    methods: ["openOptionsPage", "setUninstallURL", "requestUpdateCheck", "watchSenderTabs"],
-    events: ["onInstalled", "onStartup", "senderTabs"],
+    methods: [
+      "openOptionsPage",
+      "setUninstallURL",
+      "requestUpdateCheck",
+      "watchSenderTabs",
+      "getContexts",
+      "sendNativeMessage",
+      "nativeConnect",
+      "nativePost",
+      "nativeDisconnect",
+    ],
+    events: ["onInstalled", "onStartup", "senderTabs", "nativeMessage", "nativeDisconnect"],
   },
   action: {
     methods: [
@@ -89,6 +103,90 @@ export const API_SPEC = {
       "getUserSettings",
     ],
     events: ["onClicked", "onUserSettingsChanged"],
+  },
+  notifications: {
+    methods: ["create", "update", "clear", "getAll", "getPermissionLevel"],
+    events: ["onClosed", "onClicked", "onButtonClicked", "onPermissionLevelChanged", "onShowSettings"],
+  },
+  permissions: {
+    methods: ["contains", "getAll"],
+    events: ["onAdded", "onRemoved"],
+  },
+  cookies: {
+    methods: ["get", "getAll", "set", "remove", "getAllCookieStores"],
+    events: ["onChanged"],
+  },
+  webNavigation: {
+    methods: ["getFrame", "getAllFrames"],
+    events: [
+      "onBeforeNavigate",
+      "onCommitted",
+      "onDOMContentLoaded",
+      "onCompleted",
+      "onErrorOccurred",
+      "onCreatedNavigationTarget",
+      "onReferenceFragmentUpdated",
+      "onTabReplaced",
+      "onHistoryStateUpdated",
+    ],
+  },
+  tabGroups: {
+    methods: ["get", "query", "update", "move"],
+    events: ["onCreated", "onUpdated", "onMoved", "onRemoved"],
+  },
+  browsingData: {
+    methods: [
+      "remove",
+      "removeAppcache",
+      "removeCache",
+      "removeCacheStorage",
+      "removeCookies",
+      "removeDownloads",
+      "removeFileSystems",
+      "removeFormData",
+      "removeHistory",
+      "removeIndexedDB",
+      "removeLocalStorage",
+      "removePasswords",
+      "removePluginData",
+      "removeServiceWorkers",
+      "removeWebSQL",
+      "settings",
+    ],
+    events: [],
+  },
+  search: {
+    methods: ["query"],
+    events: [],
+  },
+  topSites: {
+    methods: ["get"],
+    events: [],
+  },
+  pageCapture: {
+    methods: ["saveAsMHTML"],
+    events: [],
+  },
+  declarativeContent: {
+    methods: ["addRules", "getRules", "removeRules"],
+    events: ["inject"],
+  },
+  tts: {
+    methods: ["speak", "stop", "pause", "resume", "isSpeaking", "getVoices"],
+    events: ["onEvent", "onVoicesChanged"],
+  },
+  ttsEngine: {
+    methods: ["updateVoices", "sendTtsEvent", "sendTtsAudio", "updateLanguage"],
+    events: [
+      "onSpeak",
+      "onSpeakWithAudioStream",
+      "onStop",
+      "onPause",
+      "onResume",
+      "onInstallLanguageRequest",
+      "onUninstallLanguageRequest",
+      "onLanguageStatusRequest",
+    ],
   },
 } satisfies Record<string, ApiNamespace>;
 

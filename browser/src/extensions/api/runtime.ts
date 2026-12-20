@@ -1,8 +1,10 @@
 import { optionsPage } from "../manifest";
+import { NativeMessaging } from "../native-messaging";
 import type { ExtensionService } from "../service";
 
 export function installRuntime(service: ExtensionService) {
   const { router } = service;
+  const native = new NativeMessaging(service);
 
   router.handle("runtime.openOptionsPage", (caller) => {
     const page = optionsPage(caller.extension.manifest);
@@ -29,6 +31,12 @@ export function installRuntime(service: ExtensionService) {
   router.handle("extension.isAllowedFileSchemeAccess", (caller) => caller.extension.allowsFileAccess);
   router.handle("extension.isAllowedIncognitoAccess", () => false);
   router.handle("extension.setUpdateUrlData", () => undefined);
+
+  const permission = "nativeMessaging";
+  router.handle("runtime.sendNativeMessage", (caller, name, message) => native.sendOnce(caller, name, message), { permission });
+  router.handle("runtime.nativeConnect", (caller, portId, name) => native.connect(caller, portId, name), { permission });
+  router.handle("runtime.nativePost", (caller, portId, message) => native.post(caller, portId, message), { permission });
+  router.handle("runtime.nativeDisconnect", (caller, portId) => native.disconnect(caller, portId), { permission });
 }
 
 function safeProtocol(url: string): string {

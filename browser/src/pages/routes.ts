@@ -15,7 +15,7 @@ const NOT_FOUND = "Not found";
 
 export function routeInternalPage(url: URL, context: PageContext): Response | Promise<Response> {
   const host = canonicalUrl(url.href)?.host ?? url.host;
-  if (host === "start") return renderStartPage(url, context);
+  if (host === "start" || host === "newtab") return renderStartPage(url, context);
   if (Object.prototype.hasOwnProperty.call(CLIENT_PAGES, host)) {
     const page = host as keyof typeof CLIENT_PAGES;
     return pageHtml({ title: CLIENT_PAGES[page], theme: context.theme, script: page });

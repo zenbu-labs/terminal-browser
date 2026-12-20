@@ -8,7 +8,7 @@ import type { ExtensionService } from "../extensions/service";
 import type { ToolbarAction } from "../extensions/action";
 import { extensionIcon } from "../extensions/action";
 import { optionsPage } from "../extensions/manifest";
-import type { ExtensionPrompt, ExtensionWindow, WindowHost } from "../extensions/window";
+import type { ExtensionPrompt, ExtensionWindow, NotificationToast, WindowHost } from "../extensions/window";
 import type { ExtensionsView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
 import type { TabManager } from "./tabs";
@@ -57,6 +57,7 @@ export interface PaneHooks {
   blurPage(): void;
   openPage(url: string): void;
   toast(message: string): void;
+  notify(notification: NotificationToast): void;
   requestRender(): void;
 }
 
@@ -114,6 +115,10 @@ export class PaneExtensions implements WindowHost {
 
   toast(message: string) {
     this.hooks.toast(message);
+  }
+
+  notify(notification: NotificationToast) {
+    this.hooks.notify(notification);
   }
 
   toolbar(): ToolbarAction[] {

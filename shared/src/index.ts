@@ -27,6 +27,7 @@ export {
   anonymousId,
   extensionErrorCollection,
   extensionsDeveloperMode,
+  extensionTtsVoices,
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
@@ -34,6 +35,7 @@ export {
   setLastLaunchDay,
   setExtensionErrorCollection,
   setExtensionsDeveloperMode,
+  setExtensionTtsVoices,
   setLastSeenVersion,
 } from "./app-state";
 export {

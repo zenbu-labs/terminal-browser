@@ -69,6 +69,7 @@ import type {
 } from "../ui/types";
 import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
+import { addressBarUrl, overriddenNewTab } from "../pages/navigation";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
@@ -187,6 +188,7 @@ interface NewTabItem extends NewTabResult {
 
 const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
 const BROWSE_ROWS = 10;
+const NOTIFICATION_TOAST_MS = 6000;
 
 function ago(ms: number): string {
   const minutes = Math.round(ms / 60000);
@@ -621,6 +623,14 @@ class Session {
       blurPage: () => this.blurToOverlay(),
       openPage: (url) => this.openExtensionPage(url),
       toast: (message) => this.showToast(message, "done"),
+      notify: (notification) =>
+        this.showToast(
+          notification.title,
+          "done",
+          notification.message || undefined,
+          notification.button ?? undefined,
+          notification.sticky ? null : NOTIFICATION_TOAST_MS,
+        ),
       requestRender: () => {
         this.setCaptureKeys(this.pageKeyCapture());
         this.render();
@@ -702,6 +712,12 @@ class Session {
     },
     permissionRequest: (id, request) => this.permissions.request(id, request),
     permissionCheck: (check) => this.permissions.check(check),
+    // the page closed itself (window.close()); a pane never closes with it, so its last tab shows the start page
+    closed: (id) => {
+      if (!this.tabs.has(id) || this.closing.has(id)) return;
+      if (this.tabs.count <= 1) this.tabs.create(START_URL);
+      this.closeTab(id);
+    },
     dialog: (id, request) => {
       const answer = this.dialogs.request(id, request);
       const active = this.tabs.active;
@@ -751,7 +767,7 @@ class Session {
       <>
         <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
         <Chrome
-          state={this.tabs.activeState ?? this.fallbackState}
+          state={this.shownState()}
           actions={this.actions}
           layout={this.layout}
           colors={this.root.info.colors}
@@ -2064,8 +2080,21 @@ class Session {
     this.render();
   }
 
+  private shownState(): WebViewState {
+    const tab = this.tabs.active;
+    if (!tab) return this.fallbackState;
+    const replaced = this.extensions?.service.replacedPage(tab.contentsId, tab.state.url) ?? null;
+    const url = addressBarUrl(tab.state.url, replaced);
+    return url === tab.state.url ? tab.state : { ...tab.state, url };
+  }
+
   private openNewTabModal() {
     if (this.newTab) return;
+    const override = this.extensions ? overriddenNewTab(this.extensions.service) : null;
+    if (override) {
+      this.tabs.create(override);
+      return;
+    }
     this.newTab = {
       query: "",
       history: null,

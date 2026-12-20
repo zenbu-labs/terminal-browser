@@ -25,6 +25,11 @@ interface ActionFields {
   enabled: boolean;
 }
 
+interface DeclarativeState {
+  shown: boolean;
+  icon: string | null;
+}
+
 interface ActionState {
   defaults: ActionFields;
   tabs: Map<number, Partial<ActionFields>>;
@@ -99,6 +104,7 @@ export type ActionClickHandler = (window: ExtensionWindow, extension: LoadedExte
 
 export class ActionStore {
   private readonly states = new Map<string, ActionState>();
+  private readonly declarative = new Map<string, Map<number, DeclarativeState>>();
   // Get first say over an icon click; returning true means the click was handled.
   readonly clickHandlers: ActionClickHandler[] = [];
 
@@ -126,6 +132,7 @@ export class ActionStore {
 
   tabRemoved(tabId: number) {
     for (const state of this.states.values()) state.tabs.delete(tabId);
+    for (const perTab of this.declarative.values()) perTab.delete(tabId);
   }
 
   tabNavigated(tab: Tab, urlChanged: boolean) {
@@ -155,7 +162,26 @@ export class ActionStore {
   resolved(id: string, tabId: number | null): ActionFields {
     const state = this.state(id);
     const override = tabId !== null ? state.tabs.get(tabId) : undefined;
-    return { ...state.defaults, ...override };
+    const declared = tabId !== null ? this.declarative.get(id)?.get(tabId) : undefined;
+    const fields = { ...state.defaults, ...override };
+    if (declared?.shown) fields.enabled = true;
+    if (declared?.icon && override?.icon === undefined) fields.icon = declared.icon;
+    return fields;
+  }
+
+  // What chrome.declarativeContent rules currently say for one tab; like Chrome,
+  // an icon set for the tab with setIcon still wins.
+  setDeclarative(id: string, tabId: number, state: DeclarativeState | null) {
+    const perTab = this.declarative.get(id) ?? new Map<number, DeclarativeState>();
+    const before = perTab.get(tabId);
+    if (state) perTab.set(tabId, state);
+    else perTab.delete(tabId);
+    this.declarative.set(id, perTab);
+    if (before?.shown !== state?.shown || before?.icon !== state?.icon) this.service.changed();
+  }
+
+  clearDeclarative(id: string) {
+    this.declarative.delete(id);
   }
 
   private set(caller: Caller, tabId: unknown, change: Partial<ActionFields>) {

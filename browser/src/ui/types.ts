@@ -280,6 +280,7 @@ export interface TabActions {
   permissionRequest(id: number, request: PermissionRequest): Promise<boolean>;
   permissionCheck(check: PermissionCheck): PermissionCheckAnswer;
   dialog(id: number, request: DialogRequest): Promise<DialogAnswer>;
+  closed(id: number): void;
 }
 
 export interface DevtoolsView {
