@@ -1,0 +1,272 @@
+diff --git a/shell/browser/electron_browser_client.cc b/shell/browser/electron_browser_client.cc
+--- a/shell/browser/electron_browser_client.cc
++++ b/shell/browser/electron_browser_client.cc
+@@ -1729,7 +1729,9 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
+        type == URLLoaderFactoryType::kWorkerMainResource) &&
+       render_process_id == content::ChildProcessHost::kInvalidUniqueID &&
+       !frame_host;
+-  if (!web_request->HasListener() && !is_browser_process_request) {
++  // Extensions see requests first (webRequest, declarativeNetRequest), then
++  // session.webRequest listeners still get them through Electron's proxy below.
++  if (!is_browser_process_request) {
+     auto* web_request_api = extensions::BrowserContextKeyedAPIFactory<
+         extensions::WebRequestAPI>::Get(browser_context);
+ 
+@@ -1742,7 +1744,7 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
+ 
+     if (bypass_redirect_checks)
+       *bypass_redirect_checks = used_proxy_for_web_request;
+-    if (used_proxy_for_web_request &&
++    if (used_proxy_for_web_request && !web_request->HasListener() &&
+         protocol_registry->intercept_handlers().empty())
+       return;
+   }
+diff --git a/shell/browser/extensions/electron_extension_loader.cc b/shell/browser/extensions/electron_extension_loader.cc
+--- a/shell/browser/extensions/electron_extension_loader.cc
++++ b/shell/browser/extensions/electron_extension_loader.cc
+@@ -4,7 +4,9 @@
+ 
+ #include "shell/browser/extensions/electron_extension_loader.h"
+ 
++#include <set>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/auto_reset.h"
+ #include "base/command_line.h"
+@@ -17,19 +19,24 @@
+ #include "base/notimplemented.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/utf_string_conversions.h"
++#include "base/task/bind_post_task.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/threading/thread_restrictions.h"
+ #include "base/time/time.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/service_worker_context.h"
+ #include "content/public/browser/storage_partition.h"
++#include "extensions/browser/api/declarative_net_request/install_index_helper.h"
++#include "extensions/browser/api/declarative_net_request/prefs_helper.h"
+ #include "extensions/browser/extension_file_task_runner.h"
+ #include "extensions/browser/extension_pref_names.h"
+ #include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/extension_util.h"
+ #include "extensions/browser/pref_names.h"
++#include "extensions/browser/ruleset_parse_result.h"
+ #include "extensions/browser/service_worker/service_worker_task_queue.h"
++#include "extensions/common/api/declarative_net_request/dnr_manifest_data.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/error_utils.h"
+ #include "extensions/common/file_util.h"
+@@ -102,6 +109,123 @@ std::pair<scoped_refptr<const Extension>, std::string> LoadUnpacked(
+   return std::make_pair(extension, warnings);
+ }
+ 
++constexpr char kDNRIndexedVersionPref[] = "electron_dnr_indexed_version";
++constexpr char kDNREnabledStaticRulesetIDsPref[] = "dnr_enabled_ruleset_ids";
++
++bool IsSameIndexedVersion(ExtensionPrefs* prefs, const Extension& extension) {
++  std::string indexed_version;
++  return prefs->ReadPrefAsString(extension.id(), kDNRIndexedVersionPref,
++                                 &indexed_version) &&
++         indexed_version == extension.version().GetString();
++}
++
++// LoadUnpacked deletes _metadata, where Chromium keeps indexed rulesets, so
++// static rulesets are indexed on every load like a CRX install does. If the
++// extension changed its enabled rulesets at runtime, all of them are indexed.
++void IndexStaticRulesets(
++    scoped_refptr<const Extension> extension,
++    bool include_runtime_enabled,
++    base::OnceCallback<void(RulesetParseResult)> callback) {
++  using RulesetFilter =
++      declarative_net_request::FileBackedRulesetSource::RulesetFilter;
++  if (declarative_net_request::DNRManifestData::GetRulesets(*extension)
++          .empty()) {
++    std::move(callback).Run(RulesetParseResult());
++    return;
++  }
++  if (!include_runtime_enabled) {
++    declarative_net_request::InstallIndexHelper::IndexStaticRulesets(
++        *extension, RulesetFilter::kIncludeManifestEnabled,
++        declarative_net_request::RulesetSource::kNone, std::move(callback));
++    return;
++  }
++  declarative_net_request::InstallIndexHelper::IndexStaticRulesets(
++      *extension, RulesetFilter::kIncludeAll,
++      declarative_net_request::RulesetSource::kNone,
++      base::BindOnce(
++          [](scoped_refptr<const Extension> extension,
++             base::OnceCallback<void(RulesetParseResult)> callback,
++             RulesetParseResult result) {
++            if (result.error) {
++              IndexStaticRulesets(extension, false, std::move(callback));
++              return;
++            }
++            std::move(callback).Run(std::move(result));
++          },
++          extension, std::move(callback)));
++}
++
++// Rulesets enabled at runtime keep their checksums across restarts. A new
++// extension version starts over from the manifest, like a Chrome update.
++void PersistRulesetPrefs(ExtensionPrefs* prefs,
++                         const Extension& extension,
++                         base::DictValue ruleset_install_prefs) {
++  const std::string version = extension.version().GetString();
++  bool same_version = IsSameIndexedVersion(prefs, extension);
++  std::set<declarative_net_request::RulesetID> manifest_ids;
++  for (const auto& info :
++       declarative_net_request::DNRManifestData::GetRulesets(extension)) {
++    manifest_ids.insert(info.id);
++  }
++
++  base::DictValue merged;
++  if (same_version) {
++    if (const base::DictValue* existing = prefs->ReadPrefAsDict(
++            extension.id(), ExtensionPrefs::kDNRStaticRulesetPref)) {
++      merged = existing->Clone();
++    }
++  } else {
++    prefs->UpdateExtensionPref(extension.id(), kDNREnabledStaticRulesetIDsPref,
++                               std::nullopt);
++  }
++  merged.Merge(std::move(ruleset_install_prefs));
++
++  std::vector<std::string> removed;
++  for (const auto [key, value] : merged) {
++    int id = 0;
++    if (!base::StringToInt(key, &id) ||
++        !manifest_ids.contains(declarative_net_request::RulesetID(id))) {
++      removed.push_back(key);
++    }
++  }
++  for (const auto& key : removed)
++    merged.Remove(key);
++  if (same_version) {
++    declarative_net_request::PrefsHelper helper(*prefs);
++    if (auto enabled = helper.GetEnabledStaticRulesets(extension.id())) {
++      std::erase_if(*enabled, [&manifest_ids](auto id) {
++        return !manifest_ids.contains(id);
++      });
++      helper.SetEnabledStaticRulesets(extension.id(), *enabled);
++    }
++  }
++
++  prefs->UpdateExtensionPref(
++      extension.id(), ExtensionPrefs::kDNRStaticRulesetPref,
++      merged.empty() ? std::nullopt
++                     : std::optional<base::Value>(std::move(merged)));
++  prefs->UpdateExtensionPref(extension.id(), kDNRIndexedVersionPref,
++                             base::Value(version));
++}
++
++void IndexStaticRulesetsAndReply(
++    ExtensionPrefs* prefs,
++    scoped_refptr<const Extension> extension,
++    base::OnceCallback<void(RulesetParseResult)> reply) {
++  bool has_runtime_enabled_rulesets =
++      IsSameIndexedVersion(prefs, *extension) &&
++      declarative_net_request::PrefsHelper(*prefs)
++          .GetEnabledStaticRulesets(extension->id())
++          .has_value();
++  GetExtensionFileTaskRunner()->PostTask(
++      FROM_HERE,
++      base::BindOnce(
++          &IndexStaticRulesets, extension,
++          has_runtime_enabled_rulesets,
++          base::BindPostTask(base::SequencedTaskRunner::GetCurrentDefault(),
++                             std::move(reply))));
++}
++
+ }  // namespace
+ 
+ ElectronExtensionLoader::ElectronExtensionLoader(
+@@ -182,8 +306,32 @@ void ElectronExtensionLoader::AddLoadedExtension(
+     base::OnceCallback<void(const Extension*, const std::string&)> cb,
+     scoped_refptr<const Extension> extension,
+     const std::string& error_or_warnings) {
+-  if (extension) {
++  if (!extension) {
++    std::move(cb).Run(nullptr, error_or_warnings);
++    return;
++  }
++  IndexStaticRulesetsAndReply(
++      ExtensionPrefs::Get(browser_context_), extension,
++      base::BindOnce(&ElectronExtensionLoader::AddIndexedExtension,
++                     weak_factory_.GetWeakPtr(), std::move(cb), extension,
++                     error_or_warnings));
++}
++
++void ElectronExtensionLoader::AddIndexedExtension(
++    base::OnceCallback<void(const Extension*, const std::string&)> cb,
++    scoped_refptr<const Extension> extension,
++    const std::string& error_or_warnings,
++    RulesetParseResult ruleset_result) {
++  if (ruleset_result.error) {
++    std::move(cb).Run(nullptr, "Loading extension at " +
++                                   extension->path().AsUTF8Unsafe() +
++                                   " failed with: " + *ruleset_result.error);
++    return;
++  }
++  {
+     ExtensionPrefs* extension_prefs = ExtensionPrefs::Get(browser_context_);
++    PersistRulesetPrefs(extension_prefs, *extension,
++                        std::move(ruleset_result.ruleset_install_prefs));
+ 
+     if (BackgroundInfo::IsServiceWorkerBased(extension.get())) {
+       // Tell Chromium that it needs to start the extension's service worker.
+@@ -223,9 +371,25 @@ void ElectronExtensionLoader::FinishExtensionReload(
+     const ExtensionId& old_extension_id,
+     std::pair<scoped_refptr<const Extension>, std::string> result) {
+   scoped_refptr<const Extension> extension = result.first;
+-  if (extension) {
+-    extension_registrar_->AddExtension(extension);
++  if (!extension)
++    return;
++  IndexStaticRulesetsAndReply(
++      ExtensionPrefs::Get(browser_context_), extension,
++      base::BindOnce(&ElectronExtensionLoader::FinishIndexedExtensionReload,
++                     weak_factory_.GetWeakPtr(), extension));
++}
++
++void ElectronExtensionLoader::FinishIndexedExtensionReload(
++    scoped_refptr<const Extension> extension,
++    RulesetParseResult ruleset_result) {
++  if (ruleset_result.error) {
++    LOG(ERROR) << "Reloading extension " << extension->id()
++               << " failed with: " << *ruleset_result.error;
++    return;
+   }
++  PersistRulesetPrefs(ExtensionPrefs::Get(browser_context_), *extension,
++                      std::move(ruleset_result.ruleset_install_prefs));
++  extension_registrar_->AddExtension(extension);
+ }
+ 
+ void ElectronExtensionLoader::PreAddExtension(const Extension* extension,
+diff --git a/shell/browser/extensions/electron_extension_loader.h b/shell/browser/extensions/electron_extension_loader.h
+--- a/shell/browser/extensions/electron_extension_loader.h
++++ b/shell/browser/extensions/electron_extension_loader.h
+@@ -25,6 +25,7 @@ class BrowserContext;
+ namespace extensions {
+ 
+ class Extension;
++struct RulesetParseResult;
+ 
+ // Handles extension loading and reloading using ExtensionRegistrar.
+ class ElectronExtensionLoader : public ExtensionRegistrar::Delegate {
+@@ -76,6 +77,13 @@ class ElectronExtensionLoader : public ExtensionRegistrar::Delegate {
+       base::OnceCallback<void(const Extension*, const std::string&)> cb,
+       scoped_refptr<const Extension> extension,
+       const std::string& error_or_warnings);
++  void AddIndexedExtension(
++      base::OnceCallback<void(const Extension*, const std::string&)> cb,
++      scoped_refptr<const Extension> extension,
++      const std::string& error_or_warnings,
++      RulesetParseResult ruleset_result);
++  void FinishIndexedExtensionReload(scoped_refptr<const Extension> extension,
++                                    RulesetParseResult ruleset_result);
+   void DoLoadExtensionForReload(const ExtensionId& extension_id,
+                                 const base::FilePath& path);
+ 
