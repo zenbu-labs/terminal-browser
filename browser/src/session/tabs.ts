@@ -16,6 +16,18 @@ export interface Tab {
   targetId: string | null;
   agentControlAt: number | null;
   devtools: boolean;
+  contentsId: number | null;
+  openerId: number | null;
+  lastAccessed: number;
+}
+
+// Hears about every tab once its page exists, for chrome.tabs events.
+export interface TabObserver {
+  ready(tab: Tab): void;
+  updated(tab: Tab, previous: WebViewState): void;
+  activated(tab: Tab): void;
+  moved(tab: Tab, from: number, to: number): void;
+  removed(tab: Tab): void;
 }
 
 export interface TabTarget {
@@ -48,6 +60,8 @@ export class TabManager {
   private activeId = 0;
   private seq = 1;
   private agentSweep: ReturnType<typeof setInterval> | null = null;
+  private readonly waiting = new Map<Tab, (() => void)[]>();
+  observer: TabObserver | null = null;
 
   constructor(
     private readonly host: TabHost,
@@ -74,7 +88,7 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true, after?: Tab): Tab {
+  create(url: string, activate = true, after?: Tab, openerId: number | null = null): Tab {
     const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
@@ -90,6 +104,9 @@ export class TabManager {
       targetId: null,
       agentControlAt: null,
       devtools: false,
+      contentsId: null,
+      openerId,
+      lastAccessed: Date.now(),
     };
     const at = after ? this.tabs.indexOf(after) : -1;
     if (at >= 0) this.tabs.splice(at + 1, 0, tab);
@@ -97,7 +114,40 @@ export class TabManager {
     if (activate) this.activate(tab.id);
     this.host.onTabsChanged();
     this.host.requestRender();
+    // The page exists once the render above has run, well before its first navigation commits.
+    setImmediate(() => {
+      if (this.tabs.includes(tab)) this.noticeContents(tab);
+    });
     return tab;
+  }
+
+  private noticeContents(tab: Tab) {
+    if (tab.contentsId !== null) return;
+    let contents: Electron.WebContents | undefined;
+    try {
+      contents = tab.ref.current?.webContents;
+    } catch {
+      return;
+    }
+    if (!contents) return;
+    tab.contentsId = contents.id;
+    this.observer?.ready(tab);
+    for (const resolve of this.waiting.get(tab) ?? []) resolve();
+    this.waiting.delete(tab);
+  }
+
+  whenReady(tab: Tab): Promise<void> {
+    this.noticeContents(tab);
+    if (tab.contentsId !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+      const list = this.waiting.get(tab) ?? [];
+      list.push(resolve);
+      this.waiting.set(tab, list);
+    });
+  }
+
+  byContentsId(contentsId: number): Tab | null {
+    return this.tabs.find((tab) => tab.contentsId === contentsId) ?? null;
   }
 
   duplicate(id: number) {
@@ -121,7 +171,10 @@ export class TabManager {
     const tab = this.get(id);
     if (!tab) return;
     const urlChanged = state.url !== tab.state.url;
+    const previous = tab.state;
     tab.state = state;
+    this.noticeContents(tab);
+    if (tab.contentsId !== null) this.observer?.updated(tab, previous);
     if (!tab.targetId) void this.resolveTargetId(tab);
     if (tab.id === this.activeId) this.host.onActiveState(state, urlChanged);
     this.host.requestRender();
@@ -138,7 +191,7 @@ export class TabManager {
       if (details.url.startsWith(`${DOC_SCHEME}://`)) return "deny";
       return "popup";
     }
-    this.create(details.url, details.disposition === "foreground-tab");
+    this.create(details.url, details.disposition === "foreground-tab", undefined, tab.id);
     this.host.onTabOpened(tab, details.url);
     return "deny";
   }
@@ -178,8 +231,11 @@ export class TabManager {
   activate(id: number) {
     const tab = this.get(id);
     if (!tab || (id !== this.activeId && !this.host.tabSwitchAllowed())) return;
+    const changed = id !== this.activeId;
     this.activeId = id;
+    tab.lastAccessed = Date.now();
     tab.ref.current?.focus();
+    if (changed) this.observer?.activated(tab);
     this.host.onActivated();
     this.host.requestRender();
   }
@@ -187,7 +243,9 @@ export class TabManager {
   close(id: number) {
     const at = this.tabs.findIndex((t) => t.id === id);
     if (at < 0) return;
-    this.tabs.splice(at, 1);
+    const [closed] = this.tabs.splice(at, 1);
+    this.waiting.delete(closed);
+    this.observer?.removed(closed);
     if (this.activeId === id) {
       const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
       if (fallback) this.activate(fallback.id);
@@ -202,7 +260,9 @@ export class TabManager {
     if (from < 0) return;
     const [tab] = this.tabs.splice(from, 1);
     this.tabs.splice(Math.max(0, Math.min(index, this.tabs.length)), 0, tab);
-    if (from === this.tabs.indexOf(tab)) return;
+    const to = this.tabs.indexOf(tab);
+    if (from === to) return;
+    this.observer?.moved(tab, from, to);
     this.host.onTabsChanged();
     this.host.requestRender();
   }
@@ -334,6 +394,7 @@ export class TabManager {
 
   stopAll() {
     this.stopAgentSweep();
+    this.waiting.clear();
     this.tabs = [];
     this.activeId = 0;
   }
