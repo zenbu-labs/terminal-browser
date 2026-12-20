@@ -373,7 +373,14 @@ test("an update that asks for more turns the extension off until the user approv
     await screen.nodeGone(/Needs approval/);
     await pause();
 
-    await browser.clickInPage(EXTENSIONS_PAGE, "Needs approval");
+    await browser.openMoreMenu();
+    for (const key of ["Up", "Up", "Right"]) {
+      await term.press(key);
+      await pause(PAUSE_MS / 2);
+    }
+    await screen.node(/Needs approval/);
+    await pause();
+    await term.press("Enter");
     await screen.node(/needs new permissions$/, 20000);
     await screen.node("Read and change all your data on all websites");
     await pause(PAUSE_MS * 2);
