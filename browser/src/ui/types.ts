@@ -14,11 +14,13 @@ import type {
   WebViewHandle,
   WebViewState,
   ZoomDirection,
+  Rgba,
 } from "@zenbu-labs/pixel";
 import type { RecordActions } from "../record/types";
 import type { ImportFailure } from "../import";
 import type { BrowsingDataKind } from "../session/browsing-data";
 import type { IconName } from "./icons";
+import type { ExtensionActions } from "./extension-types";
 
 export interface ToastView {
   text: string;
@@ -92,6 +94,12 @@ export interface PageMenuItem {
   label: string;
   enabled: boolean;
   shortcut: string;
+  checked?: boolean;
+  separator?: boolean;
+  children?: PageMenuItem[];
+  badge?: { text: string; color: Rgba };
+  // An extension's own icon; its name feeds the letter tile when it has none.
+  icon?: { src: string | null; name: string };
 }
 
 export interface ClearDataView {
@@ -112,6 +120,8 @@ export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
+  // The highlighted row at each open submenu level.
+  cursor: number[];
   items: PageMenuItem[];
 }
 
@@ -224,6 +234,7 @@ export interface ChromeActions {
   importCancel(): void;
   importOpenPrivacySettings(): void;
   settings: SettingsActions;
+  extensions: ExtensionActions;
   profileStop(): void;
   record: RecordActions;
 }

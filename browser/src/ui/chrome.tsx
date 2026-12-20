@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Box, DevTools, Text, WebView } from "@zenbu-labs/pixel";
-import type { EngineInfo, KeyEvent, Rgba, Surface } from "@zenbu-labs/pixel";
+import type { EngineInfo, KeyEvent, NodeHandle, Rgba, Surface } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { ClearDataDialog } from "./clear-data-dialog";
 import { ImportDialog } from "./import-dialog";
 import { PageContextMenu } from "./context-menu";
+import { ExtensionsMenu } from "./extension-menu";
+import { ActionPopups } from "./extension-popup";
+import { ExtensionPrompt } from "./extension-prompt";
+import { ExtensionToolbar, ToolbarTooltip, toolbarActions } from "./extension-toolbar";
+import type { TooltipView } from "./extension-toolbar";
+import type { ExtensionsView } from "./extension-types";
 import { MarkupCanvas } from "./markup-canvas";
 import { NewTabCard, PaletteCard, UrlCard } from "./modals";
 import { DownloadHud, FindBar, Toast, ZoomHud } from "./overlays";
@@ -76,6 +83,7 @@ export function Chrome({
   env,
   displayScale,
   onKeyCapture,
+  extensions,
 }: {
   state: WebViewState;
   actions: ChromeActions;
@@ -108,8 +116,13 @@ export function Chrome({
   env: NodeJS.ProcessEnv;
   displayScale: number;
   onKeyCapture?: (event: KeyEvent) => void;
+  extensions: ExtensionsView | null;
 }) {
   const theme = useMemo(() => makeTheme(colors, veilExponentFor(env)), [colors, env]);
+  const popupAnchor = useRef<NodeHandle | null>(null);
+  const puzzleAnchor = useRef<NodeHandle | null>(null);
+  const root = useRef<NodeHandle | null>(null);
+  const [tooltip, setTooltip] = useState<TooltipView | null>(null);
   const progress = useProgress(state.loading);
   const agentActive = tabs.some((tab) => tab.active && tab.agentControlled);
   const glowPulse = usePulse(agentActive);
@@ -117,6 +130,7 @@ export function Chrome({
   const pageSafeRight = layout.toolbarHeight > 0 ? 0 : safeRight;
   return (
     <Box
+      ref={root}
       onKeyCapture={onKeyCapture}
       style={{
         width: layout.width,
@@ -142,6 +156,8 @@ export function Chrome({
             profiling={profiling}
             grabActive={grabActive}
             safeRight={safeRight}
+            extensions={extensions}
+            extensionAnchors={{ popup: popupAnchor, puzzle: puzzleAnchor, onTooltip: setTooltip }}
           />
         ))}
       <BrowserTabContents
@@ -177,6 +193,20 @@ export function Chrome({
       )}
       {record && layout.toolbarHeight === 0 && (
         <RecordCornerButton view={record} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />
+      )}
+      {extensions && (
+        <ActionPopups
+          popup={extensions.popup}
+          anchor={popupAnchor}
+          chrome={root}
+          scale={extensions.scale}
+          layout={layout}
+          theme={theme}
+          actions={actions.extensions}
+        />
+      )}
+      {extensions?.menuOpen && (
+        <ExtensionsMenu view={extensions} anchor={puzzleAnchor} chrome={root} layout={layout} theme={theme} actions={actions.extensions} />
       )}
       {pageMenu && (
         <PageContextMenu view={pageMenu} actions={actions} layout={layout} theme={theme} />
@@ -240,6 +270,19 @@ export function Chrome({
       )}
       {clearData && <ClearDataDialog view={clearData} actions={actions} layout={layout} theme={theme} />}
       {browserImport && <ImportDialog view={browserImport} actions={actions} layout={layout} theme={theme} />}
+      {extensions?.prompt && (
+        <ExtensionPrompt
+          key={extensions.prompt.key}
+          prompt={extensions.prompt}
+          layout={layout}
+          theme={theme}
+          onAnswer={actions.extensions.answerPrompt}
+          onFullyShown={actions.extensions.promptFullyShown}
+        />
+      )}
+      {tooltip && !pageMenu && !extensions?.menuOpen && !extensions?.popup && (
+        <ToolbarTooltip tip={tooltip} rem={layout.rem} maxWidth={layout.width} theme={theme} />
+      )}
     </Box>
   );
 }
@@ -323,6 +366,8 @@ function Toolbar({
   profiling,
   grabActive,
   safeRight,
+  extensions,
+  extensionAnchors,
 }: {
   state: WebViewState;
   actions: ChromeActions;
@@ -334,11 +379,17 @@ function Toolbar({
   profiling: boolean;
   grabActive: boolean;
   safeRight: number;
+  extensions: ExtensionsView | null;
+  extensionAnchors: {
+    popup: RefObject<NodeHandle | null>;
+    puzzle: RefObject<NodeHandle | null>;
+    onTooltip(tip: TooltipView | null): void;
+  };
 }) {
   const rem = layout.rem;
   const stopIcon = useStopIcon(state.loading);
   const nav = state.canGoBack || state.canGoForward;
-  const stripWidth =
+  const fullStripWidth =
     layout.width -
     rem * 0.8 -
     rem * 3.3 -
@@ -347,6 +398,8 @@ function Toolbar({
     (record ? rem * 7.25 : 0) -
     (profiling ? rem * 6.5 : 0) -
     safeRight;
+  const extensionSlots = toolbarActions(extensions, rem, fullStripWidth - rem * 12);
+  const stripWidth = fullStripWidth - extensionSlots.width;
   return (
     <Box
       style={{
@@ -392,6 +445,18 @@ function Toolbar({
         stroke={layout.stroke}
         frame={layout.frame}
       />
+      {extensions?.onToolbar && extensions.actions.length > 0 && (
+        <ExtensionToolbar
+          view={extensions}
+          shown={extensionSlots.shown}
+          actions={actions.extensions}
+          anchor={extensionAnchors.popup}
+          puzzle={extensionAnchors.puzzle}
+          onTooltip={extensionAnchors.onTooltip}
+          rem={rem}
+          theme={theme}
+        />
+      )}
       <ToolbarButton
         icon="select"
         iconSize={rem * 0.95}
@@ -401,7 +466,14 @@ function Toolbar({
         theme={theme}
         onClick={actions.grab}
       />
-      <ToolbarButton icon="more" enabled rem={rem} theme={theme} onClick={actions.tabMenu} />
+      <ToolbarButton
+        icon="more"
+        enabled
+        rem={rem}
+        theme={theme}
+        nodeRef={extensions && !extensions.onToolbar ? extensionAnchors.popup : undefined}
+        onClick={actions.tabMenu}
+      />
       {record && <RecordToolbarPill view={record} actions={actions} rem={rem} theme={theme} />}
       {profiling && <ProfilingPill actions={actions} rem={rem} theme={theme} />}
     </Box>
@@ -712,6 +784,7 @@ function ToolbarButton({
   active = false,
   rem,
   theme,
+  nodeRef,
   onClick,
 }: {
   icon: IconName;
@@ -720,11 +793,13 @@ function ToolbarButton({
   active?: boolean;
   rem: number;
   theme: Theme;
+  nodeRef?: RefObject<NodeHandle | null>;
   onClick(): void;
 }) {
   const color = !enabled ? theme.disabled : active ? GRAB_ACTIVE : theme.muted;
   return (
     <Box
+      ref={nodeRef}
       style={{
         width: rem * 1.5,
         height: rem * 1.5,

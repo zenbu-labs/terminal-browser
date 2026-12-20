@@ -45,6 +45,9 @@ export function normalizeUrl(value: string, cwd: string | undefined, search: Sea
   if (HAS_AUTHORITY.test(input) || SCHEMES_WITHOUT_HOST.test(input)) {
     try {
       const url = new URL(input);
+      if (url.protocol === "chrome:" && CHROME_PAGES.has(url.hostname)) {
+        return `terminal-browser://${url.hostname}${url.pathname}${url.search}${url.hash}`;
+      }
       if (url.protocol === "file:" && MARKDOWN.test(url.pathname)) {
         return `${documentUrl(fileURLToPath(url))}${url.search}${url.hash}`;
       }
@@ -62,6 +65,8 @@ export function normalizeUrl(value: string, cwd: string | undefined, search: Sea
   return search(input);
 }
 
+// Chrome pages that have a terminal-browser:// equivalent with the same host.
+export const CHROME_PAGES = new Set(["extensions"]);
 const MARKDOWN = /\.(?:md|markdown)$/i;
 const HAS_AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\//i;
 const SCHEMES_WITHOUT_HOST = /^(?:data|mailto|tel|about|blob|chrome|view-source):/i;
