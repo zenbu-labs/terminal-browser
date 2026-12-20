@@ -132,14 +132,15 @@ pub(crate) struct DelegatedMenu {
     pub(crate) view: usize,
     pub(crate) input: Option<NodeId>,
     pub(crate) input_selection: Option<SavedInputSelection>,
-    pub(crate) doc_selection: Option<crate::selection::DocSelection>,
+    pub(crate) doc_selection: Option<(crate::selection::DocSelection, Option<NodeId>)>,
     target: Option<NodeId>,
     at: (f32, f32),
 }
 
 pub(crate) struct SavedInputSelection {
     pub(crate) text: String,
-    pub(crate) range: std::ops::Range<usize>,
+    pub(crate) anchor: usize,
+    pub(crate) caret: usize,
 }
 
 pub(crate) struct MenuContents {
@@ -255,16 +256,20 @@ impl MenuController {
     ) -> MenuContents {
         let contents = menu_contents(tree, at, include_inspect);
         let input_selection = contents.input.and_then(|id| tree.input(id)).and_then(|input| {
+            let range = input.selection()?;
+            let caret = input.cursor();
+            let anchor = if caret == range.start { range.end } else { range.start };
             Some(SavedInputSelection {
-                range: input.selection()?,
                 text: input.text().to_string(),
+                anchor,
+                caret,
             })
         });
         self.delegated = (!contents.entries.is_empty()).then(|| DelegatedMenu {
             view,
             input: contents.input,
             input_selection,
-            doc_selection: tree.doc_selection(),
+            doc_selection: tree.doc_selection().map(|selection| (selection, tree.doc_scope())),
             target: tree.hit_any(at.0, at.1),
             at,
         });

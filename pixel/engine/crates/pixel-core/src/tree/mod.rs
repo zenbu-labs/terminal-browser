@@ -3502,8 +3502,8 @@ impl Tree {
         selected
     }
 
-    pub fn doc_restore(&mut self, saved: DocSelection) -> bool {
-        let restored = self.with_doc(|doc, tree| doc.restore(tree, saved));
+    pub fn doc_restore(&mut self, saved: DocSelection, scope: Option<NodeId>) -> bool {
+        let restored = self.with_doc(|doc, tree| doc.restore(tree, saved, scope));
         if restored {
             self.selection_moved = true;
         }

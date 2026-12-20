@@ -561,8 +561,8 @@ impl Engine {
                         && let Some(field) = tree.input_mut(input)
                         && field.text() == saved.text
                     {
-                        field.set_cursor(saved.range.start, false);
-                        field.set_cursor(saved.range.end, true);
+                        field.set_cursor(saved.anchor, false);
+                        field.set_cursor(saved.caret, true);
                         tree.invalidate(input, crate::tree::Invalidation::Paint);
                     }
                     self.apply_input_action(action, &mut out)?;
@@ -570,8 +570,8 @@ impl Engine {
                 Some(_) => {}
                 None => {
                     self.active_view = menu.view;
-                    if let Some(saved) = menu.doc_selection {
-                        self.comp.views[menu.view].tree.doc_restore(saved);
+                    if let Some((saved, scope)) = menu.doc_selection {
+                        self.comp.views[menu.view].tree.doc_restore(saved, scope);
                     }
                     self.apply_doc_action(action)?;
                 }

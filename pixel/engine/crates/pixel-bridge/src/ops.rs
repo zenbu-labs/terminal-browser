@@ -1712,6 +1712,22 @@ mod paste_tests {
     }
 
     #[test]
+    fn a_handed_off_menu_keeps_a_backward_selection_backward() {
+        let mut prompt = Prompt::new(false);
+        let arrow = |key, shift| Event::Key(KeyEvent { mods: Mods { shift, ..Mods::default() }, ..KeyEvent::plain(key) });
+        prompt.send("abcde".chars().map(typed).collect());
+        prompt.send(vec![arrow(Key::Left, false), arrow(Key::Left, true), arrow(Key::Left, true)]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+        handed_off_items(&prompt.send(vec![right_click()]));
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:copy"}"#);
+        prompt.pump();
+
+        prompt.send(vec![arrow(Key::Right, true)]);
+        let node = prompt.ids[0].node(1).unwrap();
+        assert_eq!(prompt.engine.comp.views[0].tree.input(node).unwrap().selection(), Some(3..4));
+    }
+
+    #[test]
     fn a_handed_off_menu_runs_the_chosen_item_on_the_input() {
         let mut prompt = Prompt::new(false);
         prompt.send(vec![typed('h'), typed('i')]);

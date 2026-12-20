@@ -281,7 +281,7 @@ impl DocSelectionState {
         true
     }
 
-    pub(crate) fn restore(&mut self, doc: &impl DocLayout, saved: DocSelection) -> bool {
+    pub(crate) fn restore(&mut self, doc: &impl DocLayout, saved: DocSelection, scope: Option<NodeId>) -> bool {
         let valid = |pos: DocPos| doc.text_of(pos.node).is_some_and(|t| t.is_char_boundary(pos.offset));
         if !valid(saved.anchor) || !valid(saved.focus) {
             return false;
@@ -289,7 +289,7 @@ impl DocSelectionState {
         self.selection = Some(saved);
         self.selecting = false;
         self.goal_x = None;
-        self.scope = None;
+        self.scope = scope;
         true
     }
 
