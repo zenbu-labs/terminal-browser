@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Kit new tab</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f4c5c; color: #fff; font: 22px -apple-system, system-ui, sans-serif; }
+  main { padding: 24px 32px; }
+  h1 { margin: 0 0 16px; font-size: 34px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
+  button { font: inherit; padding: 10px 18px; border: 0; border-radius: 8px; background: #fb8b24; color: #1b1b1b; }
+  #log { white-space: pre-wrap; background: #08323d; padding: 14px 18px; border-radius: 8px; min-height: 200px; font: 20px ui-monospace, Menlo, monospace; }
+</style>
+<main>
+  <h1>Kit new tab</h1>
+  <div class="buttons">
+    <button id="notify">Notify</button>
+    <button id="native">Native ping</button>
+    <button id="port">Native port</button>
+    <button id="speak">Speak</button>
+    <button id="nav">Navigation log</button>
+    <button id="cookies">Cookies</button>
+    <button id="top">Top sites</button>
+  </div>
+  <div id="log"></div>
+</main>
+<script src="newtab.js"></script>
