@@ -712,7 +712,7 @@ impl Engine {
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
             self.reveal_hold,
-            self.checking_images().then(|| Instant::now() + self.frame_interval()),
+            self.next_image_check(),
         ];
         for deadline in deadlines.into_iter().flatten() {
             let remaining = deadline.saturating_duration_since(Instant::now());
