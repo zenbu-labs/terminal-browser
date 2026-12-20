@@ -255,6 +255,17 @@ test("the side panel opens from the action, follows tabs, has tab-specific panel
     await term.click({ x: panel.x1 - 22, y: panel.y0 - 24 });
     await waitForNoColor(term, PANEL, "the header's close button to close the panel");
     await pause();
+
+    await term.press("ctrl+q");
+    await expect(term).toHaveExited({ code: 0 });
+    const again = browser.box.open(launch, [FIRST], { cols: 120, rows: 34, env: { PIXEL_SCREEN_SOCKET: browser.socket } });
+    await expect(again).toHaveTitle(/^first$/, { timeout: 60000 });
+    await waitForColor(again, { x: 0.2, y: 0.3 }, MAGENTA);
+    await pause();
+    const icon = await screen.settledNode("dock");
+    await again.click({ x: browser.padding + icon.x + icon.w / 2, y: browser.padding + icon.y + icon.h / 2 });
+    await waitForColorBox(again, PANEL, "the panel to open at the saved width in a new browser", (box) => Math.abs(box.w - wide) < 8);
+    await pause(PAUSE_MS * 2);
   } finally {
     web.close();
     await browser.close();
