@@ -237,7 +237,7 @@ async function dismissChromePromo(browser) {
     for (const [doc, dx, dy] of frames) {
       const shown = [...doc.querySelectorAll("body *")].filter((element) => {
         const box = element.getBoundingClientRect();
-        return /^Don.t use Chrome$/.test((element.textContent || "").trim()) && box.width > 0 && box.height > 0;
+        return /^Don.t\\s+use\\s+Chrome$/.test((element.textContent || "").trim()) && box.width > 0 && box.height > 0;
       });
       const box = shown.pop()?.getBoundingClientRect();
       if (box) return { x: box.x + dx, y: box.y + dy, w: box.width, h: box.height, dpr: devicePixelRatio };
@@ -251,9 +251,25 @@ async function dismissChromePromo(browser) {
   await pause();
 }
 
+// A point on the store's Add button that nothing else covers.
+const VISIBLE_ADD_BUTTON = `(() => {
+  const button = [...document.querySelectorAll("button")].find((element) => element.innerText.trim() === "Add to terminal-browser");
+  if (!button) return null;
+  const box = button.getBoundingClientRect();
+  for (const fy of [0.5, 0.8, 0.2, 0.95]) {
+    for (const fx of [0.5, 0.2, 0.8, 0.05, 0.95]) {
+      const x = box.x + box.width * fx;
+      const y = box.y + box.height * fy;
+      if (button.contains(document.elementFromPoint(x, y))) return { x, y, dpr: devicePixelRatio };
+    }
+  }
+  return null;
+})()`;
+
 async function addFromStore(browser) {
   await dismissChromePromo(browser);
-  await browser.clickInPage(STORE, "Add to terminal-browser");
+  const point = await until(() => evaluate(browser.cdpPort, STORE, VISIBLE_ADD_BUTTON), "a visible part of the Add button");
+  await browser.term.click({ x: browser.page.x + point.x * point.dpr, y: browser.page.y + point.y * point.dpr });
   if (await browser.screen.node('Add "Dark Reader"?', 8000).catch(() => null)) return;
   await dismissChromePromo(browser);
   await browser.screen.node('Add "Dark Reader"?', 60000);
