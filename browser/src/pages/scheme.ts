@@ -63,8 +63,15 @@ export function registerScheme() {
   ]);
 }
 
+// A web page or extension can't load these pages; only the browser and the pages themselves can.
+function startedByWebContent(request: Request): boolean {
+  const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
+  return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);
+}
+
 export function servePages(context: () => PageContext) {
   protocol.handle(SCHEME, async (request) => {
+    if (startedByWebContent(request)) return new Response("", { status: 403 });
     return routeInternalPage(new URL(request.url), context());
   });
   protocol.handle(DOC_SCHEME, async (request) => {
