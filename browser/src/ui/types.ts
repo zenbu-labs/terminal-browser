@@ -158,7 +158,7 @@ export type SettingRow = {
   key: string;
   group: SettingGroup;
   label: string;
-  hint: string;
+  hint: string | null;
   modified: boolean;
 } & (
   | { kind: "string"; value: string }

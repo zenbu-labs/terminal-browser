@@ -347,7 +347,10 @@ test("toolbar icons pin and unpin, have a right-click menu and ask before removi
     const label = await until(async () => {
       await term.wheel(5, { col: 60, row: 15 });
       await pause(150);
-      return screen.latest.nodes.find((node) => node.text === "Show extensions in toolbar" && node.y + node.h < 800);
+      const footer = screen.latest.nodes.find((node) => node.text === "Configure with agent");
+      return screen.latest.nodes.find(
+        (node) => node.text === "Show extensions in toolbar" && footer && node.y + node.h <= footer.y + footer.h,
+      );
     }, "the toolbar extensions setting after scrolling");
     await pause();
     const switchX = browser.padding + label.x + 935;

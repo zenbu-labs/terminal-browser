@@ -159,7 +159,7 @@ export function SettingLine({
         {!stacked && control}
       </Box>
       {stacked && control}
-      <Text style={{ fontSize: rem * 0.85, color: theme.muted, selectable: false }}>{row.hint}</Text>
+      {row.hint && <Text style={{ fontSize: rem * 0.85, color: theme.muted, selectable: false }}>{row.hint}</Text>}
       {customShown && (
         <Box style={{ justifyContent: "end" }}>
           <TemplateField

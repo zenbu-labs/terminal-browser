@@ -18,7 +18,7 @@ export interface SettingChoice {
 interface SettingDef<S extends z.ZodType> {
   group: SettingGroup;
   label: string;
-  hint: string;
+  hint?: string;
   schema: S;
   default: z.infer<S>;
   choices?: SettingChoice[];
@@ -115,7 +115,6 @@ export const SETTINGS = {
   "tabs.scroll": setting({
     group: "appearance",
     label: "Scrollable tabs",
-    hint: "When tabs don't fit inside tab bar, scroll the tab bar sideways instead of shrinking tabs down to their icons",
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,
@@ -123,7 +122,6 @@ export const SETTINGS = {
   "tabs.fullUrl": setting({
     group: "appearance",
     label: "Show full url when tab is active",
-    hint: "When a tab is active the full url of the website will show, instead of its title",
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,
@@ -131,7 +129,6 @@ export const SETTINGS = {
   "agent.glow": setting({
     group: "appearance",
     label: "Show glow when agent using browser",
-    hint: "When an agent is controlling the browser, show a blue glow around it (automatically hides after 10s of inactivity)",
     schema: z.enum(["on", "off"]),
     default: "on",
     choices: onOff,
@@ -139,7 +136,6 @@ export const SETTINGS = {
   "window.padding": setting({
     group: "appearance",
     label: "Padding around browser tab",
-    hint: "Add padding around browser tab",
     schema: z.enum(["on", "off"]),
     default: "on",
     choices: onOff,
@@ -147,7 +143,6 @@ export const SETTINGS = {
   "window.border": setting({
     group: "appearance",
     label: "Border around browser tab",
-    hint: "Draw a border around the sides of the browser tab",
     schema: z.enum(["on", "off"]),
     default: "on",
     choices: onOff,
@@ -155,7 +150,6 @@ export const SETTINGS = {
   "window.rounded": setting({
     group: "appearance",
     label: "Rounded Browser tab",
-    hint: "Round the corners of the browser tab",
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,
@@ -173,8 +167,6 @@ export const SETTINGS = {
     group: "appearance",
     // fixme: placeholder copy
     label: "Show extensions in toolbar",
-    // fixme: placeholder copy
-    hint: "Pinned extensions get an icon next to the address bar, the rest live in the puzzle menu.",
     schema: z.enum(["on", "off"]),
     default: "off",
     choices: onOff,
