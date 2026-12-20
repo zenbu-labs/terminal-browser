@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Relay",
+  "version": "1.0.0",
+  "description": "Signs in through a web auth flow from its side panel.",
+  "permissions": ["sidePanel", "identity", "tabs", "storage"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Relay" },
+  "side_panel": { "default_path": "panel.html" },
+  "commands": {
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+K" }, "description": "Open Relay" }
+  },
+  "icons": { "48": "icon.png" }
+}
