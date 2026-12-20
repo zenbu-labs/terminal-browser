@@ -1689,6 +1689,52 @@ mod paste_tests {
         Event::Key(KeyEvent::plain(Key::Char(c)))
     }
 
+    fn right_click() -> Event {
+        Event::Mouse(pixel_core::Mouse { kind: pixel_core::MouseKind::Down, button: pixel_core::MouseButton::Right, mods: Mods::default(), x: 10, y: 10 })
+    }
+
+    fn handed_off_items(events: &[EngineEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Menu { entries, .. } => Some(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            pixel_core::MenuEntry::Item(item) => Some((item.key.clone(), item.enabled)),
+                            pixel_core::MenuEntry::Separator => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .expect("a menu handed to the app")
+    }
+
+    #[test]
+    fn a_handed_off_menu_runs_the_chosen_item_on_the_input() {
+        let mut prompt = Prompt::new(false);
+        prompt.send(vec![typed('h'), typed('i')]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), false)), "{items:?}");
+        assert!(items.contains(&("menu:select-all".into(), true)), "{items:?}");
+        assert!(prompt.engine.comp.views[0].tree.find(pixel_core::CONTEXT_MENU_KEY).is_none(), "the engine draws nothing");
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:select-all"}"#);
+        prompt.pump();
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), true)), "{items:?}");
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:cut"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "");
+
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:undo"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "a choice after the menu was used does nothing");
+    }
+
     fn paste_token(events: &[EngineEvent]) -> Option<u64> {
         events.iter().find_map(|event| match event {
             EngineEvent::Paste { token, .. } => *token,
