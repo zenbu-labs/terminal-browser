@@ -11,6 +11,7 @@ import {
   ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
+  LAUNCH_ENV,
   socketTerminal,
   terminalSocket,
 } from "shared";
@@ -697,8 +698,32 @@ function withLocalFiles(args: string[]): string[] {
   return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
 
+// A pane the browser opened for an extension's window: its arguments wait in the daemon under the token.
+async function claimLaunch(token: string): Promise<string[]> {
+  const reply = await new Promise<{ ok?: boolean; argv?: unknown } | null>((resolve) => {
+    connectDaemon().then((socket) => {
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(null);
+      }, 10_000);
+      nextReply(socket, (line) => {
+        clearTimeout(timer);
+        socket.end();
+        resolve(line as unknown as { ok?: boolean; argv?: unknown });
+      });
+      socket.write(`${JSON.stringify({ cmd: "claim-launch", token })}\n`);
+    }, () => resolve(null));
+  });
+  const argv = reply?.ok && Array.isArray(reply.argv) ? reply.argv.filter((arg): arg is string => typeof arg === "string") : null;
+  // fixme: placeholder copy
+  if (!argv) fail("this pane's browser launch expired or was already used");
+  return argv;
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  const launch = process.env[LAUNCH_ENV];
+  if (launch && args.length === 0) return openHere(await claimLaunch(launch));
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
     return openHere(withLocalFiles(args));

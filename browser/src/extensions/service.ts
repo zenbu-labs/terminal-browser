@@ -31,11 +31,13 @@ import { listenForUserActivation } from "./user-activation";
 import { asManifest } from "./manifest";
 import { Router } from "./router";
 import { SenderTabs } from "./sender-tabs";
+import { SidePanelStore } from "./side-panel";
+import { PopupWindowStore } from "./popup-windows";
 import { TabStates } from "./tab-state";
 import type { Caller } from "./router";
 import type { ExtensionWindow, TabRef, WindowHost } from "./window";
 
-export type SurfaceKind = "action-popup";
+export type SurfaceKind = "action-popup" | "side-panel";
 
 interface Surface {
   window: ExtensionWindow;
@@ -81,6 +83,8 @@ export class ExtensionService {
   readonly menus: MenuStore;
   readonly commands: CommandStore;
   readonly omnibox: OmniboxStore;
+  readonly sidePanels: SidePanelStore;
+  readonly popupWindows: PopupWindowStore;
   readonly loaded = new Map<string, LoadedExtension>();
   readonly errors = new Map<string, string[]>();
   readonly loadErrors = new Map<string, string>();
@@ -100,6 +104,8 @@ export class ExtensionService {
   private readonly contentsListeners = new Set<(contents: WebContents, ref: TabRef) => void>();
   private readonly readyContents = new Map<WebContents, TabRef>();
   private readonly tabEvents = new Map<number, TabEvents>();
+  private readonly expectedPanes = new Map<string, (window: ExtensionWindow) => void>();
+  private readonly panesFromExtensions = new Set<number>();
 
   constructor(readonly session: Session) {
     this.router = new Router(session, (id) => this.loaded.get(id) ?? null);
@@ -110,6 +116,8 @@ export class ExtensionService {
     this.menus = new MenuStore(this);
     this.commands = new CommandStore(this);
     this.omnibox = new OmniboxStore(this);
+    this.sidePanels = new SidePanelStore(this);
+    this.popupWindows = new PopupWindowStore(this);
     listenForUserActivation();
     this.ready = this.loadAll();
   }
@@ -310,16 +318,48 @@ export class ExtensionService {
     return getExtension(id);
   }
 
-  addWindow(host: WindowHost): ExtensionWindow {
+  addWindow(host: WindowHost, token: string | null = null): ExtensionWindow {
     const window: ExtensionWindow = { id: this.nextWindowId++, host };
     this.windows.set(window.id, window);
+    const expected = token ? this.expectedPanes.get(token) : undefined;
+    if (expected && token) {
+      this.expectedPanes.delete(token);
+      this.panesFromExtensions.add(window.id);
+    }
     if (this.lastFocusedWindowId === null || host.focused()) this.lastFocusedWindowId = window.id;
     if (host.focused()) this.focusedWindowId = window.id;
     const events = new TabEvents(this, window);
     this.tabEvents.set(window.id, events);
     host.tabs.observer = events;
     this.broadcastWindow("windows.onCreated", window);
+    expected?.(window);
     return window;
+  }
+
+  // windows.create opens a pane, whose browser then joins as a new window carrying `token`.
+  expectPane(token: string, timeoutMs: number): Promise<ExtensionWindow | null> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.expectedPanes.delete(token);
+        resolve(null);
+      }, timeoutMs);
+      this.expectedPanes.set(token, (window) => {
+        clearTimeout(timer);
+        resolve(window);
+      });
+    });
+  }
+
+  forgetPane(token: string) {
+    this.expectedPanes.delete(token);
+  }
+
+  openedByExtension(window: ExtensionWindow): boolean {
+    return this.panesFromExtensions.has(window.id);
+  }
+
+  reservePopupWindowId(): number {
+    return this.nextWindowId++;
   }
 
   removeWindow(window: ExtensionWindow) {
@@ -329,6 +369,9 @@ export class ExtensionService {
     window.host.tabs.observer = null;
     this.windows.delete(window.id);
     this.tabEvents.delete(window.id);
+    this.panesFromExtensions.delete(window.id);
+    this.sidePanels.windowRemoved(window);
+    this.popupWindows.windowRemoved(window);
     if (this.focusedWindowId === window.id) this.focusedWindowId = null;
     for (const [contentsId, surface] of [...this.surfaces]) {
       if (surface.window === window) this.surfaces.delete(contentsId);
@@ -347,7 +390,18 @@ export class ExtensionService {
     if (this.focusedWindowId === window.id) return;
     this.focusedWindowId = window.id;
     this.lastFocusedWindowId = window.id;
-    this.broadcast("windows.onFocusChanged", () => [window.id]);
+    this.broadcast("windows.onFocusChanged", () => [this.popupWindows.focusedIn(window) ?? window.id]);
+  }
+
+  popupWindowFocused(window: ExtensionWindow, popupId: number | null) {
+    if (!this.popupWindows.setFocused(window, popupId)) return;
+    if (this.lastFocusedWindowId === window.id && window.host.focused()) {
+      this.broadcast("windows.onFocusChanged", () => [popupId ?? window.id]);
+    }
+  }
+
+  isLastFocused(window: ExtensionWindow): boolean {
+    return this.lastFocusedWindowId === window.id;
   }
 
   windowBoundsChanged(window: ExtensionWindow) {
@@ -383,7 +437,7 @@ export class ExtensionService {
   windowForContents(contentsId: number): ExtensionWindow | null {
     const tab = this.tabRef(contentsId);
     if (tab) return tab.window;
-    return this.surfaces.get(contentsId)?.window ?? null;
+    return this.surfaces.get(contentsId)?.window ?? this.popupWindows.forContents(contentsId)?.owner ?? null;
   }
 
   // Pages the browser draws for an extension outside its tabs, like the action popup.
@@ -445,7 +499,7 @@ export class ExtensionService {
     const { width, height } = window.host.size();
     const info: chrome.windows.Window = {
       id: window.id,
-      focused: window.id === this.lastFocusedWindowId && window.host.focused(),
+      focused: window.id === this.lastFocusedWindowId && window.host.focused() && this.popupWindows.focusedIn(window) === undefined,
       top: 0,
       left: 0,
       width,
@@ -578,7 +632,10 @@ class TabEvents implements TabObserver {
     const ref = { window: this.window, tab };
     this.track(tab);
     this.service.broadcast("tabs.onCreated", (extension) => [this.service.tabInfo(extension, ref)]);
-    if (this.window.host.tabs.active === tab) this.announceActivated(tab);
+    if (this.window.host.tabs.active === tab) {
+      this.service.sidePanels.tabActivated(this.window);
+      this.announceActivated(tab);
+    }
   }
 
   // Tabs are only watched once an extension is installed; the ones open by then start being watched here.
@@ -636,6 +693,7 @@ class TabEvents implements TabObserver {
   }
 
   activated(tab: Tab) {
+    this.service.sidePanels.tabActivated(this.window);
     if (tab.contentsId !== null) this.announceActivated(tab);
   }
 
@@ -660,6 +718,7 @@ class TabEvents implements TabObserver {
     const id = tab.contentsId;
     this.service.tabStates.delete(id);
     this.service.actions.tabRemoved(id);
+    this.service.sidePanels.tabRemoved(this.window, id);
     const info = { windowId: this.window.id, isWindowClosing };
     this.service.broadcast("tabs.onRemoved", () => [id, info]);
   }

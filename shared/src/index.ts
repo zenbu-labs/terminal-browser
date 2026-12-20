@@ -27,6 +27,8 @@ export {
   anonymousId,
   extensionErrorCollection,
   extensionsDeveloperMode,
+  setSidePanelWidth,
+  sidePanelWidth,
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
@@ -50,13 +52,16 @@ export {
   isExtensionId,
   lazyEvents,
   listExtensions,
+  opensSidePanelOnActionClick,
   readManifestFile,
   removeLazyEvent,
   saveExtension,
+  setOpensSidePanelOnActionClick,
   updateExtension,
 } from "./extensions";
 export type { DisabledReason, ExtensionRecord, ExtensionSource } from "./extensions";
 export * from "./manifest";
+export { LAUNCH_ENV, isLaunchToken, paneLaunchCommand } from "./pane-launch";
 export { matchesGlob, matchesUrlPatternPath } from "./glob";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";

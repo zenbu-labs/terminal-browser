@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Dock",
+  "version": "1.0.0",
+  "description": "Shows a side panel for each tab.",
+  "permissions": ["sidePanel", "tabs"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Dock" },
+  "side_panel": { "default_path": "panel.html" },
+  "icons": { "48": "icon.png" }
+}

@@ -9,7 +9,8 @@ import { ClearDataDialog } from "./clear-data-dialog";
 import { ImportDialog } from "./import-dialog";
 import { PageContextMenu } from "./context-menu";
 import { ExtensionsMenu } from "./extension-menu";
-import { ActionPopups } from "./extension-popup";
+import { SidePanels } from "./extension-panel";
+import { ActionPopups, PopupWindows } from "./extension-popup";
 import { ExtensionPrompt } from "./extension-prompt";
 import { ExtensionToolbar, ToolbarTooltip, toolbarActions } from "./extension-toolbar";
 import type { TooltipView } from "./extension-toolbar";
@@ -184,6 +185,9 @@ export function Chrome({
           dividerEngaged={dividerEngaged}
         />
       )}
+      {extensions && extensions.sidePanels.length > 0 && (
+        <SidePanels showing={extensions.sidePanel} panels={extensions.sidePanels} layout={layout} theme={theme} actions={actions.extensions} />
+      )}
       {record?.canvas && recordSurface && (
         <MarkupCanvas
           view={record.canvas}
@@ -198,6 +202,9 @@ export function Chrome({
       )}
       {record && layout.toolbarHeight === 0 && (
         <RecordCornerButton view={record} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />
+      )}
+      {extensions && extensions.popupWindows.length > 0 && (
+        <PopupWindows windows={extensions.popupWindows} scale={extensions.scale} layout={layout} theme={theme} actions={actions.extensions} />
       )}
       {extensions && (
         <ActionPopups

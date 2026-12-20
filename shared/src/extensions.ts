@@ -136,6 +136,17 @@ export function clearLazyEvents(id: string): void {
   store().sqlite.prepare("DELETE FROM extension_events WHERE extension_id = ?").run(id);
 }
 
+export function opensSidePanelOnActionClick(id: string): boolean {
+  const row = store().sqlite.prepare("SELECT open_panel_on_action_click AS value FROM extensions WHERE id = ?").get(id) as
+    | { value: number }
+    | undefined;
+  return row?.value === 1;
+}
+
+export function setOpensSidePanelOnActionClick(id: string, open: boolean): void {
+  store().sqlite.prepare("UPDATE extensions SET open_panel_on_action_click = ? WHERE id = ?").run(open ? 1 : 0, id);
+}
+
 // Chrome derives an extension id from a public key (or, for unpacked
 // extensions without a "key", from the absolute path): the first 128 bits of
 // the SHA-256 written with the letters a-p instead of hex digits.

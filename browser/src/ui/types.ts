@@ -265,6 +265,7 @@ export interface ChromeLayout {
     height: number;
     dock: "bottom" | "right";
   } | null;
+  sidePanel: { x: number; y: number; width: number; height: number } | null;
   rem: number;
   frame: number;
   stroke: number;

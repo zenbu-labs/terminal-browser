@@ -24,12 +24,15 @@ import {
   imageRate,
   installedChannel,
   installedVersion,
+  LAUNCH_ENV,
   listStep,
   maxFps,
   renderEnv,
+  setSidePanelWidth,
   settings as settingsTable,
   SETTINGS_FILE,
   SHORTCUTS_FILE,
+  sidePanelWidth,
   socketTerminal,
   store,
   SUGGESTIONS_OFF,
@@ -91,6 +94,8 @@ import type { RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager } from "./tabs";
 import { EXTENSIONS_PAGE, PaneExtensions } from "./extensions";
 import { AddressKeyword } from "./address-keyword";
+import { launchPane } from "./pane-launch";
+import { extensionWindowOpenUrl } from "../extensions/window-open";
 import type { ExtensionActions } from "../ui/extension-types";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
@@ -235,6 +240,7 @@ function watchVisits() {
 
 // fixme: placeholder copy
 const EXTENSIONS_LABEL = "Extensions";
+const DEFAULT_SIDE_PANEL_WIDTH = 360;
 
 // An extension's page menu items go between separators, like Chrome's.
 function extensionMenu(items: PageMenuItem[]): PageMenuItem[] {
@@ -308,6 +314,7 @@ class Session {
   private dividerHover = false;
   private dividerDragging = false;
   private dividerRenderAt = 0;
+  private sidePanelCssWidth = DEFAULT_SIDE_PANEL_WIDTH;
   private toolbarShown = true;
   private pageMenu:
     | {
@@ -647,7 +654,31 @@ class Session {
         this.setCaptureKeys(this.pageKeyCapture());
         this.render();
       },
+      layoutChanged: () => this.recalculateLayout(),
+      windowToken: this.ctx.env[LAUNCH_ENV] ?? null,
+      openPane: (request) => this.openExtensionPane(request),
+      focusPane: () => this.focusOwnPane(),
+      closePane: () => this.shutdown(),
     });
+  }
+
+  private async openExtensionPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean> {
+    const from = this.terminal?.split ? await this.findOwnPane() : null;
+    if (!this.terminal?.split || !from) return false;
+    const argv = [...(request.url ? [request.url] : []), "--split-dir=right"];
+    if (this.ctx.tty) argv.push(`--parent-tty=${this.ctx.tty}`);
+    const opened = await launchPane({ terminal: this.terminal, from, env: this.ctx.env, argv, token: request.token, tty: this.ctx.tty ?? null });
+    if (!opened) return false;
+    if (!request.focused) await this.terminal.focusPane?.(from.id).catch(() => {});
+    return true;
+  }
+
+  private async focusOwnPane() {
+    const pane = this.terminal?.focusPane ? await this.findOwnPane() : null;
+    if (!pane || !this.terminal?.focusPane) return;
+    await this.terminal.focusPane(pane.id).catch(() => {});
+    this.terminalFocused = true;
+    this.extensions?.focusChanged(true);
   }
 
   private openExtensionPage(url: string) {
@@ -997,11 +1028,35 @@ class Session {
       openManager: () => pane()?.openManager(),
       popupMounted: (contents) => pane()?.popupMounted(contents),
       popupClose: () => pane()?.closeActionPopup(),
+      popupWindowMounted: (windowId, contents) => pane()?.popupWindowMounted(windowId, contents),
+      popupWindowClose: (windowId) => pane()?.closePopupWindow(windowId),
+      popupWindowFocus: (windowId) => pane()?.focusPopupWindow(windowId),
+      sidePanelMounted: (key, view) => pane()?.sidePanelMounted(key, view),
+      sidePanelClose: () => pane()?.closeSidePanel(),
+      sidePanelDividerDrag: (event) => {
+        const panel = this.layout?.sidePanel;
+        const scale = this.root?.displayScale;
+        if (!panel || !scale) return;
+        this.sidePanelCssWidth = (panel.x + panel.width - event.x) / scale;
+        const now = Date.now();
+        if (event.phase === "move" && now - this.dividerRenderAt < 50) return;
+        this.dividerRenderAt = now;
+        this.recalculateLayout();
+        if (event.phase === "end" && this.layout?.sidePanel) {
+          this.sidePanelCssWidth = Math.round(this.layout.sidePanel.width / scale);
+          try {
+            setSidePanelWidth(this.sidePanelCssWidth);
+          } catch {}
+        }
+        this.render();
+      },
       answerPrompt: (accepted) => pane()?.answerPrompt(accepted),
       promptFullyShown: (key, shown) => pane()?.promptFullyShown(key, shown),
       openWindow: (details) => {
+        const url = extensionWindowOpenUrl(details.url);
+        if (!url) return "deny";
         pane()?.closeActionPopup();
-        this.tabs.create(details.url, details.disposition !== "background-tab");
+        this.tabs.create(url, details.disposition !== "background-tab");
         return "deny";
       },
     };
@@ -1576,6 +1631,9 @@ class Session {
   }
 
   private async loadDevtoolsSettings() {
+    try {
+      this.sidePanelCssWidth = sidePanelWidth() ?? DEFAULT_SIDE_PANEL_WIDTH;
+    } catch {}
     try {
       const [row] = await store().db.select().from(settingsTable);
       if (!row) return;
@@ -2505,6 +2563,7 @@ class Session {
         rounded: this.settings.get("window.rounded") === "on",
         toolbar: reviewing || this.toolbarShown,
       },
+      this.extensions?.sidePanel && !reviewing ? this.sidePanelCssWidth * this.root.displayScale : null,
     );
     this.layout = result.chrome;
     this.surfaceLayout = result.surface;

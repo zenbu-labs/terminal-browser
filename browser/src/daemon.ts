@@ -6,9 +6,10 @@ import { app } from "electron";
 import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
-import { DAEMON_SOCKET, ensureSocketsDir } from "shared";
+import { DAEMON_SOCKET, ensureSocketsDir, isLaunchToken } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
+import { claimLaunch } from "./session/pane-launch";
 import { pruneSessions } from "./session/resume";
 import type { SessionHandle } from "./session/session";
 import { servePages } from "./pages/scheme";
@@ -168,6 +169,11 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             (data) => reply({ ok: true, data }),
             (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
           );
+        } else if (message.cmd === "claim-launch") {
+          const { token } = message as unknown as { token?: unknown };
+          const argv = isLaunchToken(token) ? claimLaunch(token) : null;
+          reply(argv ? { ok: true, argv } : { ok: false, error: "unknown launch" });
+          connection.end();
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();

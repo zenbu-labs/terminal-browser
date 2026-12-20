@@ -71,3 +71,12 @@ export function setExtensionErrorCollection(id: string, on: boolean | null): voi
   if (on === null) deleteAppState(`extension-error-collection:${id}`);
   else setAppState(`extension-error-collection:${id}`, on ? "on" : "off");
 }
+
+export function sidePanelWidth(): number | null {
+  const value = Number(getAppState("side-panel-width"));
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+export function setSidePanelWidth(width: number): void {
+  setAppState("side-panel-width", String(Math.round(width)));
+}
