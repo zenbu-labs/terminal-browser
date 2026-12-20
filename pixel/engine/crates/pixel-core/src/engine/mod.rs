@@ -821,7 +821,7 @@ impl Engine {
         Ok(out)
     }
 
-    fn drain_images(&mut self) {
+    pub fn drain_images(&mut self) {
         let drained = crate::image_cache::drain_completed();
         if drained.landed || drained.redraw {
             for view in &mut self.comp.views {

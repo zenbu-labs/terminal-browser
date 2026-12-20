@@ -19,6 +19,7 @@ export interface NativeEngine {
   info(): string;
   applyOps(ops: string): void;
   measure?(ops: string, view: number, ids: number[]): { layout: string; moved: boolean } | null;
+  renderNode?(view: number, id: number): Buffer | null;
   updateSurface(
     id: number,
     bgra: Buffer,

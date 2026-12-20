@@ -376,7 +376,11 @@ fn moved_op(op: &Op, dx: f32, dy: f32) -> Op {
     op
 }
 
-fn moved_item(item: &Item, dx: f32, dy: f32) -> Item {
+pub(crate) fn moved_item(item: &Item, dx: f32, dy: f32) -> Item {
+    shifted_item(item, dx, dy, false)
+}
+
+pub(crate) fn shifted_item(item: &Item, dx: f32, dy: f32, keep_shaders: bool) -> Item {
     let ops = |ops: &[Op]| ops.iter().map(|op| moved_op(op, dx, dy)).collect();
     Item {
         bounds: moved_rect(item.bounds, dx, dy),
@@ -384,8 +388,17 @@ fn moved_item(item: &Item, dx: f32, dy: f32) -> Item {
         ops: ops(&item.ops),
         inner: ops(&item.inner),
         after: ops(&item.after),
-        children: item.children.iter().map(|child| std::sync::Arc::new(moved_item(child, dx, dy))).collect(),
-        shader: None,
+        children: item.children.iter().map(|child| std::sync::Arc::new(shifted_item(child, dx, dy, keep_shaders))).collect(),
+        shader: if keep_shaders {
+            item.shader.as_ref().map(|run| {
+                let mut run = run.clone();
+                run.region = moved_rect(run.region, dx, dy);
+                run.source = run.source.iter().map(|op| moved_op(op, dx, dy)).collect();
+                run
+            })
+        } else {
+            None
+        },
         ..item.clone()
     }
 }

@@ -382,6 +382,11 @@ export class Bridge {
     this.measureWaiters.push(done);
   }
 
+  renderNode(view: number, id: number): Buffer | null {
+    this.flush();
+    return this.engine.renderNode?.(view, id) ?? null;
+  }
+
   wantsMeasure(): boolean {
     const settling = this.measurePasses > 0 && this.committedSinceMeasure;
     return this.engine.measure != null && (this.measureWaiters.length > 0 || settling);
@@ -850,6 +855,7 @@ const hostConfig = {
         b.push(instance.view, { op: "removeMark", id: instance.id, mark });
         b.flush();
       },
+      toImage: () => instance.bridge.renderNode(instance.view, instance.id),
     };
   },
 
