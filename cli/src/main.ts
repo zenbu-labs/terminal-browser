@@ -23,6 +23,7 @@ import {
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
@@ -798,6 +799,7 @@ async function main(): Promise<number> {
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();
+  if (command === "extensions") return extensionsCommand(args);
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");

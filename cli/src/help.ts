@@ -137,6 +137,32 @@ Examples:
   terminal-browser config path
 `,
   },
+  // fixme: placeholder copy
+  extensions: {
+    summary: "Manage Chrome extensions",
+    usage: "terminal-browser extensions <command> [args]",
+    body: `
+Works whether or not a browser is open. Changes show up in open browsers right
+away. remove asks first when run in a terminal; otherwise it needs --yes.
+
+Commands:
+  list [--json]              Installed extensions and their errors
+  load <dir>                 Load an unpacked extension (reloads on change)
+  remove <id>                Remove an extension
+  enable <id>                Turn an extension on
+  disable <id>               Turn an extension off
+  reload [<id>]              Reload unpacked extensions
+  pin <id>, unpin <id>       Show or hide the toolbar icon
+
+Options:
+  -y, --yes                  Do not ask first
+
+Examples:
+  terminal-browser extensions load ./my-extension
+  terminal-browser extensions list --json
+  terminal-browser extensions remove <id> --yes
+`,
+  },
   action: {
     summary: "Use the open browser through the agent-browser CLI",
     usage: "terminal-browser action [selectors] -- <command>",
