@@ -1455,3 +1455,164 @@ fn a_dashed_miter_tip_is_not_clipped() {
     let canvas = painted(&mut tree, (40, 40), None);
     assert_eq!(pixel(&canvas, 24, 14), [200, 0, 0, 255], "the miter tip above the dash's own bounds still paints");
 }
+
+#[test]
+fn a_node_renders_to_an_image_of_its_own_size_from_its_own_corner() {
+    let block = |key: &str, width: f32, color: [u8; 4]| Desc {
+        style: Style { width: Dimension::Px(width), height: Dimension::Px(10.0), background: Some(Paint::Solid(color)), ..Style::default() },
+        key: Some(key.into()),
+        ..Desc::default()
+    };
+    let half_red = Desc {
+        style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("second".into()),
+        children: vec![block("inner", 10.0, [200, 0, 0, 128])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 40.0), vec![block("first", 15.0, [0, 0, 200, 255]), half_red]);
+    let id = tree.find("second").unwrap();
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.dimensions(), (20, 10));
+    let inner = image.get_pixel(2, 2).0;
+    assert!(inner.iter().zip([200, 0, 0, 128]).all(|(got, want)| got.abs_diff(want) <= 1), "the inner box is drawn from the node's corner, unpremultiplied, found {inner:?}");
+    assert_eq!(image.get_pixel(15, 2).0, [0, 0, 0, 0], "space the node leaves empty stays transparent");
+}
+
+fn rendered(tree: &mut Tree, id: NodeId) -> image::RgbaImage {
+    let area = tree.place_for_capture(id, &[font()]).unwrap();
+    let item = record_node(tree, &[font()], id).unwrap();
+    tree.place_after_capture(id, &[font()]);
+    crate::render_item(&item, &[font()], area).unwrap()
+}
+
+fn far_away(children: Vec<Desc>) -> Tree {
+    let holder = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(500.0, 500.0), width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("holder".into()),
+        children,
+        ..Desc::default()
+    };
+    tree_of((40.0, 40.0), vec![holder])
+}
+
+fn solid(key: &str, width: f32, color: [u8; 4]) -> Desc {
+    Desc { style: Style { width: Dimension::Px(width), height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid(color)), ..Style::default() }, key: Some(key.into()), ..Desc::default() }
+}
+
+#[test]
+fn a_node_placed_outside_the_window_still_renders_everything_inside_it() {
+    let pinned = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(14.0, 0.0), width: Dimension::Px(4.0), height: Dimension::Px(4.0), background: Some(Paint::Solid([0, 0, 180, 255])), ..Style::default() },
+        ..Desc::default()
+    };
+    let wrapper = Desc { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, children: vec![solid("inner", 10.0, [0, 180, 0, 255]), pinned], ..Desc::default() };
+    let mut tree = far_away(vec![wrapper]);
+    let id = tree.find("holder").unwrap();
+    assert!(tree.placement(tree.find("inner").unwrap()).unwrap().offscreen, "the inner box is off screen");
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.dimensions(), (20, 10));
+    assert_eq!(image.get_pixel(2, 2).0, [0, 180, 0, 255]);
+    assert_eq!(image.get_pixel(15, 1).0, [0, 0, 180, 255], "an absolutely placed box inside the node is drawn too");
+    let inner = tree.find("inner").unwrap();
+    let shape = ShapeProps { cmds: parse_path_data("M0 0 H6 V6 H0 Z"), stroke: None, fill: Some([180, 0, 0, 255]), view_box: None, glyph: None };
+    tree.update(inner, Props { style: Style { width: Dimension::Px(10.0), height: Dimension::Px(10.0), ..Style::default() }, key: Some("inner".into()), shape: Some(shape), ..Props::default() });
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    assert_eq!(rendered(&mut tree, id).get_pixel(3, 3).0, [180, 0, 0, 255], "a path inside an off-screen node is drawn");
+}
+
+#[test]
+fn relaying_out_one_child_of_an_off_screen_node_keeps_its_siblings_in_the_image() {
+    let row = Desc { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, children: vec![solid("left", 10.0, [180, 0, 0, 255]), solid("right", 10.0, [0, 0, 180, 255])], ..Desc::default() };
+    let mut tree = far_away(vec![row]);
+    let id = tree.find("holder").unwrap();
+    assert_eq!(rendered(&mut tree, id).get_pixel(15, 5).0, [0, 0, 180, 255]);
+    let left = tree.find("left").unwrap();
+    tree.invalidate(left, Invalidation::Layout);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.get_pixel(5, 5).0, [180, 0, 0, 255]);
+    assert_eq!(image.get_pixel(15, 5).0, [0, 0, 180, 255], "the untouched sibling is still drawn");
+}
+
+#[test]
+fn a_rendered_box_keeps_its_shader_away_from_the_origin() {
+    let program = pixel_core::shader::ShaderProgram(std::sync::Arc::new(pixel_core::shader::Program::compile("pxs 1\nblocks { tint = #ff0000 }").unwrap()));
+    let shaded = |shader: bool| {
+        let mut tree = tree_of((60.0, 40.0), vec![solid("spacer", 25.0, [0, 0, 0, 0]), Desc {
+            style: Style { width: Dimension::Px(20.0), height: Dimension::Px(20.0), flex_shrink: 0.0, background: Some(Paint::Solid([0, 200, 0, 255])), ..Style::default() },
+            text: Some("ab".into()),
+            spans: vec![TextSpan { start: 0, end: 2, color: [255, 255, 255, 255], ..TextSpan::default() }],
+            shader: shader.then(|| pixel_core::shader::ShaderProps::new("s", program.clone()).at(0.0)),
+            key: Some("box".into()),
+            ..Desc::default()
+        }]);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+        let id = tree.find("box").unwrap();
+        assert_eq!(tree.rect(id).unwrap().x, 25.0);
+        rendered(&mut tree, id)
+    };
+    let with = shaded(true);
+    assert_ne!(with.as_raw(), shaded(false).as_raw(), "the shader changes the rendered box");
+    assert!(with.pixels().filter(|pixel| pixel.0[3] > 0).count() > 200, "the shaded box is not blank");
+}
+
+#[test]
+fn a_scroll_box_renders_what_it_shows_after_scrolling_away_and_back() {
+    let mut tree = tree_of((40.0, 60.0), scroller(false));
+    let id = tree.find("scroller").unwrap();
+    for position in [40.0, 0.0] {
+        tree.scroll_state_mut(id, Axis::Y).unwrap().position = position;
+        tree.invalidate(id, Invalidation::Place);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    }
+    let canvas = painted(&mut tree, (40, 60), None);
+    let image = rendered(&mut tree, id);
+    for (x, y) in [(5, 5), (20, 20), (35, 35)] {
+        assert_eq!(image.get_pixel(x, y).0, pixel(&canvas, x, y), "the image matches the screen at {x},{y}");
+    }
+}
+
+#[test]
+fn rendering_an_off_screen_node_leaves_it_off_screen() {
+    let mut tree = far_away(vec![solid("inner", 10.0, [0, 180, 0, 255])]);
+    let id = tree.find("holder").unwrap();
+    let before = tree.placement(id).unwrap();
+    assert!(before.offscreen);
+    assert_eq!(rendered(&mut tree, id).get_pixel(2, 2).0, [0, 180, 0, 255]);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let after = tree.placement(id).unwrap();
+    assert_eq!(after, before, "capturing changed nothing the screen sees");
+    let inner = tree.placement(tree.find("inner").unwrap()).unwrap();
+    assert!(inner.visible.w == 0.0 || inner.visible.h == 0.0, "the inner box is not reported as visible");
+}
+
+#[test]
+fn rendering_a_node_leaves_a_scrolled_list_next_to_it_as_it_was() {
+    let header = Desc {
+        style: Style { position: Position::Sticky, inset: pixel_core::Inset { top: Some(pixel_core::InsetValue::Px(0.0)), ..Default::default() }, height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid([200, 200, 0, 255])), ..Style::default() },
+        ..Desc::default()
+    };
+    let rows = (0..20).map(|i| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, background: Some(Paint::Solid([0, 0, (i * 10) as u8, 255])), ..Style::default() }, ..Desc::default() });
+    let list = Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(50.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+        key: Some("list".into()),
+        children: std::iter::once(header).chain(rows).collect(),
+        ..Desc::default()
+    };
+    let holder = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(500.0, 500.0), width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("holder".into()),
+        children: vec![solid("inner", 10.0, [0, 180, 0, 255])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 60.0), vec![list, holder]);
+    let list = tree.find("list").unwrap();
+    tree.scroll_state_mut(list, Axis::Y).unwrap().position = 200.0;
+    tree.invalidate(list, Invalidation::Place);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let before = painted(&mut tree, (40, 60), None).pixels.clone();
+    let id = tree.find("holder").unwrap();
+    assert_eq!(rendered(&mut tree, id).get_pixel(2, 2).0, [0, 180, 0, 255]);
+    let after = painted(&mut tree, (40, 60), None).pixels.clone();
+    assert!(before == after, "the screen paints the same list after the capture");
+}

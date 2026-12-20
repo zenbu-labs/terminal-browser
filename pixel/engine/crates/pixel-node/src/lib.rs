@@ -378,17 +378,43 @@ impl DamageRect {
 const IDLE_AFTER_INPUT: std::time::Duration = std::time::Duration::from_millis(300);
 const IDLE_RECHECK: std::time::Duration = std::time::Duration::from_millis(4);
 const MEASURE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_millis(8);
+const RENDER_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+const RENDER_IMAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const RENDER_IMAGE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 const PAINT_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 enum Command {
     Ops(String),
     Measure { ops: String, query: LayoutQuery, reply: SyncSender<Measured> },
+    Render { view: usize, id: u32, reply: SyncSender<Option<Vec<u8>>> },
 }
 
 #[napi(object)]
 pub struct Measured {
     pub layout: String,
     pub moved: bool,
+}
+
+fn render_node(engine: &mut Engine, ids: &[pixel_bridge::IdMap], view: usize, id: u32) -> Option<Vec<u8>> {
+    let node = ids.get(view)?.node(id)?;
+    let deadline = std::time::Instant::now() + RENDER_IMAGE_WAIT;
+    let (item, area) = loop {
+        engine.flush_view_layout(view);
+        let tree = &mut engine.comp.views.get_mut(view)?.tree;
+        let area = tree.place_for_capture(node, &engine.fonts)?;
+        let item = pixel_core::record_node(tree, &engine.fonts, node);
+        tree.place_after_capture(node, &engine.fonts);
+        let item = item?;
+        if !pixel_raster::has_pending_images(&item) || std::time::Instant::now() >= deadline {
+            break (item, area);
+        }
+        std::thread::sleep(RENDER_IMAGE_POLL);
+        engine.drain_images();
+    };
+    let image = pixel_raster::render_item(&item, &engine.fonts, area)?;
+    let mut png = Vec::new();
+    image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(png)
 }
 
 fn err(e: impl std::fmt::Display) -> Error {
@@ -553,6 +579,14 @@ impl PixelEngine {
         self.tx.send(Command::Measure { ops, query, reply }).ok()?;
         self.waker.wake();
         answer.recv_timeout(MEASURE_WAIT_LIMIT).ok()
+    }
+
+    #[napi]
+    pub fn render_node(&self, view: u32, id: u32) -> Option<Buffer> {
+        let (reply, answer) = sync_channel(1);
+        self.tx.send(Command::Render { view: view as usize, id, reply }).ok()?;
+        self.waker.wake();
+        answer.recv_timeout(RENDER_WAIT_LIMIT).ok().flatten().map(Buffer::from)
     }
 
     #[napi]
@@ -788,6 +822,10 @@ impl PixelEngine {
                     let (cmd, measure) = match cmd {
                         Command::Ops(ops) => (ops, None),
                         Command::Measure { ops, query, reply } => (ops, Some((query, reply))),
+                        Command::Render { view, id, reply } => {
+                            let _ = reply.send(render_node(&mut engine, &ids, view, id));
+                            continue;
+                        }
                     };
                     let started = std::time::Instant::now();
                     let mut outcome = apply_ops(&mut engine, &mut ids, &cmd, &mut terminal_ops::TerminalOps);

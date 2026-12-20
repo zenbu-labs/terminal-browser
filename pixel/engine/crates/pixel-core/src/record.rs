@@ -26,6 +26,7 @@ struct Recorder<'a> {
     damage: Vec<PxRect>,
     view: PxRect,
     moved: Option<moved::Moved>,
+    root_stacks: Option<NodeId>,
 }
 
 pub struct Recorded {
@@ -38,9 +39,16 @@ pub fn record_scene(tree: &Tree, fonts: &[Font]) -> Scene {
     assert!(!fonts.is_empty());
     crate::profiler::span("tree.scene", || {
         let blocks = tree.doc_selection_blocks(fonts);
-        let mut recorder = Recorder { tree, fonts, hovered: tree.hovered(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None };
+        let mut recorder = Recorder { tree, fonts, hovered: tree.hovered(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None, root_stacks: None };
         Scene { root: recorder.item(tree.root(), None, None, None, None).unwrap_or_default() }
     })
+}
+
+pub fn record_node(tree: &Tree, fonts: &[Font], id: NodeId) -> Option<Arc<Item>> {
+    assert!(!fonts.is_empty());
+    let blocks = Blocks::new();
+    let mut recorder = Recorder { tree, fonts, hovered: &[], blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None, root_stacks: Some(id) };
+    recorder.item(id, None, None, None, None)
 }
 
 pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: bool) -> Recorded {
@@ -78,6 +86,7 @@ pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: 
             damage: Vec::new(),
             view: tree.get(tree.root()).map_or(PxRect::ZERO, |n| n.abs),
             moved: None,
+            root_stacks: None,
         };
         let root = recorder.item(tree.root(), None, Some(&previous.root), None, None).unwrap_or_default();
         let (damage, shift) = match recorder.moved.take() {
@@ -176,7 +185,7 @@ impl Recorder<'_> {
         let mut latest = 0;
         let mark = self.damage.len();
         let tree = self.tree;
-        for child in tree.paint_children(id) {
+        for child in tree.recorded_children(id, self.root_stacks == Some(id)) {
             if tree.get(child).is_some_and(|n| {
                 n.offscreen || (n.slot.is_some() && !n.slot_visible) || (n.mark.is_some() && !n.mark_visible)
             }) {

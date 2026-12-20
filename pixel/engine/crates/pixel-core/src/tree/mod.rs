@@ -564,6 +564,7 @@ pub struct Tree {
     lists: HashSet<NodeId>,
     pending_lists: HashSet<NodeId>,
     stick_changes: Vec<(NodeId, bool)>,
+    capture: Option<NodeId>,
     focus: Option<NodeId>,
     doc: DocSelectionState,
     base_px: f32,
@@ -648,6 +649,7 @@ impl Tree {
             lists: HashSet::new(),
             pending_lists: HashSet::new(),
             stick_changes: Vec::new(),
+            capture: None,
             focus: None,
             doc: DocSelectionState::default(),
             base_px: 16.0,
@@ -1756,13 +1758,17 @@ impl Tree {
     }
 
     pub(crate) fn paint_children(&self, id: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
-        self.stacked_children(id, true)
+        self.stacked_children(id, true, false)
     }
 
-    fn stacked_children(&self, id: NodeId, placed: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+    pub(crate) fn recorded_children(&self, id: NodeId, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        self.stacked_children(id, true, own_stack)
+    }
+
+    fn stacked_children(&self, id: NodeId, placed: bool, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
         let children = self.get(id).map_or(&[][..], |n| if placed { n.placed_children() } else { &n.children });
         let mut raised = Vec::new();
-        if self.get(id).is_some_and(RNode::stacks) {
+        if own_stack || self.get(id).is_some_and(RNode::stacks) {
             self.raised_within(id, &mut raised, placed);
         }
         let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
@@ -2451,6 +2457,7 @@ impl Tree {
         fonts: &[crate::fonts::Font],
         skip: Option<&HashSet<NodeId>>,
     ) -> PxRect {
+        let clip = if self.capture == Some(id) { None } else { clip };
         if self.node(id).hidden {
             self.zero_rects(id);
             return PxRect::ZERO;
@@ -2780,6 +2787,31 @@ impl Tree {
         Some(Placement { abs: node.abs, visible: node.visible, offscreen: node.offscreen, stuck: node.stuck })
     }
 
+    pub fn place_for_capture(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) -> Option<PxRect> {
+        self.get(id)?;
+        self.capture = Some(id);
+        self.place_path(id, fonts);
+        self.capture = None;
+        Some(self.node(id).abs)
+    }
+
+    pub fn place_after_capture(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) {
+        if self.get(id).is_some() {
+            self.place_path(id, fonts);
+        }
+    }
+
+    fn place_path(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) {
+        let sticks = self.stick_changes.len();
+        let added = self.touched.insert(id);
+        let paths = self.touched_paths();
+        if added {
+            self.touched.remove(&id);
+        }
+        self.place(fonts, Some(&paths));
+        self.stick_changes.truncate(sticks);
+    }
+
     pub fn rect(&self, id: NodeId) -> Option<PxRect> {
         let mut rect = self.get(id)?.abs;
         if let Some(y) = self.skipped_y(id) {
@@ -2858,7 +2890,7 @@ impl Tree {
         let mut current = id;
         while current != self.root {
             let parent = self.paint_parent(current)?;
-            path.push(self.stacked_children(parent, placed).position(|c| c == current)?);
+            path.push(self.stacked_children(parent, placed, false).position(|c| c == current)?);
             current = parent;
         }
         path.reverse();

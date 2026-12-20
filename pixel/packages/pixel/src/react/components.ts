@@ -33,6 +33,7 @@ export interface NodeHandle {
   selectAll(): void;
   addMark(mark: number, offset?: number): void;
   removeMark(mark: number): void;
+  toImage(): Buffer | null;
 }
 
 type Host<P> = ForwardRefExoticComponent<P & RefAttributes<NodeHandle>>;

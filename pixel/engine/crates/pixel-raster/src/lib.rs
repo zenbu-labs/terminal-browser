@@ -400,6 +400,46 @@ fn drop_covered(parts: &mut Vec<Rect>) {
     }
 }
 
+pub const MAX_RENDER_SIDE: u32 = 8192;
+const MAX_SHADED_PIXELS: u64 = 3840 * 2160;
+
+fn has_shaders(item: &Item) -> bool {
+    let spans = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Shader(_)));
+    item.shader.is_some() || spans(&item.ops) || spans(&item.inner) || spans(&item.after) || item.children.iter().any(|child| has_shaders(child))
+}
+
+pub fn has_pending_images(item: &Item) -> bool {
+    let pending = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Image(image) if image.status == pixel_core::image_cache::ImageStatus::Pending));
+    pending(&item.ops) || pending(&item.inner) || pending(&item.after) || item.children.iter().any(|child| has_pending_images(child))
+}
+
+pub fn render_item(item: &Item, fonts: &[Font], area: pixel_core::PxRect) -> Option<image::RgbaImage> {
+    let (x, y) = (area.x.floor(), area.y.floor());
+    let width = (area.x + area.w - x).ceil() as u32;
+    let height = (area.y + area.h - y).ceil() as u32;
+    if width == 0 || height == 0 || width > MAX_RENDER_SIDE || height > MAX_RENDER_SIDE {
+        return None;
+    }
+    if u64::from(width) * u64::from(height) > MAX_SHADED_PIXELS && has_shaders(item) {
+        return None;
+    }
+    let placed = shader::shifted_item(item, -x, -y, true);
+    let mut canvas = Canvas::new(width, height);
+    let mut shaders = shader::Shaders::default();
+    shaders.prepare(&shader::Pass { root: &placed, fonts, host_surfaces: false, size: (width, height), clear: [0, 0, 0, 0], changed: None });
+    draw::paint_scene(&mut canvas, &placed, fonts, false, &[Rect::sized(width, height)], None, None, Some(&shaders));
+    let mut pixels = canvas.pixels;
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width, height, pixels)
+}
+
 #[cfg(test)]
 mod tests {
     pub(crate) fn fonts() -> pixel_core::fonts::FontRegistry {
