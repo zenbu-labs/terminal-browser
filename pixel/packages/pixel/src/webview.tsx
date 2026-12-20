@@ -88,6 +88,7 @@ export interface WebViewProps {
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
+  onClose?(): void;
 }
 
 export interface WebViewHandle {
@@ -311,6 +312,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     };
     host.onOpenWindow = (details) => decideOpenWindow(propsRef.current.onOpenWindow, details);
     host.onDownload = (progress) => propsRef.current.onDownload?.(progress);
+    host.onClosed = () => propsRef.current.onClose?.();
     host.onPermission = {
       request: (request) =>
         propsRef.current.onPermissionRequest?.(request) ?? Promise.resolve(false),
