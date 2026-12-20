@@ -657,10 +657,232 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     managed.clear = readOnly;
   }
 
+  namespace("permissions", { methods: spec.permissions.methods, events: spec.permissions.events });
+
+  gated("cookies", () => has("cookies"), () => {
+    namespace("cookies", {
+      methods: spec.cookies.methods,
+      events: spec.cookies.events,
+      constants: {
+        SameSiteStatus: { NO_RESTRICTION: "no_restriction", LAX: "lax", STRICT: "strict", UNSPECIFIED: "unspecified" },
+        OnChangedCause: {
+          EVICTED: "evicted",
+          EXPIRED: "expired",
+          EXPLICIT: "explicit",
+          EXPIRED_OVERWRITE: "expired_overwrite",
+          OVERWRITE: "overwrite",
+        },
+      },
+    });
+  });
+
+  gated("webNavigation", () => has("webNavigation"), () => {
+    namespace("webNavigation", { methods: spec.webNavigation.methods, events: spec.webNavigation.events, filterable: true });
+  });
+
+  gated("notifications", () => has("notifications"), () => {
+    namespace("notifications", {
+      methods: spec.notifications.methods,
+      events: spec.notifications.events,
+      constants: {
+        TemplateType: { BASIC: "basic", IMAGE: "image", LIST: "list", PROGRESS: "progress" },
+        PermissionLevel: { GRANTED: "granted", DENIED: "denied" },
+      },
+    });
+  });
+
+  gated("tabGroups", () => has("tabGroups"), () => {
+    namespace("tabGroups", {
+      methods: spec.tabGroups.methods,
+      events: spec.tabGroups.events,
+      constants: {
+        TAB_GROUP_ID_NONE: -1,
+        Color: {
+          GREY: "grey",
+          BLUE: "blue",
+          RED: "red",
+          YELLOW: "yellow",
+          GREEN: "green",
+          PINK: "pink",
+          PURPLE: "purple",
+          CYAN: "cyan",
+          ORANGE: "orange",
+        },
+      },
+    });
+  });
+
+  let declarativeContentInjectListening = false;
+  gated("declarativeContent", () => has("declarativeContent"), () => {
+    const declarative = (type: string) =>
+      function (this: Record<string, unknown>, options?: Record<string, unknown>) {
+        Object.assign(this, options ?? {});
+        this.instanceType = `declarativeContent.${type}`;
+      };
+    const encode = (image: unknown) => {
+      const data = image as { width: number; height: number; data: Uint8ClampedArray };
+      return { width: data.width, height: data.height, data: new Uint8Array(data.data.buffer.slice(0)) };
+    };
+    const plainAction = (action: Record<string, unknown>) => {
+      const imageData = action.imageData as Record<string, unknown> | undefined;
+      if (!imageData || typeof imageData !== "object") return { ...action };
+      const encoded =
+        "data" in imageData
+          ? encode(imageData)
+          : Object.fromEntries(Object.entries(imageData).map(([size, image]) => [size, encode(image)]));
+      return { ...action, imageData: encoded };
+    };
+    // Like Chrome's declarative events, which check their arguments without saying what was wrong.
+    const checkRuleCall = (name: string, args: unknown[]) => {
+      try {
+        validate(`declarativeContent.${name}`, args);
+      } catch {
+        // fixme: placeholder copy
+        throw new TypeError("Invalid invocation");
+      }
+    };
+    const callbackStyle = (name: string, prepare = (args: unknown[]) => args) => {
+      const run = method(`declarativeContent.${name}`, false);
+      return (...args: unknown[]) => {
+        checkRuleCall(name, args);
+        const callback = typeof args[args.length - 1] === "function" ? (args.pop() as Fn) : () => void chrome.runtime.lastError;
+        run(...prepare(args), callback);
+      };
+    };
+    const plainRules = (rules: Record<string, unknown>[]) =>
+      rules.map((rule) => ({
+        ...rule,
+        conditions: ((rule.conditions as Record<string, unknown>[]) ?? []).map((condition) => ({ ...condition })),
+        actions: ((rule.actions as Record<string, unknown>[]) ?? []).map(plainAction),
+      }));
+    namespace("declarativeContent", {
+      extra: {
+        PageStateMatcher: declarative("PageStateMatcher"),
+        ShowAction: declarative("ShowAction"),
+        ShowPageAction: declarative("ShowPageAction"),
+        SetIcon: declarative("SetIcon"),
+        RequestContentScript: declarative("RequestContentScript"),
+        onPageChanged: {
+          addRules: callbackStyle("addRules", ([rules]) => [plainRules(rules as Record<string, unknown>[])]),
+          getRules: callbackStyle("getRules"),
+          removeRules: callbackStyle("removeRules"),
+        },
+      },
+    });
+    if (isWorker && !declarativeContentInjectListening) {
+      declarativeContentInjectListening = true;
+      localHandlers.set("declarativeContent.inject", ([tabId, details]) => {
+        const scripting = chrome.scripting as Record<string, Fn> | undefined;
+        const { js, css, allFrames } = details as { js: string[]; css: string[]; allFrames: boolean };
+        const target = { tabId, allFrames };
+        if (!scripting) return;
+        if (css.length > 0) (scripting.insertCSS({ target, files: css }) as Promise<unknown>).catch(() => {});
+        if (js.length > 0) (scripting.executeScript({ target, files: js }) as Promise<unknown>).catch(() => {});
+      });
+      bridge.listen("declarativeContent.inject");
+    }
+  });
+
+  gated("browsingData", () => has("browsingData"), () => void namespace("browsingData", { methods: spec.browsingData.methods }));
+  gated("search", () => has("search"), () => void namespace("search", { methods: spec.search.methods }));
+  gated("topSites", () => has("topSites"), () => void namespace("topSites", { methods: spec.topSites.methods }));
+
+  gated("pageCapture", () => has("pageCapture"), () => {
+    namespace("pageCapture", {
+      extra: { saveAsMHTML: method("pageCapture.saveAsMHTML", true, [], (bytes) => new Blob([bytes as Uint8Array<ArrayBuffer>])) },
+    });
+  });
+
+  // Methods Chrome gives no callback: they return nothing and only log their errors.
+  const unanswered = (name: string) =>
+    function (...args: unknown[]) {
+      validate(name, args);
+      // fixme: placeholder copy
+      call(name, args).catch((error: Error) => console.error(`Unchecked runtime.lastError: ${error.message}`));
+    };
+
+  gated("tts", () => has("tts"), () => {
+    // Chrome's tts_custom_bindings.js: speak's onEvent stays in this context
+    // and the utterance's events find it again by srcId.
+    const onEventHandlers = new Map<number, Fn>();
+    let nextSrcId = 1;
+    localHandlers.set("tts.onEvent", ([event]) => {
+      const details = event as { srcId: number; type: string; charIndex?: number; length?: number; errorMessage?: string; isFinalEvent?: boolean };
+      const handler = onEventHandlers.get(details.srcId);
+      if (!handler) return;
+      if (details.isFinalEvent) onEventHandlers.delete(details.srcId);
+      try {
+        handler({ type: details.type, charIndex: details.charIndex, length: details.length, errorMessage: details.errorMessage });
+      } catch (error) {
+        console.error(error);
+      }
+    });
+    const send = method("tts.speak", false);
+    namespace("tts", {
+      methods: ["isSpeaking", "getVoices"],
+      events: spec.tts.events,
+      constants: {
+        EventType: {
+          START: "start",
+          END: "end",
+          WORD: "word",
+          SENTENCE: "sentence",
+          MARKER: "marker",
+          INTERRUPTED: "interrupted",
+          CANCELLED: "cancelled",
+          ERROR: "error",
+          PAUSE: "pause",
+          RESUME: "resume",
+        },
+        VoiceGender: { MALE: "male", FEMALE: "female" },
+      },
+      extra: {
+        speak(...args: unknown[]) {
+          validate("tts.speak", args);
+          const callback = typeof args[args.length - 1] === "function" ? (args.pop() as Fn) : undefined;
+          const [utterance, options] = args as [string, Record<string, unknown> | undefined | null];
+          let sent = options ?? undefined;
+          if (options) {
+            const { onEvent, ...rest } = options;
+            sent = rest;
+            if (typeof onEvent === "function") {
+              const srcId = nextSrcId++;
+              onEventHandlers.set(srcId, onEvent as Fn);
+              sent.srcId = srcId;
+            }
+          }
+          return send(utterance, sent, ...(callback ? [callback] : []));
+        },
+        stop: unanswered("tts.stop"),
+        pause: unanswered("tts.pause"),
+        resume: unanswered("tts.resume"),
+      },
+    });
+  });
+
+  gated("ttsEngine", () => has("ttsEngine"), () => {
+    const engine = namespace("ttsEngine", {
+      events: spec.ttsEngine.events,
+      constants: {
+        VoiceGender: { MALE: "male", FEMALE: "female" },
+        TtsClientSource: { CHROMEFEATURE: "chromefeature", EXTENSION: "extension" },
+        LanguageInstallStatus: { NOT_INSTALLED: "notInstalled", INSTALLING: "installing", INSTALLED: "installed", FAILED: "failed" },
+      },
+      extra: Object.fromEntries(spec.ttsEngine.methods.map((name) => [name, unanswered(`ttsEngine.${name}`)])),
+    });
+    // Chrome's tts_engine_custom_bindings.js hands onSpeak listeners a sendTtsEvent for this utterance.
+    massagers.set("ttsEngine.onSpeak", ([utterance, options, requestId], dispatch) => {
+      const sendTtsEvent = (event: unknown) => (engine.sendTtsEvent as Fn)(requestId, event);
+      dispatch([utterance, options, sendTtsEvent]);
+    });
+  });
+
   const runtime = chrome.runtime;
   runtime.openOptionsPage = method("runtime.openOptionsPage");
   runtime.setUninstallURL = method("runtime.setUninstallURL");
   runtime.requestUpdateCheck = method("runtime.requestUpdateCheck");
+  // Chromium's own getContexts doesn't know our tabs and popups
+  runtime.getContexts = method("runtime.getContexts");
   // Electron's loader never fires these, so the main process does
   runtime.onInstalled = new ExtensionEvent("runtime.onInstalled");
   runtime.onStartup = new ExtensionEvent("runtime.onStartup");
@@ -715,6 +937,46 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   fixSenders(runtime.onMessageExternal, fixMessageSender);
   fixSenders(runtime.onConnect, fixPortSender);
   fixSenders(runtime.onConnectExternal, fixPortSender);
+
+  if (has("nativeMessaging")) {
+    runtime.sendNativeMessage = method("runtime.sendNativeMessage");
+    const ports = new Map<number, { port: Record<string, unknown>; onMessage: LocalEvent; onDisconnect: LocalEvent }>();
+    const disconnected = (portId: number, error: unknown) => {
+      const entry = ports.get(portId);
+      if (!entry) return;
+      ports.delete(portId);
+      const run = () => entry.onDisconnect.dispatch(entry.port);
+      if (error) withLastError(new Error(String(error)), run);
+      else run();
+    };
+    localHandlers.set("runtime.nativeMessage", ([portId, message]) => {
+      const entry = ports.get(portId as number);
+      entry?.onMessage.dispatch(message, entry.port);
+    });
+    localHandlers.set("runtime.nativeDisconnect", ([portId, error]) => disconnected(portId as number, error));
+    runtime.connectNative = (application: string) => {
+      const portId = Math.floor(Math.random() * 2 ** 31);
+      const onMessage = new LocalEvent();
+      const onDisconnect = new LocalEvent();
+      const port: Record<string, unknown> = {
+        name: "",
+        onMessage,
+        onDisconnect,
+        postMessage(message: unknown) {
+          // fixme: placeholder copy
+          if (!ports.has(portId)) throw new Error("Attempting to use a disconnected port object");
+          void call("runtime.nativePost", [portId, message]).catch(() => {});
+        },
+        disconnect() {
+          if (!ports.delete(portId)) return;
+          void call("runtime.nativeDisconnect", [portId]).catch(() => {});
+        },
+      };
+      ports.set(portId, { port, onMessage, onDisconnect });
+      call("runtime.nativeConnect", [portId, application]).catch((error: Error) => disconnected(portId, error.message));
+      return port;
+    };
+  }
 
   // Chromium also exposes the same APIs as `browser`, a separate object
   const mirrorBrowser = () => {

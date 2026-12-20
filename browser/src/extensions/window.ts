@@ -53,6 +53,15 @@ export interface WindowHost {
   sidePanelsChanged(focus: boolean): void;
   prompt(request: ExtensionPrompt): Promise<boolean>;
   toast(message: string): void;
+  notify(notification: NotificationToast): void;
+}
+
+// A chrome.notifications notification shown as a toast in the pane, when macOS can't show it.
+export interface NotificationToast {
+  title: string;
+  message: string;
+  sticky: boolean;
+  button: { label: string; run(): void } | null;
 }
 
 export interface ExtensionWindow {

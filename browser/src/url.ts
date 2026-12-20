@@ -66,7 +66,7 @@ export function normalizeUrl(value: string, cwd: string | undefined, search: Sea
 }
 
 // Chrome pages that have a terminal-browser:// equivalent with the same host.
-export const CHROME_PAGES = new Set(["extensions"]);
+export const CHROME_PAGES = new Set(["extensions", "newtab"]);
 const MARKDOWN = /\.(?:md|markdown)$/i;
 const HAS_AUTHORITY = /^[a-z][a-z0-9+.-]*:\/\//i;
 const SCHEMES_WITHOUT_HOST = /^(?:data|mailto|tel|about|blob|chrome|view-source):/i;

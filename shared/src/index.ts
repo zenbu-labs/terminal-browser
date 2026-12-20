@@ -29,6 +29,7 @@ export {
   extensionsDeveloperMode,
   setSidePanelWidth,
   sidePanelWidth,
+  extensionTtsVoices,
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
@@ -38,6 +39,7 @@ export {
   setExtensionsDeveloperMode,
   extensionAcceptedPermissions,
   setExtensionAcceptedPermissions,
+  setExtensionTtsVoices,
   setLastSeenVersion,
 } from "./app-state";
 export {

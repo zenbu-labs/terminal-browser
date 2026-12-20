@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Kit",
+  "version": "1.0.0",
+  "description": "Replaces the new tab page and tries the notification, native messaging, speech and browsing APIs.",
+  "permissions": [
+    "storage",
+    "notifications",
+    "nativeMessaging",
+    "tts",
+    "webNavigation",
+    "cookies",
+    "topSites",
+    "tabs",
+    "declarativeContent"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "icons": {
+    "48": "icon.png"
+  },
+  "action": {
+    "default_title": "Kit"
+  }
+}

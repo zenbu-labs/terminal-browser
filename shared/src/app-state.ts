@@ -93,3 +93,14 @@ export function setExtensionAcceptedPermissions(id: string, accepted: RequestedP
   if (accepted === null) deleteAppState(`extension-accepted-permissions:${id}`);
   else setAppState(`extension-accepted-permissions:${id}`, JSON.stringify(accepted));
 }
+
+// The voices a ttsEngine extension last set with chrome.ttsEngine.updateVoices.
+export function extensionTtsVoices(id: string): unknown[] | null {
+  const value = getAppState(`extension-tts-voices:${id}`);
+  return value === null ? null : (JSON.parse(value) as unknown[]);
+}
+
+export function setExtensionTtsVoices(id: string, voices: unknown[] | null): void {
+  if (voices === null) deleteAppState(`extension-tts-voices:${id}`);
+  else setAppState(`extension-tts-voices:${id}`, JSON.stringify(voices));
+}

@@ -93,6 +93,8 @@ export class ExtensionService {
   readonly errors = new Map<string, string[]>();
   readonly loadErrors = new Map<string, string>();
   readonly tabStates = new TabStates();
+  // Pages like chrome://newtab that an extension replaced keep reporting Chrome's URL.
+  private readonly overriddenPages = new Map<number, { chromeUrl: string; url: string }>();
   private readonly windows = new Map<number, ExtensionWindow>();
   private readonly surfaces = new Map<number, Surface>();
   private readonly listeners = new Set<ServiceListener>();
@@ -530,9 +532,10 @@ export class ExtensionService {
     const active = tabs.active === tab;
     const contents = this.contentsOf(tab);
     const extras = tab.contentsId !== null ? this.tabStates.peek(tab.contentsId) : null;
-    const url = extras && !extras.committed ? "" : tab.state.url;
+    const committed = extras && !extras.committed ? "" : tab.state.url;
     const pending = extras?.pendingUrl;
-    const pendingUrl = pending && pending !== url ? pending : undefined;
+    const url = this.replacedPage(tab.contentsId, committed) ?? committed;
+    const pendingUrl = pending && pending !== committed ? (this.replacedPage(tab.contentsId, pending) ?? pending) : undefined;
     const info: chrome.tabs.Tab = {
       id: tab.contentsId ?? -1,
       index: tabs.all().indexOf(tab),
@@ -542,14 +545,14 @@ export class ExtensionService {
       selected: active,
       pinned: false,
       audible: tab.state.audible,
-      discarded: false,
+      discarded: extras?.discarded ?? false,
       autoDiscardable: true,
       frozen: false,
       groupId: -1,
       ...NOT_SPLIT,
       incognito: false,
       mutedInfo: { muted: tab.state.muted },
-      status: tab.state.loading ? "loading" : "complete",
+      status: extras?.discarded ? "unloaded" : tab.state.loading ? "loading" : "complete",
       width: contents ? window.host.size().width : 0,
       height: contents ? window.host.size().height : 0,
       lastAccessed: tab.lastAccessed,
@@ -561,6 +564,27 @@ export class ExtensionService {
     const opener = tab.openerId !== null ? tabs.get(tab.openerId) : null;
     if (opener?.contentsId) info.openerTabId = opener.contentsId;
     return this.scrubTab(extension, info);
+  }
+
+  forgetOverride(contentsId: number) {
+    this.overriddenPages.delete(contentsId);
+  }
+
+  overridePage(contentsId: number, chromeUrl: string, url: string) {
+    this.overriddenPages.set(contentsId, { chromeUrl, url });
+  }
+
+  // The Chrome page, like chrome://newtab/, that an extension's page at `url` stands in for in this tab.
+  replacedPage(contentsId: number | null, url: string): string | null {
+    const overridden = contentsId !== null ? this.overriddenPages.get(contentsId) : undefined;
+    return overridden?.url === url ? overridden.chromeUrl : null;
+  }
+
+  reloadDiscarded({ tab }: TabRef) {
+    const extras = tab.contentsId !== null ? this.tabStates.peek(tab.contentsId) : null;
+    if (!extras?.discarded) return;
+    extras.discarded = false;
+    this.contentsOf(tab)?.reload();
   }
 
   whenCommitted(tab: Tab): Promise<void> {
@@ -701,7 +725,9 @@ class TabEvents implements TabObserver {
 
   activated(tab: Tab) {
     this.service.sidePanels.tabActivated(this.window);
-    if (tab.contentsId !== null) this.announceActivated(tab);
+    if (tab.contentsId === null) return;
+    this.service.reloadDiscarded({ window: this.window, tab });
+    this.announceActivated(tab);
   }
 
   private announceActivated(tab: Tab) {
@@ -724,6 +750,7 @@ class TabEvents implements TabObserver {
     if (tab.contentsId === null) return;
     const id = tab.contentsId;
     this.service.tabStates.delete(id);
+    this.service.forgetOverride(id);
     this.service.actions.tabRemoved(id);
     this.service.sidePanels.tabRemoved(this.window, id);
     const info = { windowId: this.window.id, isWindowClosing };

@@ -8,6 +8,7 @@ class FakeSession extends EventEmitter {
     this.name = name;
     this.preloads = [];
     this.serviceWorkers = new EventEmitter();
+    this.cookies = new EventEmitter();
   }
 
   registerPreloadScript(script) {

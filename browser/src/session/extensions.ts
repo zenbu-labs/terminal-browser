@@ -11,7 +11,14 @@ import { optionsPage } from "../extensions/manifest";
 import type { ExtensionMenuItem, MenuContext } from "../extensions/menus";
 import { SIDE_PANEL_PERMISSION } from "../extensions/side-panel";
 import { DEFAULT_POPUP_WINDOW_SIZE } from "../extensions/window";
-import type { ExtensionPrompt, ExtensionWindow, PopupWindowChange, PopupWindowRequest, WindowHost } from "../extensions/window";
+import type {
+  ExtensionPrompt,
+  ExtensionWindow,
+  NotificationToast,
+  PopupWindowChange,
+  PopupWindowRequest,
+  WindowHost,
+} from "../extensions/window";
 import type { ExtensionSidePanelView, ExtensionsView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
 import type { TabManager } from "./tabs";
@@ -90,6 +97,7 @@ export interface PaneHooks {
   blurPage(): void;
   openPage(url: string): void;
   toast(message: string): void;
+  notify(notification: NotificationToast): void;
   requestRender(): void;
   layoutChanged(): void;
   // Set when windows.create opened this pane; the token says which request it answers.
@@ -174,6 +182,10 @@ export class PaneExtensions implements WindowHost {
 
   toast(message: string) {
     this.hooks.toast(message);
+  }
+
+  notify(notification: NotificationToast) {
+    this.hooks.notify(notification);
   }
 
   toolbar(): ToolbarAction[] {

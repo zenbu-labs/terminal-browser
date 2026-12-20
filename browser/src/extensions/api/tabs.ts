@@ -199,6 +199,7 @@ export function installTabs(service: ExtensionService) {
     const props = (properties ?? {}) as chrome.tabs.UpdateProperties;
     if (props.url !== undefined) {
       const url = extensionNavigableUrl(service, caller.extension, props.url);
+      if (ref.tab.contentsId !== null) service.tabStates.get(ref.tab.contentsId).navigatingFromExtension = true;
       void service.contentsOf(ref.tab)?.loadURL(url).catch(() => {});
     }
     if (props.active || props.highlighted || props.selected) {
@@ -243,6 +244,55 @@ export function installTabs(service: ExtensionService) {
     if (!history?.canGoForward()) throw new Error("Cannot find a next page in history.");
     history.goForward();
   });
+
+  router.handle("tabs.move", (caller, tabIds, moveProperties) => {
+    const ids = Array.isArray(tabIds) ? tabIds : [tabIds];
+    const props = (moveProperties ?? {}) as { index: number; windowId?: number };
+    const moved = ids.map((id, offset) => {
+      const ref = find(id);
+      if (props.windowId !== undefined && props.windowId !== ref.window.id) {
+        // fixme: placeholder copy
+        throw new Error("Moving tabs between windows is not supported.");
+      }
+      ref.window.host.tabs.move(ref.tab.id, props.index === -1 ? Number.MAX_SAFE_INTEGER : props.index + offset);
+      return info(caller.extension, ref);
+    });
+    return Array.isArray(tabIds) ? moved : moved[0];
+  });
+
+  const leastRecentlyUsed = (): TabRef => {
+    const candidates = service.allTabs().filter(({ window, tab }) => {
+      const extras = service.tabStates.peek(tab.contentsId ?? -1);
+      return window.host.tabs.active !== tab && !extras?.discarded;
+    });
+    const oldest = candidates.sort((a, b) => a.tab.lastAccessed - b.tab.lastAccessed)[0];
+    // fixme: placeholder copy
+    if (!oldest) throw new Error("Cannot find a tab to discard.");
+    return oldest;
+  };
+
+  // Electron can't unload a page and keep its tab id, so a discarded page is frozen
+  // instead and, like Chrome's, reloaded once it is shown.
+  router.handle("tabs.discard", async (caller, tabId) => {
+    const ref = tabId === undefined ? leastRecentlyUsed() : find(tabId);
+    const extras = service.tabStates.get(ref.tab.contentsId ?? -1);
+    const active = ref.window.host.tabs.active === ref.tab;
+    if (!extras.discarded) {
+      // The active tab is reloaded right away, and a page that is still shown can't be frozen.
+      if (!active) await ref.tab.ref.current?.cdp("Page.setWebLifecycleState", { state: "frozen" }).catch(() => {});
+      extras.discarded = true;
+      service.tabChanged(ref, { discarded: true });
+    }
+    const discarded = info(caller.extension, ref);
+    if (active) service.reloadDiscarded(ref);
+    return discarded;
+  });
+
+  router.handle("tabs.group", () => {
+    // fixme: placeholder copy
+    throw new Error("Tab groups are not supported.");
+  });
+  router.handle("tabs.ungroup", () => undefined);
 
   router.handle("tabs.highlight", (caller, highlightInfo) => {
     const { windowId, tabs } = highlightInfo as { windowId?: number; tabs: number | number[] };

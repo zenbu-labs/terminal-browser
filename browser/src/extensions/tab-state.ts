@@ -5,6 +5,8 @@ export interface TabExtras {
   pendingUrl: string | null;
   faviconCandidates: string[];
   favIconUrl: string | undefined;
+  discarded: boolean;
+  navigatingFromExtension: boolean;
 }
 
 export class TabStates {
@@ -13,7 +15,15 @@ export class TabStates {
   get(contentsId: number): TabExtras {
     let entry = this.entries.get(contentsId);
     if (!entry) {
-      entry = { reportedUrl: "", committed: false, pendingUrl: null, faviconCandidates: [], favIconUrl: undefined };
+      entry = {
+        reportedUrl: "",
+        committed: false,
+        pendingUrl: null,
+        faviconCandidates: [],
+        favIconUrl: undefined,
+        discarded: false,
+        navigatingFromExtension: false,
+      };
       this.entries.set(contentsId, entry);
     }
     return entry;
