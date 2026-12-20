@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { setExtensionUserScriptsAllowed } from "./app-state";
 import { store } from "./client";
 import { EXTENSIONS_DIR } from "./paths";
 
@@ -115,6 +116,7 @@ export function deleteExtension(id: string): void {
   const { sqlite } = store();
   sqlite.prepare("DELETE FROM extensions WHERE id = ?").run(id);
   sqlite.prepare("DELETE FROM extension_events WHERE extension_id = ?").run(id);
+  setExtensionUserScriptsAllowed(id, false);
 }
 
 export function lazyEvents(id: string): string[] {

@@ -40,6 +40,8 @@ export {
   extensionAcceptedPermissions,
   setExtensionAcceptedPermissions,
   setExtensionTtsVoices,
+  extensionUserScriptsAllowed,
+  setExtensionUserScriptsAllowed,
   setLastSeenVersion,
 } from "./app-state";
 export {

@@ -21,6 +21,7 @@ export function sandbox(extra = {}, options = {}) {
   );
   const env = {
     ...hostTerminal,
+    PIXEL_ELECTRON_APP: process.env.PIXEL_ELECTRON_APP,
     XDG_RUNTIME_DIR: dir,
     TERMINAL_BROWSER_APPDATA: path.join(dir, "appdata"),
     ...extra,

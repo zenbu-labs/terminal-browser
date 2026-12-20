@@ -27,6 +27,7 @@ const COPY = {
   errorsLabel: "Errors",
   clear: "Clear",
   collectErrors: "Collect errors",
+  userScripts: "Allow User Scripts",
   pin: "Pin to toolbar",
   options: "Extension options",
   openOptions: "Open",
@@ -321,6 +322,12 @@ function detailsView() {
     rows.push([
       COPY.collectErrors,
       toggle(extension.collectErrors, (on) => run(() => api.setErrorCollection(extension.id, on)), COPY.collectErrors),
+    ]);
+  }
+  if (extension.userScripts.requested) {
+    rows.push([
+      COPY.userScripts,
+      toggle(extension.userScripts.allowed, (on) => run(() => api.setUserScriptsAllowed(extension.id, on)), COPY.userScripts),
     ]);
   }
   rows.push([COPY.pin, toggle(extension.pinned, (on) => run(() => api.setPinned(extension.id, on)), COPY.pin)]);

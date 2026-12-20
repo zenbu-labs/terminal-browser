@@ -94,6 +94,16 @@ export function setExtensionAcceptedPermissions(id: string, accepted: RequestedP
   else setAppState(`extension-accepted-permissions:${id}`, JSON.stringify(accepted));
 }
 
+// Chrome's per-extension "Allow User Scripts" switch, which gates chrome.userScripts.
+export function extensionUserScriptsAllowed(id: string): boolean {
+  return getAppState(`extension-user-scripts:${id}`) === "on";
+}
+
+export function setExtensionUserScriptsAllowed(id: string, allowed: boolean): void {
+  if (allowed) setAppState(`extension-user-scripts:${id}`, "on");
+  else deleteAppState(`extension-user-scripts:${id}`);
+}
+
 // The voices a ttsEngine extension last set with chrome.ttsEngine.updateVoices.
 export function extensionTtsVoices(id: string): unknown[] | null {
   const value = getAppState(`extension-tts-voices:${id}`);

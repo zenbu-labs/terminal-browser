@@ -9,6 +9,7 @@ import {
   deleteExtension,
   extensionErrorCollection,
   extensionsDeveloperMode,
+  extensionUserScriptsAllowed,
   getExtension,
   listExtensions,
   readManifestFile,
@@ -251,6 +252,7 @@ export class ExtensionService {
     if (record.name !== electronExtension.name || record.version !== electronExtension.version) {
       record = updateExtension(record.id, { name: electronExtension.name, version: electronExtension.version }) ?? record;
     }
+    this.session.extensions.setUserScriptsAllowed(record.id, extensionUserScriptsAllowed(record.id));
     const extension = new LoadedExtension(record, asManifest(electronExtension.manifest));
     this.loaded.set(extension.id, extension);
     this.loadErrors.delete(extension.id);

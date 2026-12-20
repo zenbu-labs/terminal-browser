@@ -190,6 +190,7 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
     update: async () => (await service.installer.update()).filter((result) => result.status !== "failed").length,
     clearErrors: (_sender, id) => service.clearErrors(asId(id)),
     setErrorCollection: (_sender, id, on) => manager.setErrorCollection(asId(id), on === true),
+    setUserScriptsAllowed: (_sender, id, allowed) => manager.setUserScriptsAllowed(asId(id), allowed === true),
     // Only pages of an installed extension, like its options page, and the Web Store.
     openUrl: (sender, url) => {
       // fixme: placeholder copy

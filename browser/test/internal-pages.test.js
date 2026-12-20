@@ -71,7 +71,7 @@ test("the API only answers internal pages in the browsing session", async () => 
 });
 
 const MUTATING = {
-  extensions: ["setEnabled", "remove", "setPinned", "loadUnpacked", "reload", "clearErrors", "setErrorCollection", "openUrl", "setDeveloperMode", "setShortcut", "update", "importStart"],
+  extensions: ["setEnabled", "remove", "setPinned", "loadUnpacked", "reload", "clearErrors", "setErrorCollection", "setUserScriptsAllowed", "openUrl", "setDeveloperMode", "setShortcut", "update", "importStart"],
 };
 
 test("every call that changes something needs the user's input in the page, reads don't", async () => {

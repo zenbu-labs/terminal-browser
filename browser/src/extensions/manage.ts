@@ -5,11 +5,13 @@ import {
   EXTENSIONS_DIR,
   deleteExtension,
   extensionIdForDirectory,
+  extensionUserScriptsAllowed,
   getExtension,
   listExtensions,
   readManifestFile,
   saveExtension,
   setExtensionErrorCollection,
+  setExtensionUserScriptsAllowed,
   updateExtension,
 } from "shared";
 import type { ExtensionRecord } from "shared";
@@ -38,6 +40,7 @@ export interface ExtensionSummary {
   warnings: string[];
   errors: string[];
   collectErrors: boolean;
+  userScripts: { requested: boolean; allowed: boolean };
 }
 
 export type InstallReason = "install" | "update";
@@ -89,6 +92,7 @@ export class ExtensionManager {
       warnings: manifest ? permissionWarnings(grantedByInstall(manifest)) : [],
       errors: this.service.visibleErrors(record.id),
       collectErrors: this.service.collectsErrors(record.id),
+      userScripts: { requested: required.api.includes("userScripts"), allowed: extensionUserScriptsAllowed(record.id) },
     };
   }
 
@@ -189,6 +193,18 @@ export class ExtensionManager {
     if (!getExtension(id)) throw new Error(`No extension with id ${id}`);
     setExtensionErrorCollection(id, on);
     this.service.changed();
+  }
+
+  async setUserScriptsAllowed(id: string, allowed: boolean): Promise<void> {
+    const record = getExtension(id);
+    // fixme: placeholder copy
+    if (!record) throw new Error(`No extension with id ${id}`);
+    setExtensionUserScriptsAllowed(id, allowed);
+    this.service.changed();
+    if (!this.service.get(id)) return;
+    this.service.session.extensions.setUserScriptsAllowed(id, allowed);
+    // A running service worker keeps the chrome.userScripts it started with, so restart the extension.
+    await this.service.load(record);
   }
 
   setPinned(id: string, pinned: boolean) {

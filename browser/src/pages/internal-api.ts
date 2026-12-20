@@ -10,6 +10,7 @@ export const INTERNAL_API = {
     "reload",
     "clearErrors",
     "setErrorCollection",
+    "setUserScriptsAllowed",
     "openUrl",
     "developerMode",
     "setDeveloperMode",
