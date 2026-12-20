@@ -1,5 +1,5 @@
 import { callerTty } from "@zenbu-labs/pixel/terminal";
-import type { Direction, Pane, Terminal } from "@zenbu-labs/pixel/terminal";
+import type { Direction, Pane, PaneDetails, Terminal } from "@zenbu-labs/pixel/terminal";
 
 import { control, WHERE_TIMEOUT_MS } from "./control";
 import { instances } from "./registry";
@@ -48,12 +48,15 @@ export function locate(
   current: Pane | null,
   terminalName: string | null,
   answers: Map<string, Where> = new Map(),
+  livePanes: Map<string, PaneDetails> | null = null,
 ): Browser[] {
   return records.map((record) => {
     const said = answers.get(recordKey(record));
     const claimed = said?.terminal === terminalName ? said : null;
-    const pane = claimed?.pane ?? null;
-    const paneTab = claimed?.tab ?? null;
+    const live = claimed?.pane ? livePanes?.get(claimed.pane) : undefined;
+    const sameTty = !live?.tty || !record.tty || live.tty === record.tty;
+    const pane = claimed?.pane && (!livePanes || (live && sameTty)) ? claimed.pane : null;
+    const paneTab = pane ? (live?.tab ?? claimed?.tab ?? null) : null;
     return {
       ...record,
       pane,
@@ -76,7 +79,17 @@ export function reusable(
 export async function browsers(terminal: Terminal | null): Promise<Browser[]> {
   const current = (await terminal?.getCurrentPane?.({ tty: callerTty().path, cwd: process.cwd() })) ?? null;
   const records = await instances();
-  return locate(records, current, terminal?.name ?? null, await asked(records));
+  const answers = await asked(records);
+  return locate(records, current, terminal?.name ?? null, answers, await livePanes(terminal, answers));
+}
+
+async function livePanes(terminal: Terminal | null, answers: Map<string, Where>): Promise<Map<string, PaneDetails> | null> {
+  if (!terminal?.listPanes || answers.size === 0) return null;
+  const panes = await terminal.listPanes().catch(() => null);
+  if (!panes) return null;
+  const byId = new Map<string, PaneDetails>();
+  for (const pane of panes) if (!byId.has(pane.id)) byId.set(pane.id, pane);
+  return byId;
 }
 
 export async function targets(browser: Browser): Promise<TabTarget[]> {
