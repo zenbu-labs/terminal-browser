@@ -779,6 +779,66 @@ export const API_SCHEMAS: ApiSchemas = {
         "type": "string"
       }
     ],
+    "identity.clearAllCachedAuthTokens": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "identity.getAccounts": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "identity.getAuthToken": [
+      {
+        "$ref": "identity.TokenDetails",
+        "name": "details",
+        "optional": true
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "identity.getProfileUserInfo": [
+      {
+        "$ref": "identity.ProfileDetails",
+        "name": "details",
+        "optional": true
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "identity.launchWebAuthFlow": [
+      {
+        "$ref": "identity.WebAuthFlowDetails",
+        "name": "details"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "identity.removeCachedAuthToken": [
+      {
+        "$ref": "identity.InvalidTokenDetails",
+        "name": "details"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
     "management.createAppShortcut": [
       {
         "name": "id",
@@ -2736,6 +2796,93 @@ export const API_SCHEMAS: ApiSchemas = {
         "y": {
           "minimum": 0,
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "identity.AccountInfo": {
+      "properties": {
+        "id": {
+          "name": "id",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "identity.AccountStatus": {
+      "enum": [
+        "SYNC",
+        "ANY"
+      ],
+      "type": "string"
+    },
+    "identity.InvalidTokenDetails": {
+      "properties": {
+        "token": {
+          "name": "token",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "identity.ProfileDetails": {
+      "properties": {
+        "accountStatus": {
+          "$ref": "identity.AccountStatus",
+          "name": "accountStatus",
+          "optional": true
+        }
+      },
+      "type": "object"
+    },
+    "identity.TokenDetails": {
+      "properties": {
+        "account": {
+          "$ref": "identity.AccountInfo",
+          "name": "account",
+          "optional": true
+        },
+        "enableGranularPermissions": {
+          "name": "enableGranularPermissions",
+          "optional": true,
+          "type": "boolean"
+        },
+        "interactive": {
+          "name": "interactive",
+          "optional": true,
+          "type": "boolean"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "name": "scopes",
+          "optional": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "identity.WebAuthFlowDetails": {
+      "properties": {
+        "abortOnLoadForNonInteractive": {
+          "name": "abortOnLoadForNonInteractive",
+          "optional": true,
+          "type": "boolean"
+        },
+        "interactive": {
+          "name": "interactive",
+          "optional": true,
+          "type": "boolean"
+        },
+        "timeoutMsForNonInteractive": {
+          "name": "timeoutMsForNonInteractive",
+          "optional": true,
+          "type": "integer"
+        },
+        "url": {
+          "name": "url",
+          "type": "string"
         }
       },
       "type": "object"

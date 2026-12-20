@@ -204,6 +204,17 @@ export const API_SPEC = {
       "onLanguageStatusRequest",
     ],
   },
+  identity: {
+    methods: [
+      "launchWebAuthFlow",
+      "getAuthToken",
+      "removeCachedAuthToken",
+      "clearAllCachedAuthTokens",
+      "getProfileUserInfo",
+      "getAccounts",
+    ],
+    events: ["onSignInChanged"],
+  },
 } satisfies Record<string, ApiNamespace>;
 
 export type ApiSpec = typeof API_SPEC;

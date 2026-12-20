@@ -610,6 +610,18 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     });
   }
 
+  gated("identity", () => has("identity"), () => {
+    namespace("identity", {
+      methods: spec.identity.methods,
+      events: spec.identity.events,
+      extra: {
+        getRedirectURL(path = "") {
+          return `https://${chrome.runtime.id}.chromiumapp.org/${String(path).replace(/^\//, "")}`;
+        },
+      },
+    });
+  });
+
   gated("sidePanel", () => has("sidePanel"), () => {
     namespace("sidePanel", { methods: spec.sidePanel.methods, events: spec.sidePanel.events });
   });

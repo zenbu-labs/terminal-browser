@@ -3,6 +3,7 @@ import { installBrowsingData } from "./browsingData";
 import { installContexts } from "./contexts";
 import { installCookies } from "./cookies";
 import { installDeclarativeContent } from "./declarative-content";
+import { installIdentity } from "./identity";
 import { installManagement } from "./management";
 import { installNotifications } from "./notifications";
 import { installOmnibox } from "./omnibox";
@@ -41,4 +42,5 @@ export function installApis(service: ExtensionService) {
   installPageCapture(service);
   installTts(service);
   installDeclarativeContent(service);
+  installIdentity(service);
 }
