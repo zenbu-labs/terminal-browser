@@ -14,6 +14,7 @@ export const INTERNAL_API = {
     "developerMode",
     "setDeveloperMode",
     "completePath",
+    "setShortcut",
   ],
 } as const satisfies Record<string, readonly string[]>;
 

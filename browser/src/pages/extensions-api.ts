@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { extensionsDeveloperMode, listExtensions, readManifestFile, setExtensionsDeveloperMode } from "shared";
+import { extensionsDeveloperMode, getExtension, listExtensions, readManifestFile, setExtensionsDeveloperMode } from "shared";
 
 import type { ExtensionSummary } from "../extensions/manage";
 import { asManifest, manifestAction, pickIcon, resolveExtensionPath } from "../extensions/manifest";
@@ -110,6 +110,18 @@ function completePath(partial: string): string[] {
     .slice(0, MAX_COMPLETIONS);
 }
 
+function commandsOf(summary: ExtensionSummary) {
+  const service = extensionService();
+  const record = getExtension(summary.id);
+  if (!record) return [];
+  try {
+    const manifest = service.get(summary.id)?.manifest ?? asManifest(readManifestFile(summary.path));
+    return service.commands.list(manifest, record);
+  } catch {
+    return [];
+  }
+}
+
 function asId(value: unknown): string {
   // fixme: placeholder copy
   if (typeof value !== "string" || !/^[a-p]{32}$/.test(value)) throw new Error("Invalid extension id");
@@ -127,6 +139,7 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
         icon: iconDataUrl(summary),
         size: cachedSize(summary),
         path: contractHome(summary.path),
+        commands: commandsOf(summary),
       })),
     }),
     setEnabled: async (_sender, id, enabled) => {
@@ -175,5 +188,10 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       service.changed();
     },
     completePath: (_sender, partial) => (typeof partial === "string" ? completePath(partial) : []),
+    setShortcut: (_sender, id, command, shortcut) => {
+      // fixme: placeholder copy
+      if (typeof command !== "string" || typeof shortcut !== "string") throw new Error("Invalid shortcut");
+      service.commands.setShortcut(asId(id), command, shortcut);
+    },
   };
 }

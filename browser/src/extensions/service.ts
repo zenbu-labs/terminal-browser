@@ -20,10 +20,13 @@ import type { ExtensionRecord } from "shared";
 import { canonicalUrl } from "../canonical-url";
 import type { Tab, TabObserver } from "../session/tabs";
 import { ActionStore } from "./action";
+import { OmniboxStore } from "./api/omnibox";
+import { CommandStore } from "./commands";
 import { EventHub } from "./events";
 import type { EventFilterMatch } from "./events";
 import { ExtensionManager } from "./manage";
 import { LoadedExtension, allowsFileAccess } from "./loaded";
+import { MenuStore } from "./menus";
 import { listenForUserActivation } from "./user-activation";
 import { asManifest } from "./manifest";
 import { Router } from "./router";
@@ -75,6 +78,9 @@ export class ExtensionService {
   readonly actions: ActionStore;
   readonly manager: ExtensionManager;
   readonly senderTabs: SenderTabs;
+  readonly menus: MenuStore;
+  readonly commands: CommandStore;
+  readonly omnibox: OmniboxStore;
   readonly loaded = new Map<string, LoadedExtension>();
   readonly errors = new Map<string, string[]>();
   readonly loadErrors = new Map<string, string>();
@@ -101,6 +107,9 @@ export class ExtensionService {
     this.actions = new ActionStore(this);
     this.manager = new ExtensionManager(this);
     this.senderTabs = new SenderTabs(this);
+    this.menus = new MenuStore(this);
+    this.commands = new CommandStore(this);
+    this.omnibox = new OmniboxStore(this);
     listenForUserActivation();
     this.ready = this.loadAll();
   }

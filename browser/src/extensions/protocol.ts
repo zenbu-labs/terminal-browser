@@ -90,6 +90,18 @@ export const API_SPEC = {
     ],
     events: ["onClicked", "onUserSettingsChanged"],
   },
+  contextMenus: {
+    methods: ["remove", "removeAll", "create", "update"],
+    events: ["onClicked", "onclick"],
+  },
+  commands: {
+    methods: ["getAll"],
+    events: ["onCommand"],
+  },
+  omnibox: {
+    methods: ["setDefaultSuggestion", "sendSuggestions"],
+    events: ["onInputStarted", "onInputChanged", "onInputEntered", "onInputCancelled", "onDeleteSuggestion", "onActionExecuted"],
+  },
 } satisfies Record<string, ApiNamespace>;
 
 export type ApiSpec = typeof API_SPEC;

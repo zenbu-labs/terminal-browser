@@ -502,6 +502,114 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     pageAction.hide = method("action.disable");
   }
 
+  gated("contextMenus", () => has("contextMenus") || has("menus"), () => {
+    const clickHandlers = new Map<string | number, Fn>();
+    let nextMenuId = 1;
+    const create = method("contextMenus.create", false);
+    const update = method("contextMenus.update", false);
+    const remember = (itemId: string | number, onclick: unknown) => {
+      if (typeof onclick !== "function") return;
+      if (clickHandlers.size === 0) bridge.listen("contextMenus.onclick");
+      clickHandlers.set(itemId, onclick as Fn);
+    };
+    const menus = namespace("contextMenus", {
+      methods: spec.contextMenus.methods,
+      events: ["onClicked"],
+      constants: {
+        ACTION_MENU_TOP_LEVEL_LIMIT: 6,
+        ContextType: {
+          ALL: "all",
+          PAGE: "page",
+          FRAME: "frame",
+          SELECTION: "selection",
+          LINK: "link",
+          EDITABLE: "editable",
+          IMAGE: "image",
+          VIDEO: "video",
+          AUDIO: "audio",
+          LAUNCHER: "launcher",
+          BROWSER_ACTION: "browser_action",
+          PAGE_ACTION: "page_action",
+          ACTION: "action",
+        },
+        ItemType: { NORMAL: "normal", CHECKBOX: "checkbox", RADIO: "radio", SEPARATOR: "separator" },
+      },
+      extra: {
+        create(properties: Record<string, unknown>, callback?: Fn) {
+          validate("contextMenus.create", [...arguments]);
+          const { onclick, ...rest } = properties;
+          const generated = rest.id === undefined ? nextMenuId++ : undefined;
+          const itemId = (rest.id as string | undefined) ?? (generated as number);
+          remember(itemId, onclick);
+          const sent = { ...rest, generatedId: generated, onclick: typeof onclick === "function" ? true : undefined };
+          create(sent, callback ?? (() => void chrome.runtime.lastError));
+          return itemId;
+        },
+        update(itemId: string | number, properties: Record<string, unknown>, callback?: Fn) {
+          validate("contextMenus.update", [...arguments]);
+          const { onclick, ...rest } = properties;
+          remember(itemId, onclick);
+          return update(itemId, rest, ...(callback ? [callback] : []));
+        },
+      },
+    });
+    localHandlers.set("contextMenus.onclick", (args) => {
+      const info = args[0] as { menuItemId: string | number };
+      clickHandlers.get(info.menuItemId)?.(...args);
+    });
+    if (has("menus")) chrome.menus = menus;
+  });
+
+  if (manifest.commands)
+    namespace("commands", {
+      methods: spec.commands.methods,
+      events: spec.commands.events,
+    });
+
+  if (manifest.omnibox) {
+    const sendSuggestions = method("omnibox.sendSuggestions");
+    const inputChanged = new ExtensionEvent("omnibox.onInputChanged");
+    const withSuggest = new WeakMap<Fn, Fn>();
+    const { addListener, removeListener, hasListener } = inputChanged;
+    // Chrome hands onInputChanged listeners a suggest() bound to this round of typing.
+    Object.assign(inputChanged, {
+      addListener(listener: Fn) {
+        // fixme: placeholder copy
+        if (typeof listener !== "function") throw new TypeError("listener must be a function");
+        let wrapper = withSuggest.get(listener);
+        if (!wrapper) {
+          wrapper = (text: unknown, requestId: unknown) =>
+            listener(text, (results: unknown) => {
+              (sendSuggestions(requestId, results) as Promise<unknown>).catch((error: Error) => console.error(error.message));
+            });
+          withSuggest.set(listener, wrapper);
+        }
+        addListener.call(inputChanged, wrapper);
+      },
+      removeListener(listener: Fn) {
+        const wrapper = withSuggest.get(listener);
+        if (wrapper) removeListener.call(inputChanged, wrapper);
+      },
+      hasListener(listener: Fn) {
+        const wrapper = withSuggest.get(listener);
+        return wrapper ? hasListener.call(inputChanged, wrapper) : false;
+      },
+    });
+    namespace("omnibox", {
+      methods: spec.omnibox.methods,
+      events: spec.omnibox.events.filter((event) => event !== "onInputChanged"),
+      constants: {
+        OnInputEnteredDisposition: {
+          CURRENT_TAB: "currentTab",
+          NEW_FOREGROUND_TAB: "newForegroundTab",
+          NEW_BACKGROUND_TAB: "newBackgroundTab",
+        },
+        DescriptionStyleType: { URL: "url", MATCH: "match", DIM: "dim" },
+      },
+      extra: { onInputChanged: inputChanged },
+    });
+  }
+
   // Without the permission Chrome only exposes the calls about the extension itself.
   namespace(
     "management",
