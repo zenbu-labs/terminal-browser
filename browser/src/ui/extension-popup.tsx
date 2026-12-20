@@ -545,6 +545,7 @@ function PopupWindow({
           onPointer={(event) => {
             if (event.kind === "down") actions.popupWindowFocus(entry.windowId);
           }}
+          onClose={() => actions.popupWindowClose(entry.windowId)}
         />
       </Box>
       <Outline x={left} y={top} width={width} height={cardH} radius={radius} theme={theme} />
