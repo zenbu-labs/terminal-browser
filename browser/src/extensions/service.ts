@@ -22,6 +22,8 @@ import type { Tab, TabObserver } from "../session/tabs";
 import { ActionStore } from "./action";
 import { EventHub } from "./events";
 import type { EventFilterMatch } from "./events";
+import { Importer } from "./import";
+import { Installer } from "./install";
 import { ExtensionManager } from "./manage";
 import { LoadedExtension, allowsFileAccess } from "./loaded";
 import { listenForUserActivation } from "./user-activation";
@@ -74,6 +76,8 @@ export class ExtensionService {
   readonly events: EventHub;
   readonly actions: ActionStore;
   readonly manager: ExtensionManager;
+  readonly installer: Installer;
+  readonly importer: Importer;
   readonly senderTabs: SenderTabs;
   readonly loaded = new Map<string, LoadedExtension>();
   readonly errors = new Map<string, string[]>();
@@ -100,7 +104,10 @@ export class ExtensionService {
     this.events = new EventHub(session, this.router, (id) => this.loaded.has(id));
     this.actions = new ActionStore(this);
     this.manager = new ExtensionManager(this);
+    this.installer = new Installer(this);
+    this.importer = new Importer(this);
     this.senderTabs = new SenderTabs(this);
+    session.registerPreloadScript({ type: "frame", filePath: preloadPath("chrome-web-store-preload.js") });
     listenForUserActivation();
     this.ready = this.loadAll();
   }

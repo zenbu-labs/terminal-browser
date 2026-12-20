@@ -54,6 +54,7 @@ export function toggle(checked, onChange, label) {
 // Lucide icon paths (lucide.dev), drawn at 1em in the text colour.
 const ICONS = {
   "arrow-left": ["m12 19-7-7 7-7", "M19 12H5"],
+  "loader-circle": ["M21 12a9 9 0 1 1-6.219-8.56"],
   "triangle-alert": ["m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3", "M12 9v4", "M12 17h.01"],
 };
 

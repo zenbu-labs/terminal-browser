@@ -177,7 +177,7 @@ export function installTabs(service: ExtensionService) {
       ? extensionNavigableUrl(service, caller.extension, props.url, { allowOtherExtensionPages: true })
       : window.host.resolveUrl("");
     const opener = props.openerTabId !== undefined ? service.tabRef(props.openerTabId) : null;
-    const active = props.active ?? props.selected ?? true;
+    const active = (props.active ?? props.selected ?? true) && !service.importer.justImported(caller.extension.id);
     // Like Chrome, the tab opens but another extension's page it may not reach doesn't load in it.
     const blocked = otherExtensionPage(service, caller.extension, url);
     const tabs = window.host.tabs.all();

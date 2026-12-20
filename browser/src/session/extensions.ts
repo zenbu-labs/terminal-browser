@@ -26,11 +26,17 @@ const ACTION_MENU = {
   manage: "Manage extension",
   remove: "Remove",
   manageAll: "Manage extensions",
+  importAll: "Import extensions…",
 };
+
+// fixme: placeholder copy
+const NEEDS_APPROVAL = "Needs approval";
 
 const ACTION_ITEM = "action:";
 const RUN_ITEM = "run:";
 const MANAGE_ITEM = "manage-extensions";
+const IMPORT_ITEM = "import-extensions";
+const APPROVE_ITEM = "approve:";
 
 function separator(id: string): PageMenuItem {
   return { id, label: "", enabled: false, shortcut: "", separator: true };
@@ -77,6 +83,7 @@ export class PaneExtensions implements WindowHost {
   menuIndex = -1;
   readonly menuActions: ExtensionMenuAction[] = [
     { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, run: () => this.openManager() },
+    { id: IMPORT_ITEM, label: ACTION_MENU.importAll, run: () => this.openImporter() },
   ];
   private seq = 1;
   private promptShownAt = 0;
@@ -176,6 +183,12 @@ export class PaneExtensions implements WindowHost {
   openManager(extensionId?: string) {
     this.menuOpen = false;
     this.hooks.openPage(extensionId ? `${EXTENSIONS_PAGE}/?id=${extensionId}` : EXTENSIONS_PAGE);
+    this.hooks.requestRender();
+  }
+
+  openImporter() {
+    this.menuOpen = false;
+    this.hooks.openPage(`${EXTENSIONS_PAGE}/import`);
     this.hooks.requestRender();
   }
 
@@ -317,6 +330,17 @@ export class PaneExtensions implements WindowHost {
         badge: action.badge ? { text: action.badge.text.slice(0, 4), color: action.badge.background } : undefined,
       }),
     );
+    const awaiting = this.service.installer.awaitingApproval().map(
+      ({ id, name, icon }): PageMenuItem => ({
+        id: `${APPROVE_ITEM}${id}`,
+        label: name,
+        enabled: true,
+        shortcut: NEEDS_APPROVAL,
+        icon: { src: icon, name },
+      }),
+    );
+    listed.push(...awaiting);
+    listed.sort((a, b) => a.label.localeCompare(b.label));
     const actions = this.menuActions.map(({ id, label }): PageMenuItem => ({ id, label, enabled: true, shortcut: "" }));
     return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), ...actions];
   }
@@ -325,6 +349,10 @@ export class PaneExtensions implements WindowHost {
   runMenuItem(id: string, extensionId?: string): boolean {
     if (id.startsWith(RUN_ITEM)) {
       this.clickAction(id.slice(RUN_ITEM.length));
+      return true;
+    }
+    if (id.startsWith(APPROVE_ITEM)) {
+      void this.service.installer.approveNewPermissions(id.slice(APPROVE_ITEM.length), this.window);
       return true;
     }
     const action = this.menuActions.find((entry) => entry.id === id);

@@ -14,6 +14,10 @@ export const INTERNAL_API = {
     "developerMode",
     "setDeveloperMode",
     "completePath",
+    "update",
+    "importFind",
+    "importStart",
+    "importInstall",
   ],
 } as const satisfies Record<string, readonly string[]>;
 

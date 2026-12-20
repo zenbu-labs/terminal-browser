@@ -2,11 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { extensionsDeveloperMode, listExtensions, readManifestFile, setExtensionsDeveloperMode } from "shared";
+import type { WebContents } from "electron";
+import { extensionsDeveloperMode, getExtension, listExtensions, readManifestFile, setExtensionsDeveloperMode } from "shared";
 
 import type { ExtensionSummary } from "../extensions/manage";
 import { asManifest, manifestAction, pickIcon, resolveExtensionPath } from "../extensions/manifest";
 import { extensionService } from "../extensions/service";
+import { WEBSTORE_ORIGIN } from "../extensions/webstore";
 import { canonicalUrl, extensionIdOfUrl } from "../canonical-url";
 import type { InternalHandlers } from "./internal";
 
@@ -22,6 +24,18 @@ const ICON_TYPES: Record<string, string> = {
 };
 const MAX_COMPLETIONS = 30;
 const sizes = new Map<string, number>();
+const importsStarted = new WeakMap<WebContents, { browser: string; profile: string; ids: Set<string> }>();
+const importPages = new WeakSet<WebContents>();
+
+function startImport(contents: WebContents, browser: string, profile: string, ids: string[]) {
+  if (!importPages.has(contents)) {
+    importPages.add(contents);
+    contents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.isSameDocument) importsStarted.delete(contents);
+    });
+  }
+  importsStarted.set(contents, { browser, profile, ids: new Set(ids) });
+}
 
 function iconDataUrl(summary: ExtensionSummary): string | null {
   let file = summary.icon;
@@ -118,7 +132,7 @@ function asId(value: unknown): string {
 
 export function extensionsHandlers(): InternalHandlers["extensions"] {
   const service = extensionService();
-  const { manager } = service;
+  const { manager, importer } = service;
   return {
     list: () => ({
       developerMode: extensionsDeveloperMode(),
@@ -129,8 +143,12 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
         path: contractHome(summary.path),
       })),
     }),
-    setEnabled: async (_sender, id, enabled) => {
-      await manager.setEnabled(asId(id), enabled === true);
+    setEnabled: async (sender, id, enabled) => {
+      const target = asId(id);
+      if (enabled === true && getExtension(target)?.disabledReason === "permissions_increase") {
+        return service.installer.approveNewPermissions(target, service.windowForContents(sender.id));
+      }
+      await manager.setEnabled(target, enabled === true);
       return true;
     },
     remove: (_sender, id) => manager.remove(asId(id)),
@@ -155,16 +173,17 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       }
     },
     reload: (_sender, id) => manager.reload(asId(id)),
+    update: async () => (await service.installer.checkForUpdates()).length,
     clearErrors: (_sender, id) => service.clearErrors(asId(id)),
     setErrorCollection: (_sender, id, on) => manager.setErrorCollection(asId(id), on === true),
-    // Only pages of an installed extension, like its options page.
+    // Only pages of an installed extension, like its options page, and the Web Store.
     openUrl: (sender, url) => {
       // fixme: placeholder copy
       if (typeof url !== "string") throw new Error("Invalid URL");
       const parsed = canonicalUrl(url);
       const extensionId = extensionIdOfUrl(url);
       // fixme: placeholder copy
-      if (!parsed || !extensionId || !service.get(extensionId)) throw new Error("Invalid URL");
+      if (!parsed || !((extensionId && service.get(extensionId)) || parsed.origin === WEBSTORE_ORIGIN)) throw new Error("Invalid URL");
       const ref = service.tabRef(sender.id);
       ref?.window.host.tabs.create(parsed.href, true, ref.tab, ref.tab.id);
     },
@@ -175,5 +194,28 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       service.changed();
     },
     completePath: (_sender, partial) => (typeof partial === "string" ? completePath(partial) : []),
+    // Sends other browsers' extension ids to the Web Store; only the browser and its own pages can open this page.
+    importFind: async () => {
+      const browsers = await importer.find();
+      return browsers.map((browser) => ({
+        ...browser,
+        profiles: browser.profiles.map((profile) => ({
+          ...profile,
+          items: profile.items.map((item) => ({ ...item, icon: item.icon ? fileDataUrl(item.icon) : null })),
+        })),
+      }));
+    },
+    // The user's click on Import picks what importInstall may install.
+    importStart: (sender, browser, profile, ids) => {
+      // fixme: placeholder copy
+      if (typeof browser !== "string" || typeof profile !== "string" || !Array.isArray(ids)) throw new Error("Invalid source");
+      startImport(sender, browser, profile, ids.map(asId));
+    },
+    importInstall: (sender, browser, profile, id) => {
+      const started = importsStarted.get(sender);
+      // fixme: placeholder copy
+      if (!started || started.browser !== browser || started.profile !== profile || !started.ids.delete(asId(id))) throw new Error("Not allowed");
+      return importer.install(started.browser, started.profile, asId(id));
+    },
   };
 }
