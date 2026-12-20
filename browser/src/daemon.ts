@@ -12,6 +12,10 @@ import { createSession } from "./session/session";
 import { pruneSessions } from "./session/resume";
 import type { SessionHandle } from "./session/session";
 import { servePages } from "./pages/scheme";
+import { installPages } from "./pages/install";
+import { startExtensions } from "./extensions";
+import { extensionCommand } from "./extensions/remote";
+import type { ExtensionCommand } from "./extensions/remote";
 
 // what
 const IDLE_EXIT_MS = 15_000;
@@ -49,6 +53,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
+  installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
     const shown = all.filter((open) => open.showsStartPage());
@@ -158,6 +163,11 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           session?.nudgeResize();
         } else if (message.cmd === "close") {
           session?.close(0, { terminalClosed: message.terminalClosed === true });
+        } else if (message.cmd === "extensions") {
+          void extensionCommand(message as unknown as ExtensionCommand).then(
+            (data) => reply({ ok: true, data }),
+            (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+          );
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();

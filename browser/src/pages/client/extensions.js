@@ -1,0 +1,321 @@
+import { api, backLink, bytes, h, linkButton, live, mount, toggle } from "./dom.js";
+
+// fixme: placeholder copy
+const COPY = {
+  title: "Extensions",
+  developerMode: "Developer mode",
+  loadUnpacked: "Load unpacked",
+  loadPlaceholder: "~/path/to/extension",
+  load: "Load",
+  cancel: "Cancel",
+  empty: "No extensions installed",
+  details: "Details",
+  remove: "Remove",
+  confirmRemove: "Confirm",
+  reload: "Reload",
+  errors: (count) => (count === 1 ? "1 error" : `${count} errors`),
+  back: "Extensions",
+  description: "Description",
+  version: "Version",
+  size: "Size",
+  id: "ID",
+  permissions: "Permissions",
+  noPermissions: "No special permissions",
+  siteAccess: "Site access",
+  noSiteAccess: "None",
+  errorsLabel: "Errors",
+  clear: "Clear",
+  collectErrors: "Collect errors",
+  pin: "Pin to toolbar",
+  options: "Extension options",
+  openOptions: "Open",
+  source: "Source",
+  webStore: "Chrome Web Store",
+  unpacked: "Unpacked",
+  removeExtension: "Remove extension",
+  notFound: "This extension isn't installed",
+  enabled: "On",
+};
+
+const state = {
+  developerMode: false,
+  extensions: [],
+  loaded: false,
+  loadOpen: false,
+  loadError: "",
+  loadPath: "",
+  confirming: null,
+  error: "",
+};
+
+const detailsId = new URLSearchParams(location.search).get("id");
+
+async function load() {
+  try {
+    const data = await api.list();
+    state.developerMode = data.developerMode;
+    state.extensions = data.extensions;
+    state.loaded = true;
+    state.error = "";
+  } catch (error) {
+    state.error = error.message;
+  }
+  render();
+}
+
+async function run(action) {
+  try {
+    state.error = "";
+    await action();
+  } catch (error) {
+    state.error = error.message;
+    render();
+  }
+}
+
+function icon(extension, size = 24) {
+  return extension.icon
+    ? h("img", { class: "icon", src: extension.icon, alt: "", width: size, height: size })
+    : h("span", { class: "icon blank" });
+}
+
+function errorBanner() {
+  return state.error ? h("p", { class: "error" }, state.error) : null;
+}
+
+function header(title, ...extra) {
+  return h("header", null, h("h1", null, title), ...extra);
+}
+
+function developerToggle() {
+  return h(
+    "span",
+    { class: "label" },
+    h("span", { class: "muted" }, COPY.developerMode),
+    toggle(state.developerMode, (on) => run(async () => {
+      await api.setDeveloperMode(on);
+      state.developerMode = on;
+      state.loadOpen = false;
+      render();
+    }), COPY.developerMode),
+  );
+}
+
+function commonPrefix(values) {
+  return values.reduce((prefix, value) => {
+    let end = 0;
+    while (end < prefix.length && prefix[end] === value[end]) end++;
+    return prefix.slice(0, end);
+  });
+}
+
+function loadField() {
+  const input = h("input", {
+    id: "load-path",
+    type: "text",
+    placeholder: COPY.loadPlaceholder,
+    value: state.loadPath,
+    autocomplete: "off",
+    spellcheck: "false",
+    class: "grow",
+    oninput: () => {
+      state.loadPath = input.value;
+    },
+    onkeydown: async (event) => {
+      if (event.key === "Escape") {
+        closeLoad();
+      } else if (event.key === "Tab") {
+        event.preventDefault();
+        const typed = input.value;
+        const completions = await api.completePath(typed).catch(() => []);
+        if (completions.length === 0 || input.value !== typed) return;
+        const completed = commonPrefix(completions);
+        if (completed.length > typed.length) input.value = state.loadPath = completed;
+      } else if (event.key === "Enter") {
+        submitLoad(input.value);
+      }
+    },
+  });
+  setTimeout(() => {
+    if (document.activeElement !== input) input.focus();
+  }, 0);
+  return h(
+    "div",
+    { class: "popover" },
+    h(
+      "div",
+      { class: "row" },
+      input,
+      h("button", { onclick: () => submitLoad(input.value) }, COPY.load),
+      linkButton(COPY.cancel, closeLoad, "quiet"),
+    ),
+    state.loadError ? h("p", { class: "error" }, state.loadError) : null,
+  );
+}
+
+function closeLoad() {
+  state.loadOpen = false;
+  state.loadError = "";
+  render();
+}
+
+// Re-rendered after the click is handled, so the clicked control still gets it.
+document.addEventListener("click", (event) => {
+  if (state.loadOpen && !event.target.closest(".popover, #load-unpacked")) {
+    state.loadOpen = false;
+    state.loadError = "";
+    setTimeout(render, 0);
+  }
+}, true);
+
+async function submitLoad(path) {
+  if (!path.trim()) return;
+  try {
+    await api.loadUnpacked(path);
+    state.loadOpen = false;
+    state.loadPath = "";
+    state.loadError = "";
+  } catch (error) {
+    state.loadError = error.message;
+  }
+  await load();
+}
+
+function developerButtons() {
+  return [
+    h("button", { id: "load-unpacked", onclick: () => { state.loadOpen = !state.loadOpen; state.loadError = ""; render(); } }, COPY.loadUnpacked),
+  ];
+}
+
+function removeButton(extension, label = COPY.remove) {
+  const confirming = state.confirming === extension.id;
+  return linkButton(confirming ? COPY.confirmRemove : label, () => {
+    if (!confirming) {
+      state.confirming = extension.id;
+      render();
+      return;
+    }
+    state.confirming = null;
+    run(async () => {
+      await api.remove(extension.id);
+      if (detailsId) location.href = "terminal-browser://extensions";
+    });
+  }, `fixed-remove ${confirming ? "danger" : "quiet"}`);
+}
+
+document.addEventListener("click", (event) => {
+  if (state.confirming && !event.target.closest(".fixed-remove")) {
+    state.confirming = null;
+    setTimeout(render, 0);
+  }
+}, true);
+
+function extensionRow(extension) {
+  const errors = extension.errors.length;
+  return h(
+    "li",
+    { class: "row", "data-id": extension.id },
+    icon(extension),
+    h(
+      "div",
+      { class: "grow clip" },
+      h("span", null, extension.name),
+      " ",
+      h("span", { class: "muted" }, extension.version),
+      errors ? [" ", h("a", { class: "badge", href: `terminal-browser://extensions/?id=${extension.id}` }, COPY.errors(errors))] : null,
+    ),
+    h(
+      "div",
+      { class: "actions" },
+      linkButton(COPY.reload, () => run(() => api.reload(extension.id)), `quiet${state.developerMode && extension.enabled ? "" : " invisible"}`),
+      h("a", { href: `terminal-browser://extensions/?id=${extension.id}` }, COPY.details),
+      removeButton(extension),
+      toggle(extension.enabled, (on) => run(() => api.setEnabled(extension.id, on)), extension.name),
+    ),
+  );
+}
+
+// Links other extension pages (like keyboard shortcuts) add to the bar under the title.
+const pageLinks = [];
+
+function listView() {
+  return [
+    header(COPY.title, developerToggle()),
+    h(
+      "nav",
+      { class: "subbar" },
+      h("span", { class: state.developerMode ? "tools" : "tools invisible" }, developerButtons()),
+      h("span", { class: "links" }, pageLinks.map(({ href, label }) => h("a", { href }, label))),
+      state.developerMode && state.loadOpen ? loadField() : null,
+    ),
+    errorBanner(),
+    state.loaded && state.extensions.length === 0
+      ? h("p", { class: "empty" }, COPY.empty)
+      : h("ul", { id: "extensions" }, state.extensions.map(extensionRow)),
+  ];
+}
+
+function list(items, empty) {
+  return items.length ? h("ul", null, items.map((item) => h("li", null, item))) : h("span", { class: "muted" }, empty);
+}
+
+function detailsView() {
+  const extension = state.extensions.find((candidate) => candidate.id === detailsId);
+  const back = backLink("terminal-browser://extensions", COPY.back);
+  if (!extension) {
+    return [h("p", null, back), state.loaded ? h("p", { class: "empty" }, COPY.notFound) : null];
+  }
+  const rows = [
+    [COPY.description, extension.description || "—"],
+    [COPY.version, extension.version],
+    [COPY.size, bytes(extension.size)],
+    [COPY.id, extension.id],
+    [COPY.permissions, list(extension.warnings, COPY.noPermissions)],
+    [COPY.siteAccess, list(extension.hosts, COPY.noSiteAccess)],
+  ];
+  if (state.developerMode) {
+    rows.push([
+      COPY.collectErrors,
+      toggle(extension.collectErrors, (on) => run(() => api.setErrorCollection(extension.id, on)), COPY.collectErrors),
+    ]);
+  }
+  rows.push([COPY.pin, toggle(extension.pinned, (on) => run(() => api.setPinned(extension.id, on)), COPY.pin)]);
+  if (extension.optionsUrl) {
+    const open = linkButton(COPY.openOptions, () => run(() => api.openUrl(extension.optionsUrl)));
+    open.disabled = !extension.enabled;
+    rows.push([COPY.options, open]);
+  }
+  rows.push([
+    COPY.source,
+    extension.source === "webstore"
+      ? h("span", null, COPY.webStore)
+      : h("span", null, COPY.unpacked, h("br"), h("span", { class: "muted" }, extension.path)),
+  ]);
+  rows.push(["", removeButton(extension, COPY.removeExtension)]);
+  // Last, so errors that arrive while the page is open don't push anything down.
+  if (extension.errors.length) {
+    rows.push([
+      COPY.errorsLabel,
+      h("div", null, list(extension.errors.map((error) => h("span", { class: "error" }, error)), ""),
+        linkButton(COPY.clear, () => run(() => api.clearErrors(extension.id)))),
+    ]);
+  }
+  return [
+    h("p", null, back),
+    h(
+      "header",
+      null,
+      icon(extension, 32),
+      h("h1", null, extension.name),
+      toggle(extension.enabled, (on) => run(() => api.setEnabled(extension.id, on)), COPY.enabled),
+    ),
+    errorBanner(),
+    h("div", { class: "kv" }, rows.flatMap(([label, value]) => [h("div", null, label), h("div", null, value)])),
+  ];
+}
+
+function render() {
+  mount(detailsId ? detailsView() : listView());
+}
+
+live(load);
