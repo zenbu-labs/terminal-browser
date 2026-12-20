@@ -8,6 +8,7 @@ import type { ExtensionService } from "../extensions/service";
 import type { ToolbarAction } from "../extensions/action";
 import { extensionIcon } from "../extensions/action";
 import { optionsPage } from "../extensions/manifest";
+import type { ExtensionMenuItem, MenuContext } from "../extensions/menus";
 import type { ExtensionPrompt, ExtensionWindow, WindowHost } from "../extensions/window";
 import type { ExtensionsView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
@@ -31,9 +32,26 @@ const ACTION_MENU = {
 const ACTION_ITEM = "action:";
 const RUN_ITEM = "run:";
 const MANAGE_ITEM = "manage-extensions";
+const MENU_ITEM = "ext:";
 
 function separator(id: string): PageMenuItem {
   return { id, label: "", enabled: false, shortcut: "", separator: true };
+}
+
+function toPageMenu(items: ExtensionMenuItem[]): PageMenuItem[] {
+  return items.map((item) =>
+    item.type === "separator"
+      ? separator(`${MENU_ITEM}${item.key}`)
+      : {
+          id: `${MENU_ITEM}${item.key}`,
+          label: item.title,
+          enabled: item.enabled,
+          shortcut: "",
+          checked: item.type === "checkbox" || item.type === "radio" ? item.checked : undefined,
+          icon: item.icon ? { src: item.icon, name: item.title } : undefined,
+          children: item.children.length > 0 ? toPageMenu(item.children) : undefined,
+        },
+  );
 }
 
 export interface ActionPopupState {
@@ -292,12 +310,27 @@ export class PaneExtensions implements WindowHost {
     else this.openManager();
   }
 
+  // chrome.contextMenus items for a right-click on the page.
+  pageMenuItems(params: Electron.ContextMenuParams): PageMenuItem[] {
+    return this.menuItems(params, "page");
+  }
+
+  private menuItems(params: Electron.ContextMenuParams | null, context: MenuContext, extensionId?: string): PageMenuItem[] {
+    try {
+      return toPageMenu(this.service.menus.items(this.window, params, context, extensionId));
+    } catch {
+      return [];
+    }
+  }
+
   // The menu for a right-click on an extension's toolbar icon.
   actionMenuItems(extensionId: string): PageMenuItem[] {
     const action = this.toolbar().find((entry) => entry.extensionId === extensionId);
     if (!action) return [];
+    const own = this.menuItems(null, "action", extensionId);
     const item = (id: string, label: string): PageMenuItem => ({ id: `${ACTION_ITEM}${id}`, label, enabled: true, shortcut: "" });
     return [
+      ...(own.length > 0 ? [...own, separator("action-separator")] : []),
       item(action.pinned ? "unpin" : "pin", action.pinned ? ACTION_MENU.unpin : ACTION_MENU.pin),
       ...(this.optionsUrl(extensionId) ? [item("options", ACTION_MENU.options)] : []),
       item("manage", ACTION_MENU.manage),
@@ -321,8 +354,12 @@ export class PaneExtensions implements WindowHost {
     return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), ...actions];
   }
 
-  // Runs an item from actionMenuItems or toolbarMenuItems; false when the id isn't ours.
-  runMenuItem(id: string, extensionId?: string): boolean {
+  // Runs an item from pageMenuItems, actionMenuItems or toolbarMenuItems; false when the id isn't ours.
+  runMenuItem(id: string, extensionId?: string, params: Electron.ContextMenuParams | null = null): boolean {
+    if (id.startsWith(MENU_ITEM)) {
+      this.service.menus.click(this.window, id.slice(MENU_ITEM.length), params);
+      return true;
+    }
     if (id.startsWith(RUN_ITEM)) {
       this.clickAction(id.slice(RUN_ITEM.length));
       return true;

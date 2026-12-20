@@ -90,6 +90,7 @@ import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager } from "./tabs";
 import { EXTENSIONS_PAGE, PaneExtensions } from "./extensions";
+import { AddressKeyword } from "./address-keyword";
 import type { ExtensionActions } from "../ui/extension-types";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
@@ -235,6 +236,16 @@ function watchVisits() {
 // fixme: placeholder copy
 const EXTENSIONS_LABEL = "Extensions";
 
+// An extension's page menu items go between separators, like Chrome's.
+function extensionMenu(items: PageMenuItem[]): PageMenuItem[] {
+  if (items.length === 0) return [];
+  return [
+    { id: "extensions-start", label: "", enabled: false, shortcut: "", separator: true },
+    ...items,
+    { id: "extensions-end", label: "", enabled: false, shortcut: "", separator: true },
+  ];
+}
+
 class Session {
   private readonly ctx: SessionContext;
   private readonly terminal: Terminal | null;
@@ -307,12 +318,23 @@ class Session {
         pageY: number;
         linkURL: string;
         selectionText: string;
+        params: Electron.ContextMenuParams;
       }
     | { kind: "toolbar" }
     | { kind: "tab"; tabId: number; x: number; y: number }
     | { kind: "action"; extensionId: string; x: number; y: number }
     | null = null;
   private extensions: PaneExtensions | null = null;
+  // The keyboard-highlighted row at each open level of the page menu, for the menu object it was set on.
+  private pageMenuKeys: { menu: object | null; path: number[] } = { menu: null, path: [] };
+  private urlText = "";
+  private readonly keyword = new AddressKeyword(
+    () => this.extensions?.service.omnibox ?? null,
+    () => {
+      this.refreshAddressCapture();
+      this.render();
+    },
+  );
   private terminalFocused = true;
   private renamingTab: number | null = null;
 
@@ -769,6 +791,8 @@ class Session {
               : null
           }
           urlEdit={this.urlEditOpen}
+          urlText={this.urlText}
+          keyword={this.keyword.view()}
           zoomHud={this.zoomHud}
           download={this.download}
           toast={this.toast}
@@ -865,9 +889,25 @@ class Session {
     importOpenPrivacySettings: () => void shell.openExternal(FULL_DISK_ACCESS_SETTINGS),
     urlEditCancel: () => this.closeUrlEdit(),
     urlSubmit: (text) => {
+      if (this.keyword.active) {
+        this.keyword.enter(0, "currentTab");
+        this.closeUrlEdit();
+        return;
+      }
       this.closeUrlEdit();
       if (text.trim()) this.tabs.activeHandle?.loadURL(this.resolveInput(text));
     },
+    urlInput: (text) => {
+      this.urlText = this.keyword.type(text);
+      this.refreshAddressCapture();
+      this.render();
+    },
+    keywordPick: (index) => {
+      this.keyword.enter(index, this.newTab ? "newForegroundTab" : "currentTab");
+      if (this.newTab) this.closeNewTabModal();
+      else this.closeUrlEdit();
+    },
+    keywordRemove: (index) => this.keyword.remove(index),
     findChange: (text) => this.tabs.activeHandle?.find(text),
     findNext: (forward) => this.tabs.activeHandle?.findNext(forward),
     findClose: () => this.closeFind(),
@@ -1113,6 +1153,7 @@ class Session {
       return true;
     }
     if (this.pageMenu) {
+      if (this.pageMenuKey(event)) return true;
       this.closePageMenu();
       if (event.key === "escape") return true;
     }
@@ -1145,6 +1186,7 @@ class Session {
       } else if (event.key === "enter") this.runPalette();
       return true;
     }
+    if ((this.newTab || this.urlEditOpen) && this.keywordKey(event)) return true;
     if (this.newTab?.browsing) {
       const browsing = this.newTab.browsing;
       const step = listStep(event);
@@ -1213,6 +1255,10 @@ class Session {
       this.runCommand(command);
       return true;
     }
+    const extensions = this.extensions;
+    // The shortcuts page records keys itself, so extension shortcuts wait while it is open.
+    const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
+    if (extensions && !this.findOpen && !recordingShortcuts && extensions.service.commands.handleKey(extensions.window, event)) return true;
     return false;
   }
 
@@ -1563,6 +1609,7 @@ class Session {
       pageY: params.y,
       linkURL: params.linkURL,
       selectionText: params.selectionText.trim(),
+      params,
     };
     this.render();
   }
@@ -1835,7 +1882,7 @@ class Session {
       this.runTabMenu(menu.tabId, id);
       return;
     }
-    if (this.extensions?.runMenuItem(id, menu?.kind === "action" ? menu.extensionId : undefined)) return;
+    if (this.extensions?.runMenuItem(id, menu?.kind === "action" ? menu.extensionId : undefined, menu?.kind === "page" ? menu.params : null)) return;
     if (id === "settings") return this.openSettings();
     if (id === "clear-data") return this.openClearData();
     if (id === "import") return this.openImport();
@@ -2007,7 +2054,57 @@ class Session {
     ];
   }
 
+  // Arrow keys, enter and escape inside the open page menu and its submenus.
+  private pageMenuKey(event: EngineKeyEvent): boolean {
+    const menu = this.pageMenuView();
+    if (!menu || !this.pageMenu) return false;
+    const path = [...menu.cursor];
+    const levels: PageMenuItem[][] = [menu.items];
+    for (const index of path.slice(0, -1)) levels.push(levels[levels.length - 1][index]?.children ?? []);
+    const rows = levels[levels.length - 1];
+    const selectable = (index: number) => !!rows[index] && !rows[index].separator && rows[index].enabled;
+    const current = path.length > 0 ? rows[path[path.length - 1]] : undefined;
+    const step = listStep(event);
+    const enterChild = (item: PageMenuItem | undefined) => {
+      const first = item?.children?.findIndex((child) => !child.separator && child.enabled) ?? -1;
+      if (first < 0) return false;
+      path.push(first);
+      return true;
+    };
+    if (step) {
+      if (path.length === 0) path.push(-1);
+      let at = path[path.length - 1];
+      for (let tries = 0; tries < rows.length; tries++) {
+        at = (at + step + rows.length) % rows.length;
+        if (selectable(at)) break;
+      }
+      path[path.length - 1] = at;
+    } else if (event.key === "right") {
+      if (!enterChild(current)) return true;
+    } else if (event.key === "left" || (event.key === "escape" && path.length > 1)) {
+      if (path.length > 1) path.pop();
+    } else if (event.key === "enter") {
+      if (!current) return true;
+      if (!enterChild(current)) {
+        this.runPageMenu(current.id);
+        return true;
+      }
+    } else {
+      return false;
+    }
+    this.pageMenuKeys = { menu: this.pageMenu, path };
+    this.render();
+    return true;
+  }
+
   private pageMenuView(): PageMenuView | null {
+    const view = this.pageMenuContent();
+    if (!view) return null;
+    const cursor = this.pageMenuKeys.menu === this.pageMenu ? this.pageMenuKeys.path : [];
+    return { ...view, cursor };
+  }
+
+  private pageMenuContent(): PageMenuView | null {
     if (!this.pageMenu || !this.layout) return null;
     if (this.pageMenu.kind === "toolbar") {
       return {
@@ -2045,14 +2142,38 @@ class Session {
           ]
         : []),
       this.grabMenuItem(),
+      ...extensionMenu(this.extensions?.pageMenuItems(this.pageMenu.params) ?? []),
       ...this.toolMenuItems(),
     ];
     return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], items };
   }
 
+  private keywordKey(event: EngineKeyEvent): boolean {
+    const result = this.keyword.key(event, this.newTab ? "newForegroundTab" : "currentTab");
+    if (!result) return false;
+    if (result.done) {
+      if (this.newTab) this.closeNewTabModal();
+      else this.closeUrlEdit();
+      return true;
+    }
+    if (this.newTab) this.newTab.query = result.text;
+    else this.urlText = result.text;
+    this.refreshAddressCapture();
+    this.render();
+    return true;
+  }
+
+  private refreshAddressCapture() {
+    if (!this.newTab && !this.urlEditOpen) return;
+    const base = this.newTab ? ["enter", "up", "down"] : [];
+    this.setCaptureKeys([...new Set([...base, ...this.keyword.captureKeys()])]);
+  }
+
   private openUrlEdit() {
     if (this.urlEditOpen) return;
     this.urlEditOpen = true;
+    const url = this.tabs.activeState?.url ?? "";
+    this.urlText = url === "about:blank" ? "" : url;
     this.blurToOverlay();
     this.render();
   }
@@ -2060,6 +2181,8 @@ class Session {
   private closeUrlEdit() {
     if (!this.urlEditOpen) return;
     this.urlEditOpen = false;
+    this.keyword.cancel();
+    this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();
     this.render();
   }
@@ -2151,6 +2274,7 @@ class Session {
 
   private closeNewTabModal() {
     if (!this.newTab) return;
+    this.keyword.cancel();
     if (this.newTab.timer) clearTimeout(this.newTab.timer);
     this.newTab = null;
     this.setCaptureKeys(this.pageKeyCapture());
@@ -2170,7 +2294,17 @@ class Session {
       this.render();
       return;
     }
-    session.query = text;
+    session.query = this.keyword.type(text);
+    session.index = -1;
+    this.refreshAddressCapture();
+    if (this.keyword.active) {
+      if (session.timer) clearTimeout(session.timer);
+      session.timer = null;
+      session.seq++;
+      session.suggestions = [];
+      this.render();
+      return;
+    }
     session.history = this.recentUrlsOn() ? historyMatch(text) : null;
     session.recent = this.recentUrlsOn() ? this.recentUrls.match(text) : [];
     session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;

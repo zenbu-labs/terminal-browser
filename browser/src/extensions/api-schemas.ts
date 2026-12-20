@@ -283,6 +283,131 @@ export const API_SCHEMAS: ApiSchemas = {
         "type": "function"
       }
     ],
+    "commands.getAll": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "contextMenus.create": [
+      {
+        "$ref": "contextMenus.CreateProperties",
+        "name": "createProperties"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "contextMenus.remove": [
+      {
+        "choices": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "name": "menuItemId"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "contextMenus.removeAll": [
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "contextMenus.update": [
+      {
+        "choices": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "name": "id"
+      },
+      {
+        "name": "updateProperties",
+        "preserveNull": true,
+        "properties": {
+          "checked": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "contexts": {
+            "items": {
+              "$ref": "contextMenus.ContextType"
+            },
+            "minItems": 1,
+            "optional": true,
+            "type": "array"
+          },
+          "documentUrlPatterns": {
+            "items": {
+              "type": "string"
+            },
+            "optional": true,
+            "type": "array"
+          },
+          "enabled": {
+            "optional": true,
+            "type": "boolean"
+          },
+          "onclick": {
+            "optional": true,
+            "type": "function"
+          },
+          "parentId": {
+            "choices": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "optional": true
+          },
+          "targetUrlPatterns": {
+            "items": {
+              "type": "string"
+            },
+            "optional": true,
+            "type": "array"
+          },
+          "title": {
+            "optional": true,
+            "type": "string"
+          },
+          "type": {
+            "$ref": "contextMenus.ItemType",
+            "optional": true
+          },
+          "visible": {
+            "optional": true,
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
     "extension.isAllowedFileSchemeAccess": [
       {
         "name": "callback",
@@ -439,6 +564,30 @@ export const API_SCHEMAS: ApiSchemas = {
         "$ref": "management.UninstallOptions",
         "name": "options",
         "optional": true
+      },
+      {
+        "name": "callback",
+        "optional": true,
+        "type": "function"
+      }
+    ],
+    "omnibox.sendSuggestions": [
+      {
+        "name": "requestId",
+        "type": "integer"
+      },
+      {
+        "items": {
+          "$ref": "omnibox.SuggestResult"
+        },
+        "name": "suggestResults",
+        "type": "array"
+      }
+    ],
+    "omnibox.setDefaultSuggestion": [
+      {
+        "$ref": "omnibox.DefaultSuggestResult",
+        "name": "suggestion"
       },
       {
         "name": "callback",
@@ -951,6 +1100,100 @@ export const API_SCHEMAS: ApiSchemas = {
       },
       "type": "object"
     },
+    "contextMenus.ContextType": {
+      "enum": [
+        "all",
+        "page",
+        "frame",
+        "selection",
+        "link",
+        "editable",
+        "image",
+        "video",
+        "audio",
+        "launcher",
+        "browser_action",
+        "page_action",
+        "action",
+        "tab"
+      ],
+      "type": "string"
+    },
+    "contextMenus.CreateProperties": {
+      "properties": {
+        "checked": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "contexts": {
+          "items": {
+            "$ref": "contextMenus.ContextType"
+          },
+          "minItems": 1,
+          "optional": true,
+          "type": "array"
+        },
+        "documentUrlPatterns": {
+          "items": {
+            "type": "string"
+          },
+          "optional": true,
+          "type": "array"
+        },
+        "enabled": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "id": {
+          "optional": true,
+          "type": "string"
+        },
+        "onclick": {
+          "optional": true,
+          "type": "function"
+        },
+        "parentId": {
+          "choices": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "optional": true
+        },
+        "targetUrlPatterns": {
+          "items": {
+            "type": "string"
+          },
+          "optional": true,
+          "type": "array"
+        },
+        "title": {
+          "optional": true,
+          "type": "string"
+        },
+        "type": {
+          "$ref": "contextMenus.ItemType",
+          "optional": true
+        },
+        "visible": {
+          "optional": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "contextMenus.ItemType": {
+      "enum": [
+        "normal",
+        "checkbox",
+        "radio",
+        "separator"
+      ],
+      "type": "string"
+    },
     "extensionTypes.ColorArray": {
       "items": {
         "maximum": 255,
@@ -1034,6 +1277,106 @@ export const API_SCHEMAS: ApiSchemas = {
         "showConfirmDialog": {
           "optional": true,
           "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "omnibox.Action": {
+      "properties": {
+        "icon": {
+          "additionalProperties": {
+            "type": "any"
+          },
+          "optional": true,
+          "type": "object"
+        },
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "tooltipText": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "omnibox.DefaultSuggestResult": {
+      "properties": {
+        "description": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "descriptionStyles": {
+          "items": {
+            "$ref": "omnibox.MatchClassification",
+            "name": "matchClassification"
+          },
+          "optional": true,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "omnibox.DescriptionStyleType": {
+      "enum": [
+        "url",
+        "match",
+        "dim"
+      ],
+      "type": "string"
+    },
+    "omnibox.MatchClassification": {
+      "properties": {
+        "length": {
+          "optional": true,
+          "type": "integer"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "omnibox.DescriptionStyleType"
+        }
+      },
+      "type": "object"
+    },
+    "omnibox.SuggestResult": {
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "omnibox.Action"
+          },
+          "optional": true,
+          "type": "array"
+        },
+        "content": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "deletable": {
+          "optional": true,
+          "type": "boolean"
+        },
+        "description": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "descriptionStyles": {
+          "items": {
+            "$ref": "omnibox.MatchClassification",
+            "name": "matchClassification"
+          },
+          "optional": true,
+          "type": "array"
+        },
+        "iconUrl": {
+          "optional": true,
+          "type": "string"
         }
       },
       "type": "object"

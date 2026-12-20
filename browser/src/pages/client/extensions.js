@@ -37,6 +37,16 @@ const COPY = {
   enabled: "On",
 };
 
+// fixme: placeholder copy
+const SHORTCUTS_COPY = {
+  title: "Keyboard shortcuts",
+  empty: "No extensions have keyboard shortcuts",
+  notSet: "Not set",
+  pressKeys: "Press a shortcut…",
+  activate: "Activate the extension",
+  hint: "Click a shortcut, then press the new keys. Backspace clears it, Esc cancels.",
+};
+
 const state = {
   developerMode: false,
   extensions: [],
@@ -46,7 +56,11 @@ const state = {
   loadPath: "",
   confirming: null,
   error: "",
+  recording: null,
 };
+
+const MAC = navigator.platform.startsWith("Mac");
+const onShortcutsPage = location.pathname.startsWith("/shortcuts");
 
 const detailsId = new URLSearchParams(location.search).get("id");
 
@@ -236,7 +250,7 @@ function extensionRow(extension) {
 }
 
 // Links other extension pages (like keyboard shortcuts) add to the bar under the title.
-const pageLinks = [];
+const pageLinks = [{ href: "terminal-browser://extensions/shortcuts", label: SHORTCUTS_COPY.title }];
 
 function listView() {
   return [
@@ -314,8 +328,106 @@ function detailsView() {
   ];
 }
 
+const KEY_NAMES = {
+  ",": "Comma",
+  ".": "Period",
+  " ": "Space",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  Insert: "Insert",
+  Delete: "Delete",
+  MediaTrackNext: "MediaNextTrack",
+  MediaTrackPrevious: "MediaPrevTrack",
+  MediaPlayPause: "MediaPlayPause",
+  MediaStop: "MediaStop",
+};
+
+// The pressed keys in Chrome's manifest syntax: on a Mac, Command is "Command" and Control is "MacCtrl".
+function shortcutFrom(event) {
+  let key = KEY_NAMES[event.key];
+  if (!key && /^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
+  if (!key && /^Digit[0-9]$/.test(event.code)) key = event.code.slice(5);
+  if (!key) return null;
+  if (key.startsWith("Media")) return key;
+  const parts = [];
+  if (event.metaKey) parts.push(MAC ? "Command" : "Ctrl");
+  if (event.ctrlKey) parts.push(MAC ? "MacCtrl" : "Ctrl");
+  if (event.altKey) parts.push("Alt");
+  if (!parts.length) return null;
+  if (event.shiftKey) parts.push("Shift");
+  return [...new Set(parts), key].join("+");
+}
+
+document.addEventListener("keydown", (event) => {
+  const recording = state.recording;
+  if (!recording) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.key === "Escape") {
+    state.recording = null;
+    render();
+    return;
+  }
+  const shortcut = event.key === "Backspace" ? "" : shortcutFrom(event);
+  if (shortcut === null) return;
+  state.recording = null;
+  run(async () => {
+    await api.setShortcut(recording.id, recording.command, shortcut);
+    await load();
+  });
+}, true);
+
+function commandLabel(command) {
+  if (command.description) return command.description;
+  return command.name.startsWith("_execute_") ? SHORTCUTS_COPY.activate : command.name;
+}
+
+function shortcutsView() {
+  const withCommands = state.extensions.filter((extension) => extension.commands.length);
+  return [
+    h("p", null, backLink("terminal-browser://extensions", COPY.back)),
+    header(SHORTCUTS_COPY.title),
+    errorBanner(),
+    state.loaded && withCommands.length === 0 ? h("p", { class: "empty" }, SHORTCUTS_COPY.empty) : h("p", { class: "muted" }, SHORTCUTS_COPY.hint),
+    withCommands.map((extension) =>
+      h(
+        "section",
+        null,
+        h("h2", { class: "label" }, icon(extension, 16), extension.name),
+        h(
+          "ul",
+          null,
+          extension.commands.map((command) => {
+            const recording = state.recording?.id === extension.id && state.recording.command === command.name;
+            return h(
+              "li",
+              { class: "row" },
+              h("span", { class: "grow clip" }, commandLabel(command)),
+              h("button", {
+                class: recording ? "fixed-shortcut recording" : "fixed-shortcut",
+                "data-command": command.name,
+                onclick: () => {
+                  state.recording = recording ? null : { id: extension.id, command: command.name };
+                  render();
+                },
+              }, recording ? SHORTCUTS_COPY.pressKeys : command.shortcut || SHORTCUTS_COPY.notSet),
+            );
+          }),
+        ),
+      ),
+    ),
+  ];
+}
+
 function render() {
-  mount(detailsId ? detailsView() : listView());
+  if (onShortcutsPage) mount(shortcutsView());
+  else mount(detailsId ? detailsView() : listView());
 }
 
 live(load);

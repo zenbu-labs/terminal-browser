@@ -18,6 +18,7 @@ import type {
 } from "@zenbu-labs/pixel";
 import type { RecordActions } from "../record/types";
 import type { ImportFailure } from "../import";
+import type { DescriptionRun } from "../extensions/omnibox-xml";
 import type { BrowsingDataKind } from "../session/browsing-data";
 import type { IconName } from "./icons";
 import type { ExtensionActions } from "./extension-types";
@@ -116,6 +117,14 @@ export interface ImportView {
   failure: { kind: ImportFailure | "unknown"; detail: string } | null;
 }
 
+// An extension's omnibox keyword mode in the address bar: its chip and suggestion rows.
+export interface KeywordView {
+  name: string;
+  icon: string | null;
+  rows: { runs: DescriptionRun[]; deletable: boolean }[];
+  index: number;
+}
+
 export interface PageMenuView {
   x: number;
   y: number;
@@ -196,6 +205,9 @@ export interface ChromeActions {
   urlEdit(): void;
   urlEditCancel(): void;
   urlSubmit(text: string): void;
+  urlInput(text: string): void;
+  keywordPick(index: number): void;
+  keywordRemove(index: number): void;
   findChange(text: string): void;
   findNext(forward: boolean): void;
   findClose(): void;

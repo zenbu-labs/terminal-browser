@@ -1,5 +1,6 @@
 import type { ExtensionService } from "../service";
 import { installManagement } from "./management";
+import { installOmnibox } from "./omnibox";
 import { installRuntime } from "./runtime";
 import { installTabs } from "./tabs";
 import { installWindows } from "./windows";
@@ -11,4 +12,7 @@ export function installApis(service: ExtensionService) {
   installWindows(service);
   installManagement(service);
   installRuntime(service);
+  service.menus.install(service);
+  service.commands.install(service);
+  installOmnibox(service);
 }

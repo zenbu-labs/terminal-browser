@@ -39,6 +39,7 @@ import type {
   DialogView,
   DownloadView,
   ImportView,
+  KeywordView,
   NewTabView,
   DevtoolsView,
   PageMenuView,
@@ -63,6 +64,8 @@ export function Chrome({
   tabs,
   newTab,
   urlEdit,
+  urlText,
+  keyword,
   zoomHud,
   download,
   toast,
@@ -96,6 +99,8 @@ export function Chrome({
   tabs: TabRow[];
   newTab: NewTabView | null;
   urlEdit: boolean;
+  urlText: string;
+  keyword: KeywordView | null;
   zoomHud: number | null;
   download: DownloadView | null;
   toast: ToastView | null;
@@ -262,8 +267,8 @@ export function Chrome({
           />
         </Box>
       )}
-      {newTab && <NewTabCard view={newTab} actions={actions} layout={layout} theme={theme} />}
-      {urlEdit && <UrlCard state={state} actions={actions} layout={layout} theme={theme} />}
+      {newTab && <NewTabCard view={newTab} keyword={keyword} actions={actions} layout={layout} theme={theme} />}
+      {urlEdit && <UrlCard text={urlText} keyword={keyword} actions={actions} layout={layout} theme={theme} />}
       {palette && <PaletteCard view={palette} actions={actions} layout={layout} theme={theme} />}
       {settings && (
         <SettingsCard view={settings} actions={actions.settings} layout={layout} theme={theme} />
