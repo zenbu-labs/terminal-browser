@@ -290,6 +290,8 @@ test("extension items in the toolbar icon's right-click menu", async ({ launch }
     await browser.loadPicker();
     const badge = await screen.settledNode("M1");
     const icon = { x: browser.padding + badge.x - 10, y: browser.padding + badge.y - 10 };
+    await pause(PAUSE_MS * 2);
+    await term.move(icon);
     await pause();
     await term.click(icon, { button: "right" });
     await screen.node("Picker action item");
@@ -299,11 +301,11 @@ test("extension items in the toolbar icon's right-click menu", async ({ launch }
     await browser.clickNode("Picker action item");
     await browser.waitForBanner("From the action menu");
     await screen.node("A");
-    await pause();
+    await pause(PAUSE_MS * 1.5);
 
     await term.click({ x: icon.x, y: icon.y + 4 });
     await browser.waitForBanner("Action clicked");
-    await pause();
+    await pause(PAUSE_MS * 1.5);
   } finally {
     await browser.close();
   }
