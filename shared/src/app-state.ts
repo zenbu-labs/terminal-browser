@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 import { store } from "./client";
+import type { RequestedPermissions } from "./manifest";
 
 // why are we using raw sql here?
 function getAppState(key: string): string | null {
@@ -70,4 +71,16 @@ export function extensionErrorCollection(id: string): boolean | null {
 export function setExtensionErrorCollection(id: string, on: boolean | null): void {
   if (on === null) deleteAppState(`extension-error-collection:${id}`);
   else setAppState(`extension-error-collection:${id}`, on ? "on" : "off");
+}
+
+// What the user had accepted before an extension asked for more, so the
+// approval prompt can show only what is new.
+export function extensionAcceptedPermissions(id: string): RequestedPermissions | null {
+  const value = getAppState(`extension-accepted-permissions:${id}`);
+  return value === null ? null : (JSON.parse(value) as RequestedPermissions);
+}
+
+export function setExtensionAcceptedPermissions(id: string, accepted: RequestedPermissions | null): void {
+  if (accepted === null) deleteAppState(`extension-accepted-permissions:${id}`);
+  else setAppState(`extension-accepted-permissions:${id}`, JSON.stringify(accepted));
 }

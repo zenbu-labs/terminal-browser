@@ -34,6 +34,8 @@ export {
   setLastLaunchDay,
   setExtensionErrorCollection,
   setExtensionsDeveloperMode,
+  extensionAcceptedPermissions,
+  setExtensionAcceptedPermissions,
   setLastSeenVersion,
 } from "./app-state";
 export {
@@ -57,6 +59,9 @@ export {
 } from "./extensions";
 export type { DisabledReason, ExtensionRecord, ExtensionSource } from "./extensions";
 export * from "./manifest";
+export * from "./crx";
+export * from "./extension-install";
+export * from "./extension-import";
 export { matchesGlob, matchesUrlPatternPath } from "./glob";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
