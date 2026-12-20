@@ -8,7 +8,7 @@
     "build": "tsc -p tsconfig.json && node scripts/bundle-preloads.mjs",
     "start": "pnpm build && pnpm --filter terminal-browser-cli build && exec node ../cli/dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.json && node --test \"test/*.test.js\""
+    "test": "tsc -p tsconfig.json && node scripts/bundle-preloads.mjs && node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@zenbu-labs/pixel": "workspace:*",
