@@ -130,6 +130,8 @@ export type {
   ProgramStatus,
   DeviceInfo,
   EngineInfo,
+  DefaultMenu,
+  DefaultMenuEntry,
   EngineKeyEvent,
   KeyMods,
   Rgba,

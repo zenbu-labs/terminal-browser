@@ -9,6 +9,7 @@ use crate::tree::{HitTarget, NodeId, Tree};
 
 pub const CONTEXT_MENU_KEY: &str = "context-menu";
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct MenuItem {
     pub label: String,
     pub shortcut: Option<String>,
@@ -27,6 +28,7 @@ impl MenuItem {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
 pub enum MenuEntry {
     Item(MenuItem),
     Separator,
@@ -105,9 +107,18 @@ pub(crate) enum MenuClick {
     },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum MenuMode {
+    #[default]
+    Off,
+    Draw,
+    Delegate,
+}
+
 #[derive(Default)]
 pub(crate) struct MenuController {
     open: Option<OpenMenu>,
+    delegated: Option<DelegatedMenu>,
 }
 
 struct OpenMenu {
@@ -115,6 +126,87 @@ struct OpenMenu {
     root: NodeId,
     target: Option<NodeId>,
     at: (f32, f32),
+}
+
+pub(crate) struct DelegatedMenu {
+    pub(crate) view: usize,
+    pub(crate) input: Option<NodeId>,
+    pub(crate) input_selection: Option<SavedInputSelection>,
+    pub(crate) doc_selection: Option<(crate::selection::DocSelection, Option<NodeId>)>,
+    target: Option<NodeId>,
+    at: (f32, f32),
+}
+
+pub(crate) struct SavedInputSelection {
+    pub(crate) text: String,
+    pub(crate) anchor: usize,
+    pub(crate) caret: usize,
+}
+
+pub(crate) struct MenuContents {
+    pub(crate) entries: Vec<MenuEntry>,
+    pub(crate) input: Option<NodeId>,
+}
+
+pub(crate) fn menu_contents(tree: &Tree, at: (f32, f32), include_inspect: bool) -> MenuContents {
+    let input_target = match tree.hit_target(at.0, at.1) {
+        Some(HitTarget::Input(id)) => Some(id),
+        _ => None,
+    };
+    let item = |label: &str, shortcut: &str, enabled: bool, key: &str| {
+        MenuEntry::Item(MenuItem::new(label, Some(shortcut), enabled, key))
+    };
+    let mut entries: Vec<MenuEntry> = Vec::new();
+    if let Some(id) = input_target
+        && let Some(input) = tree.input(id)
+    {
+        let has_selection = input.selection().is_some();
+        entries.push(item("Undo", "⌘Z", input.can_undo(), "menu:undo"));
+        entries.push(item("Redo", "⇧⌘Z", input.can_redo(), "menu:redo"));
+        entries.push(MenuEntry::Separator);
+        entries.push(item("Cut", "⌘X", has_selection, "menu:cut"));
+        entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
+        entries.push(item("Paste", "⌘V", true, "menu:paste"));
+        entries.push(item("Select All", "⌘A", true, "menu:select-all"));
+        entries.push(MenuEntry::Separator);
+    }
+    if input_target.is_none() {
+        let over_text = matches!(tree.hit_target(at.0, at.1), Some(HitTarget::Text(_)));
+        let has_selection = tree.doc_selected_text().is_some();
+        if over_text || has_selection {
+            entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
+            entries.push(item("Select All", "⌘A", true, "menu:select-all"));
+            entries.push(MenuEntry::Separator);
+        }
+    }
+    if include_inspect {
+        entries.push(MenuEntry::Item(MenuItem::new(
+            "Open Devtools",
+            None,
+            true,
+            "menu:devtools",
+        )));
+    }
+    while matches!(entries.last(), Some(MenuEntry::Separator)) {
+        entries.pop();
+    }
+    MenuContents {
+        entries,
+        input: input_target,
+    }
+}
+
+fn click_for(key: &str, target: Option<NodeId>, at: (f32, f32)) -> MenuClick {
+    match key {
+        "menu:undo" => MenuClick::Action(InputAction::Undo),
+        "menu:redo" => MenuClick::Action(InputAction::Redo),
+        "menu:cut" => MenuClick::Action(InputAction::Cut),
+        "menu:copy" => MenuClick::Action(InputAction::Copy),
+        "menu:paste" => MenuClick::Action(InputAction::Paste),
+        "menu:select-all" => MenuClick::Action(InputAction::SelectAll),
+        "menu:devtools" => MenuClick::Devtools { target, at },
+        _ => MenuClick::Dismissed,
+    }
 }
 
 impl MenuController {
@@ -139,46 +231,9 @@ impl MenuController {
         style: &MenuStyle,
     ) -> Option<NodeId> {
         let target = tree.hit_any(at.0, at.1);
-        let input_target = match tree.hit_target(at.0, at.1) {
-            Some(HitTarget::Input(id)) => Some(id),
-            _ => None,
-        };
-        let item = |label: &str, shortcut: &str, enabled: bool, key: &str| {
-            MenuEntry::Item(MenuItem::new(label, Some(shortcut), enabled, key))
-        };
-        let mut entries: Vec<MenuEntry> = Vec::new();
-        if let Some(id) = input_target
-            && let Some(input) = tree.input(id)
-        {
-            let has_selection = input.selection().is_some();
-            entries.push(item("Undo", "⌘Z", input.can_undo(), "menu:undo"));
-            entries.push(item("Redo", "⇧⌘Z", input.can_redo(), "menu:redo"));
-            entries.push(MenuEntry::Separator);
-            entries.push(item("Cut", "⌘X", has_selection, "menu:cut"));
-            entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
-            entries.push(item("Paste", "⌘V", true, "menu:paste"));
-            entries.push(item("Select All", "⌘A", true, "menu:select-all"));
-            entries.push(MenuEntry::Separator);
-        }
-        if input_target.is_none() {
-            let over_text = matches!(tree.hit_target(at.0, at.1), Some(HitTarget::Text(_)));
-            let has_selection = tree.doc_selected_text().is_some();
-            if over_text || has_selection {
-                entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
-                entries.push(item("Select All", "⌘A", true, "menu:select-all"));
-                entries.push(MenuEntry::Separator);
-            }
-        }
-        if include_inspect {
-            entries.push(MenuEntry::Item(MenuItem::new(
-                "Open Devtools",
-                None,
-                true,
-                "menu:devtools",
-            )));
-        }
+        let MenuContents { entries, input } = menu_contents(tree, at, include_inspect);
         if entries.is_empty() {
-            return input_target;
+            return input;
         }
         let desc = context_menu(entries, at, size, px, font, style);
         let root = tree.root();
@@ -189,7 +244,46 @@ impl MenuController {
             target,
             at,
         });
-        input_target
+        input
+    }
+
+    pub(crate) fn delegate(
+        &mut self,
+        tree: &Tree,
+        view: usize,
+        at: (f32, f32),
+        include_inspect: bool,
+    ) -> MenuContents {
+        let contents = menu_contents(tree, at, include_inspect);
+        let input_selection = contents.input.and_then(|id| tree.input(id)).and_then(|input| {
+            let range = input.selection()?;
+            let caret = input.cursor();
+            let anchor = if caret == range.start { range.end } else { range.start };
+            Some(SavedInputSelection {
+                text: input.text().to_string(),
+                anchor,
+                caret,
+            })
+        });
+        self.delegated = (!contents.entries.is_empty()).then(|| DelegatedMenu {
+            view,
+            input: contents.input,
+            input_selection,
+            doc_selection: tree.doc_selection().map(|selection| (selection, tree.doc_scope())),
+            target: tree.hit_any(at.0, at.1),
+            at,
+        });
+        contents
+    }
+
+    pub(crate) fn take_delegated(&mut self, key: &str) -> Option<(DelegatedMenu, MenuClick)> {
+        let menu = self.delegated.take()?;
+        let click = click_for(key, menu.target, menu.at);
+        Some((menu, click))
+    }
+
+    pub(crate) fn dismiss_delegated(&mut self) {
+        self.delegated = None;
     }
 
     pub(crate) fn close(&mut self, tree: &mut Tree) {
@@ -215,16 +309,7 @@ impl MenuController {
             return MenuClick::KeepOpen;
         }
         self.close(tree);
-        match key.as_str() {
-            "menu:undo" => MenuClick::Action(InputAction::Undo),
-            "menu:redo" => MenuClick::Action(InputAction::Redo),
-            "menu:cut" => MenuClick::Action(InputAction::Cut),
-            "menu:copy" => MenuClick::Action(InputAction::Copy),
-            "menu:paste" => MenuClick::Action(InputAction::Paste),
-            "menu:select-all" => MenuClick::Action(InputAction::SelectAll),
-            "menu:devtools" => MenuClick::Devtools { target, at },
-            _ => MenuClick::Dismissed,
-        }
+        click_for(&key, target, at)
     }
 }
 

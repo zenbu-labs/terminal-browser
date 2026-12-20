@@ -35,7 +35,7 @@ pub use engine::{
     MarkRef, px_for_cell_height,
 };
 pub use logging::{LogEntry, LogLevel};
-pub use menu::{CONTEXT_MENU_KEY, MenuEntry, MenuItem, MenuStyle, context_menu};
+pub use menu::{CONTEXT_MENU_KEY, MenuEntry, MenuItem, MenuMode, MenuStyle, context_menu};
 mod record;
 pub use record::{Recorded, record_changes, record_node, record_scene};
 pub use image_cache::scaled_rgba;

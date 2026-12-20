@@ -190,10 +190,30 @@ export interface EngineKeyEvent {
 
 export type BackendMessage = { type: string; [key: string]: unknown };
 
+export type DefaultMenuEntry =
+  | { separator?: false; key: string; label: string; shortcut?: string; enabled: boolean }
+  | { separator: true };
+
+// fixme: placeholder copy
+/**
+ * The built-in right-click menu, handed to the app to draw instead of the engine.
+ * Call `choose` with an item's key to run it, or `dismiss` when the menu closes without a choice.
+ */
+export interface DefaultMenu {
+  x: number;
+  y: number;
+  items: DefaultMenuEntry[];
+  choose(key: string): void;
+  dismiss(): void;
+}
+
 export interface RootOptions {
   fonts?: FontFace[];
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
+  // fixme: placeholder copy
+  /** Draw the built-in right-click menu (undo, copy, paste and the rest) with the app's own components. */
+  onDefaultMenu?: (menu: DefaultMenu) => void;
   onPaste?: (event: PasteEvent) => void;
   onCopy?: (event: CopyEvent) => void;
   copyOnSelect?: boolean;
@@ -340,6 +360,7 @@ interface EngineEventJson {
   applyMs?: number;
   seq?: number;
   token?: number;
+  items?: DefaultMenuEntry[];
   epochMs?: number;
   deltaX?: number;
   deltaY?: number;
@@ -782,6 +803,23 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
+      case "menu": {
+        if (view !== APP_VIEW || !options.onDefaultMenu) break;
+        const items = (event.items ?? []).filter((item) => item.separator || item.key !== "menu:devtools" || devtoolsEnabled);
+        while (items.at(-1)?.separator) items.pop();
+        const send = (key: string | null) => {
+          bridge.push(APP_VIEW, { op: "chooseMenuItem", key });
+          bridge.flush();
+        };
+        // The app usually closes its menu in the same click; run the choice once that menu is gone so Select All does not reach into it.
+        const sendAfterClose = (key: string | null) => setTimeout(() => send(key), 0);
+        if (items.length === 0) {
+          send(null);
+          break;
+        }
+        options.onDefaultMenu({ x: event.x!, y: event.y!, items, choose: (key) => sendAfterClose(key), dismiss: () => sendAfterClose(null) });
+        break;
+      }
       case "paste": {
         const paste = new PasteEvent(event.text ?? "", (event.path as string | null | undefined) ?? null, null);
         if (event.node == null) {
@@ -895,8 +933,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     }
   });
 
-  if (!devtoolsEnabled || options.onRightClick) {
-    bridge.push(APP_VIEW, { op: "setDefaultMenu", on: false });
+  const menuMode = options.onRightClick ? "off" : options.onDefaultMenu ? "delegate" : devtoolsEnabled ? "draw" : "off";
+  if (menuMode !== "draw") {
+    bridge.push(APP_VIEW, { op: "setMenuMode", mode: menuMode });
     bridge.flush();
   }
   if (options.copyOnSelect) {

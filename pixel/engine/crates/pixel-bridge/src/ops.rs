@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use pixel_core::{
     Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
-    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MenuMode, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
@@ -140,8 +140,11 @@ enum Op {
         #[serde(default)]
         view: usize,
     },
-    SetDefaultMenu {
-        on: bool,
+    SetMenuMode {
+        mode: MenuModeOp,
+    },
+    ChooseMenuItem {
+        key: Option<String>,
     },
     SetFocusClick {
         on: bool,
@@ -910,6 +913,24 @@ fn overflow(value: Option<&str>) -> Overflow {
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MenuModeOp {
+    Off,
+    Draw,
+    Delegate,
+}
+
+impl From<MenuModeOp> for MenuMode {
+    fn from(mode: MenuModeOp) -> Self {
+        match mode {
+            MenuModeOp::Off => MenuMode::Off,
+            MenuModeOp::Draw => MenuMode::Draw,
+            MenuModeOp::Delegate => MenuMode::Delegate,
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum AxisDto {
@@ -1257,7 +1278,10 @@ fn apply_op(
             engine.set_inspect_view(view);
             engine.set_inspect_mode(on);
         }
-        Op::SetDefaultMenu { on } => engine.set_default_menu(on),
+        Op::SetMenuMode { mode } => engine.set_menu_mode(mode.into()),
+        Op::ChooseMenuItem { key } => {
+            let _ = engine.choose_menu_item(key.as_deref());
+        }
         Op::SetFocusClick { on } => engine.set_focus_click(on),
         Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
         Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),
@@ -1663,6 +1687,70 @@ mod paste_tests {
 
     fn typed(c: char) -> Event {
         Event::Key(KeyEvent::plain(Key::Char(c)))
+    }
+
+    fn right_click() -> Event {
+        Event::Mouse(pixel_core::Mouse { kind: pixel_core::MouseKind::Down, button: pixel_core::MouseButton::Right, mods: Mods::default(), x: 10, y: 10 })
+    }
+
+    fn handed_off_items(events: &[EngineEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Menu { entries, .. } => Some(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            pixel_core::MenuEntry::Item(item) => Some((item.key.clone(), item.enabled)),
+                            pixel_core::MenuEntry::Separator => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .expect("a menu handed to the app")
+    }
+
+    #[test]
+    fn a_handed_off_menu_keeps_a_backward_selection_backward() {
+        let mut prompt = Prompt::new(false);
+        let arrow = |key, shift| Event::Key(KeyEvent { mods: Mods { shift, ..Mods::default() }, ..KeyEvent::plain(key) });
+        prompt.send("abcde".chars().map(typed).collect());
+        prompt.send(vec![arrow(Key::Left, false), arrow(Key::Left, true), arrow(Key::Left, true)]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+        handed_off_items(&prompt.send(vec![right_click()]));
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:copy"}"#);
+        prompt.pump();
+
+        prompt.send(vec![arrow(Key::Right, true)]);
+        let node = prompt.ids[0].node(1).unwrap();
+        assert_eq!(prompt.engine.comp.views[0].tree.input(node).unwrap().selection(), Some(3..4));
+    }
+
+    #[test]
+    fn a_handed_off_menu_runs_the_chosen_item_on_the_input() {
+        let mut prompt = Prompt::new(false);
+        prompt.send(vec![typed('h'), typed('i')]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), false)), "{items:?}");
+        assert!(items.contains(&("menu:select-all".into(), true)), "{items:?}");
+        assert!(prompt.engine.comp.views[0].tree.find(pixel_core::CONTEXT_MENU_KEY).is_none(), "the engine draws nothing");
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:select-all"}"#);
+        prompt.pump();
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), true)), "{items:?}");
+        let press = |kind| Event::Mouse(pixel_core::Mouse { kind, button: pixel_core::MouseButton::Left, mods: Mods::default(), x: 10, y: 10 });
+        prompt.send(vec![press(pixel_core::MouseKind::Down), press(pixel_core::MouseKind::Up)]);
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:cut"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "the selection from when the menu opened is cut, even after a click collapsed it");
+
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:undo"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "a choice after the menu was used does nothing");
     }
 
     fn paste_token(events: &[EngineEvent]) -> Option<u64> {

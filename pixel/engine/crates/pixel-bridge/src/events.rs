@@ -1,5 +1,5 @@
 use pixel_core::{
-    Engine, EngineEvent, Key, KeyEvent, KeyKind, MarkRef, Mods, MouseButton, MouseKind, NodeId,
+    Engine, EngineEvent, Key, KeyEvent, KeyKind, MarkRef, MenuEntry, Mods, MouseButton, MouseKind, NodeId,
     ProfileData, PxRect,
 };
 use serde_json::json;
@@ -241,6 +241,24 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
         EngineEvent::HostClosed => json!({ "type": "hostClosed" }),
         EngineEvent::Visible { visible } => json!({ "type": "visible", "visible": *visible }),
         EngineEvent::Message(message) => message.clone(),
+        EngineEvent::Menu { view, entries, x, y } => json!({
+            "type": "menu",
+            "view": view,
+            "x": x,
+            "y": y,
+            "items": entries
+                .iter()
+                .map(|entry| match entry {
+                    MenuEntry::Item(item) => json!({
+                        "key": item.key,
+                        "label": item.label,
+                        "shortcut": item.shortcut,
+                        "enabled": item.enabled,
+                    }),
+                    MenuEntry::Separator => json!({ "separator": true }),
+                })
+                .collect::<Vec<_>>(),
+        }),
         EngineEvent::Inspect {
             view,
             node,

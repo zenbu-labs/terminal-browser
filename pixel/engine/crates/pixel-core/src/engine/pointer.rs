@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use super::{DragPhase, Engine, EngineEvent, FOCUS_CLICK_POINTER_WINDOW};
 use crate::backend::Event;
-use crate::menu::MenuClick;
+use crate::menu::{MenuClick, MenuMode};
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
 use crate::tree::{HitTarget, NodeId};
@@ -201,8 +201,12 @@ impl Engine {
                     offset = offset.or(hit);
                     true
                 });
-                if path.is_empty() && self.default_menu && !tree.surface_at(local.0, local.1) {
-                    self.open_menu(view, local);
+                if path.is_empty() && !tree.surface_at(local.0, local.1) {
+                    match self.menu_mode {
+                        MenuMode::Off => {}
+                        MenuMode::Draw => self.open_menu(view, local),
+                        MenuMode::Delegate => self.delegate_menu(view, local, out),
+                    }
                 }
                 out.push(EngineEvent::RightClick {
                     offset,
@@ -520,6 +524,72 @@ impl Engine {
         if let Some(id) = focus {
             self.set_focus(view, Some(id));
         }
+    }
+
+    fn delegate_menu(&mut self, view: usize, at: (f32, f32), out: &mut Vec<EngineEvent>) {
+        let include_inspect = view == self.inspect_view;
+        let contents = self.menu.delegate(&self.comp.views[view].tree, view, at, include_inspect);
+        if let Some(id) = contents.input {
+            self.set_focus(view, Some(id));
+        }
+        if !contents.entries.is_empty() {
+            out.push(EngineEvent::Menu {
+                view,
+                entries: contents.entries,
+                x: at.0,
+                y: at.1,
+            });
+        }
+    }
+
+    pub fn choose_menu_item(&mut self, key: Option<&str>) -> io::Result<()> {
+        let Some(key) = key else {
+            self.menu.dismiss_delegated();
+            return Ok(());
+        };
+        let Some((menu, click)) = self.menu.take_delegated(key) else {
+            return Ok(());
+        };
+        let mut out = Vec::new();
+        match click {
+            MenuClick::KeepOpen | MenuClick::Dismissed => {}
+            MenuClick::Action(action) => match menu.input {
+                Some(input) if self.comp.views[menu.view].tree.input(input).is_some() => {
+                    self.set_focus(menu.view, Some(input));
+                    let tree = &mut self.comp.views[menu.view].tree;
+                    if let Some(saved) = menu.input_selection
+                        && let Some(field) = tree.input_mut(input)
+                        && field.text() == saved.text
+                    {
+                        field.set_cursor(saved.anchor, false);
+                        field.set_cursor(saved.caret, true);
+                        tree.invalidate(input, crate::tree::Invalidation::Paint);
+                    }
+                    self.apply_input_action(action, &mut out)?;
+                }
+                Some(_) => {}
+                None => {
+                    self.active_view = menu.view;
+                    if let Some((saved, scope)) = menu.doc_selection {
+                        self.comp.views[menu.view].tree.doc_restore(saved, scope);
+                    }
+                    self.apply_doc_action(action)?;
+                }
+            },
+            MenuClick::Devtools { target, at } => {
+                if let Some(node) = target {
+                    out.push(EngineEvent::Inspect {
+                        view: menu.view,
+                        node,
+                        key: self.comp.views[menu.view].tree.key_of(node).map(str::to_string),
+                        x: at.0,
+                        y: at.1,
+                    });
+                }
+            }
+        }
+        self.pending.append(&mut out);
+        Ok(())
     }
 
     pub(super) fn close_menu(&mut self) {
