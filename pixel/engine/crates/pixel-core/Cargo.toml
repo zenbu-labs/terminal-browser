@@ -16,7 +16,7 @@ taffy = { workspace = true }
 tiny-skia = { workspace = true }
 image = { workspace = true }
 serde_json = { workspace = true }
-ttf-parser = { version = "0.21", default-features = false, features = ["std", "variable-fonts"] }
+ttf-parser = { version = "0.21", default-features = false, features = ["std", "variable-fonts", "apple-layout", "gvar-alloc"] }
 unicode-width = "0.2"
 
 [lints]

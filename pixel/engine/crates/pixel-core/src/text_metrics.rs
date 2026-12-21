@@ -13,7 +13,7 @@ pub trait TextMetrics: Send + Sync {
         if monospace_advance(font, px).is_some() {
             return 0.0;
         }
-        crate::kerning::kern(font.primary(), font.lookup_glyph_index(left), font.lookup_glyph_index(right), px)
+        crate::kerning::kern(font.face_at(px), font.lookup_glyph_index(left), font.lookup_glyph_index(right), px)
     }
 }
 
@@ -42,7 +42,7 @@ impl TextMetrics for FontMetrics {
     }
 
     fn line(&self, font: &Font, px: f32) -> LineMetrics {
-        font.primary().horizontal_line_metrics(px).expect("font has horizontal metrics")
+        font.face_at(px).horizontal_line_metrics(px).expect("font has horizontal metrics")
     }
 }
 

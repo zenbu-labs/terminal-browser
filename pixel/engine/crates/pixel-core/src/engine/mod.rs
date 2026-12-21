@@ -406,6 +406,7 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
+        crate::optical::set_text_px(base_px);
         logging::info(
             "engine",
             format!(
@@ -938,6 +939,7 @@ impl Engine {
             format!("resize {}x{} cell {}x{}", window.0, window.1, cell.0, cell.1)
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
+        crate::optical::set_text_px(base_px);
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;

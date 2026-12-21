@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::optical::OpticalFace;
 use crate::text_metrics::{FontMetrics, TextMetrics};
 
 pub type Face = Arc<fontdue::Font>;
@@ -13,6 +14,7 @@ const BOLD_THRESHOLD: u16 = 600;
 #[derive(Clone)]
 pub struct Font {
     faces: Vec<Face>,
+    optical: Option<Arc<OpticalFace>>,
     id: usize,
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
@@ -30,11 +32,19 @@ fn next_id() -> usize {
 
 impl Font {
     pub fn single(face: fontdue::Font) -> Font {
-        Font { faces: vec![Arc::new(face)], id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
+        Font { faces: vec![Arc::new(face)], optical: None, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
     }
 
     pub fn primary(&self) -> &fontdue::Font {
         &self.faces[0]
+    }
+
+    pub fn face_at(&self, px: f32) -> &fontdue::Font {
+        self.optical.as_ref().and_then(|optical| optical.at(px)).unwrap_or_else(|| self.primary())
+    }
+
+    fn tracking(&self, px: f32) -> f32 {
+        self.optical.as_ref().map_or(0.0, |optical| optical.tracking(px))
     }
 
     pub fn fallback_for(&self, ch: char) -> Option<&fontdue::Font> {
@@ -50,11 +60,15 @@ impl Font {
     }
 
     pub fn metrics(&self, ch: char, px: f32) -> fontdue::Metrics {
-        self.primary().metrics(ch, px)
+        let mut metrics = self.face_at(px).metrics(ch, px);
+        metrics.advance_width += self.tracking(px);
+        metrics
     }
 
     pub fn rasterize(&self, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
-        self.primary().rasterize(ch, px)
+        let (mut metrics, pixels) = self.face_at(px).rasterize(ch, px);
+        metrics.advance_width += self.tracking(px);
+        (metrics, pixels)
     }
 
     pub fn lookup_glyph_index(&self, ch: char) -> u16 {
@@ -76,6 +90,7 @@ struct Registered {
     italic: bool,
     source: String,
     face: Face,
+    optical: Option<Arc<OpticalFace>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,7 +130,17 @@ impl FontRegistry {
         if self.faces.iter().any(|r| r.family == family && r.weight == weight && r.italic == italic && r.source == source) {
             return false;
         }
-        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: Arc::new(face) });
+        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: Arc::new(face), optical: None });
+        self.rebuild();
+        true
+    }
+
+    pub fn add_optical_face(&mut self, family: &str, weight: u16, italic: bool, optical: Arc<OpticalFace>, body: Face, source: &str) -> bool {
+        let family = normalize(family);
+        if self.faces.iter().any(|r| r.family == family && r.weight == weight && r.italic == italic && r.source == source) {
+            return false;
+        }
+        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: body, optical: Some(optical) });
         self.rebuild();
         true
     }
@@ -173,6 +198,7 @@ impl FontRegistry {
         let primary = picked.first().copied();
         Font {
             faces: picked.iter().map(|r| r.face.clone()).collect(),
+            optical: primary.and_then(|r| r.optical.clone()),
             id: next_id(),
             synthetic_bold: weight >= BOLD_THRESHOLD && primary.is_some_and(|r| r.weight < BOLD_THRESHOLD),
             synthetic_italic: italic && primary.is_some_and(|r| !r.italic),
