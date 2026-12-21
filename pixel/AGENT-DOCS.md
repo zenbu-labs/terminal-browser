@@ -92,6 +92,8 @@ const page = root.loadURL("https://github.com/zenbu-labs");
 page.onChange((state) => root.setTitle(state.title || state.url));
 ```
 
+Be careful with pages the app doesn't control, like this remote URL. Without `"pixel": { "sandbox": true }`, web pages still get no Node (`nodeIntegration` off, `contextIsolation` on), but nothing contains a page that exploits a Chromium bug: it runs with the user's full permissions, files and credentials included. Apps that load arbitrary or remote pages should turn the sandbox on; apps that only render their own content can leave it off.
+
 ## createRoot
 
 `packages/pixel/src/root.tsx:106`
@@ -444,6 +446,8 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 ## WebView
 
 `packages/pixel/src/webview.tsx`
+
+A WebView that loads pages the app doesn't control needs the Chromium sandbox; see the note under Install and run.
 
 ### WebViewProps (`:48`)
 
