@@ -71,6 +71,7 @@ npm install @zenbu-labs/pixel react@18
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
+- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and on Ubuntu 23.10 and newer it installs an AppArmor profile with sudo.
 - `createRoot()` throws outside the runtime.
 
 Minimal app (`examples/hello/src/main.ts`):
@@ -90,6 +91,8 @@ const root = createRoot({
 const page = root.loadURL("https://github.com/zenbu-labs");
 page.onChange((state) => root.setTitle(state.title || state.url));
 ```
+
+Be careful with pages the app doesn't control, like this remote URL. Without `"pixel": { "sandbox": true }`, web pages still get no Node (`nodeIntegration` off, `contextIsolation` on), but nothing contains a page that exploits a Chromium bug: it runs with the user's full permissions, files and credentials included. Apps that load arbitrary or remote pages should turn the sandbox on; apps that only render their own content can leave it off.
 
 ## createRoot
 
@@ -443,6 +446,8 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 ## WebView
 
 `packages/pixel/src/webview.tsx`
+
+A WebView that loads pages the app doesn't control needs the Chromium sandbox; see the note under Install and run.
 
 ### WebViewProps (`:48`)
 

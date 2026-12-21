@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { appExecutable } from "./app-executable";
+import { CHROMIUM_ARGS_ENV } from "./chromium-args";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
@@ -55,6 +56,15 @@ function appDir(entry: string): string {
   for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
     if (fs.existsSync(path.join(dir, "package.json"))) return dir;
     if (path.dirname(dir) === dir) return path.dirname(entry);
+  }
+}
+
+function wantsSandbox(dir: string): boolean {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { pixel?: { sandbox?: boolean } };
+    return manifest.pixel?.sandbox === true;
+  } catch {
+    return false;
   }
 }
 
@@ -141,8 +151,11 @@ async function main(): Promise<number> {
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
+  const dir = appDir(entry);
+  const sandboxed = wantsSandbox(dir);
+  if (!sandboxed) chromiumArgs.push("--no-sandbox");
   if (process.platform === "linux") {
-    let sandboxError = linuxSandboxError(electron);
+    let sandboxError = sandboxed ? linuxSandboxError(electron) : null;
     if (sandboxError) {
       apparmorSetup(electron);
       sandboxError = linuxSandboxError(electron);
@@ -161,7 +174,7 @@ async function main(): Promise<number> {
     cwd: process.cwd(),
   };
   const bootstrap = path.join(__dirname, "bootstrap.js");
-  const log = logFile(appDir(entry));
+  const log = logFile(dir);
 
   let child: ChildProcess | null = null;
   let terminalClosed = false;
@@ -184,6 +197,7 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    env[CHROMIUM_ARGS_ENV] = String(chromiumArgs.length);
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
     else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;

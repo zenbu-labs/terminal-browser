@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { app } from "electron";
 
+import { CHROMIUM_ARGS_ENV } from "./chromium-args";
 import { debug } from "./debug";
 import { takeLaunchEnv } from "./launch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV } from "./resume";
@@ -71,8 +72,9 @@ void (async () => {
   await app.whenReady();
   debug("bootstrap", { entry, tty: process.env.PIXEL_TTY ?? null });
   if (process.platform === "darwin") app.dock?.hide();
-  const chromiumSwitch = (arg: string) => arg.startsWith("--ozone-platform=") || arg.startsWith("--screen-info=");
-  process.argv = [process.argv[0], path.resolve(entry), ...process.argv.slice(3).filter((arg) => !chromiumSwitch(arg))];
+  const chromiumArgs = Number(process.env[CHROMIUM_ARGS_ENV] ?? 0);
+  delete process.env[CHROMIUM_ARGS_ENV];
+  process.argv = [process.argv[0], path.resolve(entry), ...process.argv.slice(3 + chromiumArgs)];
   takeLaunchEnv([RESUME_TOKEN_ENV, RESUME_LAUNCHER_ENV]);
   require(path.resolve(entry));
 })().catch((error) => {
