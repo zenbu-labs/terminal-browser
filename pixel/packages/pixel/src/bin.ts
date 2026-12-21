@@ -141,8 +141,10 @@ async function main(): Promise<number> {
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
+  const sandboxed = !process.env.PIXEL_NO_SANDBOX;
+  if (!sandboxed) chromiumArgs.push("--no-sandbox");
   if (process.platform === "linux") {
-    let sandboxError = linuxSandboxError(electron);
+    let sandboxError = sandboxed ? linuxSandboxError(electron) : null;
     if (sandboxError) {
       apparmorSetup(electron);
       sandboxError = linuxSandboxError(electron);
@@ -182,6 +184,7 @@ async function main(): Promise<number> {
   const launch = async (launchArgs: string[], extraEnv: Record<string, string>): Promise<{ code: number; relaunch: RelaunchRequest | null }> => {
     const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
     delete env.ELECTRON_RUN_AS_NODE;
+    delete env.PIXEL_NO_SANDBOX;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);

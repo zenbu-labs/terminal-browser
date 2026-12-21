@@ -71,6 +71,7 @@ npm install @zenbu-labs/pixel react@18
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
+- `PIXEL_NO_SANDBOX=1` starts Electron with `--no-sandbox`. On Linux this also skips the user namespace check and the AppArmor profile `pixel` otherwise installs with sudo. Web views then run without Chromium's sandbox.
 - `createRoot()` throws outside the runtime.
 
 Minimal app (`examples/hello/src/main.ts`):
