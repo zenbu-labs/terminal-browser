@@ -153,29 +153,36 @@ pub(crate) fn menu_contents(tree: &Tree, at: (f32, f32), include_inspect: bool) 
         Some(HitTarget::Input(id)) => Some(id),
         _ => None,
     };
-    let item = |label: &str, shortcut: &str, enabled: bool, key: &str| {
-        MenuEntry::Item(MenuItem::new(label, Some(shortcut), enabled, key))
+    let mac = cfg!(target_os = "macos");
+    let item = |label: &str, shortcut: Option<&str>, enabled: bool, key: &str| {
+        MenuEntry::Item(MenuItem::new(label, shortcut, enabled, key))
     };
+    let undo = if mac { "⌘Z" } else { "Ctrl+Z" };
+    let redo = if mac { "⇧⌘Z" } else { "Ctrl+Shift+Z" };
+    let cut = if mac { "⌘X" } else { "Ctrl+X" };
+    let copy = if mac { "⌘C" } else { "Ctrl+C" };
+    let paste = if mac { "⌘V" } else { "Ctrl+V" };
+    let select_all = mac.then_some("⌘A");
     let mut entries: Vec<MenuEntry> = Vec::new();
     if let Some(id) = input_target
         && let Some(input) = tree.input(id)
     {
         let has_selection = input.selection().is_some();
-        entries.push(item("Undo", "⌘Z", input.can_undo(), "menu:undo"));
-        entries.push(item("Redo", "⇧⌘Z", input.can_redo(), "menu:redo"));
+        entries.push(item("Undo", Some(undo), input.can_undo(), "menu:undo"));
+        entries.push(item("Redo", Some(redo), input.can_redo(), "menu:redo"));
         entries.push(MenuEntry::Separator);
-        entries.push(item("Cut", "⌘X", has_selection, "menu:cut"));
-        entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
-        entries.push(item("Paste", "⌘V", true, "menu:paste"));
-        entries.push(item("Select All", "⌘A", true, "menu:select-all"));
+        entries.push(item("Cut", Some(cut), has_selection, "menu:cut"));
+        entries.push(item("Copy", Some(copy), has_selection, "menu:copy"));
+        entries.push(item("Paste", Some(paste), true, "menu:paste"));
+        entries.push(item("Select All", select_all, true, "menu:select-all"));
         entries.push(MenuEntry::Separator);
     }
     if input_target.is_none() {
         let over_text = matches!(tree.hit_target(at.0, at.1), Some(HitTarget::Text(_)));
         let has_selection = tree.doc_selected_text().is_some();
         if over_text || has_selection {
-            entries.push(item("Copy", "⌘C", has_selection, "menu:copy"));
-            entries.push(item("Select All", "⌘A", true, "menu:select-all"));
+            entries.push(item("Copy", Some(copy), has_selection, "menu:copy"));
+            entries.push(item("Select All", select_all, true, "menu:select-all"));
             entries.push(MenuEntry::Separator);
         }
     }
