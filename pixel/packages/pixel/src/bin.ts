@@ -58,6 +58,15 @@ function appDir(entry: string): string {
   }
 }
 
+function wantsSandbox(dir: string): boolean {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { pixel?: { sandbox?: boolean } };
+    return manifest.pixel?.sandbox === true;
+  } catch {
+    return false;
+  }
+}
+
 function electronBinary(): string {
   const override = process.env.PIXEL_ELECTRON_APP;
   if (override) {
@@ -141,7 +150,8 @@ async function main(): Promise<number> {
 
   const electron = electronBinary();
   const chromiumArgs: string[] = [];
-  const sandboxed = !process.env.PIXEL_NO_SANDBOX;
+  const dir = appDir(entry);
+  const sandboxed = wantsSandbox(dir);
   if (!sandboxed) chromiumArgs.push("--no-sandbox");
   if (process.platform === "linux") {
     let sandboxError = sandboxed ? linuxSandboxError(electron) : null;
@@ -163,7 +173,7 @@ async function main(): Promise<number> {
     cwd: process.cwd(),
   };
   const bootstrap = path.join(__dirname, "bootstrap.js");
-  const log = logFile(appDir(entry));
+  const log = logFile(dir);
 
   let child: ChildProcess | null = null;
   let terminalClosed = false;
@@ -184,7 +194,6 @@ async function main(): Promise<number> {
   const launch = async (launchArgs: string[], extraEnv: Record<string, string>): Promise<{ code: number; relaunch: RelaunchRequest | null }> => {
     const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv };
     delete env.ELECTRON_RUN_AS_NODE;
-    delete env.PIXEL_NO_SANDBOX;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);

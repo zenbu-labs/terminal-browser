@@ -71,7 +71,7 @@ npm install @zenbu-labs/pixel react@18
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
-- `PIXEL_NO_SANDBOX=1` starts Electron with `--no-sandbox`. On Linux this also skips the user namespace check and the AppArmor profile `pixel` otherwise installs with sudo. Web views then run without Chromium's sandbox.
+- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and on Ubuntu 23.10 and newer it installs an AppArmor profile with sudo.
 - `createRoot()` throws outside the runtime.
 
 Minimal app (`examples/hello/src/main.ts`):
