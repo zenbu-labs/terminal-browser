@@ -56,6 +56,14 @@ fn quarter_pixel(x: f32) -> (i32, u8) {
     (quarters.div_euclid(4), quarters.rem_euclid(4) as u8)
 }
 
+fn shifted_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32, glyph: &Glyph, fraction: f32) -> Glyph {
+    let redrawn = draws_itself(font, ch).then(|| font.rasterize_shifted(ch, px, fraction)).flatten();
+    match redrawn {
+        Some((metrics, pixels)) => Glyph { metrics, pixels, color: false },
+        None => shift_glyph(glyph, fraction),
+    }
+}
+
 // Moves a glyph's coverage right by `fraction` of a pixel, spreading each column over the two pixels it now spans.
 fn shift_glyph(glyph: &Glyph, fraction: f32) -> Glyph {
     let (width, height) = (glyph.metrics.width, glyph.metrics.height);
@@ -786,7 +794,7 @@ impl Canvas {
                 let glyph: &Glyph = if glyph.color || quarter == 0 {
                     glyph
                 } else {
-                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(shift_glyph(glyph, f32::from(quarter) / 4.0))).clone());
+                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(shifted_glyph(font, ch, px, glyph, f32::from(quarter) / 4.0))).clone());
                     &shifted
                 };
                 let metrics = glyph.metrics;

@@ -65,6 +65,12 @@ impl Font {
         metrics
     }
 
+    pub fn rasterize_shifted(&self, ch: char, px: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+        let (mut metrics, pixels) = self.optical.as_ref()?.rasterize_shifted(ch, px, shift)?;
+        metrics.advance_width += self.tracking(px);
+        Some((metrics, pixels))
+    }
+
     pub fn rasterize(&self, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
         let (mut metrics, pixels) = self.face_at(px).rasterize(ch, px);
         metrics.advance_width += self.tracking(px);

@@ -20,12 +20,17 @@ fn points(px: f32) -> f32 {
     px / f32::from_bits(PIXELS_PER_POINT.load(Ordering::Relaxed))
 }
 
+struct Sized {
+    font: fontdue::Font,
+    face: ttf_parser::Face<'static>,
+}
+
 pub struct OpticalFace {
     data: &'static [u8],
     index: u32,
     weight: f32,
     opsz: Option<(f32, f32)>,
-    sizes: [OnceLock<Option<fontdue::Font>>; SIZES.len()],
+    sizes: [OnceLock<Option<Sized>>; SIZES.len()],
     tracking: Vec<(f32, f32)>,
     units_per_em: f32,
 }
@@ -51,8 +56,25 @@ impl OpticalFace {
     }
 
     fn at_points(&self, size: f32) -> Option<&fontdue::Font> {
+        self.sized(size).map(|sized| &sized.font)
+    }
+
+    fn sized(&self, size: f32) -> Option<&Sized> {
         let slot = if self.opsz.is_some() { nearest(size) } else { 0 };
         self.sizes[slot].get_or_init(|| self.build(SIZES[slot])).as_ref()
+    }
+
+    pub fn rasterize_shifted(&self, ch: char, px: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+        self.rasterize_shifted_at(ch, px, points(px), shift)
+    }
+
+    fn rasterize_shifted_at(&self, ch: char, px: f32, size: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+        let sized = self.sized(size)?;
+        let advance_width = sized.font.metrics(ch, px).advance_width;
+        let id = sized.face.glyph_index(ch)?;
+        let drawn = crate::coverage::Outline::of(&sized.face, id, px, shift).and_then(|outline| outline.rasterize());
+        let (metrics, pixels) = drawn.unwrap_or_default();
+        Some((fontdue::Metrics { advance_width, ..metrics }, pixels))
     }
 
     pub fn tracking(&self, px: f32) -> f32 {
@@ -70,7 +92,7 @@ impl OpticalFace {
         }
     }
 
-    fn build(&self, size: f32) -> Option<fontdue::Font> {
+    fn build(&self, size: f32) -> Option<Sized> {
         let mut face = ttf_parser::Face::parse(self.data, self.index).ok()?;
         face.set_variation(WGHT, self.weight);
         if let Some((min, max)) = self.opsz {
@@ -79,7 +101,7 @@ impl OpticalFace {
         let bytes = instance(&face)?;
         let font = fontdue::Font::from_bytes(bytes.as_slice(), fontdue::FontSettings::default()).ok()?;
         crate::kerning::remember(&bytes, &font);
-        Some(font)
+        Some(Sized { font, face })
     }
 }
 
@@ -270,5 +292,16 @@ mod tests {
         assert!(face.tracking_units(16.0) < 0.0);
         let ink = face.at_points(17.0).unwrap().rasterize('a', 32.0).1.iter().filter(|&&a| a > 0).count();
         assert!(ink > 50, "every glyph keeps its outline, even ones with many variation tuples");
+        let stem = |shift: f32| {
+            let (metrics, pixels) = face.rasterize_shifted_at('l', 28.0, 14.0, shift).unwrap();
+            let row = &pixels[metrics.width * metrics.height / 2..][..metrics.width];
+            (row.iter().filter(|&&a| a == 255).count(), row.iter().map(|&a| u32::from(a)).sum::<u32>())
+        };
+        let (solid, ink) = stem(0.0);
+        for shift in [0.25, 0.5, 0.75] {
+            let (shifted_solid, shifted_ink) = stem(shift);
+            assert!(shifted_solid + 1 >= solid, "a stem drawn a fraction of a pixel over stays as solid ({shifted_solid} vs {solid} full pixels at {shift})");
+            assert!(shifted_ink.abs_diff(ink) <= 255 / 4, "a stem keeps its ink when it moves ({shifted_ink} vs {ink})");
+        }
     }
 }
