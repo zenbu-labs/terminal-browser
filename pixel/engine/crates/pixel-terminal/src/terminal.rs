@@ -897,6 +897,11 @@ impl Terminal {
         Ok(take_color_replies(&mut self.pending, start))
     }
 
+    fn ask_mode(&mut self, mode: u16) -> io::Result<()> {
+        self.io.out().write_all(format!("\x1b[?{mode}$p\r\x1b[2K").as_bytes())?;
+        self.io.out().flush()
+    }
+
     fn probe_kitty_keyboard(&mut self) -> io::Result<bool> {
         self.io.out().write_all(b"\x1b[?u")?;
         self.io.out().flush()?;
@@ -904,14 +909,12 @@ impl Terminal {
     }
 
     fn probe_mouse_pixels(&mut self) -> io::Result<Option<bool>> {
-        self.io.out().write_all(b"\x1b[?1016$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(1016)?;
         self.read_report(150, parse_decrqm_1016)
     }
 
     fn probe_clipboard_data(&mut self) -> io::Result<Option<bool>> {
-        self.io.out().write_all(b"\x1b[?5522$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(5522)?;
         self.read_report(150, parse_decrqm_5522)
     }
 
@@ -931,8 +934,7 @@ impl Terminal {
     }
 
     fn probe_color_scheme(&mut self) -> io::Result<bool> {
-        self.io.out().write_all(b"\x1b[?2031$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(2031)?;
         Ok(self.read_report(150, parse_decrqm_2031)?.unwrap_or(false))
     }
 
@@ -2997,6 +2999,36 @@ mod tty_tests {
             b64(data),
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn a_terminal_that_ignores_mode_queries_is_left_with_a_blank_screen() {
+        let (master, _slave, path) = open_pty();
+        let mut reader = master.try_clone().unwrap();
+        let (sent, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 256];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 || sent.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let _term = open(&path, Wrapper::None);
+        let mut written = Vec::new();
+        while let Ok(chunk) = heard.recv_timeout(Duration::from_millis(100)) {
+            written.extend_from_slice(&chunk);
+        }
+
+        let queries: Vec<usize> = written.windows(2).enumerate().filter(|(_, w)| w == b"$p").map(|(at, _)| at + 2).collect();
+        assert_eq!(queries.len(), 3, "{:?}", String::from_utf8_lossy(&written));
+        for after in queries {
+            assert!(
+                written[after..].starts_with(b"\r\x1b[2K"),
+                "a terminal without DECRQM prints the query's last letter, so the row must be erased right after it: {:?}",
+                String::from_utf8_lossy(&written[after..])
+            );
+        }
     }
 
     #[test]
