@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { appExecutable } from "./app-executable";
+import { CHROMIUM_ARGS_ENV } from "./chromium-args";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
@@ -196,6 +197,7 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    env[CHROMIUM_ARGS_ENV] = String(chromiumArgs.length);
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
     else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;
