@@ -897,7 +897,6 @@ impl Terminal {
         Ok(take_color_replies(&mut self.pending, start))
     }
 
-    // Terminals that do not know DECRQM, like Terminal.app, print its final "p", so the row is erased right after.
     fn ask_mode(&mut self, mode: u16) -> io::Result<()> {
         self.io.out().write_all(format!("\x1b[?{mode}$p\r\x1b[2K").as_bytes())?;
         self.io.out().flush()
