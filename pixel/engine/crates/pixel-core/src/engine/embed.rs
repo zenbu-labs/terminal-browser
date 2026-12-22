@@ -6,19 +6,14 @@ use crate::input::{Mouse, MouseKind};
 use crate::tree::PxRect;
 
 pub(super) fn offset(rect: Rect, abs: PxRect, visible: PxRect) -> Rect {
-    let x1 = (abs.x.max(0.0) as u32 + rect.x).max(visible.x.max(0.0) as u32);
-    let y1 = (abs.y.max(0.0) as u32 + rect.y).max(visible.y.max(0.0) as u32);
-    let x2 = (abs.x.max(0.0) as u32 + rect.x + rect.w).min((visible.x + visible.w).max(0.0) as u32);
-    let y2 = (abs.y.max(0.0) as u32 + rect.y + rect.h).min((visible.y + visible.h).max(0.0) as u32);
-    if x2 <= x1 || y2 <= y1 {
-        return Rect::default();
-    }
-    Rect {
-        x: x1,
-        y: y1,
-        w: x2 - x1,
-        h: y2 - y1,
-    }
+    let moved = PxRect {
+        x: abs.x + rect.x as f32,
+        y: abs.y + rect.y as f32,
+        w: rect.w as f32,
+        h: rect.h as f32,
+    };
+    let shown = moved.intersect(visible);
+    if shown.is_empty() { Rect::default() } else { Rect::covering(shown) }
 }
 
 impl Engine {

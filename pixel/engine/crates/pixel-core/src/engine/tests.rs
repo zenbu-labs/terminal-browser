@@ -6,6 +6,7 @@ use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
+use crate::surfaces::Rect;
 use crate::tree::{InputProps, NodeId, Props};
 use crate::scene::{Item, Op};
 use crate::style::{Dimension, FlexDirection, Inset, InsetValue, Overflow, Position, Style};
@@ -1179,4 +1180,75 @@ fn a_copy_reports_the_text_as_the_clipboard_got_it_without_mark_placeholders() {
     assert_eq!(copied.len(), 1, "{events:?}");
     assert_eq!(copied[0].1, "ab");
     assert_eq!(copied[0].2, [("field".to_string(), 0, len)]);
+}
+
+fn damage_after_a_surface_change(surface: u32, left: f32, top: f32, changed: Rect) -> (Vec<Rect>, (i64, i64)) {
+    let (width, height) = (300, 400);
+    let mut engine = engine();
+    engine.comp.views[0].tree.reconcile(Desc {
+        children: vec![Desc {
+            surface: Some(surface),
+            style: Style {
+                position: Position::Absolute,
+                inset: Inset::top_left(left, top),
+                width: Dimension::Px(width as f32),
+                height: Dimension::Px(height as f32),
+                ..Style::default()
+            },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let mut pixels = vec![255u8; (width * height * 4) as usize];
+    let stride = width as usize * 4;
+    engine.ingest_surface(surface, width, height, &pixels, stride, None, None).unwrap();
+    pump(&mut engine);
+    engine.comp.views[0].damage_parts.clear();
+    for y in changed.y..changed.y + changed.h {
+        let at = y as usize * stride + changed.x as usize * 4;
+        pixels[at..at + changed.w as usize * 4].fill(9);
+    }
+    engine.ingest_surface(surface, width, height, &pixels, stride, Some(&[changed]), None).unwrap();
+    let view = &engine.comp.views[0];
+    let (abs, _) = view.tree.surface_rects(surface).next().unwrap();
+    let drawn_at = (abs.x.round() as i64 + i64::from(changed.x), abs.y.round() as i64 + i64::from(changed.y));
+    (view.damage_parts.clone(), drawn_at)
+}
+
+#[test]
+fn a_change_in_a_surface_that_starts_above_the_screen_repaints_where_it_is_drawn() {
+    let changed = Rect { x: 10, y: 150, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(901, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![Rect { x: 10, y: 50, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_in_a_surface_that_starts_left_of_the_screen_repaints_where_it_is_drawn() {
+    let changed = Rect { x: 90, y: 20, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(902, -60.0, 0.0, changed);
+    assert_eq!(damage, vec![Rect { x: 30, y: 20, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_partly_above_the_screen_repaints_only_the_part_that_shows() {
+    let changed = Rect { x: 0, y: 80, w: 20, h: 50 };
+    let (damage, _) = damage_after_a_surface_change(903, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![Rect { x: 0, y: 0, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_scrolled_off_the_screen_repaints_nothing() {
+    let changed = Rect { x: 0, y: 10, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(904, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![]);
+}
+
+#[test]
+fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_on() {
+    for top in [-100.6, -100.5, -100.4, 10.4, 10.5, 10.6] {
+        let changed = Rect { x: 10, y: if top < 0.0 { 150 } else { 50 }, w: 20, h: 30 };
+        let (damage, (x, y)) = damage_after_a_surface_change(905, 0.0, top, changed);
+        let drawn = Rect { x: x as u32, y: y as u32, w: 20, h: 30 };
+        assert!(damage.iter().any(|part| part.contains(drawn)), "top {top}: drawn at {drawn:?}, repainted {damage:?}");
+    }
 }
