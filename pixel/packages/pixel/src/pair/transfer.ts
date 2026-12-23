@@ -107,6 +107,10 @@ function openTerminal(path: string): Terminal | null {
 
 export function transferToLocalRendering(options: TransferToLocalRenderingOptions): LocalRendering {
   const wire = new Wire(options.send);
+  if (options.signal?.aborted) {
+    wire.open = false;
+    return { receive() {}, disconnected() {}, done: Promise.resolve({ started: false, error: { kind: "cancelled" } }) };
+  }
   const terminal = options.tty ? openTerminal(options.tty) : ownTerminal();
   if (!terminal) {
     wire.open = false;
