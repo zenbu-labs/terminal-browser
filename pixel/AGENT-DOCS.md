@@ -56,6 +56,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `examples/geometry-debug` | WebView with custom chrome and a live panel of engine geometry, resize events and transmits |
 | `examples/canvas-zoom` | Run `pixel examples/canvas-zoom` to zoom a still image, video and overlay together. Pass `-- <file>` to try another video. |
 | `examples/video-player` | a custom player on `<Video>` and its ref: scrub bar with a `videoStill` filmstrip, rates, frame steps, loop, trim; `pixel examples/video-player -- <file> [--muted]` |
+| `examples/diff-line-endings` | `diff` on text whose lines end with `\n` or a lone `\r` |
 | `../browser` | terminal-browser, the largest pixel app |
 | `../claude-code-plugin` | pixel frames rendered inside a Claude Code pane |
 
