@@ -478,7 +478,12 @@ impl TextInput {
         if self.delete_selection() {
             return;
         }
-        let start = self.left_boundary(granularity);
+        let boundary = self.left_boundary(granularity);
+        let start = if boundary == self.cursor {
+            prev_char(&self.text, self.cursor)
+        } else {
+            boundary
+        };
         let kind = if granularity == Granularity::Char {
             EditKind::Backspace
         } else {
@@ -1081,6 +1086,23 @@ mod tests {
         i.delete_backward(Granularity::Word);
         assert_eq!(i.text(), "hello ");
         assert_eq!(i.cursor(), 6);
+    }
+
+    #[test]
+    fn deleting_to_the_line_start_removes_the_line_break_when_already_there() {
+        let mut i = input("one\n\ntwo", 4);
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("one\ntwo", 3));
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("\ntwo", 0));
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("\ntwo", 0));
+
+        let mut i = input("one\ntwo", 4);
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("onetwo", 3));
+        assert!(i.undo());
+        assert_eq!((i.text(), i.cursor()), ("one\ntwo", 4));
     }
 
     #[test]
