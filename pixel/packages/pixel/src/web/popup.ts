@@ -1,4 +1,4 @@
-import { nativeImage } from "electron";
+import { app, dialog, nativeImage } from "electron";
 import type { BrowserWindow } from "electron";
 import type { PointerShape, Surface } from "../react";
 import { cursorShapeFor } from "./cursor";
@@ -82,7 +82,7 @@ export class PopupWindow {
       this.surface.clear();
       onClosed();
     });
-    void this.startStreaming(size, renderScale).catch(() => {});
+    this.input.holdUntil(this.startStreaming(size, renderScale));
     this.focus();
   }
 
@@ -153,7 +153,6 @@ export class PopupWindow {
       const dims = image.getSize();
       this.surface.present({ bgra: image.toBitmap(), width: dims.width, height: dims.height });
     });
-    await this.cdp("Page.enable");
     await this.cdp("Emulation.setDeviceMetricsOverride", {
       width: size.width,
       height: size.height,
@@ -178,6 +177,21 @@ export class PopupWindow {
     if (this.cdpAttached) return;
     this.window.webContents.debugger.attach("1.3");
     this.cdpAttached = true;
+    this.window.webContents.debugger.on("message", async (_event, method, params) => {
+      if (method !== "Page.fileChooserOpened") return;
+      try {
+        const { mode, backendNodeId } = params as { mode: string; backendNodeId: number };
+        const { node } = await this.cdp("DOM.describeNode", { backendNodeId }) as { node: { attributes: string[] } };
+        const directory = node.attributes.some((name, index) => index % 2 === 0 && name === "webkitdirectory");
+        app.focus({ steal: true });
+        const { canceled, filePaths } = await dialog.showOpenDialog({
+          properties: directory ? ["openDirectory"] : mode === "selectMultiple" ? ["openFile", "multiSelections"] : ["openFile"],
+        });
+        if (!canceled) await this.cdp("DOM.setFileInputFiles", { files: filePaths, backendNodeId });
+      } catch {}
+    });
+    await this.window.webContents.debugger.sendCommand("Page.enable");
+    await this.window.webContents.debugger.sendCommand("Page.setInterceptFileChooserDialog", { enabled: true });
   }
 
   private async cdp(method: string, params?: Record<string, unknown>): Promise<unknown> {
