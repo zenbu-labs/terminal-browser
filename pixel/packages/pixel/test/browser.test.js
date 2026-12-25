@@ -66,3 +66,53 @@ test("standalone daemon entries use their own package names for browser profiles
     assert.equal(app.settings.sandbox, true);
   }
 });
+
+test("examples require consent and a working sandbox before launching", async () => {
+  const checkBrowser = require("../../../examples/check-browser.cjs");
+  const blocked = { available: false, reason: "sandbox", needsAppArmor: true, message: "profile required" };
+  let installs = 0;
+  const browser = {
+    browserSupport(options) {
+      assert.equal(options.sandbox, true);
+      return blocked;
+    },
+    installBrowserSandbox() {
+      installs++;
+      return installs === 1 ? blocked : { available: true };
+    },
+  };
+  await assert.rejects(checkBrowser(browser, () => false), /profile required/);
+  assert.equal(installs, 0);
+  await assert.rejects(checkBrowser(browser, () => true), /profile required/);
+  await checkBrowser(browser, () => true);
+  assert.equal(installs, 2);
+  browser.browserSupport = () => ({ available: false, reason: "sandbox", message: "root" });
+  await assert.rejects(checkBrowser(browser, () => assert.fail("unexpected prompt")), /root/);
+});
+
+test("Linux rechecks the AppArmor profile for the selected executable", { skip: process.platform !== "linux" }, t => {
+  const fs = require("node:fs");
+  const child = require("node:child_process");
+  const executable = process.execPath;
+  const restriction = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
+  const exists = fs.existsSync;
+  const read = fs.readFileSync;
+  let installed = false;
+  t.mock.method(process, "getuid", () => 1000);
+  t.mock.method(fs, "existsSync", file => file === restriction || exists(file));
+  t.mock.method(fs, "readFileSync", (file, ...args) => {
+    if (file === restriction) return "1";
+    if (file.startsWith("/etc/apparmor.d/pixel-")) return installed ? fs.realpathSync(executable) : "";
+    return read(file, ...args);
+  });
+  const setup = t.mock.method(child, "execFileSync", (command, args) => {
+    assert.equal(command, "bash");
+    assert.match(args[0], /scripts\/apparmor.sh$/);
+    assert.equal(args[1], executable);
+    installed = true;
+  });
+  assert.equal(browserSupport({ executable, sandbox: true }).needsAppArmor, true);
+  assert.equal(installBrowserSandbox(executable).available, true);
+  assert.equal(installBrowserSandbox(executable).available, true);
+  assert.equal(setup.mock.callCount(), 1);
+});

@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "start": "tsc -p tsconfig.json && pixel . --"
+    "start": "tsc -p tsconfig.json && node ../check-browser.cjs && pixel . --"
   },
   "dependencies": {
     "@zenbu-labs/pixel": "workspace:*"

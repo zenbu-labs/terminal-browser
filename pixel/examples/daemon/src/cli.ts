@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { browserSupport } from "@zenbu-labs/pixel/browser";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -40,8 +39,7 @@ async function daemon(): Promise<net.Socket> {
   try {
     return await connect();
   } catch {}
-  const support = browserSupport({ sandbox: true });
-  if (!support.available) throw new Error(support.message);
+  await require("../../check-browser.cjs")();
   spawnDaemon();
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {

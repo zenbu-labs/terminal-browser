@@ -8,7 +8,7 @@ import { appExecutable } from "./app-executable";
 
 export type BrowserSupport =
   | { available: true; executable: string }
-  | { available: false; reason: "missing" | "libraries" | "loader" | "sandbox"; libraries: string[]; message: string; command?: string };
+  | { available: false; reason: "missing" | "libraries" | "loader" | "sandbox"; libraries: string[]; message: string; command?: string; needsAppArmor?: boolean };
 
 export function browserDirectory(): string {
   const version = require("../package.json").config.electron;
@@ -52,7 +52,7 @@ export function installBrowserLibraries(executable?: string): BrowserSupport {
 export function installBrowserSandbox(executable?: string): BrowserSupport {
   const support = browserSupport({ executable, sandbox: false });
   if (!support.available || process.platform !== "linux") return support;
-  if (linuxSandboxError(support.executable)) apparmorSetup(support.executable);
+  if (linuxSandboxError(support.executable)?.needsAppArmor) apparmorSetup(support.executable);
   return browserSupport({ executable: support.executable, sandbox: true });
 }
 
@@ -92,8 +92,8 @@ export function browserSupport(options: { executable?: string; installCommand?: 
       return { available: false, reason: "loader", libraries: [], message: "Could not load the browser. " + (result.error?.message ?? output.trim()) };
     }
     if (options.sandbox ?? process.env.PIXEL_BROWSER_SANDBOX === "1") {
-      const message = linuxSandboxError(binary);
-      if (message) return { available: false, reason: "sandbox", libraries: [], message };
+      const error = linuxSandboxError(binary);
+      if (error) return { available: false, reason: "sandbox", libraries: [], ...error };
     }
   }
   return { available: true, executable: binary };
