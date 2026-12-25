@@ -649,8 +649,7 @@ function unsupportedGraphicsMessage(color: boolean): string {
     "",
     `  ${sgr("2", "Note: any terminal that supports the kitty graphics protocol is supported")}`,
     "",
-    // fixme: placeholder copy
-    `  ${sgr("2", "To use the browser without seeing it, for example from an agent, pass --headless")}`,
+    `  ${sgr("2", "To use the browser headlessly, pass --headless to the CLI")}`,
     "",
   ].join("\n");
 }
