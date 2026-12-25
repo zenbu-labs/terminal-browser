@@ -67,7 +67,7 @@ npm install @zenbu-labs/pixel react@19.2
 
 - Run apps with Node or use `pixel <entry|dir> [-- args]` for terminal detection, resume and relaunch. A directory resolves to its package.json main.
 - Add `"pixel": { "webview": "required", "sandbox": true }` for apps that need WebViews. For optional previews, check `browserSupport().available` and show the returned message when unavailable.
-- `npx pixel install-browser` installs the browser in the user cache. On Debian and Ubuntu add `--with-deps` to install missing system libraries interactively.
+- Design setup in the app using `browserSupport()` from `@zenbu-labs/pixel/browser`. After user consent, call `installBrowser()`, `installBrowserLibraries()`, or `installBrowserSandbox()` as needed and recheck support.
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.

@@ -6,8 +6,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { appSettings } from "./app-settings";
-import { apparmorSetup, linuxSandboxError } from "./sandbox";
-import { browserSupport, installBrowser, installBrowserLibraries } from "./browser";
+import { browserSupport } from "./browser";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
@@ -84,18 +83,6 @@ async function graphicsSupport(): Promise<GraphicsSupport> {
 async function main(): Promise<number> {
   openStderrWhileTheTerminalIsUp();
   const args = process.argv.slice(2);
-  if (args[0] === "install-browser") {
-    if (args.length > 2 || (args.length === 2 && args[1] !== "--with-deps")) fail("usage: pixel install-browser [--with-deps]");
-    const installed = installBrowser();
-    const withDeps = args[1] === "--with-deps";
-    let support = withDeps && !installed.available ? installBrowserLibraries() : installed;
-    if (withDeps && support.available && process.platform === "linux" && linuxSandboxError(support.executable)) {
-      apparmorSetup(support.executable);
-      support = browserSupport({ sandbox: true });
-    }
-    if (!support.available) fail(support.message);
-    return 0;
-  }
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
   const appArgs = passthrough < 0 ? [] : args.slice(passthrough + 1);

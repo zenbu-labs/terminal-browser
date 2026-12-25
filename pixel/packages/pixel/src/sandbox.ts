@@ -64,7 +64,7 @@ export function linuxSandboxError(electronBinary: string): string | null {
 
   if (kernelSetting("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") === "1") {
     // fixme: placeholder copy
-    return "AppArmor blocks the Chromium sandbox. Run npx pixel install-browser --with-deps to install its profile.";
+    return "The Chromium sandbox needs an AppArmor profile for this browser.";
   }
 
   if (kernelSetting("/proc/sys/kernel/unprivileged_userns_clone") === "0") {

@@ -1,8 +1,17 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { browserSupport, libraryInstallCommand } = require("../dist/browser");
+const { browserSupport, installBrowserSandbox, libraryInstallCommand } = require("../dist/browser");
 const { connect } = require("../dist/web/protocol");
 const { Duplex } = require("node:stream");
+
+test("a missing browser leaves setup instructions to the app", () => {
+  const executable = "/missing/browser";
+  const result = browserSupport({ executable });
+  assert.equal(result.reason, "missing");
+  assert.equal(result.command, undefined);
+  assert.equal(result.message, "Browser support is not installed.");
+  assert.deepEqual(installBrowserSandbox(executable), result);
+});
 
 test("a missing optional browser reports the application's setup command", () => {
   const result = browserSupport({ executable: "/missing/browser", installCommand: "example setup" });

@@ -37,7 +37,7 @@ Under the hood, the PixelGUI library is converting UI definitions into kitty gra
 
 ## Optional browser support
 
-Pixel apps run on Node. Installing the library gives you the terminal renderer. Run `npx pixel install-browser` to add Chromium for WebViews. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.
+Pixel apps run on Node. Installing the library gives you the terminal renderer. Each app decides how to offer Chromium for WebViews. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.
 
 An app that embeds a preview can declare `"pixel": { "webview": "optional", "sandbox": true }` in package.json and check availability before mounting the view.
 
@@ -54,7 +54,13 @@ function Preview({ url }: { url: string }) {
 
 An app that needs the browser to open can declare `"pixel": { "webview": "required", "sandbox": true }`. The `pixel` launcher checks the browser before taking over the terminal. Apps with a custom launcher can import `browserSupport` from `@zenbu-labs/pixel/browser` and pass `{ executable, installCommand }` to check a packaged binary and show their own setup command.
 
-On Debian and Ubuntu, `npx pixel install-browser --with-deps` also offers to install missing system libraries using apt and set up a per-executable AppArmor profile where required. Use `installBrowser()` for the download alone, `libraryInstallCommand(libraries)` for a suggested command, or `installBrowserLibraries(executable)` from an interactive setup command after the user opts in. Check the returned status again after installation.
+Use the helpers from `@zenbu-labs/pixel/browser` in your own setup flow. Check `browserSupport({ sandbox: true })` and use the reason to decide what to offer. Run the matching installer only after the user opts in.
+
+- For `missing`, call `installBrowser()` to download Chromium to the user cache.
+- For `libraries`, show the missing libraries and the suggested command from `libraryInstallCommand(libraries)`. On Debian and Ubuntu, `installBrowserLibraries()` runs apt interactively.
+- For `sandbox`, `installBrowserSandbox()` can install a per-executable AppArmor profile on Linux. Other sandbox restrictions may need an administrator.
+
+Recheck support after each step. Apps that declare WebViews required should run setup from their own launcher before starting Pixel.
 
 ## Rendering types
 PixelGUI has 2 ways to render UI:

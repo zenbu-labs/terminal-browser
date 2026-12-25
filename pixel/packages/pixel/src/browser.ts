@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { linuxSandboxError } from "./sandbox";
+import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { appExecutable } from "./app-executable";
 
 export type BrowserSupport =
@@ -70,6 +70,13 @@ export function installBrowserLibraries(executable?: string): BrowserSupport {
   return browserSupport({ executable });
 }
 
+export function installBrowserSandbox(executable?: string): BrowserSupport {
+  const support = browserSupport({ executable, sandbox: false });
+  if (!support.available || process.platform !== "linux") return support;
+  if (linuxSandboxError(support.executable)) apparmorSetup(support.executable);
+  return browserSupport({ executable: support.executable, sandbox: true });
+}
+
 function isLauncherScript(binary: string): boolean {
   const fd = fs.openSync(binary, "r");
   try {
@@ -82,13 +89,14 @@ function isLauncherScript(binary: string): boolean {
 
 export function browserSupport(options: { executable?: string; installCommand?: string; sandbox?: boolean } = {}): BrowserSupport {
   let binary = options.executable;
-  const install = options.installCommand ?? "npx pixel install-browser";
   try {
     binary ??= executable();
     fs.accessSync(binary, fs.constants.X_OK);
   } catch {
+    const command = options.installCommand;
     // fixme: placeholder copy
-    return { available: false, reason: "missing", libraries: [], command: install, message: "Install browser support with " + install };
+    const message = command ? "Install browser support with " + command : "Browser support is not installed.";
+    return { available: false, reason: "missing", libraries: [], message, command };
   }
   if (process.platform === "linux") {
     const result = spawnSync("ldd", [binary], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 5000 });

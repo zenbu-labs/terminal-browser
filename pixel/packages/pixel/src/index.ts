@@ -36,7 +36,7 @@ export type { ZoomDirection } from "./web/zoom";
 export type { TerminalTheme } from "./web/session";
 export { QUIT_URL, defaultOpenWindow } from "./web/policy";
 export { clearFavicons } from "./web/client";
-export { browserSupport, installBrowser, installBrowserLibraries, libraryInstallCommand, type BrowserSupport } from "./browser";
+export { browserSupport, installBrowser, installBrowserLibraries, installBrowserSandbox, libraryInstallCommand, type BrowserSupport } from "./browser";
 
 export {
   Box,
