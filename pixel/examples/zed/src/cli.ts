@@ -49,6 +49,8 @@ async function daemon(): Promise<net.Socket> {
   try {
     return await connect();
   } catch {}
+  const support = browserSupport({ sandbox: true });
+  if (!support.available) throw new Error(support.message);
   spawnDaemon();
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -76,8 +78,6 @@ async function main(): Promise<number> {
   }
 
   const folder = targetFolder(process.argv[2]);
-  const support = browserSupport({ sandbox: true });
-  if (!support.available) throw new Error(support.message);
   const tty = process.env.PIXEL_TTY ?? ownTty();
   const check = await checkTerminal(detect());
   if (check.graphics === "unsupported") {

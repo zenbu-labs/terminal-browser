@@ -18,18 +18,39 @@ export interface Displays {
 }
 
 export function displayHz(): number {
-  const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? installedBinding()?.primaryDisplay?.()?.[0];
+  const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? activeDisplays()[0]?.hz;
   return hz && hz > 0 ? Math.round(hz) : 60;
 }
 
-function primaryScale(): number {
-  return installedBinding()?.primaryDisplay?.()?.[1] ?? 1;
+function activeDisplays() {
+  return installedBinding()?.activeDisplays?.() ?? [];
+}
+
+function matchingScale(bounds?: Rect): number {
+  let best = -1;
+  let scale = 1;
+  for (const display of activeDisplays()) {
+    const { x, y, width, height } = bounds ?? display;
+    const w = Math.min(x + width, display.x + display.width) - Math.max(x, display.x);
+    const h = Math.min(y + height, display.y + display.height) - Math.max(y, display.y);
+    const area = Math.max(0, w) * Math.max(0, h);
+    if (area > best) {
+      best = area;
+      scale = display.scale;
+    }
+    if (!bounds) break;
+  }
+  return scale;
 }
 
 export const electronDisplays: Displays = {
-  scaleFactors: () => browserHost?.screen.getAllDisplays().map((display) => display.scaleFactor) ?? [primaryScale()],
-  cursorScale: () => browserHost?.screen.getDisplayNearestPoint(browserHost.screen.getCursorScreenPoint()).scaleFactor ?? primaryScale(),
-  scaleAt: (bounds) => browserHost?.screen.getDisplayMatching(bounds).scaleFactor ?? primaryScale(),
+  scaleFactors: () => browserHost?.screen.getAllDisplays().map(display => display.scaleFactor) ?? activeDisplays().map(display => display.scale),
+  cursorScale() {
+    if (browserHost) return browserHost.screen.getDisplayNearestPoint(browserHost.screen.getCursorScreenPoint()).scaleFactor;
+    const point = installedBinding()?.cursorPosition?.();
+    return matchingScale(point ? { x: point[0], y: point[1], width: 1, height: 1 } : undefined);
+  },
+  scaleAt: bounds => browserHost?.screen.getDisplayMatching(bounds).scaleFactor ?? matchingScale(bounds),
 };
 
 export function hostDisplayScale(

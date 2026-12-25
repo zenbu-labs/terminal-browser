@@ -1,14 +1,8 @@
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const { test } = require("node:test");
 
-// scale.js imports electron for display scale lookups, which only exist inside the Electron runtime.
-const load = Module._load;
-Module._load = function (request, ...rest) {
-  return request === "electron" ? {} : load.call(this, request, ...rest);
-};
-
-const { PageScaler, hostDisplayScale } = require("../dist/scale.js");
+const { installedBinding, setBinding } = require("../dist/react/binding.js");
+const { PageScaler, hostDisplayScale, electronDisplays, displayHz } = require("../dist/scale.js");
 
 function pane(width, height, cellWidth, cellHeight, basePx) {
   return { width, height, cellWidth, cellHeight, basePx };
@@ -92,4 +86,18 @@ test("a pane that grows wider and taller by different amounts is a resize, not a
   scaler.resized(pane(1311, 888, 10, 19, 14.4));
   assert.equal(scaler.resized(pane(2622, 1200, 19, 37, 28.0)), null);
   near(scaler.pageZoom, 1);
+});
+
+test("standalone WebViews follow the cursor and the display containing most of the terminal", t => {
+  const previous = installedBinding();
+  t.after(() => setBinding(previous));
+  setBinding({
+    activeDisplays: () => [LAPTOP, MONITOR].map(m => ({ ...m, scale: m.scaleFactor, hz: 120 })),
+    cursorPosition: () => [1600, 100],
+  });
+  assert.equal(displayHz(), 120);
+  assert.deepEqual(electronDisplays.scaleFactors(), [2, 1]);
+  assert.equal(electronDisplays.cursorScale(), 1);
+  assert.equal(electronDisplays.scaleAt({ x: 1400, y: 0, width: 800, height: 600 }), 1);
+  assert.equal(electronDisplays.scaleAt({ x: 800, y: 0, width: 800, height: 600 }), 2);
 });
