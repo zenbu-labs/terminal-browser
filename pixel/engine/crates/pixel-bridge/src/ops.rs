@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 
 use pixel_core::{
-    Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
+    Align, Axis, ScrollAlign, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
     CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MenuMode, NodeId, Paint, StopAt,
     Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
@@ -100,6 +100,8 @@ enum Op {
     },
     ScrollIntoView {
         id: u32,
+        #[serde(default)]
+        align: AlignDto,
         #[serde(default)]
         smooth: bool,
         #[serde(default)]
@@ -933,10 +935,27 @@ impl From<MenuModeOp> for MenuMode {
 
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
+enum AlignDto {
+    #[default]
+    Start,
+    Nearest,
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
 enum AxisDto {
     X,
     #[default]
     Y,
+}
+
+impl From<AlignDto> for ScrollAlign {
+    fn from(align: AlignDto) -> Self {
+        match align {
+            AlignDto::Start => ScrollAlign::Start,
+            AlignDto::Nearest => ScrollAlign::Nearest,
+        }
+    }
 }
 
 impl From<AxisDto> for Axis {
@@ -1265,9 +1284,9 @@ fn apply_op(
                 engine.scroll_by(view, node, axis.into(), delta, reveal);
             }
         }
-        Op::ScrollIntoView { id, smooth, reveal } => {
+        Op::ScrollIntoView { id, align, smooth, reveal } => {
             if let Some(node) = map.live(tree, id) {
-                engine.scroll_into_view(view, node, smooth, reveal);
+                engine.scroll_into_view(view, node, align.into(), smooth, reveal);
             }
         }
         Op::SetClearColor { color } => engine.set_clear_color(view, color),

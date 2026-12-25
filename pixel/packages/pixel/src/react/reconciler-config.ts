@@ -34,6 +34,7 @@ export interface ScrollEvent {
 }
 
 export type ScrollAxis = "x" | "y";
+export type ScrollAlign = "start" | "nearest";
 
 export interface EventMods {
   shift: boolean;
@@ -826,9 +827,9 @@ const hostConfig = {
         b.push(instance.view, { op: "scrollBy", id: instance.id, delta, reveal, axis });
         b.flush();
       },
-      scrollIntoView: (smooth = false, reveal = false) => {
+      scrollIntoView: (smooth = false, reveal = false, align: ScrollAlign = "start") => {
         const b = instance.bridge;
-        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal });
+        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal, align });
         b.flush();
       },
       splice: (start: number, end: number, text: string) => {

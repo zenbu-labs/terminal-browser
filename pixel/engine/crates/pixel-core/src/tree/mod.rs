@@ -1851,6 +1851,53 @@ impl Tree {
         !self.pending_lists.is_empty()
     }
 
+    pub(crate) fn laid_out_size(&self, id: NodeId) -> (f32, f32) {
+        let size = self.taffy.layout(self.node(id).taffy).expect("layout").size;
+        (size.width, size.height)
+    }
+
+    pub(crate) fn last_row(&self, list: NodeId) -> Option<NodeId> {
+        let node = self.get(list).filter(|node| node.style.layout == Layout::List)?;
+        node.children.iter().rev().copied().find(|&row| !self.node(row).hidden)
+    }
+
+    pub(crate) fn measure_rows_around(&mut self, list: NodeId, row: NodeId, fonts: &[crate::fonts::Font]) -> bool {
+        let node = self.node(list);
+        if node.style.layout != Layout::List {
+            return false;
+        }
+        let (width, gap) = (node.list_width, node.style.gap);
+        let view = self.taffy.layout(node.taffy).expect("layout").size.height;
+        let rows = node.children.clone();
+        let Some(index) = rows.iter().position(|&child| child == row) else { return false };
+        let below = rows[index..].iter();
+        let above = rows[..index].iter().rev();
+        let mut measured = false;
+        for side in [below.collect::<Vec<_>>(), above.collect()] {
+            let mut reach = 0.0;
+            for &row in side {
+                if reach >= view {
+                    break;
+                }
+                let node = self.node(row);
+                if node.hidden {
+                    continue;
+                }
+                if node.measured_width != width || self.taffy.dirty(node.taffy).unwrap_or(true) {
+                    self.measure_row(row, width, fonts);
+                    measured = true;
+                }
+                reach += self.taffy.layout(self.node(row).taffy).expect("layout").size.height + gap;
+            }
+        }
+        if measured {
+            self.layout_slots(fonts);
+            self.lists_changed.insert(list);
+            self.needs_place = true;
+        }
+        measured
+    }
+
     pub fn catch_up_rows(&mut self, fonts: &[crate::fonts::Font], until: Instant) -> bool {
         let measured = self.lay_out_lists(fonts, false, Some(until));
         if measured {

@@ -1,8 +1,9 @@
 use std::time::{Duration, Instant};
 
 use super::{Engine, EngineEvent};
+use crate::fonts::FontRegistry;
 use crate::input::Mods;
-use crate::scroll::{Axis, ScrollProfile};
+use crate::scroll::{Axis, ScrollAlign, ScrollProfile};
 use crate::tree::{Invalidation, NodeId, Tree};
 
 const PINCH_WHEEL_SCALE: f32 = 100.0;
@@ -272,8 +273,8 @@ impl Engine {
         }
     }
 
-    pub fn scroll_into_view(&mut self, view: usize, id: NodeId, smooth: bool, reveal: bool) {
-        self.scroll_requests.push((view, ScrollRequest::IntoView(id), smooth, reveal));
+    pub fn scroll_into_view(&mut self, view: usize, id: NodeId, align: ScrollAlign, smooth: bool, reveal: bool) {
+        self.scroll_requests.push((view, ScrollRequest::IntoView(id, align), smooth, reveal));
     }
 
     pub fn scroll_to(&mut self, view: usize, id: NodeId, axis: Axis, offset: f32, smooth: bool, reveal: bool) {
@@ -294,14 +295,8 @@ impl Engine {
             let tree = &mut self.comp.views[view].tree;
             tree.flush_layout(fonts, base_px);
             match request {
-                ScrollRequest::IntoView(id) => {
-                    for axis in Axis::BOTH {
-                        if let Some((ancestor, at)) = scroll_ancestor_offset(tree, id, axis) {
-                            set_scroll(tree, ancestor, axis, at - base_px * 0.5, smooth, reveal);
-                        }
-                    }
-                }
-                ScrollRequest::To(id, axis, offset) => set_scroll(tree, id, axis, offset, smooth, reveal),
+                ScrollRequest::IntoView(id, align) => scroll_into_view(tree, fonts, base_px, id, align, smooth, reveal),
+                ScrollRequest::To(id, axis, offset) => scroll_to(tree, fonts, base_px, id, axis, offset, smooth, reveal),
                 ScrollRequest::By(id, axis, delta) => scroll_by(tree, id, axis, delta, reveal),
             }
         }
@@ -441,9 +436,44 @@ impl Engine {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ScrollRequest {
-    IntoView(NodeId),
+    IntoView(NodeId, ScrollAlign),
     To(NodeId, Axis, f32),
     By(NodeId, Axis, f32),
+}
+
+fn scroll_into_view(tree: &mut Tree, fonts: &mut FontRegistry, base_px: f32, id: NodeId, align: ScrollAlign, smooth: bool, reveal: bool) {
+    let mut row = id;
+    while let Some(list) = tree.parent(row) {
+        if tree.measure_rows_around(list, row, fonts) {
+            tree.flush_layout(fonts, base_px);
+        }
+        row = list;
+    }
+    for axis in Axis::BOTH {
+        let Some((ancestor, at)) = scroll_ancestor_offset(tree, id, axis) else { continue };
+        let offset = match align {
+            ScrollAlign::Start => at - base_px * 0.5,
+            ScrollAlign::Nearest => {
+                let (view, size) = (along(axis, tree.laid_out_size(ancestor)), along(axis, tree.laid_out_size(id)));
+                let from = tree.scroll_state(ancestor, axis).map_or(0.0, |state| state.target);
+                if at < from || size > view { at } else { from.max(at + size - view) }
+            }
+        };
+        set_scroll(tree, ancestor, axis, offset, smooth, reveal);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scroll_to(tree: &mut Tree, fonts: &mut FontRegistry, base_px: f32, id: NodeId, axis: Axis, offset: f32, smooth: bool, reveal: bool) {
+    let to_end = axis == Axis::Y && offset >= tree.scroll_max(id, axis);
+    if to_end
+        && let Some(last) = tree.last_row(id)
+        && tree.measure_rows_around(id, last, fonts)
+    {
+        tree.flush_layout(fonts, base_px);
+    }
+    let offset = if to_end { tree.scroll_max(id, axis) } else { offset };
+    set_scroll(tree, id, axis, offset, smooth, reveal);
 }
 
 fn scroll_ancestor_offset(tree: &Tree, id: NodeId, axis: Axis) -> Option<(NodeId, f32)> {
@@ -507,6 +537,83 @@ mod tests {
     use super::*;
     use crate::desc::Desc;
     use crate::style::{Dimension, Inset, Layout, Overflow, Position, Style};
+
+    fn uneven_list(heights: &[f32]) -> (Tree, FontRegistry, NodeId) {
+        let mut tree = Tree::new((40.0, 100.0));
+        let row = |(i, &height): (usize, &f32)| Desc { style: Style { height: Dimension::Px(height), ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };
+        tree.reconcile(Desc {
+            children: vec![Desc {
+                style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, layout: Layout::List, gap: 3.0, ..Style::default() },
+                key: Some("list".into()),
+                children: heights.iter().enumerate().map(row).collect(),
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        });
+        let mut fonts = FontRegistry::bundled();
+        tree.flush_layout(&mut fonts, 16.0);
+        let list = tree.find("list").unwrap();
+        (tree, fonts, list)
+    }
+
+    fn uneven_heights() -> Vec<f32> {
+        (0..200).map(|i| if i < 100 { 10.0 } else { 20.0 + (i * 37 % 70) as f32 }).collect()
+    }
+
+    fn shown_at(tree: &Tree, list: NodeId, row: usize) -> (f32, f32) {
+        let id = tree.find(&format!("row{row}")).unwrap();
+        let top = tree.content_y(id, list).unwrap() - tree.scroll_state(list, Axis::Y).unwrap().position;
+        (top, top + tree.rect(id).unwrap().h)
+    }
+
+    fn measure_everything(tree: &mut Tree, fonts: &mut FontRegistry) {
+        while tree.rows_pending() {
+            tree.catch_up_rows(fonts, Instant::now() + Duration::from_millis(50));
+            tree.flush_layout(fonts, 16.0);
+        }
+    }
+
+    #[test]
+    fn scrolling_past_the_end_of_a_list_with_unmeasured_rows_lands_on_the_last_row() {
+        let (mut tree, mut fonts, list) = uneven_list(&uneven_heights());
+        assert!(tree.rows_pending());
+        scroll_to(&mut tree, &mut fonts, 16.0, list, Axis::Y, 1e9, false, false);
+        tree.flush_layout(&mut fonts, 16.0);
+        assert_eq!(shown_at(&tree, list, 199).1, 100.0);
+        measure_everything(&mut tree, &mut fonts);
+        assert_eq!(shown_at(&tree, list, 199).1, 100.0, "measuring the other rows does not move it");
+    }
+
+    #[test]
+    fn scrolling_a_row_into_view_lands_on_it_before_the_rows_above_are_measured() {
+        for row in [0, 1, 40, 99, 100, 101, 150, 198, 199] {
+            for align in [ScrollAlign::Start, ScrollAlign::Nearest] {
+                let (mut tree, mut fonts, list) = uneven_list(&uneven_heights());
+                let id = tree.find(&format!("row{row}")).unwrap();
+                scroll_into_view(&mut tree, &mut fonts, 16.0, id, align, false, false);
+                tree.flush_layout(&mut fonts, 16.0);
+                let (top, bottom) = shown_at(&tree, list, row);
+                assert!(top >= -0.01 && bottom <= 100.01, "row {row} {align:?} shown at {top}..{bottom}");
+                measure_everything(&mut tree, &mut fonts);
+                let (after, _) = shown_at(&tree, list, row);
+                assert!((after - top).abs() < 0.01, "row {row} {align:?} moved from {top} to {after}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nearest_alignment_moves_only_as_far_as_needed() {
+        let (mut tree, mut fonts, list) = uneven_list(&[20.0; 50]);
+        let mut reveal = |tree: &mut Tree, row: usize| {
+            let id = tree.find(&format!("row{row}")).unwrap();
+            scroll_into_view(tree, &mut fonts, 16.0, id, ScrollAlign::Nearest, false, false);
+            tree.flush_layout(&mut fonts, 16.0);
+            tree.scroll_state(list, Axis::Y).unwrap().position
+        };
+        assert_eq!(reveal(&mut tree, 10), 150.0, "a row below lands at the bottom");
+        assert_eq!(reveal(&mut tree, 8), 150.0, "a visible row does not scroll");
+        assert_eq!(reveal(&mut tree, 2), 46.0, "a row above lands at the top");
+    }
 
     #[test]
     fn a_smooth_scroll_to_a_far_target_starts_a_viewport_away_from_it() {
