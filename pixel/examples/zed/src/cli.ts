@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { browserSupport } from "@zenbu-labs/pixel/browser";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -24,7 +25,7 @@ function targetFolder(arg: string | undefined): string {
 
 function spawnDaemon(): void {
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") && key !== "ELECTRON_RUN_AS_NODE"),
+    Object.entries(process.env).filter(([key]) => (!key.startsWith("PIXEL_") || key === "PIXEL_ELECTRON_APP") && key !== "ELECTRON_RUN_AS_NODE"),
   );
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const log = fs.openSync(path.join(STATE_DIR, "daemon.log"), "a");
@@ -75,6 +76,8 @@ async function main(): Promise<number> {
   }
 
   const folder = targetFolder(process.argv[2]);
+  const support = browserSupport({ sandbox: true });
+  if (!support.available) throw new Error(support.message);
   const tty = process.env.PIXEL_TTY ?? ownTty();
   const check = await checkTerminal(detect());
   if (check.graphics === "unsupported") {
@@ -99,7 +102,7 @@ async function main(): Promise<number> {
         }
       }),
     );
-    socket.on("close", () => resolve(0));
+    socket.on("close", () => resolve(1));
     socket.on("error", () => resolve(1));
     process.on("SIGWINCH", () => send({ cmd: "resize" }));
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {

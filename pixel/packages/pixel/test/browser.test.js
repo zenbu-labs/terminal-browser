@@ -41,3 +41,14 @@ test("browser messages survive fragmented headers, binary pixels and host exit",
   await assert.rejects(pending, /connection closed/);
   b.destroy();
 });
+
+test("standalone daemon entries use their own package names for browser profiles", () => {
+  const { appSettings } = require("../dist/app-settings");
+  for (const name of ["daemon", "zed"]) {
+    const entry = require("node:path").resolve(__dirname, "../../../examples", name, "dist/daemon.js");
+    const app = appSettings(entry);
+    assert.equal(app.name, name);
+    assert.equal(app.settings.webview, "required");
+    assert.equal(app.settings.sandbox, true);
+  }
+});

@@ -1,3 +1,4 @@
+import { installedBinding } from "./react/binding";
 import { browserHost } from "./web/provider";
 
 import type { EngineInfo } from "./react";
@@ -16,10 +17,19 @@ export interface Displays {
   scaleAt(bounds: Rect): number;
 }
 
+export function displayHz(): number {
+  const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? installedBinding()?.primaryDisplay?.()?.[0];
+  return hz && hz > 0 ? Math.round(hz) : 60;
+}
+
+function primaryScale(): number {
+  return installedBinding()?.primaryDisplay?.()?.[1] ?? 1;
+}
+
 export const electronDisplays: Displays = {
-  scaleFactors: () => browserHost?.screen.getAllDisplays().map((display) => display.scaleFactor) ?? [1],
-  cursorScale: () => browserHost?.screen.getDisplayNearestPoint(browserHost.screen.getCursorScreenPoint()).scaleFactor ?? 1,
-  scaleAt: (bounds) => browserHost?.screen.getDisplayMatching(bounds).scaleFactor ?? 1,
+  scaleFactors: () => browserHost?.screen.getAllDisplays().map((display) => display.scaleFactor) ?? [primaryScale()],
+  cursorScale: () => browserHost?.screen.getDisplayNearestPoint(browserHost.screen.getCursorScreenPoint()).scaleFactor ?? primaryScale(),
+  scaleAt: (bounds) => browserHost?.screen.getDisplayMatching(bounds).scaleFactor ?? primaryScale(),
 };
 
 export function hostDisplayScale(

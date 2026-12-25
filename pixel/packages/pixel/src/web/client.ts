@@ -5,7 +5,7 @@ import type { Duplex } from "node:stream";
 import { browserSupport } from "../browser";
 import { requireBinding } from "../react/binding";
 import type { SurfaceSink } from "../react/surface";
-import { linuxSandboxError } from "../sandbox";
+import { appSettings } from "../app-settings";
 import type { OpenWindowPolicy } from "./policy";
 import type { Page } from "./page";
 import { nextZoom } from "./zoom";
@@ -31,14 +31,11 @@ let shared: ReturnType<typeof launch> | undefined;
 let nextView = 0;
 
 function launch() {
-  const support = browserSupport();
+  const sandbox = process.env.PIXEL_BROWSER_SANDBOX !== "0";
+  const support = browserSupport({ sandbox });
   if (!support.available) throw new Error(support.message);
   const args: string[] = [];
-  if (process.env.PIXEL_BROWSER_SANDBOX === "0") args.push("--no-sandbox");
-  else if (process.platform === "linux") {
-    const error = linuxSandboxError(support.executable);
-    if (error) throw new Error(error);
-  }
+  if (!sandbox) args.push("--no-sandbox");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
     args.push("--ozone-platform=headless", "--screen-info={8192x8192}");
   const binding = requireBinding();
@@ -46,7 +43,7 @@ function launch() {
   const [port, sender] = binding.openFrameChannel(name);
   const child = spawn(support.executable, [path.resolve(__dirname, "../bootstrap.js"), ...args], {
     stdio: ["ignore", "ignore", "inherit", "pipe", sender || "ignore"],
-    env: { ...process.env, PIXEL_FRAME_CHANNEL: name, PIXEL_BROWSER_NAME: process.env.PIXEL_BROWSER_NAME || path.basename(process.argv[1] ?? "pixel") },
+    env: { ...process.env, PIXEL_FRAME_CHANNEL: name, PIXEL_BROWSER_NAME: process.env.PIXEL_BROWSER_NAME || appSettings(process.argv[1] ?? "pixel").name },
   });
   if (sender) binding.closeFrameChannel(sender);
   const pipe = child.stdio[3];

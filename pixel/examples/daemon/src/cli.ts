@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { browserSupport } from "@zenbu-labs/pixel/browser";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -19,7 +20,7 @@ function ownTty(): string {
 
 function spawnDaemon(): void {
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => (!key.startsWith("PIXEL_") || key.startsWith("PIXEL_VERIFY_DAMAGE")) && key !== "ELECTRON_RUN_AS_NODE"),
+    Object.entries(process.env).filter(([key]) => ((!key.startsWith("PIXEL_") || key === "PIXEL_ELECTRON_APP") || key.startsWith("PIXEL_VERIFY_DAMAGE")) && key !== "ELECTRON_RUN_AS_NODE"),
   );
   fs.mkdirSync(path.dirname(SOCKET), { recursive: true });
   const log = fs.openSync(path.join(path.dirname(SOCKET), "daemon.log"), "a");
@@ -60,6 +61,8 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  const support = browserSupport({ sandbox: true });
+  if (!support.available) throw new Error(support.message);
   const tty = process.env.PIXEL_TTY ?? ownTty();
   const check = await checkTerminal(detect());
   if (check.graphics === "unsupported") {
@@ -84,7 +87,7 @@ async function main(): Promise<number> {
         }
       }),
     );
-    socket.on("close", () => resolve(0));
+    socket.on("close", () => resolve(1));
     socket.on("error", () => resolve(1));
     // The daemon owns the terminal now, but signals still land here, so the
     // shell's resize and ctrl+c have to be relayed.

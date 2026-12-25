@@ -2,11 +2,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { linuxSandboxError } from "./sandbox";
 import { appExecutable } from "./app-executable";
 
 export type BrowserSupport =
   | { available: true; executable: string }
-  | { available: false; reason: "missing" | "libraries" | "loader"; libraries: string[]; message: string; command?: string };
+  | { available: false; reason: "missing" | "libraries" | "loader" | "sandbox"; libraries: string[]; message: string; command?: string };
 
 export function browserDirectory(): string {
   const version = require("../package.json").config.electron;
@@ -69,7 +70,17 @@ export function installBrowserLibraries(executable?: string): BrowserSupport {
   return browserSupport({ executable });
 }
 
-export function browserSupport(options: { executable?: string; installCommand?: string } = {}): BrowserSupport {
+function isLauncherScript(binary: string): boolean {
+  const fd = fs.openSync(binary, "r");
+  try {
+    const magic = Buffer.alloc(2);
+    return fs.readSync(fd, magic) === 2 && magic.toString() === "#!";
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+export function browserSupport(options: { executable?: string; installCommand?: string; sandbox?: boolean } = {}): BrowserSupport {
   let binary = options.executable;
   const install = options.installCommand ?? "npx pixel install-browser";
   try {
@@ -89,9 +100,13 @@ export function browserSupport(options: { executable?: string; installCommand?: 
       const message = "Browser support needs " + libraries.join(", ") + (command ? ". Run " + command : ". Install these libraries with your package manager.");
       return { available: false, reason: "libraries", libraries, message, command };
     }
-    if (result.status !== 0 || /version .* not found/.test(output)) {
+    if ((result.status !== 0 && !isLauncherScript(binary)) || /version .* not found/.test(output)) {
       // fixme: placeholder copy
       return { available: false, reason: "loader", libraries: [], message: "Could not load the browser. " + (result.error?.message ?? output.trim()) };
+    }
+    if (options.sandbox ?? process.env.PIXEL_BROWSER_SANDBOX === "1") {
+      const message = linuxSandboxError(binary);
+      if (message) return { available: false, reason: "sandbox", libraries: [], message };
     }
   }
   return { available: true, executable: binary };

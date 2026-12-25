@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { linuxSandboxError } from "./sandbox";
+import { appSettings } from "./app-settings";
+import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { browserSupport, installBrowser, installBrowserLibraries } from "./browser";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
@@ -51,22 +52,6 @@ function resetTerminal(tty: string | undefined) {
   if (fd !== 1) fs.closeSync(fd);
 }
 
-function appDir(entry: string): string {
-  for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
-    if (path.dirname(dir) === dir) return path.dirname(entry);
-  }
-}
-
-function appSettings(dir: string): { sandbox?: boolean; webview?: "required" | "optional" } {
-  try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { pixel?: ReturnType<typeof appSettings> };
-    return manifest.pixel ?? {};
-  } catch {
-    return {};
-  }
-}
-
 function logFile(appDir: string): string {
   const state = process.env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state");
   const dir = path.join(state, "pixel", "logs");
@@ -102,7 +87,12 @@ async function main(): Promise<number> {
   if (args[0] === "install-browser") {
     if (args.length > 2 || (args.length === 2 && args[1] !== "--with-deps")) fail("usage: pixel install-browser [--with-deps]");
     const installed = installBrowser();
-    const support = !installed.available && args[1] === "--with-deps" ? installBrowserLibraries() : installed;
+    const withDeps = args[1] === "--with-deps";
+    let support = withDeps && !installed.available ? installBrowserLibraries() : installed;
+    if (withDeps && support.available && process.platform === "linux" && linuxSandboxError(support.executable)) {
+      apparmorSetup(support.executable);
+      support = browserSupport({ sandbox: true });
+    }
     if (!support.available) fail(support.message);
     return 0;
   }
@@ -135,15 +125,10 @@ async function main(): Promise<number> {
   let renderer = process.env[RENDERER_ENV];
   if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
-  const dir = appDir(entry);
-  const settings = appSettings(dir);
+  const { dir, name, settings } = appSettings(entry);
   if (settings.webview === "required") {
-    const support = browserSupport();
+    const support = browserSupport({ sandbox: settings.sandbox });
     if (!support.available) fail(support.message);
-    if (settings.sandbox && process.platform === "linux") {
-      const error = linuxSandboxError(support.executable);
-      if (error) fail(error);
-    }
   }
   const launcher: ResumeLauncher = {
     pid: process.pid,
@@ -174,7 +159,7 @@ async function main(): Promise<number> {
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
     env.PIXEL_BROWSER_SANDBOX = settings.sandbox ? "1" : "0";
-    env.PIXEL_BROWSER_NAME = path.basename(dir);
+    env.PIXEL_BROWSER_NAME ??= name;
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
     else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;

@@ -19,7 +19,7 @@ import { RootContext, ViewRegistry } from "./registry";
 import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
-import { PageScaler, electronDisplays, hostDisplayScale } from "./scale";
+import { PageScaler, displayHz, electronDisplays, hostDisplayScale } from "./scale";
 import { detect } from "./terminal";
 import { terminalWindowBounds } from "./terminal-window";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
@@ -290,7 +290,7 @@ export function createRoot(options: RootOptions = {}): Root {
   };
 
   try {
-    const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? 0;
+    const hz = displayHz();
     if (hz > 0) engineRoot.setRender({ maxFps: hz });
   } catch {}
   liveRoots.add(root);

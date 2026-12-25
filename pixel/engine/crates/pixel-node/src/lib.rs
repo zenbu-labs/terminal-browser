@@ -1,6 +1,8 @@
 mod channel;
 mod capture;
 #[cfg(target_os = "macos")]
+mod display;
+#[cfg(target_os = "macos")]
 mod iosurface;
 mod record;
 mod shm;

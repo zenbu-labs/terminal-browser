@@ -107,7 +107,7 @@ grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
 
 CLI_RUNTIME="export ELECTRON_RUN_AS_NODE=1"
 if [[ "$TARGET" == linux-* ]]; then
-  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "node-$TARGET@24.14.0")
+  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "node-$TARGET@26.12.0")
   cp "$TOOLS/node_modules/node-$TARGET/bin/node" "$STAGE/bin/node"
   cp "$TOOLS/node_modules/node-$TARGET/LICENSE" "$STAGE/bin/node.LICENSE"
   ELECTRON_EXE="bin/node"

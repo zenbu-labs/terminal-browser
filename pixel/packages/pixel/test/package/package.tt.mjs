@@ -45,7 +45,7 @@ test("the packed packages install into a fresh create-pixel app", async () => {
 
   const installed = path.join(app, "node_modules/@zenbu-labs");
   expect(sha256(path.join(installed, `pixel-native-${PLATFORM}/pixel.node`))).toBe(sha256(path.join(NATIVE, "pixel.node")));
-  expect(fs.existsSync(path.join(installed, "pixel/electron/dist/.zenbu-electron-sha256"))).toBe(true);
+  expect(fs.existsSync(path.join(installed, "pixel/electron/dist"))).toBe(false);
 }, { timeout: 300000 });
 
 async function drawnPixels(term, timeout = 15000) {

@@ -50,7 +50,7 @@ function apparmorProfile(electronBinary: string): boolean {
 
 export function linuxSandboxError(electronBinary: string): string | null {
   if (process.getuid?.() === 0) {
-    return "Linux sandbox cannot run as root. Run pixel as a non-root user.]";
+    return "Linux sandbox cannot run as root. Run pixel as a non-root user.";
   }
   // look into all these cases some are new 
 
@@ -59,11 +59,12 @@ export function linuxSandboxError(electronBinary: string): string | null {
   if (apparmorProfile(electronBinary)) return null;
 
   if (kernelSetting("/proc/sys/user/max_user_namespaces") === "0") {
-    return "This machine sets user.max_user_namespaces to 0, so nothing can create the user namespaces the chromium sandbox needs. Raise it with: sudo sysctl -w user.max_user_namespaces=15000 (write it to /etc/sysctl.d/ to keep it across reboots), or install a root-owned setuid chrome-sandbox helper.]";
+    return "This machine sets user.max_user_namespaces to 0, so nothing can create the user namespaces the chromium sandbox needs. Raise it with: sudo sysctl -w user.max_user_namespaces=15000 (write it to /etc/sysctl.d/ to keep it across reboots), or install a root-owned setuid chrome-sandbox helper.";
   }
 
   if (kernelSetting("/proc/sys/kernel/apparmor_restrict_unprivileged_userns") === "1") {
-    return "AppArmor blocks unprivileged user namespaces, which the chromium sandbox needs. Run: sudo bash node_modules/@zenbu-labs/pixel/scripts/apparmor.sh <electron binary>]";
+    // fixme: placeholder copy
+    return "AppArmor blocks the Chromium sandbox. Run npx pixel install-browser --with-deps to install its profile.";
   }
 
   if (kernelSetting("/proc/sys/kernel/unprivileged_userns_clone") === "0") {

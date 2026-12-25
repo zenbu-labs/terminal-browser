@@ -1,6 +1,7 @@
 import type { DiffRow, HighlightSpan, HostOptions, MarkdownBlock, NativeEngine, TerminalStream, TrackpadHelper } from "./native";
 
 export interface NativeBinding {
+  primaryDisplay?(): [number, number] | null;
   openFrameChannel(name: string): [number, number];
   closeFrameChannel(port: number): void;
   sendFrame(name: string, handle: number): boolean;

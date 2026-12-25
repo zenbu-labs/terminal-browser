@@ -1,4 +1,5 @@
 /// <reference path="../electron/electron.d.ts" preserve="true" />
+export { displayHz } from "./scale";
 export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";

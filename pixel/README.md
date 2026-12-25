@@ -54,7 +54,7 @@ function Preview({ url }: { url: string }) {
 
 An app that needs the browser to open can declare `"pixel": { "webview": "required", "sandbox": true }`. The `pixel` launcher checks the browser before taking over the terminal. Apps with a custom launcher can import `browserSupport` from `@zenbu-labs/pixel/browser` and pass `{ executable, installCommand }` to check a packaged binary and show their own setup command.
 
-On Debian and Ubuntu, `npx pixel install-browser --with-deps` also offers to install missing system libraries using apt. Use `installBrowser()` for the download alone, `libraryInstallCommand(libraries)` for a suggested command, or `installBrowserLibraries(executable)` from an interactive setup command after the user opts in. Check the returned status again after installation.
+On Debian and Ubuntu, `npx pixel install-browser --with-deps` also offers to install missing system libraries using apt and set up a per-executable AppArmor profile where required. Use `installBrowser()` for the download alone, `libraryInstallCommand(libraries)` for a suggested command, or `installBrowserLibraries(executable)` from an interactive setup command after the user opts in. Check the returned status again after installation.
 
 ## Rendering types
 PixelGUI has 2 ways to render UI:
