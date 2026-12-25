@@ -18,6 +18,7 @@ import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream, TrackpadHelper } from "./native";
 import { Surface, surfaceId } from "./surface";
+import { installedBinding } from "./binding";
 import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
@@ -527,6 +528,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   if (devtoolsEnabled) platform.installConsoleCapture();
 
   const videos = new Map<number, Playback>();
+  let videoTimer: ReturnType<typeof setInterval> | undefined;
   let nextVideoId = 1;
   let nextSurfaceId = 1;
 
@@ -1010,6 +1012,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
+      clearInterval(videoTimer);
       bridge.engine.stop();
       stopRequeryingWhenShown();
       stopForwardingResize();
@@ -1134,9 +1137,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   registerVideoHost(engineRoot, {
     open(path, receive) {
       const id = nextVideoId++;
-      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
-        videos.delete(id),
-      );
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () => {
+        videos.delete(id);
+        if (!videos.size) clearInterval(videoTimer);
+      });
+      const poll = installedBinding()?.pollVideoEvents;
+      if (!videos.size && poll && !process.versions.electron) videoTimer = setInterval(poll, 16).unref();
       videos.set(id, playback);
       playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
       return playback;
