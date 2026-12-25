@@ -577,7 +577,7 @@ async function newTabCommand(typed: string | undefined, key: string | undefined)
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  await requireGraphics(check);
+  await requireGraphicsToOpen(check);
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
@@ -669,6 +669,22 @@ async function requireGraphics(check: TerminalCheck) {
   if (check.graphics !== "unsupported") return;
   process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
   process.exit(1);
+}
+
+const NO_TERMINAL =
+  "Non interactive terminal session detected, could not open browser. To run terminal-browser headlessly, pass --headless to the CLI";
+
+async function requireGraphicsToOpen(check: TerminalCheck) {
+  const couldOpenPane = check.graphics !== "unsupported" && canSplit(check.terminal);
+  if (!couldOpenPane && !ownTtyPath()) {
+    const { path: tty, denied } = callerTty();
+    const pty = tty && /^\/dev\/(pts\/|ttys)/.test(tty);
+    if (!pty && !denied) {
+      process.stderr.write(`${NO_TERMINAL}\n`);
+      process.exit(1);
+    }
+  }
+  await requireGraphics(check);
 }
 
 const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
@@ -864,7 +880,7 @@ async function openCommand(args: string[]) {
   takeSshFlags(args);
   rejectUnknownFlags(args);
   onlyOneUrl(args);
-  await requireGraphics(await currentTerminal());
+  await requireGraphicsToOpen(await currentTerminal());
   const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
     return openHere(argv);

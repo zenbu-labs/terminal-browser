@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "testingterm";
@@ -31,6 +32,25 @@ test("open fails without graphics and points at --headless", async ({ launch }) 
     const term = box.open(launch, [PAGE], { capabilities: "xterm" });
     await expect(term).toHaveExited({ code: 1 });
     await expect(term).toHaveText("--headless");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("open without any terminal says so and points at --headless", async () => {
+  const box = sandbox();
+  const output = path.join(box.dir, "output.txt");
+  const code = path.join(box.dir, "code.txt");
+  const command = `node '${CLI}' open '${PAGE}' >'${output}' 2>&1 </dev/null; echo $? >'${code}'`;
+  // The process that starts it exits, so no terminal is left above the command
+  const start = `require("node:child_process").spawn("sh", ["-c", ${JSON.stringify(command)}], { detached: true, stdio: "ignore" }).unref()`;
+  try {
+    spawnSync(process.execPath, ["-e", start], { env: { ...process.env, ...box.env, HOME: box.dir } });
+    await until(() => fs.existsSync(code) && fs.readFileSync(code, "utf8"), "the command to exit");
+    expect(fs.readFileSync(code, "utf8")).toBe("1\n");
+    expect(fs.readFileSync(output, "utf8")).toContain(
+      "Non interactive terminal session detected, could not open browser. To run terminal-browser headlessly, pass --headless to the CLI\n",
+    );
   } finally {
     await box.cleanup();
   }
