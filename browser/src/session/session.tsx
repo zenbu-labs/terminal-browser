@@ -19,7 +19,6 @@ import type {
 } from "@zenbu-labs/pixel";
 import { callerTty, detect } from "@zenbu-labs/pixel/terminal";
 import type { Pane, Terminal } from "@zenbu-labs/pixel/terminal";
-import { stopSshTunnel } from "@zenbu-labs/pixel/ssh";
 import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 import {
@@ -94,6 +93,7 @@ import { fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager, tabHandle } from "./tabs";
+import { holdTunnel } from "./tunnels";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
 
@@ -266,6 +266,7 @@ class Session {
   private view: ViewContext;
   private terminal: Terminal | null;
   private readonly pageScale: number;
+  private releaseTunnel: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly marker: string;
   private ownPane: Pane | null = null;
@@ -389,7 +390,6 @@ class Session {
     this.ctx = ctx;
     this.view = ctx;
     this.pageScale = displayScaleAtCursor();
-    if (ctx.headless?.tunnel) app.on("quit", this.stopTunnel);
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
     this.terminal = ctx.headless ? null : terminalOf(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
@@ -403,6 +403,10 @@ class Session {
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
     this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    if (this.partition && ctx.headless?.tunnel) {
+      this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
+      app.once("quit", this.releaseTunnel);
+    }
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
     watchVisits();
@@ -650,11 +654,6 @@ class Session {
     return this.dialogs.request(id, request);
   }
 
-  private readonly stopTunnel = () => {
-    app.off("quit", this.stopTunnel);
-    if (this.ctx.headless?.tunnel) stopSshTunnel(this.ctx.headless.tunnel);
-  };
-
   private used() {
     if (!this.ctx.headless) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -793,7 +792,7 @@ class Session {
     }
     this.shuttingDown = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.stopTunnel();
+    this.releaseTunnel?.();
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;

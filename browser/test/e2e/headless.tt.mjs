@@ -256,17 +256,26 @@ test("a headless browser over ssh keeps its tunnel until it closes", async ({ la
   fs.mkdirSync(bin);
   fs.symlinkSync(path.resolve(import.meta.dirname, "fake-ssh.mjs"), path.join(bin, "ssh"));
   const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: path.join(box.dir, "ssh.log") };
-  const tunnel = () => Number(fs.readFileSync(env.FAKE_SSH_LOG, "utf8").trim().split("\n").at(-1));
+  const tunnels = () => fs.readFileSync(env.FAKE_SSH_LOG, "utf8").trim().split("\n").map(Number);
+  const open = async (url) => (await box.cli(["--headless", "--ssh", "dev@box.test", url], env)).match(/opened (\S+) headless/)[1];
+  const loaded = (key, title) =>
+    until(async () => (await box.browsers()).find((browser) => browser.key === key).tabs.at(-1).title === title, `${title} to load`);
   try {
-    for (const end of [(key) => box.cli(["close", key], env), () => box.cli(["shutdown"], env)]) {
-      const { key } = await openHeadless(launch, box, ["--ssh", "dev@box.test", "http://box.test/first"], { env });
-      await until(async () => (await only(box)).tabs[0].title === "over ssh: /first", "the page to load over ssh");
-      await box.cli(["new-tab", "--browser", key, "http://box.test/later"], env);
-      await until(async () => (await only(box)).tabs.at(-1).title === "over ssh: /later", "a later page to load over ssh");
-      expect(alive(tunnel())).toBe(true);
-      await end(key);
-      await until(() => !alive(tunnel()), "the tunnel to close");
-    }
+    await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
+    const first = await open("http://box.test/first");
+    await loaded(first, "over ssh: /first");
+    const second = await open("http://box.test/second");
+    await loaded(second, "over ssh: /second");
+    await box.cli(["close", second], env);
+    await box.cli(["new-tab", "--browser", first, "http://box.test/later"], env);
+    await loaded(first, "over ssh: /later");
+    await box.cli(["close", first], env);
+    await until(() => !tunnels().some(alive), "the tunnels to close with the last browser");
+
+    await loaded(await open("http://box.test/third"), "over ssh: /third");
+    expect(tunnels().filter(alive).length).toBe(1);
+    await box.cli(["shutdown"], env);
+    await until(() => !tunnels().some(alive), "the tunnel to close with the daemon");
   } finally {
     await box.cleanup();
   }

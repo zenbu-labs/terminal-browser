@@ -31,7 +31,7 @@ if (args[0] === "serve") {
   const port = after("-D").split(":")[1];
   const server = spawn(process.execPath, [import.meta.filename, "serve", port], {
     detached: true,
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
   fs.writeFileSync(after("-S"), String(server.pid));
   fs.appendFileSync(process.env.FAKE_SSH_LOG, `${server.pid}\n`);

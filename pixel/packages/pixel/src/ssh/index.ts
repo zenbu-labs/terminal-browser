@@ -165,10 +165,17 @@ export async function openSshTunnel(
   status(`connecting to ${destination}`);
   const stderr: string[] = [];
   const code = await new Promise<number>((resolve, reject) => {
-    const child = spawn("ssh", args, { stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"] });
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString("utf8").trim()));
+    // Some versions of ssh keep stderr open in the background, which would hold up whoever reads ours
+    const child = spawn("ssh", args, { stdio: terminal ? ["inherit", "inherit", "pipe"] : ["ignore", "ignore", "pipe"] });
+    child.stderr!.on("data", (chunk: Buffer) => {
+      if (terminal) process.stderr.write(chunk);
+      else stderr.push(chunk.toString("utf8").trim());
+    });
     child.once("error", reject);
-    child.once("exit", (exitCode) => resolve(exitCode ?? 1));
+    child.once("exit", (exitCode) => {
+      if (exitCode === 0) child.stderr!.destroy();
+    });
+    child.once("close", (exitCode) => resolve(exitCode ?? 1));
   });
   if (code !== 0) {
     const detail = stderr.filter(Boolean).join("\n");
