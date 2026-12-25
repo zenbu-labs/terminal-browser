@@ -472,6 +472,15 @@ impl Kitty {
         }
     }
 
+    pub fn inline_byte_rate(&self, fallback: f32) -> Option<f32> {
+        match self.forced_image_rate {
+            Some(ForcedImageRate::Auto) => Some(fallback),
+            Some(ForcedImageRate::Uncapped) => None,
+            Some(ForcedImageRate::BytesPerSec(rate)) => Some(rate),
+            None => Some(self.image_rate_override.unwrap_or(fallback)),
+        }
+    }
+
     pub fn last_image_bytes(&self) -> usize {
         self.payload_bytes
     }
