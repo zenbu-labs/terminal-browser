@@ -478,7 +478,6 @@ async function attachSession(key: string, tty: string): Promise<{ socket: net.So
   const socket = await connectDaemon();
   const reply = await new Promise<DaemonReply>((resolve, reject) => {
     nextReply(socket, resolve);
-    // fixme: placeholder copy
     socket.once("close", () => reject(new Error("the browser closed the connection")));
     socket.write(`${JSON.stringify({ cmd: "attach", key, tty, env: process.env, cwd: process.cwd() })}\n`);
   });
@@ -695,7 +694,6 @@ function takeViewportFlag(args: string[]): HeadlessOptions["viewport"] | null {
   const match = /^(\d+)x(\d+)$/.exec(raw);
   const [width, height] = [Number(match?.[1]), Number(match?.[2])];
   if (!match || [width, height].some((side) => side < 200 || side > 8192)) {
-    // fixme: placeholder copy
     fail(`invalid --viewport ${raw} (<width>x<height> in CSS pixels, each from 200 to 8192)`);
   }
   return { width, height };
@@ -704,7 +702,6 @@ function takeViewportFlag(args: string[]): HeadlessOptions["viewport"] | null {
 async function openHeadless(args: string[]): Promise<void> {
   const viewport = takeViewportFlag(args) ?? DEFAULT_VIEWPORT;
   for (const flag of ["--split", "--size", "--transparent"]) {
-    // fixme: placeholder copy
     if (args.includes(flag)) fail(`${flag} needs a visible browser, so it can't be used with --headless`);
   }
   takeSshFlags(args);
@@ -716,29 +713,16 @@ async function openHeadless(args: string[]): Promise<void> {
   const ssh = await sshSetup(argv);
   const { socket, reply } = await openSession(argv, null, { viewport, tunnel: ssh?.tunnel ?? null });
   socket.destroy();
-  // fixme: placeholder copy
   if (!reply.ok || !reply.session) fail(`could not start the browser: ${reply.error ?? "daemon refused the session"}`);
   ssh?.leaveRunning();
-  const key = reply.session;
-  process.stdout.write(
-    // fixme: placeholder copy
-    [
-      `opened ${key} headless`,
-      `  use it    terminal-browser action --browser ${key} -- snapshot`,
-      `  show it   terminal-browser attach ${key} --split right`,
-      `  close it  terminal-browser close ${key}`,
-      "",
-    ].join("\n"),
-  );
+  process.stdout.write(`opened ${reply.session} headless\n`);
 }
 
 async function headlessBrowser(key: string | undefined): Promise<Browser> {
   const headless = (await browsers((await currentTerminal()).terminal)).filter((browser) => browser.headless);
   const target = chooseBrowser(headless, key);
   if (target) return target;
-  // fixme: placeholder copy
   if (headless.length === 0) fail("no headless browser is running (start one with terminal-browser --headless <url>)");
-  // fixme: placeholder copy
   return fail(`no headless browser was opened from this terminal, so say which to attach:\n${listBrowsers(headless)}`);
 }
 
@@ -748,11 +732,9 @@ async function attachCommand(args: string[]): Promise<number> {
   const split = takeSplitFlag(args);
   const size = takeSizeFlag(args);
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
-  // fixme: placeholder copy
   if (args.length > 1 || args[0]?.startsWith("-")) fail(`unexpected ${args.at(-1)} (see terminal-browser attach --help)`);
   const browser = await headlessBrowser(args[0]);
   const key = recordKey(browser);
-  // fixme: placeholder copy
   if (browser.attached) fail(`${key} is already attached in another pane`);
   if (process.env.PIXEL_EMBED) return attachHere(key);
   const check = await currentTerminal();
@@ -763,33 +745,27 @@ async function attachCommand(args: string[]): Promise<number> {
   const deadline = Date.now() + ATTACH_LIMIT_MS;
   while (Date.now() < deadline) {
     const shown = (await browsers(check.terminal)).find((browser) => recordKey(browser) === key);
-    // fixme: placeholder copy
     if (!shown) fail(`${key} closed before it could be shown`);
     if (shown.attached) {
-      // fixme: placeholder copy
       process.stdout.write(`attached ${key}\n`);
       return 0;
     }
     await sleep(50);
   }
-  // fixme: placeholder copy
   return fail(`${key} was not shown within ${ATTACH_LIMIT_MS / 1000}s (is the split open?)`);
 }
 
 function attachHere(key: string): Promise<never> {
   return showHere((tty) => attachSession(key, tty)).catch((error) =>
-    // fixme: placeholder copy
     fail(`could not attach ${key}: ${error instanceof Error ? error.message : String(error)}`),
   );
 }
 
 async function closeCommand(args: string[]): Promise<number> {
   const [key] = args;
-  // fixme: placeholder copy
   if (!key || args.length > 1) fail("say which browser to close: terminal-browser close <key> (keys are in terminal-browser ls --all)");
   const target = chooseBrowser(await browsers((await currentTerminal()).terminal), key)!;
   await control(target.socket, { cmd: "close" });
-  // fixme: placeholder copy
   process.stdout.write(`closed ${key}\n`);
   return 0;
 }
@@ -868,7 +844,6 @@ function withLocalFiles(args: string[]): string[] {
 async function openCommand(args: string[]) {
   requirePaneAccess();
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
-  // fixme: placeholder copy
   if (args.includes("--viewport")) fail("--viewport only applies with --headless");
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);

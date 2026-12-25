@@ -6,7 +6,6 @@ interface CommandHelp {
 }
 
 const COMMANDS: Record<string, CommandHelp> = {
-  // fixme: placeholder copy
   open: {
     summary: "Open the browser in a terminal pane",
     usage: "terminal-browser open [url] [options]",
@@ -37,7 +36,6 @@ Examples:
   terminal-browser --headless localhost:3000
 `,
   },
-  // fixme: placeholder copy
   attach: {
     summary: "Show a headless browser in a terminal pane",
     usage: "terminal-browser attach [key] [options]",
@@ -55,7 +53,6 @@ Examples:
   terminal-browser attach 90107-1 --split right
 `,
   },
-  // fixme: placeholder copy
   close: {
     summary: "Close one browser and all its tabs",
     usage: "terminal-browser close <key>",

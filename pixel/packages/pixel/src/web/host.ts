@@ -345,7 +345,6 @@ export class PageHost {
   }
 
   startCapture(dir: string): SurfaceCapture {
-    // fixme: placeholder copy
     if (!this.surfaces) throw new Error("this page has no view to record");
     return this.surfaces.page.startCapture(dir);
   }
