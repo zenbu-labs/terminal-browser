@@ -180,15 +180,19 @@ export async function openSshTunnel(
     destination,
     socksPort,
     controlPath,
-    stop: () => {
-      try {
-        spawnSync("ssh", ["-S", controlPath, "-O", "exit", destination], {
-          stdio: "ignore",
-          timeout: 5000,
-        });
-      } catch {}
-    },
+    stop: () => stopSshTunnel({ destination, controlPath }),
   };
+}
+
+export interface SshTunnelRef {
+  destination: string;
+  controlPath: string;
+}
+
+export function stopSshTunnel({ destination, controlPath }: SshTunnelRef): void {
+  try {
+    spawnSync("ssh", ["-S", controlPath, "-O", "exit", destination], { stdio: "ignore", timeout: 5000 });
+  } catch {}
 }
 
 export interface SshSessionOptions extends SshOptions {
@@ -203,7 +207,9 @@ export interface SshSession {
   socksPort: number;
   url: string | undefined;
   view: { proxy: string; partition: string };
+  tunnel: SshTunnelRef;
   stop(): void;
+  leaveRunning(): void;
 }
 
 export async function connectSsh(options: SshSessionOptions): Promise<SshSession> {
@@ -240,7 +246,11 @@ export async function connectSsh(options: SshSessionOptions): Promise<SshSession
       proxy: socksProxyRules(tunnel),
       partition: `ssh-${tunnel.destination.replace(/[^A-Za-z0-9@._-]/g, "-")}`,
     },
+    tunnel: { destination: tunnel.destination, controlPath: tunnel.controlPath },
     stop,
+    leaveRunning: () => {
+      stopped = true;
+    },
   };
 }
 

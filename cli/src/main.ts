@@ -35,6 +35,7 @@ import { instances } from "./registry";
 import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
 import { appExecutable } from "@zenbu-labs/pixel/app-executable";
 import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
+import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
 import { claudeBridgeCommand } from "./claude-bridge";
@@ -304,6 +305,7 @@ function nextReply(socket: net.Socket, onLine: (reply: DaemonReply) => void): vo
 
 interface HeadlessOptions {
   viewport: { width: number; height: number };
+  tunnel: SshTunnelRef | null;
 }
 
 async function openSession(
@@ -460,15 +462,16 @@ function flagEq(argv: string[], flag: string): string | undefined {
   return argv.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1);
 }
 
-async function sshSetup(argv: string[]): Promise<void> {
+async function sshSetup(argv: string[]): Promise<SshSession | null> {
   const target = flagEq(argv, "--ssh");
-  if (!target) return;
+  if (!target) return null;
   const interrupt = () => process.exit(130);
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, interrupt);
   const session = await connectSsh({ target, status: (line) => process.stdout.write(`ssh: ${line}\n`) });
   argv.push(`--socks-port=${session.socksPort}`);
   for (const signal of signals) process.removeListener(signal, interrupt);
+  return session;
 }
 
 async function attachSession(key: string, tty: string): Promise<{ socket: net.Socket; reply: DaemonReply }> {
@@ -694,11 +697,12 @@ async function openHeadless(args: string[]): Promise<void> {
   const argv = withLocalFiles(args);
   const tty = callerTty().path;
   if (tty) argv.push(`--parent-tty=${tty}`);
-  await sshSetup(argv);
-  const { socket, reply } = await openSession(argv, null, { viewport });
+  const ssh = await sshSetup(argv);
+  const { socket, reply } = await openSession(argv, null, { viewport, tunnel: ssh?.tunnel ?? null });
   socket.destroy();
   // fixme: placeholder copy
   if (!reply.ok || !reply.session) fail(`could not start the browser: ${reply.error ?? "daemon refused the session"}`);
+  ssh?.leaveRunning();
   const key = reply.session;
   process.stdout.write(
     // fixme: placeholder copy
@@ -730,7 +734,10 @@ async function attachCommand(args: string[]): Promise<number> {
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   // fixme: placeholder copy
   if (args.length > 1 || args[0]?.startsWith("-")) fail(`unexpected ${args.at(-1)} (see terminal-browser attach --help)`);
-  const key = recordKey(await headlessBrowser(args[0]));
+  const browser = await headlessBrowser(args[0]);
+  const key = recordKey(browser);
+  // fixme: placeholder copy
+  if (browser.attached) fail(`${key} is already attached in another pane`);
   if (process.env.PIXEL_EMBED) return attachHere(key);
   const check = await currentTerminal();
   await requireGraphics(check);

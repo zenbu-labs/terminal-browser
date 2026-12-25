@@ -19,6 +19,8 @@ import type {
 } from "@zenbu-labs/pixel";
 import { callerTty, detect } from "@zenbu-labs/pixel/terminal";
 import type { Pane, Terminal } from "@zenbu-labs/pixel/terminal";
+import { stopSshTunnel } from "@zenbu-labs/pixel/ssh";
+import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 import {
   commandLabel,
@@ -141,6 +143,7 @@ export interface SessionContext extends ViewContext {
 
 export interface HeadlessOptions {
   viewport: { width: number; height: number };
+  tunnel: SshTunnelRef | null;
 }
 
 const HEADLESS_SCREEN = { width: 1920, height: 1080 };
@@ -386,6 +389,7 @@ class Session {
     this.ctx = ctx;
     this.view = ctx;
     this.pageScale = displayScaleAtCursor();
+    if (ctx.headless?.tunnel) app.on("quit", this.stopTunnel);
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
     this.terminal = ctx.headless ? null : terminalOf(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
@@ -581,6 +585,7 @@ class Session {
     this.copyWatchers.clear();
     for (const tab of this.tabs.all()) tab.devtools = false;
     this.permissions.dismissAll();
+    this.dialogs.dismissWhatOnlyAPersonCanAnswer();
     this.settings.close();
     this.captureKeys = [];
     this.pageMenu = null;
@@ -644,6 +649,11 @@ class Session {
     if (request.type === "prompt") return Promise.resolve({ accepted: false });
     return this.dialogs.request(id, request);
   }
+
+  private readonly stopTunnel = () => {
+    app.off("quit", this.stopTunnel);
+    if (this.ctx.headless?.tunnel) stopSshTunnel(this.ctx.headless.tunnel);
+  };
 
   private used() {
     if (!this.ctx.headless) return;
@@ -783,6 +793,7 @@ class Session {
     }
     this.shuttingDown = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.stopTunnel();
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;

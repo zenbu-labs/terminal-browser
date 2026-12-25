@@ -13,6 +13,7 @@ import { unansweredDialog } from "./web/dialogs";
 import type { DialogAnswer, DialogRequest } from "./web/dialogs";
 import { PageHost, decideOpenWindow } from "./web/host";
 import type { BrowserWindowOptions, OpenWindowPolicy } from "./web/host";
+import { deviceSize } from "./web/types";
 import type { ScreenSize, SurfaceLayout, WebViewState } from "./web/types";
 import { zoomHosts } from "./web/zoom";
 import type { ZoomDirection } from "./web/zoom";
@@ -121,7 +122,7 @@ export class Page implements PageHandle {
 
   private layout(): SurfaceLayout {
     const { width, height } = this.options.size;
-    return { x: 0, y: 0, width: Math.round(width * this.scale), height: Math.round(height * this.scale), scale: this.scale };
+    return { x: 0, y: 0, ...deviceSize(width, height, this.scale), scale: this.scale };
   }
 
   leaveView() {

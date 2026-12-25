@@ -63,7 +63,7 @@ export function locate(
     const pane = claimed?.pane && (!livePanes || (live && sameTty)) ? claimed.pane : null;
     const paneTab = pane ? (live?.tab ?? claimed?.tab ?? null) : null;
     const headless = said?.headless ?? false;
-    const openedHere = headless && tty !== null && record.parentTty === tty;
+    const openedHere = headless && !said?.attached && tty !== null && record.parentTty === tty;
     return {
       ...record,
       pane,

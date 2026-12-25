@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "testingterm";
 import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
-import { AGENT, CLI, page, sandbox, until } from "./harness.mjs";
+import { AGENT, CLI, alive, page, sandbox, until } from "./harness.mjs";
 
 const PAGE = page("headless.html");
 const SECOND = page("second.html");
@@ -93,6 +93,8 @@ agentTest("attach shows the running page, and leaving it goes back to headless",
       const second = box.run(launch, ["node", CLI, "attach", key]);
       await expect(second).toHaveExited({ code: 1 });
       await expect(second).toHaveText("already attached");
+      const split = await box.cli(["attach", key, "--split", "right"]).then(() => null, (failure) => failure);
+      expect(split?.message ?? "it succeeded").toContain("already attached");
       expect((await only(box)).attached).toBe(true);
 
       await leave(term);
@@ -193,13 +195,58 @@ test("using a headless browser or showing it keeps it from closing itself", asyn
   }
 });
 
-test("new-tab without a key never lands in a browser nobody can see", async ({ launch }) => {
+test("new-tab without a key never lands in a browser nobody can see, or one shown in another pane", async ({ launch }) => {
   const box = sandbox();
   try {
-    await openHeadless(launch, box, [PAGE]);
-    const term = box.run(launch, ["node", CLI, "new-tab", SECOND], { capabilities: "xterm" });
-    await expect(term).toHaveExited({ code: 1 });
-    expect((await only(box)).tabs.length).toBe(1);
+    const shell = box.run(launch, ["bash", "--noprofile", "--norc"], { capabilities: "xterm" });
+    await shell.type(`node '${CLI}' --headless '${PAGE}'\n`);
+    await expect(shell).toHaveText(/opened \S+ headless/, { timeout: 60000 });
+    const newTab = async (round) => {
+      await shell.type(`clear; node '${CLI}' new-tab '${SECOND}'; echo round-${round}:$?\n`);
+      await expect(shell).toHaveText(`round-${round}:1`);
+      expect((await only(box)).tabs.length).toBe(1);
+    };
+    await newTab(1);
+    const term = box.run(launch, ["node", CLI, "attach", (await only(box)).key]);
+    await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
+    await newTab(2);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("a prompt left open when its pane is closed is dismissed", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const { key, action } = await openHeadless(launch, box, [PAGE]);
+    const term = box.run(launch, ["node", CLI, "attach", key]);
+    await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
+    await action("eval", "setTimeout(() => { document.title = 'asking'; document.title = `prompted:${prompt('name?')}`; }, 1000); 1");
+    await expect(term).toHaveTitle(/^asking$/);
+    await term.press("ctrl+q");
+    await until(async () => (await only(box)).tabs[0].title === "prompted:null", "the page to carry on");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("a headless browser over ssh keeps its tunnel until it closes", async ({ launch }) => {
+  const box = sandbox();
+  const bin = path.join(box.dir, "bin");
+  fs.mkdirSync(bin);
+  fs.symlinkSync(path.resolve(import.meta.dirname, "fake-ssh.mjs"), path.join(bin, "ssh"));
+  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: path.join(box.dir, "ssh.log") };
+  const tunnel = () => Number(fs.readFileSync(env.FAKE_SSH_LOG, "utf8").trim().split("\n").at(-1));
+  try {
+    for (const end of [(key) => box.cli(["close", key], env), () => box.cli(["shutdown"], env)]) {
+      const { key } = await openHeadless(launch, box, ["--ssh", "dev@box.test", "http://box.test/first"], { env });
+      await until(async () => (await only(box)).tabs[0].title === "over ssh: /first", "the page to load over ssh");
+      await box.cli(["new-tab", "--browser", key, "http://box.test/later"], env);
+      await until(async () => (await only(box)).tabs.at(-1).title === "over ssh: /later", "a later page to load over ssh");
+      expect(alive(tunnel())).toBe(true);
+      await end(key);
+      await until(() => !alive(tunnel()), "the tunnel to close");
+    }
   } finally {
     await box.cleanup();
   }

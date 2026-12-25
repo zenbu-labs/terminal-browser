@@ -123,12 +123,15 @@ export function createRoot(options: RootOptions = {}): Root {
   const ownsTerminal = tty != null && !embed && !stream;
   const resume = createResumeReporter(ownsTerminal ? resumeToken : undefined, launcher, (body) => engineRoot.reportResume(body));
 
+  const terminalResized = () => engineRoot.nudgeResize();
+
   const shutdown = (code: number, keepResume = false) => {
     if (stopping) return;
     stopping = true;
     if (!keepResume) resume.clear();
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
+    process.off("SIGWINCH", terminalResized);
     stopServingScreen?.();
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
@@ -233,11 +236,7 @@ export function createRoot(options: RootOptions = {}): Root {
   };
   installEmbedderApi(embedder);
 
-  if (tty && !embed) {
-    process.on("SIGWINCH", () => {
-      if (!stopping) engineRoot.nudgeResize();
-    });
-  }
+  if (tty && !embed) process.on("SIGWINCH", terminalResized);
   installSignals();
 
   const pageRef = createRef<WebViewHandle>();
