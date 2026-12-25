@@ -403,10 +403,7 @@ class Session {
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
     this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
-    if (this.partition && ctx.headless?.tunnel) {
-      this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
-      app.once("quit", this.releaseTunnel);
-    }
+    if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
     watchVisits();

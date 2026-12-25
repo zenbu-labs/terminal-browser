@@ -1,7 +1,12 @@
+import { app } from "electron";
 import { stopSshTunnel } from "@zenbu-labs/pixel/ssh";
 import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 const held = new Map<string, { browsers: number; tunnels: SshTunnelRef[] }>();
+
+app.once("quit", () => {
+  for (const { tunnels } of held.values()) tunnels.forEach(stopSshTunnel);
+});
 
 // Browsers on the same ssh target share a profile, and a profile sends everything through the
 // newest tunnel, so none of its tunnels can stop until the last of those browsers closes.
