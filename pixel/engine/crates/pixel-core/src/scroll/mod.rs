@@ -6,6 +6,13 @@ pub enum Axis {
     Y,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ScrollAlign {
+    #[default]
+    Start,
+    Nearest,
+}
+
 impl Axis {
     pub const BOTH: [Axis; 2] = [Axis::Y, Axis::X];
 }

@@ -100,6 +100,7 @@ export type {
   MouseDownEvent,
   KeyEvent,
   PointerHandlers,
+  ScrollAlign,
   ScrollAxis,
   ScrollEvent,
   SelectionPart,

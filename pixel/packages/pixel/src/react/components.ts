@@ -13,6 +13,7 @@ import {
 import { useGifFrames } from "./gif";
 import type {
   BoxProps,
+  ScrollAlign,
   ScrollAxis,
   ImageProps,
   InputProps,
@@ -28,7 +29,7 @@ export interface NodeHandle {
   blur(): void;
   scrollTo(offset: number, smooth?: boolean, reveal?: boolean, axis?: ScrollAxis): void;
   scrollBy(delta: number, reveal?: boolean, axis?: ScrollAxis): void;
-  scrollIntoView(smooth?: boolean, reveal?: boolean): void;
+  scrollIntoView(smooth?: boolean, reveal?: boolean, align?: ScrollAlign): void;
   splice(start: number, end: number, text: string): void;
   selectAll(): void;
   addMark(mark: number, offset?: number): void;

@@ -43,7 +43,7 @@ pub use shape::rounded_rect_path;
 pub use profiler::{CounterRecord, ProfileData, SpanRecord};
 pub use shape::{LineCap, LineJoin, PathCmd, ShapeProps, ShapeStroke, build_path, parse_path_data, skia_stroke, split_dots};
 pub use scroll::profiles::{Glide, Smooth, Step};
-pub use scroll::{Axis, ScrollProfile, ScrollState};
+pub use scroll::{Axis, ScrollAlign, ScrollProfile, ScrollState};
 pub use scrollbar::ScrollbarRects;
 pub use selection::{DocPos, DocSelection};
 pub use style::{
