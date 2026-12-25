@@ -7,11 +7,14 @@ import path from "node:path";
 const packageDir = path.resolve(import.meta.dirname, "..");
 const version = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8")).config.electron;
 const electronDir = path.join(packageDir, "electron");
-const dest = path.join(electronDir, "dist");
+const browserOnly = process.argv[2] === "--browser";
+const dest = browserOnly
+  ? path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "pixel", "browser", version, process.platform + "-" + process.arch)
+  : path.join(electronDir, "dist");
 const typesFile = path.join(electronDir, "electron.d.ts");
 const typesMarker = path.join(electronDir, ".electron.d.ts.source");
 const marker = path.join(dest, ".zenbu-electron-sha256");
-const skipBinary = process.env.PIXEL_SKIP_DOWNLOAD === "1";
+const skipBinary = !browserOnly && process.env.PIXEL_SKIP_DOWNLOAD === "1";
 
 const platforms = {
   "darwin-arm64": "darwin-arm64",
@@ -62,7 +65,7 @@ function readMarker(file) {
   }
 }
 
-fs.mkdirSync(electronDir, { recursive: true });
+fs.mkdirSync(path.dirname(dest), { recursive: true });
 
 let shasums;
 let lastError;
@@ -94,7 +97,7 @@ const listed = (name) =>
 // releases predate that asset, so fall back to upstream's types for the version.
 const typesSha = listed("electron.d.ts");
 const wantedSource = typesSha ? `${version} ${typesSha}` : `${version} npm`;
-if (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile)) {
+if (!browserOnly && (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile))) {
   let bytes;
   if (typesSha) {
     bytes = await fetchBytes(`${mirror}/electron.d.ts`);
@@ -130,7 +133,7 @@ if (readMarker(marker) === expected && intact) process.exit(0);
 // Package managers that copy this package (pnpm file: links, fresh installs)
 // run this script again, so downloaded zips are kept per user and reused.
 const cacheDir = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "pixel");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pixel-"));
+const tmp = fs.mkdtempSync(path.join(path.dirname(dest), ".pixel-"));
 try {
   const cached = path.join(cacheDir, zipName);
   let bytes = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
@@ -153,9 +156,9 @@ try {
   if (stamped !== version) {
     throw new Error(`fetched electron stamps itself ${stamped}, expected ${version}`);
   }
-  fs.rmSync(dest, { recursive: true, force: true });
+  fs.writeFileSync(path.join(unpacked, path.basename(marker)), expected);
+  if (fs.existsSync(dest)) fs.renameSync(dest, path.join(tmp, "previous"));
   fs.renameSync(unpacked, dest);
-  fs.writeFileSync(marker, expected);
   process.stderr.write(`pixel: installed patched electron v${version} into ${dest}\n`);
 } catch (error) {
   process.stderr.write(`pixel: ${error.message}\n`);

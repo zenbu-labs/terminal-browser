@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { clipboard } from "electron";
 import {
   forwardRef,
   useContext,
@@ -42,11 +41,14 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
 } from "./web/browser-session";
-import { unansweredDialog } from "./web/dialogs";
+
+import { createPage, readClipboard } from "./web/client";
 import type { DialogAnswer, DialogRequest, DialogType } from "./web/dialogs";
-import { PageHost, decideOpenWindow } from "./web/host";
+import type { Page } from "./web/page";
+import { browserHost } from "./web/provider";
+import { decideOpenWindow, unansweredDialog, memoryPartition, persistentPartition } from "./web/policy";
 import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from "./web/host";
-import { memoryPartition, persistentPartition, type ProxySetting } from "./web/browser-session";
+import type { ProxySetting } from "./web/browser-session";
 import { initialWebViewState, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
@@ -73,6 +75,9 @@ export interface WebViewProps {
   partition?: string;
   persist?: boolean;
   clipboardRead?: boolean;
+  navigationPrefix?: string;
+  onExternalNavigation?(url: string): void;
+  onBrowserError?(error: Error): void;
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
   autoFocus?: boolean;
@@ -92,6 +97,8 @@ export interface WebViewProps {
 
 export interface WebViewHandle {
   readonly webContents: Electron.WebContents;
+  executeJavaScript(source: string): Promise<unknown>;
+  restartPainting(): void;
   readonly state: WebViewState;
   onChange(listener: (state: WebViewState) => void): () => void;
   loadURL(url: string): void;
@@ -149,7 +156,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const boxRef = useRef<NodeHandle>(null);
   const rect = useNodeRect(boxRef, registry);
 
-  const hostRef = useRef<PageHost | null>(null);
+  const hostRef = useRef<Page | null>(null);
   const surfaces = useRef<{ page: Surface; popup: Surface; devtools: Surface } | null>(null);
   const stateRef = useRef<WebViewState>(initialWebViewState(props.src));
   const propsRef = useRef(props);
@@ -226,7 +233,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     entry.externalDevtoolsCursor?.(host?.devtools?.cursorShape ?? "default");
   };
 
-  const readPopup = (host: PageHost): PopupView | null => {
+  const readPopup = (host: Page): PopupView | null => {
     const top = host.popup;
     if (!top) return null;
     let hostName = "";
@@ -264,7 +271,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       },
     };
     const info = registry.root.info;
-    const host = new PageHost(
+    const host = createPage(
       created.page,
       created.popup,
       { x: 0, y: 0, width: info.width, height: info.height, scale },
@@ -280,6 +287,13 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         stateRef.current = state;
         propsRef.current.onChange?.(state);
         for (const listener of changeListeners.current) listener(state);
+      },
+      {
+        theme: registry.theme(),
+        navigationPrefix: initial.navigationPrefix,
+        onExternalNavigation: url => propsRef.current.onExternalNavigation?.(url),
+        onError: error => propsRef.current.onBrowserError?.(error),
+        openWindow: initial.onOpenWindow,
       },
     );
     hostRef.current = host;
@@ -388,7 +402,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const openMenu = async (params: Electron.ContextMenuParams) => {
     const host = hostRef.current;
     if (!host || host.popup) return;
-    const canPaste = params.isEditable && (await clipboard.readText()).length > 0;
+    const canPaste = params.isEditable && (await readClipboard()).length > 0;
     const state = stateRef.current;
     const selectionText = params.selectionText.trim();
     const mac = process.platform === "darwin";
@@ -443,7 +457,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       case "copy":
         return registry.root.setClipboard(current.selectionText);
       case "paste":
-        return clipboard.readText().then((text) => host.paste(text));
+        return readClipboard().then((text) => host.paste(text));
       case "open-link":
         return host.navigate(current.linkURL);
       case "copy-link":
@@ -501,8 +515,12 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       };
       const handle: WebViewHandle = {
         get webContents() {
-          return host().webContents;
+          const page = host();
+          if (!browserHost || !(page instanceof browserHost.PageHost)) throw new Error("WebContents is only accessible in the browser host");
+          return page.webContents;
         },
+        executeJavaScript: source => host().executeJavaScript(source),
+        restartPainting: () => host().restartPainting(),
         get state() {
           return stateRef.current;
         },
@@ -529,7 +547,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         closePopup: () => hostRef.current?.popup?.close(),
         requestClose: () => hostRef.current?.requestClose() ?? Promise.resolve(true),
         recording: {
-          start: (dir) => host().surface.startCapture(dir),
+          start: (dir) => surfaces.current!.page.startCapture(dir),
           onFrame: (listener) => {
             frameListeners.current.add(listener);
             return () => {

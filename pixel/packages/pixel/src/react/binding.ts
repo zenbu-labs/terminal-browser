@@ -1,6 +1,11 @@
 import type { DiffRow, HighlightSpan, HostOptions, MarkdownBlock, NativeEngine, TerminalStream, TrackpadHelper } from "./native";
 
 export interface NativeBinding {
+  openFrameChannel(name: string): [number, number];
+  closeFrameChannel(port: number): void;
+  sendFrame(name: string, handle: number): boolean;
+  receiveFrame(port: number): number;
+  releaseFrame(handle: number): void;
   PixelEngine: {
     new (tty?: string, wrapper?: string, sessionEnv?: Record<string, string>, host?: HostOptions, stream?: TerminalStream, trackpadHelper?: TrackpadHelper): NativeEngine;
     withBackend(name: string, options?: string): NativeEngine;

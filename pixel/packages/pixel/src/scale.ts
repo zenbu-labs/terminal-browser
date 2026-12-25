@@ -1,4 +1,4 @@
-import { screen } from "electron";
+import { browserHost } from "./web/provider";
 
 import type { EngineInfo } from "./react";
 import type { Terminal } from "./terminal";
@@ -17,9 +17,9 @@ export interface Displays {
 }
 
 export const electronDisplays: Displays = {
-  scaleFactors: () => screen.getAllDisplays().map((display) => display.scaleFactor),
-  cursorScale: () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor,
-  scaleAt: (bounds) => screen.getDisplayMatching(bounds).scaleFactor,
+  scaleFactors: () => browserHost?.screen.getAllDisplays().map((display) => display.scaleFactor) ?? [1],
+  cursorScale: () => browserHost?.screen.getDisplayNearestPoint(browserHost.screen.getCursorScreenPoint()).scaleFactor ?? 1,
+  scaleAt: (bounds) => browserHost?.screen.getDisplayMatching(bounds).scaleFactor ?? 1,
 };
 
 export function hostDisplayScale(

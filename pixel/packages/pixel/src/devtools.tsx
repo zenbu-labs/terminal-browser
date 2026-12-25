@@ -8,7 +8,7 @@ import type { DragEvent, NodeHandle, PointerEvent, PointerShape, Style, Surface,
 import { RootContext, handleEntries } from "./registry";
 import type { ViewEntry } from "./registry";
 import type { Theme } from "./theme";
-import type { DevtoolsWindow } from "./web/devtools";
+import type { Tools } from "./web/page";
 import { snapToCssGrid } from "./web/types";
 import type { DevtoolsDock } from "./web/types";
 import type { WebViewHandle } from "./webview";
@@ -158,7 +158,7 @@ export function DevTools({ target, style, dock = "right", panel, onAction, keepF
     if (!host.devtools) {
       entry.externalDevtools = true;
       host.openDevtools(surface.current, layout, dock);
-      const opened = (): DevtoolsWindow | null => host.devtools;
+      const opened = (): Tools | null => host.devtools;
       if (panel) opened()?.showPanel(panel);
       return;
     }

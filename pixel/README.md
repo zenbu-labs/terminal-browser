@@ -35,6 +35,27 @@ PixelGUI allows for GUIs in the terminal by using a terminal feature to display 
 
 Under the hood, the PixelGUI library is converting UI definitions into kitty graphics instructions.
 
+## Optional browser support
+
+Pixel apps run on Node. Installing the library gives you the terminal renderer. Run `npx pixel install-browser` to add Chromium for WebViews. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.
+
+An app that embeds a preview can declare `"pixel": { "webview": "optional", "sandbox": true }` in package.json and check availability before mounting the view.
+
+```tsx
+import { browserSupport, Text, WebView } from "@zenbu-labs/pixel";
+
+const browser = browserSupport();
+
+function Preview({ url }: { url: string }) {
+  if (!browser.available) return <Text>{browser.message}</Text>;
+  return <WebView src={url} style={{ width: "100%", height: "100%" }} />;
+}
+```
+
+An app that needs the browser to open can declare `"pixel": { "webview": "required", "sandbox": true }`. The `pixel` launcher checks the browser before taking over the terminal. Apps with a custom launcher can import `browserSupport` from `@zenbu-labs/pixel/browser` and pass `{ executable, installCommand }` to check a packaged binary and show their own setup command.
+
+On Debian and Ubuntu, `npx pixel install-browser --with-deps` also offers to install missing system libraries using apt. Use `installBrowser()` for the download alone, `libraryInstallCommand(libraries)` for a suggested command, or `installBrowserLibraries(executable)` from an interactive setup command after the user opts in. Check the returned status again after installation.
+
 ## Rendering types
 PixelGUI has 2 ways to render UI:
 1. the native react API

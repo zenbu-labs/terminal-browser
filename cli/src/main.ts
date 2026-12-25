@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { browserSupport } from "@zenbu-labs/pixel/browser";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -101,11 +102,9 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
     fail((error as Error).message);
   }
   const main = path.join(browserDir, "dist", "main.js");
-  for (const required of [electron, main]) {
-    if (!fs.existsSync(required)) {
-      fail(`missing ${required} — build the browser first (pnpm --filter terminal-browser build)`);
-    }
-  }
+  const support = browserSupport({ executable: electron, installCommand: "terminal-browser upgrade" });
+  if (!support.available) fail(support.message);
+  if (!fs.existsSync(main)) fail(`missing ${main} — build the browser first (pnpm --filter terminal-browser build)`);
   if (process.platform === "linux") {
     let sandboxError = linuxSandboxError(electron);
     if (sandboxError) {
@@ -793,7 +792,12 @@ async function main(): Promise<number> {
     await lsCommand((await currentTerminal()).terminal, all, json);
     return 0;
   }
-  if (command === "setup") return setupCommand(electronBinary());
+  if (command === "setup") {
+    const binary = electronBinary();
+    const support = browserSupport({ executable: binary, installCommand: "terminal-browser upgrade" });
+    if (!support.available) fail(support.message);
+    return setupCommand(binary);
+  }
   if (command === "upgrade") return upgradeCommand();
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);

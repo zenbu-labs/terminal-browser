@@ -1,5 +1,6 @@
+import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, WheelEvent } from "../react";
 import {
   allowClipboardRead,
   onDownloadFor,
@@ -25,10 +26,8 @@ import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
 
-export const QUIT_URL = "pixel://quit";
-
-export type OpenWindowDecision = "popup" | "deny" | "navigate";
-export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
+export type { OpenWindowDecision, OpenWindowPolicy } from "./policy";
 
 type UnloadAction =
   | { kind: "navigate"; url: string }
@@ -36,15 +35,6 @@ type UnloadAction =
   | { kind: "forward" }
   | { kind: "reload" }
   | { kind: "close" };
-
-export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
-  return details.disposition === "new-window" ? "popup" : "navigate";
-}
-
-export function decideOpenWindow(policy: OpenWindowPolicy | undefined, details: Electron.HandlerDetails) {
-  if (typeof policy === "function") return policy(details);
-  return policy ?? defaultOpenWindow(details);
-}
 
 type ReservedWindowOptions = "width" | "height" | "useContentSize" | "show" | "paintWhenInitiallyHidden" | "webPreferences";
 type ReservedWebPreferences = "offscreen" | "disableDialogs" | "backgroundThrottling";
@@ -93,8 +83,8 @@ export interface HostOptions {
 }
 
 export class PageHost {
-  readonly surface: Surface;
-  private readonly popupSurface: Surface;
+  readonly surface: SurfaceSink;
+  private readonly popupSurface: SurfaceSink;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
   private readonly onState: (state: WebViewState) => void;
@@ -150,8 +140,8 @@ export class PageHost {
   onClosed: (() => void) | null = null;
 
   constructor(
-    surface: Surface,
-    popupSurface: Surface,
+    surface: SurfaceSink,
+    popupSurface: SurfaceSink,
     layout: SurfaceLayout,
     options: HostOptions,
     onState: (state: WebViewState) => void,
@@ -291,6 +281,15 @@ export class PageHost {
 
   get webContents(): Electron.WebContents {
     return this.window.webContents;
+  }
+
+  executeJavaScript(source: string) {
+    return this.webContents.executeJavaScript(source);
+  }
+
+  restartPainting() {
+    this.webContents.stopPainting();
+    this.webContents.startPainting();
   }
 
   setAudioMuted(muted: boolean) {
@@ -524,7 +523,7 @@ export class PageHost {
     return this.setFocusEmulation(true).catch(() => {});
   }
 
-  openDevtools(surface: Surface, layout: SurfaceLayout, dock: DevtoolsDock) {
+  openDevtools(surface: SurfaceSink, layout: SurfaceLayout, dock: DevtoolsDock) {
     if (this.devtools || this.stopped) return;
     const devtools = new DevtoolsWindow(
       this.window.webContents,

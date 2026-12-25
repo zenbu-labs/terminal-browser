@@ -1,3 +1,4 @@
+mod channel;
 mod capture;
 #[cfg(target_os = "macos")]
 mod iosurface;

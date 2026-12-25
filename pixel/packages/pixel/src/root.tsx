@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { createRef } from "react";
 import type { ReactNode } from "react";
 
-import { app, screen } from "electron";
+import { browserHost } from "./web/provider";
 
 import { debug } from "./debug";
 import { takeLaunchEnv } from "./launch";
@@ -25,12 +25,6 @@ import { terminalWindowBounds } from "./terminal-window";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
 import { SCREEN_SOCKET_ENV, serveScreen } from "./screen";
-import {
-  broadcastTheme,
-  flushSessions,
-  installEmbedderApi,
-  uninstallEmbedderApi,
-} from "./web/session";
 import type { EmbedderHost } from "./web/session";
 
 export interface RootOptions
@@ -81,7 +75,11 @@ let signalsInstalled = false;
 function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
   registry.pageZoom = pageZoom;
   const zoomed = new Map<Electron.Session, Set<string>>();
-  for (const host of registry.hosts()) {
+  if (!browserHost) {
+    for (const host of registry.hosts()) host.scaleZoom(ratio);
+    return;
+  }
+  for (const host of registry.localHosts()) {
     if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
     if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
   }
@@ -108,11 +106,6 @@ function installSignals() {
 }
 
 export function createRoot(options: RootOptions = {}): Root {
-  if (!app.isReady()) {
-    throw new Error(
-      "createRoot() needs electron to be ready. Run your entry with `pixel .`, which waits for app.whenReady() before loading it.",
-    );
-  }
   const launched = takeLaunchEnv();
   const env = options.sessionEnv ?? { ...process.env, ...launched };
   const stream = options.stream ?? streamFromEnv(env);
@@ -120,7 +113,7 @@ export function createRoot(options: RootOptions = {}): Root {
   const tty = stream ? undefined : (options.tty ?? env.PIXEL_TTY ?? ownTty());
 
   const embed = stream ? null : (env.PIXEL_EMBED ?? null);
-  const name = options.name ?? app.getName();
+  const name = options.name ?? browserHost?.app.getName() ?? path.basename(process.argv[1] ?? "pixel");
   let scaler: PageScaler | null = null;
   let registry: ViewRegistry | null = null;
   let embedder: EmbedderHost | null = null;
@@ -139,7 +132,7 @@ export function createRoot(options: RootOptions = {}): Root {
     debug("shutdown", { code, hosted: embed != null });
     liveRoots.delete(root);
     stopServingScreen?.();
-    if (embedder) uninstallEmbedderApi(embedder);
+    if (embedder) browserHost?.uninstallEmbedderApi(embedder);
     if (registry) {
       for (const host of [...registry.hosts()]) {
         try {
@@ -147,7 +140,7 @@ export function createRoot(options: RootOptions = {}): Root {
         } catch {}
       }
     }
-    flushSessions();
+    browserHost?.flushSessions();
     try {
       engineRoot.stop();
     } catch {}
@@ -156,7 +149,8 @@ export function createRoot(options: RootOptions = {}): Root {
 
   const finish = (code: number) => {
     if (options.onExit) options.onExit(code);
-    else app.exit(code);
+    else if (browserHost) browserHost.app.exit(code);
+    else process.exit(code);
   };
 
   const engineRoot = createEngineRoot({
@@ -197,7 +191,9 @@ export function createRoot(options: RootOptions = {}): Root {
         registry.colors.set(colors);
         const background = registry.background();
         for (const host of registry.hosts()) void host.setBackground(background);
-        if (embedder) broadcastTheme(embedder, registry.theme());
+        const theme = registry.theme();
+        if (embedder && browserHost) browserHost.broadcastTheme(embedder, theme);
+        else if (theme) for (const host of registry.hosts()) host.setTheme?.(theme);
       }
       options.onColors?.(colors);
     },
@@ -209,7 +205,7 @@ export function createRoot(options: RootOptions = {}): Root {
       shutdown(error ? 1 : 0, error != null);
     },
   });
-  initOffscreenMode(engineRoot.sharedTextures);
+  if (browserHost) initOffscreenMode(engineRoot.sharedTextures);
   const displayScale = hostDisplayScale(terminal, env);
   scaler = new PageScaler(electronDisplays, displayScale);
   scaler.resized(engineRoot.info);
@@ -234,11 +230,11 @@ export function createRoot(options: RootOptions = {}): Root {
   }
 
   embedder = {
-    hosts: () => views.hosts(),
+    hosts: () => views.localHosts(),
     theme: () => views.theme(),
     quit: (host) => quit([...views.views].find((view) => view.host === host) ?? null),
   };
-  installEmbedderApi(embedder);
+  browserHost?.installEmbedderApi(embedder);
 
   if (tty && !embed) {
     process.on("SIGWINCH", () => {
@@ -294,7 +290,7 @@ export function createRoot(options: RootOptions = {}): Root {
   };
 
   try {
-    const hz = screen.getPrimaryDisplay().displayFrequency;
+    const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? 0;
     if (hz > 0) engineRoot.setRender({ maxFps: hz });
   } catch {}
   liveRoots.add(root);
