@@ -55,18 +55,21 @@ test("font zoom steps that keep the row count are still followed", () => {
   near(scaler.resized(pane(550, 576, 25, 48, 36.4)), 36.4 / 35.6);
 });
 
+const ON_MONITOR = { x: 1700, y: 200, width: 1200, height: 800 };
+
 test("a terminal on the 1x monitor launched while the cursor is on the 2x laptop renders pages at 1x", () => {
   const displays = desk([LAPTOP, MONITOR], { x: 100, y: 100 });
-  const scaler = new PageScaler(displays, hostDisplayScale(null, {}, displays));
-  near(scaler.located({ x: 1700, y: 200, width: 1200, height: 800 }), 0.5);
-  near(scaler.pageZoom, 0.5);
+  assert.equal(hostDisplayScale(null, {}, displays, () => ON_MONITOR), 1);
 });
 
-test("finding the terminal on the display that was already assumed changes nothing", () => {
-  const displays = desk([LAPTOP, MONITOR], { x: 2000, y: 100 });
-  const scaler = new PageScaler(displays, hostDisplayScale(null, {}, displays));
-  assert.equal(scaler.located({ x: 1700, y: 200, width: 1200, height: 800 }), null);
-  near(scaler.pageZoom, 1);
+test("without a terminal window the display under the cursor is used", () => {
+  const displays = desk([LAPTOP, MONITOR], { x: 100, y: 100 });
+  assert.equal(hostDisplayScale(null, {}, displays, () => null), 2);
+});
+
+test("the terminal window is only looked up when the displays have different scales", () => {
+  const displays = desk([LAPTOP], { x: 100, y: 100 });
+  assert.equal(hostDisplayScale(null, {}, displays, () => assert.fail("looked up")), 2);
 });
 
 test("dragging the terminal from the 1x monitor to the 2x laptop and back keeps pages the same size", () => {

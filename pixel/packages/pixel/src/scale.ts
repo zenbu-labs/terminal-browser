@@ -22,14 +22,21 @@ export const electronDisplays: Displays = {
   scaleAt: (bounds) => screen.getDisplayMatching(bounds).scaleFactor,
 };
 
+// Pages are created before a later lookup could finish, and a zoom set on a page that is still
+// loading is lost, so the terminal window is found before the first page exists
 export function hostDisplayScale(
   terminal: Terminal | null,
   env: NodeJS.ProcessEnv,
   displays: Displays = electronDisplays,
+  terminalWindow: () => Rect | null = () => null,
 ): number {
   const explicit = Number(env.PIXEL_DISPLAY_SCALE);
   if (Number.isFinite(explicit) && explicit > 0) return explicit;
   if (terminal?.reportsCssPixels) return 1;
+  if (new Set(displays.scaleFactors()).size > 1) {
+    const window = terminalWindow();
+    if (window) return displays.scaleAt(window);
+  }
   return displays.cursorScale();
 }
 
@@ -48,10 +55,6 @@ export class PageScaler {
 
   get pageZoom(): number {
     return this.scale / this.createdAt;
-  }
-
-  located(window: Rect): number | null {
-    return this.settle(this.displays.scaleAt(window));
   }
 
   resized(info: PaneSize): number | null {
