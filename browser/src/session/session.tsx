@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -9,6 +10,7 @@ import type {
   DevtoolsDock,
   DownloadProgress,
   EngineKeyEvent,
+  ProxySetting,
   ResumeLauncher,
   Root,
   WebViewHandle,
@@ -69,7 +71,7 @@ import type {
 } from "../ui/types";
 import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
-import { HOME_URL, START_URL } from "../pages/scheme";
+import { HOME_URL, SCHEME, servePagesForSession, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
 import { browserIcon, findSources, ImportError, importProfile } from "../import";
@@ -243,7 +245,9 @@ class Session {
   };
   private readonly partition: string | null;
   private readonly recentUrls: RecentUrls;
-  private readonly socksPort: number | null;
+  private readonly pacUrl: string | null;
+  private readonly proxy: ProxySetting | null;
+  private readonly restoredSession: SavedSession | null;
   private readonly browserPreload: string;
   private readonly settings = new SettingsManager(
     {
@@ -352,7 +356,10 @@ class Session {
 
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
-    this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
+    this.defaultUrl =
+      ctx.env.TERMINAL_BROWSER_START_PAGE === "1"
+        ? `${START_URL}?session=${encodeURIComponent(ctx.key)}`
+        : HOME_URL;
     const socket = terminalSocket(ctx.env);
     this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
@@ -368,11 +375,26 @@ class Session {
       clipboardRead: this.argv.includes("--allow-clipboard-read"),
       transparent: this.argv.includes("--transparent"),
     };
+    const restoreId = flagValue(this.argv, "--restore");
+    this.restoredSession = restoreId ? loadSession(restoreId) : null;
     const sshTarget = flagValue(this.argv, "--ssh");
+    const pacUrl = flagValue(this.argv, "--proxy-pac-url") ?? this.restoredSession?.proxyPacUrl ?? null;
+    this.pacUrl = pacUrl;
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
-    this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
-    this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
-    this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
+    const validSocksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
+    this.proxy = pacUrl
+      ? { pacScript: pacUrl }
+      : validSocksPort
+        ? `socks5://127.0.0.1:${validSocksPort}`
+        : null;
+    this.partition = sshTarget
+      ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}`
+      : pacUrl
+        ? `pac-${crypto.createHash("sha256").update(pacUrl).digest("hex").slice(0, 12)}`
+        : null;
+    const session = browsingSession(this.partition);
+    servePagesForSession(session);
+    this.recentUrls = recentUrlsAt(session.storagePath);
     this.applyRecentSettings();
     watchVisits();
     this.fallbackState = { ...initialWebViewState(""), loading: false };
@@ -465,8 +487,7 @@ class Session {
     this.settings.watch();
     this.recalculateLayout();
     const restoreId = flagValue(this.argv, "--restore");
-    const saved = restoreId ? loadSession(restoreId) : null;
-    if (saved) this.restoreTabs(saved);
+    if (this.restoredSession) this.restoreTabs(this.restoredSession);
     else {
       const url = this.initialUrl();
       if (url) this.tabs.create(url);
@@ -552,9 +573,31 @@ class Session {
     else this.closeTab(id);
   }
 
+  private bindStartUrl(url: string): string {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== `${SCHEME}:` || parsed.host !== "start") return url;
+      parsed.searchParams.set("session", this.ctx.key);
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
+  private stripStartSession(url: string): string {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== `${SCHEME}:` || parsed.host !== "start") return url;
+      parsed.searchParams.delete("session");
+      return parsed.toString();
+    } catch {
+      return url;
+    }
+  }
+
   private restoreTabs(saved: SavedSession) {
     const created = saved.tabs.map((entry) => {
-      const tab = this.tabs.create(entry.url, false);
+      const tab = this.tabs.create(this.bindStartUrl(entry.url), false);
       tab.customTitle = entry.customTitle;
       tab.state = { ...tab.state, title: entry.title };
       return tab;
@@ -581,8 +624,13 @@ class Session {
     const all = this.tabs.all();
     if (all.length === 0) return;
     const session: SavedSession = {
-      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle })),
+      tabs: all.map((tab) => ({
+        url: this.stripStartSession(tab.state.url || tab.url),
+        title: tab.state.title,
+        customTitle: tab.customTitle,
+      })),
       active: Math.max(0, all.findIndex((tab) => tab.id === this.tabs.active?.id)),
+      ...(this.pacUrl ? { proxyPacUrl: this.pacUrl } : {}),
     };
     const json = JSON.stringify(session);
     if (json === this.resumeSaved && !force) return;
@@ -630,7 +678,7 @@ class Session {
       ref: tab.ref,
       active: tab.id === active?.id,
       partition: this.partition,
-      proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
+      proxy: this.proxy,
       preload: this.browserPreload,
       clipboardRead: this.sessionFlags.clipboardRead,
       transparent: tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on",
@@ -818,7 +866,7 @@ class Session {
     urlEditCancel: () => this.closeUrlEdit(),
     urlSubmit: (text) => {
       this.closeUrlEdit();
-      if (text.trim()) this.tabs.activeHandle?.loadURL(this.resolveInput(text));
+      if (text.trim()) this.tabs.activeHandle?.loadURL(this.bindStartUrl(this.resolveInput(text)));
     },
     findChange: (text) => this.tabs.activeHandle?.find(text),
     findNext: (forward) => this.tabs.activeHandle?.findNext(forward),
@@ -847,7 +895,7 @@ class Session {
     newTabQuery: (text) => this.newTabQuery(text),
     newTabSubmit: (text) => {
       if (!text.trim()) return this.dismissNewTabModal();
-      this.tabs.create(this.resolveInput(text));
+      this.tabs.create(this.bindStartUrl(this.resolveInput(text)));
       this.closeNewTabModal();
     },
     newTabPick: (index) => this.pickNewTab(index + (this.newTab?.browsing?.offset ?? 0)),
@@ -1731,7 +1779,7 @@ class Session {
         this.tabs.duplicate(tabId);
         return;
       case "tab.copyLink":
-        this.root?.setClipboard(tab.state.url);
+        this.root?.setClipboard(this.stripStartSession(tab.state.url));
         this.showToast("Link copied", "done");
         return;
       case "tab.rename":
@@ -1988,7 +2036,7 @@ class Session {
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
     if ("search" in item.open) return this.actions.newTabSubmit(item.open.search);
-    this.tabs.create(item.open.url);
+    this.tabs.create(this.bindStartUrl(item.open.url));
     this.closeNewTabModal();
   }
 

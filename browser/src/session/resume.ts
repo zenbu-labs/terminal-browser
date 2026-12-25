@@ -13,6 +13,7 @@ export interface SavedTab {
 export interface SavedSession {
   tabs: SavedTab[];
   active: number;
+  proxyPacUrl?: string;
 }
 
 const ID = /^[A-Za-z0-9_-]{8,64}$/;
@@ -35,7 +36,7 @@ function savedTab(value: unknown): SavedTab | null {
 export function loadSession(id: string, dir = RESUME_DIR): SavedSession | null {
   const target = file(dir, id);
   if (!target) return null;
-  let parsed: { tabs?: unknown; active?: unknown };
+  let parsed: { tabs?: unknown; active?: unknown; proxyPacUrl?: unknown };
   try {
     parsed = JSON.parse(fs.readFileSync(target, "utf8"));
   } catch {
@@ -44,11 +45,12 @@ export function loadSession(id: string, dir = RESUME_DIR): SavedSession | null {
   const tabs = Array.isArray(parsed.tabs) ? parsed.tabs.map(savedTab).filter((tab) => tab != null) : [];
   if (tabs.length === 0) return null;
   const active = Number.isInteger(parsed.active) ? Math.min(Math.max(parsed.active as number, 0), tabs.length - 1) : 0;
+  const proxyPacUrl = typeof parsed.proxyPacUrl === "string" && parsed.proxyPacUrl ? parsed.proxyPacUrl : undefined;
   const now = new Date();
   try {
     fs.utimesSync(target, now, now);
   } catch {}
-  return { tabs, active };
+  return proxyPacUrl ? { tabs, active, proxyPacUrl } : { tabs, active };
 }
 
 export function saveSession(id: string, session: SavedSession, dir = RESUME_DIR): void {

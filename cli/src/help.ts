@@ -20,6 +20,7 @@ Options:
   --size <fraction>     How much of the space the split takes (0.2 to 0.95)
   --ssh <user@host>     Perform all network requests through a remote server, then
                         proxy the result back to the local terminal-browser instance
+  --proxy-pac-url <url> Route network requests using a PAC script URL (http:, https:, or data:)
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels

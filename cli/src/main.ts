@@ -636,6 +636,7 @@ const BROWSER_FLAGS = [
   "--allow-clipboard-read",
   "--transparent",
   "--ssh=",
+  "--proxy-pac-url=",
   "--split-dir=",
   "--parent-tty=",
   "--restore=",
@@ -679,7 +680,17 @@ function takeSshFlags(args: string[]): void {
   }
   const ssh = takeFlag(args, "--ssh");
   if (ssh !== undefined) args.push(`--ssh=${ssh}`);
+  const pacUrl = takeFlag(args, "--proxy-pac-url");
+  if (pacUrl !== undefined) args.push(`--proxy-pac-url=${pacUrl}`);
   const target = args.find((arg) => arg.startsWith("--ssh="))?.slice("--ssh=".length);
+  const pac = args.find((arg) => arg.startsWith("--proxy-pac-url="))?.slice("--proxy-pac-url=".length);
+  if (target && pac) fail("--ssh and --proxy-pac-url cannot be used together");
+  if (pac !== undefined) {
+    if (!pac) fail("--proxy-pac-url requires a URL");
+    if (!/^(https?|data):/i.test(pac)) {
+      fail("--proxy-pac-url must use an http:, https:, or data: URL");
+    }
+  }
   try {
     if (target) validateSshTarget(target);
   } catch (error) {

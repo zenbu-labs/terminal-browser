@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 
-import { protocol } from "electron";
+import { protocol, session as electronSession } from "electron";
+import type { Session } from "electron";
 
 import { MARKDOWN_CSP, renderMarkdown } from "./markdown";
 import { renderStartPage } from "./start";
@@ -63,13 +64,24 @@ export function registerScheme() {
   ]);
 }
 
-export function servePages(context: () => PageContext) {
-  protocol.handle(SCHEME, async (request) => {
+let pageContext: ((sessionKey?: string | null) => PageContext) | null = null;
+const servedSessions = new WeakSet<Session>();
+
+export function servePages(context: (sessionKey?: string | null) => PageContext) {
+  pageContext = context;
+  servePagesForSession(electronSession.defaultSession);
+}
+
+export function servePagesForSession(target: Session) {
+  if (!pageContext || servedSessions.has(target)) return;
+  servedSessions.add(target);
+  const context = pageContext;
+  target.protocol.handle(SCHEME, async (request) => {
     const url = new URL(request.url);
-    if (url.host === "start") return renderStartPage(url, context());
+    if (url.host === "start") return renderStartPage(url, context(url.searchParams.get("session")));
     return new Response("", { status: 404 });
   });
-  protocol.handle(DOC_SCHEME, async (request) => {
+  target.protocol.handle(DOC_SCHEME, async (request) => {
     const url = new URL(request.url);
     return serveDocument(decodeURIComponent(url.pathname), request.headers.get("range"), context().theme);
   });

@@ -51,3 +51,10 @@ test("removing saved tabs never throws, even when the directory is read-only", (
     fs.chmodSync(dir, 0o700);
   }
 });
+
+test("saved PAC URL round trips for resumed sessions", () => {
+  const dir = tempDir();
+  const withPac = { ...tabs, proxyPacUrl: "data:application/x-ns-proxy-autoconfig;base64,QUJD" };
+  saveSession("pacpacpac1", withPac, dir);
+  assert.deepEqual(loadSession("pacpacpac1", dir), withPac);
+});

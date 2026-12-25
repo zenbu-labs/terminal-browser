@@ -49,7 +49,9 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
-  servePages(() => {
+  servePages((sessionKey) => {
+    const direct = sessionKey ? sessions.get(sessionKey) : undefined;
+    if (direct) return direct.pageContext();
     const all = [...sessions.values()];
     const shown = all.filter((open) => open.showsStartPage());
     const chosen = shown[shown.length - 1] ?? all[all.length - 1];

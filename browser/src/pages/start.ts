@@ -153,7 +153,9 @@ function render(data: Awaited<ReturnType<typeof collect>>, theme: Theme | null):
 ${body || `<p class="empty">no running servers, no recent documents, no open pull request</p>`}
 <script>
   // dev servers come and go: reload only when the lists changed
-  const data = () => fetch(location.origin + location.pathname + "?data").then(r => r.ok ? r.text() : null).catch(() => null);
+  const dataUrl = new URL(location.href);
+  dataUrl.searchParams.set("data", "1");
+  const data = () => fetch(dataUrl.toString()).then(r => r.ok ? r.text() : null).catch(() => null);
   data().then(t => { window.__start = t; });
   setInterval(async () => {
     const fresh = await data();
