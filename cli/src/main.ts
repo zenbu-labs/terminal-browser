@@ -704,7 +704,7 @@ async function openHeadless(args: string[]): Promise<void> {
   process.stdout.write(
     // fixme: placeholder copy
     [
-      `opened ${key} headless: it is running, but nobody can see it`,
+      `opened ${key} headless`,
       `  use it    terminal-browser action --browser ${key} -- snapshot`,
       `  show it   terminal-browser attach ${key} --split right`,
       `  close it  terminal-browser close ${key}`,
@@ -745,7 +745,7 @@ async function attachCommand(args: string[]): Promise<number> {
     if (!shown) fail(`${key} closed before it could be shown`);
     if (shown.attached) {
       // fixme: placeholder copy
-      process.stdout.write(`attached ${key}: it is now visible in a terminal pane\n`);
+      process.stdout.write(`attached ${key}\n`);
       return 0;
     }
     await sleep(50);
