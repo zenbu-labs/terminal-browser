@@ -62,6 +62,10 @@ Use the helpers from `@zenbu-labs/pixel/browser` in your own setup flow. Check `
 
 Recheck support after each step. Apps that declare WebViews required should run setup from their own launcher before starting Pixel.
 
+Pixel ships package mappings for Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 on x64 and arm64. Release checks test the pinned browser in clean containers for each distribution. Other distributions still receive the list of missing libraries.
+
+The library installer refreshes the apt package index and requests only packages that provide missing libraries. Apt may upgrade those packages and their dependencies. Pixel reports incompatible library versions as loader errors and leaves system upgrades to the administrator.
+
 ## Rendering types
 PixelGUI has 2 ways to render UI:
 1. the native react API

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { apparmorSetup, linuxSandboxError } from "./sandbox";
+import { missingLibraries, packagesFor } from "./browser-dependencies";
 import { appExecutable } from "./app-executable";
 
 export type BrowserSupport =
@@ -20,28 +21,6 @@ function executable(): string {
   const binary = process.platform === "darwin" ? "Electron.app/Contents/MacOS/pixel" : "pixel";
   const local = path.resolve(__dirname, "../electron/dist", binary);
   return fs.existsSync(local) ? local : path.join(browserDirectory(), binary);
-}
-
-function packagesFor(libraries: string[], release: string): string[] | undefined {
-  const distro = /^ID=["']?([\w-]+)/m.exec(release)?.[1];
-  const version = Number(/^VERSION_ID=["']?(\d+(?:\.\d+)?)/m.exec(release)?.[1]);
-  if ((distro !== "ubuntu" && distro !== "debian") || !Number.isFinite(version)) return;
-  const t64 = version >= (distro === "ubuntu" ? 24.04 : 13) ? "t64" : "";
-  const packages: Record<string, string> = {
-    "libnspr4.so": "libnspr4", "libplds4.so": "libnspr4", "libplc4.so": "libnspr4",
-    "libnss3.so": "libnss3", "libnssutil3.so": "libnss3", "libsmime3.so": "libnss3", "libssl3.so": "libnss3",
-    "libasound.so.2": "libasound2" + t64, "libgtk-3.so.0": "libgtk-3-0" + t64,
-    "libatk-1.0.so.0": "libatk1.0-0" + t64, "libatk-bridge-2.0.so.0": "libatk-bridge2.0-0" + t64,
-    "libatspi.so.0": "libatspi2.0-0" + t64, "libcups.so.2": "libcups2" + t64,
-    "libglib-2.0.so.0": "libglib2.0-0" + t64, "libgobject-2.0.so.0": "libglib2.0-0" + t64,
-    "libgio-2.0.so.0": "libglib2.0-0" + t64, "libdbus-1.so.3": "libdbus-1-3",
-    "libgbm.so.1": "libgbm1", "libdrm.so.2": "libdrm2", "libX11.so.6": "libx11-6",
-    "libXcomposite.so.1": "libxcomposite1", "libXdamage.so.1": "libxdamage1", "libXext.so.6": "libxext6",
-    "libXfixes.so.3": "libxfixes3", "libXrandr.so.2": "libxrandr2", "libxcb.so.1": "libxcb1",
-    "libxkbcommon.so.0": "libxkbcommon0", "libpango-1.0.so.0": "libpango-1.0-0", "libcairo.so.2": "libcairo2",
-  };
-  if (!libraries.length || libraries.some(lib => !Object.hasOwn(packages, lib))) return;
-  return [...new Set(libraries.map(lib => packages[lib]))];
 }
 
 function osRelease() {
@@ -101,7 +80,7 @@ export function browserSupport(options: { executable?: string; installCommand?: 
   if (process.platform === "linux") {
     const result = spawnSync("ldd", [binary], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" }, timeout: 5000 });
     const output = [result.stdout, result.stderr].join("\n");
-    const libraries = [...new Set(Array.from(output.matchAll(/^\s*(\S+) => not found/gm), m => m[1]))];
+    const libraries = missingLibraries(output);
     if (libraries.length) {
       const command = libraryInstallCommand(libraries);
       // fixme: placeholder copy

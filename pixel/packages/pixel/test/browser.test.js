@@ -27,6 +27,11 @@ test("Linux library suggestions use the distribution's package names and remove 
   assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=12"), expected);
   assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=13"), expected + "t64");
   assert.equal(libraryInstallCommand(libs, "ID=fedora"), undefined);
+  assert.equal(libraryInstallCommand(libs, "ID=ubuntu\nVERSION_ID=28.04"), undefined);
+  assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=13.1"), undefined);
+  assert.equal(libraryInstallCommand(libs, "ID=ubuntu\nVERSION_ID=22.04"), expected);
+  assert.equal(libraryInstallCommand(["libatomic.so.1", "libexpat.so.1", "libudev.so.1"], "ID=ubuntu\nVERSION_ID=24.04"),
+    "sudo apt-get update && sudo apt-get install libatomic1 libexpat1 libudev1");
   assert.equal(libraryInstallCommand(["unknown.so"], "ID=ubuntu\nVERSION_ID=24.04"), undefined);
 });
 

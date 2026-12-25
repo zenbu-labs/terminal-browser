@@ -89,6 +89,23 @@ jobs:
       - run: cargo test -p pixel-video
         working-directory: pixel/engine
 
+  browser-dependencies:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/postinstall.mjs && node scripts/check-browser-dependencies.mjs
+        working-directory: pixel/packages/pixel
+
   native:
     needs: prepare
     strategy:
@@ -156,7 +173,7 @@ jobs:
 
   publish:
     if: needs.prepare.outputs.release == 'true'
-    needs: [prepare, check, node-tests, native]
+    needs: [prepare, check, browser-dependencies, node-tests, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
