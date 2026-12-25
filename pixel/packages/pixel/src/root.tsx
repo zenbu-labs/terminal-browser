@@ -19,6 +19,7 @@ import { RootContext, ViewRegistry } from "./registry";
 import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
+import { zoomHosts } from "./web/zoom";
 import { PageScaler, electronDisplays, hostDisplayScale } from "./scale";
 import { detect } from "./terminal";
 import { terminalWindowBounds } from "./terminal-window";
@@ -45,6 +46,8 @@ export interface RootOptions
     | "onHostClosed"
   > {
   name?: string;
+  /** The scale the pages this root shows were created with, when they were made before the root. */
+  pageScale?: number;
   launcher?: ResumeLauncher;
   onKey?: (event: EngineKeyEvent) => boolean | void;
   onQuit?: (view: WebViewHandle | null) => void;
@@ -55,6 +58,8 @@ export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoF
 
 export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   readonly displayScale: number;
+  /** How much pages are zoomed to look right on a display whose scale isn't displayScale. */
+  readonly pageZoom: number;
   readonly hosted: boolean;
   readonly tty: string | undefined;
   render(element: ReactNode): void;
@@ -80,21 +85,7 @@ let signalsInstalled = false;
 
 function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
   registry.pageZoom = pageZoom;
-  const zoomed = new Map<Electron.Session, Set<string>>();
-  for (const host of registry.hosts()) {
-    if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
-    if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
-  }
-}
-
-// Chromium shares one zoom level between all pages of a site, so zooming each page would compound
-function firstOnSite(zoomed: Map<Electron.Session, Set<string>>, contents: Electron.WebContents): boolean {
-  const sites = zoomed.get(contents.session) ?? new Set<string>();
-  zoomed.set(contents.session, sites);
-  const site = URL.parse(contents.getURL())?.host ?? "";
-  if (sites.has(site)) return false;
-  sites.add(site);
-  return true;
+  zoomHosts(registry.hosts(), ratio);
 }
 
 function installSignals() {
@@ -141,9 +132,9 @@ export function createRoot(options: RootOptions = {}): Root {
     stopServingScreen?.();
     if (embedder) uninstallEmbedderApi(embedder);
     if (registry) {
-      for (const host of [...registry.hosts()]) {
+      for (const view of [...registry.views]) {
         try {
-          host.stop();
+          view.release();
         } catch {}
       }
     }
@@ -210,8 +201,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   initOffscreenMode(engineRoot.sharedTextures);
-  const displayScale = hostDisplayScale(terminal, env);
-  scaler = new PageScaler(electronDisplays, displayScale);
+  const terminalScale = hostDisplayScale(terminal, env);
+  const displayScale = options.pageScale ?? terminalScale;
+  scaler = new PageScaler(electronDisplays, displayScale, terminalScale);
   scaler.resized(engineRoot.info);
 
   const quit = (entry: ViewEntry | null) => {
@@ -226,6 +218,7 @@ export function createRoot(options: RootOptions = {}): Root {
     { quit: (entry: ViewEntry | null) => quit(entry) },
   );
   const views = registry;
+  views.pageZoom = scaler.pageZoom;
   if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
     void terminalWindowBounds().then((bounds) => {
       const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
@@ -263,6 +256,9 @@ export function createRoot(options: RootOptions = {}): Root {
   const root: Root = {
     ...engineRoot,
     displayScale: views.displayScale,
+    get pageZoom() {
+      return views.pageZoom;
+    },
     tty,
     get hosted() {
       return embed != null;

@@ -5,6 +5,8 @@ export type { LoadOptions, Root, RootOptions } from "./root";
 export type { RelaunchRequest } from "./relaunch";
 export type { ResumeLauncher, ResumeResult } from "./resume";
 export { WebView } from "./webview";
+export { createPage, zoomPages } from "./page";
+export type { Page, PageHandle, PageHandlers, PageOptions } from "./page";
 export { initialWebViewState } from "./web/types";
 export type {
   DialogAnswer,

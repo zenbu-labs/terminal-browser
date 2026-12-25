@@ -54,6 +54,11 @@ export interface SurfaceLayout {
   scale: number;
 }
 
+export interface ScreenSize {
+  width: number;
+  height: number;
+}
+
 export function cssSize(width: number, height: number, scale: number) {
   return {
     width: Math.max(1, Math.floor(width / scale)),

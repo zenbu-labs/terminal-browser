@@ -1,0 +1,206 @@
+import fs from "node:fs";
+import path from "node:path";
+import { test, expect } from "testingterm";
+import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+import { AGENT, CLI, page, sandbox, until } from "./harness.mjs";
+
+const PAGE = page("headless.html");
+const SECOND = page("second.html");
+
+async function openHeadless(launch, box, args, options = {}) {
+  const term = box.run(launch, ["node", CLI, "--headless", ...args], { capabilities: "xterm", ...options });
+  await expect(term).toHaveExited({ code: 0 }, { timeout: 60000 });
+  await expect(term).toHaveText(/opened \d+-\d+ headless/);
+  const key = (await term.screen()).text.match(/opened (\d+-\d+) headless/)[1];
+  return {
+    key,
+    term,
+    action: (...command) => box.cli(["action", "--browser", key, "--", ...command], { TERMINAL_BROWSER_AGENT: AGENT }),
+    evaluate: async (source) =>
+      JSON.parse(await box.cli(["action", "--browser", key, "--", "eval", source], { TERMINAL_BROWSER_AGENT: AGENT })),
+  };
+}
+
+const only = async (box) => (await box.browsers())[0];
+const WITHOUT_DISPLAY = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
+const agentTest = AGENT ? test : test.skip;
+
+test("open fails without graphics and points at --headless", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const term = box.open(launch, [PAGE], { capabilities: "xterm" });
+    await expect(term).toHaveExited({ code: 1 });
+    await expect(term).toHaveText("--headless");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("a headless browser outlives its command and an agent can use it", async ({ launch }) => {
+  const box = sandbox();
+  const shot = path.join(box.dir, "shot.png");
+  try {
+    const { key, action, evaluate } = await openHeadless(launch, box, ["--viewport", "1000x700", PAGE]);
+    const listed = await only(box);
+    expect([listed.key, listed.headless, listed.attached]).toEqual([key, true, false]);
+
+    await action("fill", "input", "Rob");
+    expect(await evaluate("document.querySelector('input').value")).toBe("Rob");
+    expect(await evaluate("[innerWidth, innerHeight, screen.width, screen.height].join()")).toBe("1000,700,1920,1080");
+    expect(await evaluate("[document.visibilityState, document.hasFocus()].join()")).toBe("visible,true");
+    expect(await evaluate("[matchMedia('(hover: hover)').matches, matchMedia('(pointer: fine)').matches].join()")).toBe("true,true");
+    expect(await evaluate("[navigator.webdriver, /Headless/.test(navigator.userAgent)].join()")).toBe("false,false");
+    expect(await evaluate("navigator.languages.includes('c')")).toBe(false);
+    if (WITHOUT_DISPLAY) expect(await evaluate("!!document.createElement('canvas').getContext('webgl')")).toBe(true);
+    expect(await evaluate("countFrames(500)")).toBeGreaterThan(15);
+    await action("screenshot", shot);
+    expect(readPng(shot).hex(0.5, 0.9)).toBe("#224466");
+
+    await action("open", SECOND);
+    await until(async () => (await only(box)).tabs.some((tab) => tab.title === "second"), "the second tab to load");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("questions nobody can see do not block a headless page", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const { evaluate } = await openHeadless(launch, box, [PAGE]);
+    expect(await evaluate("String(prompt('name?'))")).toBe("null");
+    expect(await evaluate("Notification.requestPermission()")).toBe("denied");
+    expect(await evaluate("Notification.permission")).toBe("default");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("attach shows the running page, and leaving it goes back to headless", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const { key, action, evaluate } = await openHeadless(launch, box, [PAGE]);
+    await action("fill", "input", "kept");
+    const loadedAt = await evaluate("loadedAt");
+    const size = await evaluate("innerWidth");
+
+    for (const leave of [(term) => term.press("ctrl+q"), (term) => term.close()]) {
+      const term = box.run(launch, ["node", CLI, "attach", key]);
+      await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
+      await expect(term).toHaveColorAt({ x: 1000, y: 900 }, "#224466", { tolerance: 4, timeout: 15000 });
+      expect((await only(box)).attached).toBe(true);
+      expect(await evaluate("innerWidth") === size).toBe(false);
+
+      const second = box.run(launch, ["node", CLI, "attach", key]);
+      await expect(second).toHaveExited({ code: 1 });
+      await expect(second).toHaveText("already attached");
+      expect((await only(box)).attached).toBe(true);
+
+      await leave(term);
+      await until(async () => !(await only(box)).attached, "the browser to go back to headless");
+      expect(await evaluate("[document.querySelector('input').value, loadedAt, innerWidth].join()")).toBe(`kept,${loadedAt},${size}`);
+      expect(await evaluate("countFrames(500)")).toBeGreaterThan(15);
+    }
+
+    const term = box.run(launch, ["node", CLI, "attach", key]);
+    await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
+    expect(await box.cli(["close", key])).toBe(`closed ${key}\n`);
+    await expect(term).toHaveExited({ code: 0 });
+    expect(await box.browsers()).toEqual([]);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("a headless browser nobody uses closes itself", async ({ launch }) => {
+  const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: "1500" });
+  try {
+    await openHeadless(launch, box, [PAGE]);
+    expect((await box.browsers()).length).toBe(1);
+    await until(async () => (await box.browsers()).length === 0, "the browser to close");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("an agent without a terminal opens one, answers a confirm, follows a popup and closes it all", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
+    const opened = await box.cli(["open", "--headless", PAGE]);
+    const key = opened.match(/opened (\S+) headless/)[1];
+    const agent = { TERMINAL_BROWSER_AGENT: AGENT };
+    const action = (...command) => box.cli(["action", "--browser", key, "--", ...command], agent);
+    expect(await box.cli(["ls", "--all"])).toContain(`${key}  headless`);
+
+    await action("click", "button");
+    expect(await action("dialog", "status")).toContain("sure?");
+    await action("dialog", "accept");
+    await until(async () => (await only(box)).tabs[0].title === "answered:true", "the page to get the answer");
+
+    await action("eval", `window.open(${JSON.stringify(`file://${SECOND}`)}); 1`);
+    await until(async () => (await only(box)).tabs.some((tab) => tab.title === "second"), "the popup to become a tab");
+
+    await action("tab", "close");
+    await until(async () => (await only(box)).tabs.length === 1, "one tab to close");
+    await action("tab", "close");
+    await until(async () => (await only(box)).tabs[0].title !== "headless", "a fresh tab in place of the last one");
+    expect(await box.cli(["close", key])).toBe(`closed ${key}\n`);
+    expect(await box.browsers()).toEqual([]);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("flags that need a visible browser, or a headless one, are refused", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
+    for (const [args, message] of [
+      [["--headless", "--split", "right", PAGE], "--split"],
+      [["--headless", "--viewport", "10x10", PAGE], "invalid --viewport 10x10"],
+      [["--headless", PAGE, SECOND], "unexpected"],
+      [["open", "--viewport", "800x600", PAGE], "--viewport only applies with --headless"],
+      [["attach"], "no headless browser is running"],
+      [["close"], "say which browser to close"],
+      [["close", "1-1"], "1-1"],
+    ]) {
+      const error = await box.cli(args).then(() => null, (failure) => failure);
+      expect(error?.message ?? "it succeeded").toContain(message);
+    }
+    expect(await box.browsers()).toEqual([]);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("using a headless browser or showing it keeps it from closing itself", async ({ launch }) => {
+  const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: "3000" });
+  try {
+    const { key } = await openHeadless(launch, box, [PAGE]);
+    const opened = Date.now();
+    while (Date.now() - opened < 5000) {
+      await box.cli(["new-tab", "--browser", key, SECOND]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    const term = box.run(launch, ["node", CLI, "attach", key]);
+    await expect(term).toHaveTitle(/^second$/, { timeout: 30000 });
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+    expect((await only(box)).attached).toBe(true);
+    await term.press("ctrl+q");
+    await until(async () => (await box.browsers()).length === 0, "the browser to close once it is left alone");
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("new-tab without a key never lands in a browser nobody can see", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    await openHeadless(launch, box, [PAGE]);
+    const term = box.run(launch, ["node", CLI, "new-tab", SECOND], { capabilities: "xterm" });
+    await expect(term).toHaveExited({ code: 1 });
+    expect((await only(box)).tabs.length).toBe(1);
+  } finally {
+    await box.cleanup();
+  }
+});

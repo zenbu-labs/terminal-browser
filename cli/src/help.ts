@@ -6,6 +6,7 @@ interface CommandHelp {
 }
 
 const COMMANDS: Record<string, CommandHelp> = {
+  // fixme: placeholder copy
   open: {
     summary: "Open the browser in a terminal pane",
     usage: "terminal-browser open [url] [options]",
@@ -23,12 +24,46 @@ Options:
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
+  --headless            Run the browser without showing it anywhere, in any terminal or none.
+                        It keeps running until you close it, or for 30 minutes after the
+                        last command that used it
+  --viewport <w>x<h>    The page size of a --headless browser, in CSS pixels (default 1440x900)
 
 Examples:
   terminal-browser open localhost:3000
   terminal-browser open ./report.html --split right
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
+  terminal-browser --headless localhost:3000
+`,
+  },
+  // fixme: placeholder copy
+  attach: {
+    summary: "Show a headless browser in a terminal pane",
+    usage: "terminal-browser attach [key] [options]",
+    body: `
+Shows a browser that was started with --headless, with its tabs as they are.
+Quitting it or closing the pane hides it again; the browser keeps running.
+Without a key it shows the one opened from this terminal.
+
+Options:
+  --split <direction>   Show it in a new pane: right, left, down, up
+  --size <fraction>     How much of the space the split takes (0.2 to 0.95)
+
+Examples:
+  terminal-browser attach
+  terminal-browser attach 90107-1 --split right
+`,
+  },
+  // fixme: placeholder copy
+  close: {
+    summary: "Close one browser and all its tabs",
+    usage: "terminal-browser close <key>",
+    body: `
+Closes a browser, headless or in a pane. Keys are in terminal-browser ls --all.
+
+Examples:
+  terminal-browser close 90107-1
 `,
   },
   ls: {

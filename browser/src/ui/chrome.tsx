@@ -582,6 +582,7 @@ function BrowserTabContents({
           key={tab.id}
           ref={tab.ref}
           src={tab.url}
+          page={tab.page ?? undefined}
           hidden={!tab.active || coveredByReview}
           autoFocus={tab.active}
           devtools={false}

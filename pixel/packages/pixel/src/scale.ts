@@ -42,8 +42,9 @@ export class PageScaler {
   constructor(
     private readonly displays: Displays,
     private readonly createdAt: number,
+    shownAt = createdAt,
   ) {
-    this.scale = createdAt;
+    this.scale = shownAt;
   }
 
   get pageZoom(): number {
