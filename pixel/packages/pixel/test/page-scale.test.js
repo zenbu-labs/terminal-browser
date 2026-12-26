@@ -93,3 +93,13 @@ test("a pane that grows wider and taller by different amounts is a resize, not a
   assert.equal(scaler.resized(pane(2622, 1200, 19, 37, 28.0)), null);
   near(scaler.pageZoom, 1);
 });
+
+test("a page asked for in CSS pixels gets exactly that size at every display scale", () => {
+  const { cssSize, deviceSize } = require("../dist/web/types.js");
+  for (const scale of [1, 1.1, 1.25, 4 / 3, 1.5, 1.75, 1.7999999523162842, 2, 2.25, 3]) {
+    for (let side = 200; side <= 8192; side++) {
+      const device = deviceSize(side, side, scale);
+      assert.deepEqual(cssSize(device.width, device.height, scale), { width: side, height: side });
+    }
+  }
+});

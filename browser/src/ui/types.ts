@@ -11,6 +11,7 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
   PointerEvent,
+  Page,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
@@ -252,6 +253,7 @@ export interface TabView {
   id: number;
   url: string;
   ref: RefObject<WebViewHandle | null>;
+  page: Page | null;
   active: boolean;
   partition: string | null;
   proxy: string | null;

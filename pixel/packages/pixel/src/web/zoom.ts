@@ -1,4 +1,4 @@
-import type { WebContents } from "electron";
+import type { Session, WebContents } from "electron";
 
 const ZOOM_PRESETS = [
   0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5,
@@ -28,6 +28,31 @@ export function scaleZoom(contents: WebContents, ratio: number): number {
   const factor = Math.min(ceiling, Math.max(floor, Math.round(exact * 1000) / 1000));
   contents.setZoomFactor(factor);
   return factor;
+}
+
+
+export interface ZoomedPage {
+  readonly webContents: WebContents;
+  scaleZoom(ratio: number): number;
+}
+
+export function zoomHosts(hosts: Iterable<ZoomedPage & { popup: ZoomedPage | null }>, ratio: number) {
+  if (ratio === 1) return;
+  const zoomed = new Map<Session, Set<string>>();
+  for (const host of hosts) {
+    if (firstOnSite(zoomed, host.webContents)) host.scaleZoom(ratio);
+    if (host.popup && firstOnSite(zoomed, host.popup.webContents)) host.popup.scaleZoom(ratio);
+  }
+}
+
+// Chromium shares one zoom level between all pages of a site, so zooming each page would compound
+function firstOnSite(zoomed: Map<Session, Set<string>>, contents: WebContents): boolean {
+  const sites = zoomed.get(contents.session) ?? new Set<string>();
+  zoomed.set(contents.session, sites);
+  const site = URL.parse(contents.getURL())?.host ?? "";
+  if (sites.has(site)) return false;
+  sites.add(site);
+  return true;
 }
 
 

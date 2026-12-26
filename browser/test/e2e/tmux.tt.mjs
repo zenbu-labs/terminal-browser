@@ -51,6 +51,7 @@ function tmuxShell(box, extraEnv = {}) {
     },
     printed: () => tmux("capture-pane", "-p", "-S", "-"),
     panes: () => tmux("list-panes", "-F", "#{pane_id}").split("\n"),
+    focusLastPane: () => tmux("select-pane", "-t", "{right}"),
     async idle() {
       // fixme: placeholder copy
       await until(() => tmux("display-message", "-p", "#{pane_current_command}") === "bash", "the shell back in the tmux pane", 15000);
@@ -189,6 +190,37 @@ tmuxTest("opening a page with no terminal on stdin and stdout, as agents do, ins
     expect(printed.includes(PASSTHROUGH_CONFIG_LINE)).toBe(true);
     expect(shell.panes().length).toBe(1);
     expect(shell.passthrough()).toBe("off");
+  } finally {
+    shell.stop();
+    await box.cleanup();
+  }
+});
+
+tmuxTest("a headless browser opened in tmux is shown in a split without naming it, and quitting the split leaves it running", async ({ launch }) => {
+  const box = sandbox();
+  const shell = tmuxShell(box);
+  const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env, timeout: 60000 });
+  try {
+    await expect(term).toHaveText(SHELL_PROMPT);
+    await term.type("terminal-browser --headless tmux.html");
+    await term.press("Enter");
+    await expect(term).toHaveText(/browser id: \S+/, { timeout: 60000 });
+    expect(shell.panes().length).toBe(1);
+
+    await term.type("clear; terminal-browser attach --split right");
+    await term.press("Enter");
+    await expect(term).toHaveText(PASSTHROUGH_PROMPT);
+    await term.press("1");
+    await waitForColor(term, SPLIT_PAGE, MAGENTA, 60000);
+    expect(shell.panes().length).toBe(2);
+    shell.focusLastPane();
+    await term.type("hi");
+    await waitForColor(term, SPLIT_PAGE, CYAN);
+
+    await term.press("ctrl+q");
+    await until(() => shell.panes().length === 1, "the split to close");
+    const [browser] = await box.browsers();
+    expect([browser.headless, browser.attached, browser.tabs.length]).toEqual([true, false, 1]);
   } finally {
     shell.stop();
     await box.cleanup();

@@ -54,11 +54,25 @@ export interface SurfaceLayout {
   scale: number;
 }
 
+export interface ScreenSize {
+  width: number;
+  height: number;
+}
+
 export function cssSize(width: number, height: number, scale: number) {
   return {
     width: Math.max(1, Math.floor(width / scale)),
     height: Math.max(1, Math.floor(height / scale)),
   };
+}
+
+// The smallest size in device pixels that cssSize turns back into this many CSS pixels
+export function deviceSize(cssWidth: number, cssHeight: number, scale: number) {
+  const side = (css: number) => {
+    const device = Math.ceil(css * scale);
+    return Math.floor(device / scale) < css ? device + 1 : device;
+  };
+  return { width: side(cssWidth), height: side(cssHeight) };
 }
 
 export function snapToCssGrid(width: number, height: number, scale: number) {

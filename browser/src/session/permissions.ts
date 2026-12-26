@@ -18,6 +18,7 @@ const NEVER_REMEMBERED = new Set(["openExternal"]);
 export type MediaDevice = "camera" | "microphone";
 
 export interface PermissionHost {
+  canAsk(): boolean;
   requestRender(): void;
   deviceAccess(device: MediaDevice): Promise<boolean>;
 }
@@ -32,6 +33,7 @@ export class PermissionPrompts {
     const kinds = kindsOf(request);
     const known = this.recall(request, kinds);
     if (known === "blocked") return false;
+    if (known === "unknown" && !this.host.canAsk()) return false;
     const allowed =
       known === "allowed" ||
       (await new Promise<boolean>((resolve) => {
@@ -91,6 +93,10 @@ export class PermissionPrompts {
     this.pending = this.pending.filter((candidate) => !sameQuestion(candidate));
     for (const candidate of answered) candidate.resolve(decision === "allow");
     this.host.requestRender();
+  }
+
+  dismissAll() {
+    this.drop(() => true);
   }
 
   closed(tabId: number) {
