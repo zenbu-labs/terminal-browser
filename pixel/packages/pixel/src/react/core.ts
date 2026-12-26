@@ -13,11 +13,12 @@ import {
   reconciler,
 } from "./reconciler-config";
 import { isCancelable, propagate, propagatingEvent } from "./events";
-import { PasteEvent, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
+import { PasteEvent, type CopyEvent, type CopyPart, type InputLine, type PasteSource, type PastedImage, type SelectionPart } from "./reconciler-config";
 import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream, TrackpadHelper } from "./native";
 import { Surface, surfaceId } from "./surface";
+import { installedBinding } from "./binding";
 import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
@@ -92,12 +93,15 @@ export type {
   ClickEvent,
   ContextMenuEvent,
   ContainerSelection,
+  CopyEvent,
+  CopyPart,
   DragEvent,
   EventMods,
   MouseMoveEvent,
   MouseDownEvent,
   KeyEvent,
   PointerHandlers,
+  ScrollAlign,
   ScrollAxis,
   ScrollEvent,
   SelectionPart,
@@ -125,6 +129,8 @@ export type {
   TerminalStream,
   TrackpadHelper,
 } from "./native";
+export { shader, ShaderError } from "./shader";
+export type { Shader, ShaderParam, ShaderParamType, ShaderUse } from "./shader";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
@@ -138,8 +144,8 @@ export type {
   CaptureFrameMeta,
   CaptureIndex,
 } from "./surface";
-export { Markdown } from "./markdown";
-export type { MarkdownProps, MarkdownTheme } from "./markdown";
+export { Markdown, MARKDOWN_LAYOUT } from "./markdown";
+export type { MarkdownLabels, MarkdownLayout, MarkdownProps, MarkdownShader, MarkdownTheme } from "./markdown";
 export { openDevtools, closeDevtools, toggleDevtools, requestLayout, engineOp };
 
 export function requestClipboardImage(): void {
@@ -186,11 +192,34 @@ export interface EngineKeyEvent {
 
 export type BackendMessage = { type: string; [key: string]: unknown };
 
+export type DefaultMenuEntry =
+  | { separator?: false; key: string; label: string; shortcut?: string; enabled: boolean }
+  | { separator: true };
+
+// fixme: placeholder copy
+/**
+ * The built-in right-click menu, handed to the app to draw instead of the engine.
+ * Call `choose` with an item's key to run it, or `dismiss` when the menu closes without a choice.
+ */
+export interface DefaultMenu {
+  x: number;
+  y: number;
+  items: DefaultMenuEntry[];
+  choose(key: string): void;
+  dismiss(): void;
+}
+
 export interface RootOptions {
   fonts?: FontFace[];
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
+  // fixme: placeholder copy
+  /** Draw the built-in right-click menu (undo, copy, paste and the rest) with the app's own components. */
+  onDefaultMenu?: (menu: DefaultMenu) => void;
   onPaste?: (event: PasteEvent) => void;
+  onCopy?: (event: CopyEvent) => void;
+  copyOnSelect?: boolean;
+  shaderFps?: number;
   onFocus?: (focused: boolean) => void;
   onVisible?: (visible: boolean) => void;
   onEngineExit?: (error: string | null) => void;
@@ -201,6 +230,7 @@ export interface RootOptions {
   onHostClosed?: () => void;
   keyEventTypes?: boolean;
   focusClick?: boolean;
+  unfocusedHover?: boolean;
   devtools?: boolean;
   cwd?: string;
   tty?: string;
@@ -260,12 +290,15 @@ export interface PixelRoot {
   setRender(settings: RenderSettings): void;
   setLogFile(path: string | null): void;
   setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean | null): void;
   highlightTransmits(): boolean;
   // nudge resize is a ridiculous api
   nudgeResize(): void;
   queryLayout(ids?: number[]): void;
   measureBeforePaint(done: () => void): void;
   setClearColor(color: Rgba): void;
+  setCopyOnSelect(on: boolean): void;
+  setShaderFps(fps: number): void;
   requestClipboardImage(): void;
   setClipboard(text: string): void;
   setTitle(text: string): void;
@@ -301,9 +334,11 @@ interface EngineEventJson {
   key?: string;
   mods?: KeyMods;
   offset?: number | null;
+  character?: number | null;
   max?: number;
   offsetX?: number;
   maxX?: number;
+  following?: boolean;
   stuck?: boolean;
   width?: number;
   height?: number;
@@ -317,13 +352,17 @@ interface EngineEventJson {
   id?: number;
   video?: number;
   cursor?: number;
+  change?: number;
   caret?: { x: number; y: number; w: number; h: number };
   lines?: InputLine[];
   source?: string;
   request?: number;
+  selection?: { start: number; end: number } | null;
+  shader?: string;
   applyMs?: number;
   seq?: number;
   token?: number;
+  items?: DefaultMenuEntry[];
   epochMs?: number;
   deltaX?: number;
   deltaY?: number;
@@ -351,6 +390,7 @@ interface EngineEventJson {
   }>;
   counters?: Array<{ name: string; at: number; value: number }>;
   marks?: unknown[];
+  setup?: Record<string, string>;
 }
 
 function applyColors(colors: TerminalColors): void {
@@ -410,6 +450,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   applyColors(info.colors);
   bridge.engine.setKeyEventTypes(!!options.keyEventTypes);
   if (options.focusClick !== undefined) bridge.engine.setFocusClick(options.focusClick);
+  if (options.unfocusedHover !== undefined) bridge.engine.setUnfocusedHover(options.unfocusedHover);
   const askLayout = (ids?: number[]) => {
     if (ids?.length !== 0) bridge.push(APP_VIEW, { op: "queryLayout", ids });
   };
@@ -487,6 +528,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   if (devtoolsEnabled) platform.installConsoleCapture();
 
   const videos = new Map<number, Playback>();
+  let videoTimer: ReturnType<typeof setInterval> | undefined;
   let nextVideoId = 1;
   let nextSurfaceId = 1;
 
@@ -499,6 +541,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       if (typeof token === "number") {
         bridge.flush();
         bridge.push(view, { op: "resolveEvent", token, prevented });
+        bridge.flush();
+      }
+    }
+  };
+
+  const commitThenAck = (view: number, ack: "ackKey" | "ackChange", token: number | undefined, run: () => void) => {
+    try {
+      reconciler.flushSyncFromReconciler(run);
+    } finally {
+      if (typeof token === "number") {
+        bridge.flush();
+        bridge.push(view, { op: ack, token });
         bridge.flush();
       }
     }
@@ -522,16 +576,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     const view = event.view ?? APP_VIEW;
     switch (event.type) {
       case "click": {
-        try {
-          const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
-          reconciler.flushSyncFromReconciler(() => propagate(propsOf(view), event.targets ?? [], "onClick", click));
-        } finally {
-          if (typeof event.token === "number") {
-            bridge.flush();
-            bridge.push(view, { op: "ackKey", token: event.token });
-            bridge.flush();
-          }
-        }
+        commitThenAck(view, "ackKey", event.token, () => {
+          const click = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined, character: event.character ?? undefined });
+          propagate(propsOf(view), event.targets ?? [], "onClick", click);
+        });
         break;
       }
       case "clickOutside": {
@@ -540,21 +588,33 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "change": {
+        bridge.seenChanges[view].set(event.node!, event.change ?? 0);
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onChange?.(event.text!, {
-          cursor: event.cursor ?? 0,
-          ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
-          source: (event.source as ChangeSource) ?? "edit",
-          marks: (event.marks as MarkRef[] | undefined) ?? [],
-        });
+        commitThenAck(view, "ackChange", event.token, () =>
+          props?.onChange?.(event.text!, {
+            cursor: event.cursor ?? 0,
+            ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+            selection: event.selection ?? null,
+            source: (event.source as ChangeSource) ?? "edit",
+            marks: (event.marks as MarkRef[] | undefined) ?? [],
+          })
+        );
         break;
       }
       case "caret": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onCaret?.({
-          cursor: event.cursor ?? 0,
-          ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
-        });
+        reconciler.flushSyncFromReconciler(() =>
+          props?.onCaret?.({
+            cursor: event.cursor ?? 0,
+            ...(event.caret ?? { x: 0, y: 0, w: 0, h: 0 }),
+            selection: event.selection ?? null,
+          })
+        );
+        break;
+      }
+      case "shaderEnd": {
+        const props = bridge.propsById[view]?.get(event.node!);
+        props?.onShaderEnd?.(event.shader!);
         break;
       }
       case "lines": {
@@ -597,7 +657,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "scroll": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX! });
+        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX!, following: !!event.following });
         break;
       }
       case "stick": {
@@ -617,12 +677,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         });
         break;
       }
+      case "copy": {
+        const copy = propagate(propsOf(view), event.targets ?? [], "onCopy", propagatingEvent({ text: event.text ?? "", parts: (event.parts ?? []) as CopyPart[] }));
+        if (!copy.propagationStopped && view === APP_VIEW) options.onCopy?.(copy);
+        break;
+      }
       case "drag": {
         const drag = propagatingEvent({
           phase: event.phase as "start" | "move" | "end",
           x: event.x!,
           y: event.y!,
           mods: event.mods ?? { shift: false, alt: false, ctrl: false, super: false },
+          offset: event.offset ?? undefined,
         });
         propagate(propsOf(view), event.targets ?? [], "onDrag", drag);
         break;
@@ -681,7 +747,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "mouseMove": {
-        const move = propagatingEvent({ x: event.x!, y: event.y! });
+        const move = propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined });
         propagate(propsOf(view), event.targets ?? [], "onMouseMove", move);
         break;
       }
@@ -710,26 +776,18 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         break;
       }
       case "key": {
-        try {
-          reconciler.flushSyncFromReconciler(() => {
-            if (view === DEVTOOLS_VIEW) {
-              if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
-            } else {
-              options.onKey?.({
-                key: event.key!,
-                kind: event.kind as "press" | "repeat" | "release",
-                text: event.text,
-                mods: event.mods!,
-              });
-            }
-          });
-        } finally {
-          if (typeof event.token === "number") {
-            bridge.flush();
-            bridge.push(view, { op: "ackKey", token: event.token });
-            bridge.flush();
+        commitThenAck(view, "ackKey", event.token, () => {
+          if (view === DEVTOOLS_VIEW) {
+            if (devtoolsBridge() === bridge) handleDevtoolsKey(event.key!);
+          } else {
+            options.onKey?.({
+              key: event.key!,
+              kind: event.kind as "press" | "repeat" | "release",
+              text: event.text,
+              mods: event.mods!,
+            });
           }
-        }
+        });
         break;
       }
       case "nodeKey": {
@@ -746,6 +804,23 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         const nodes = event.targets ?? [];
         if (nodes.length > 0) propagate(propsOf(view), nodes, "onContextMenu", propagatingEvent({ x: event.x!, y: event.y!, offset: event.offset ?? undefined }));
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
+        break;
+      }
+      case "menu": {
+        if (view !== APP_VIEW || !options.onDefaultMenu) break;
+        const items = (event.items ?? []).filter((item) => item.separator || item.key !== "menu:devtools" || devtoolsEnabled);
+        while (items.at(-1)?.separator) items.pop();
+        const send = (key: string | null) => {
+          bridge.push(APP_VIEW, { op: "chooseMenuItem", key });
+          bridge.flush();
+        };
+        // The app usually closes its menu in the same click; run the choice once that menu is gone so Select All does not reach into it.
+        const sendAfterClose = (key: string | null) => setTimeout(() => send(key), 0);
+        if (items.length === 0) {
+          send(null);
+          break;
+        }
+        options.onDefaultMenu({ x: event.x!, y: event.y!, items, choose: (key) => sendAfterClose(key), dismiss: () => sendAfterClose(null) });
         break;
       }
       case "paste": {
@@ -808,6 +883,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
             dur: number;
             view: number;
           }> | undefined) ?? [],
+          setup: event.setup,
         });
         break;
       case "error":
@@ -860,8 +936,17 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     }
   });
 
-  if (!devtoolsEnabled || options.onRightClick) {
-    bridge.push(APP_VIEW, { op: "setDefaultMenu", on: false });
+  const menuMode = options.onRightClick ? "off" : options.onDefaultMenu ? "delegate" : devtoolsEnabled ? "draw" : "off";
+  if (menuMode !== "draw") {
+    bridge.push(APP_VIEW, { op: "setMenuMode", mode: menuMode });
+    bridge.flush();
+  }
+  if (options.copyOnSelect) {
+    bridge.push(APP_VIEW, { op: "setCopyOnSelect", on: true });
+    bridge.flush();
+  }
+  if (options.shaderFps) {
+    bridge.push(APP_VIEW, { op: "setShaderFps", fps: options.shaderFps });
     bridge.flush();
   }
 
@@ -927,6 +1012,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
+      clearInterval(videoTimer);
       bridge.engine.stop();
       stopRequeryingWhenShown();
       stopForwardingResize();
@@ -992,6 +1078,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       bridge.push(APP_VIEW, { op: "setFocusClick", on: enabled });
       bridge.flush();
     },
+    setUnfocusedHover(enabled: boolean | null) {
+      bridge.push(APP_VIEW, { op: "setUnfocusedHover", on: enabled });
+      bridge.flush();
+    },
     highlightTransmits() {
       return devtoolsStore.get().highlightTransmits;
     },
@@ -1008,6 +1098,14 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     setClearColor(color: Rgba) {
       bridge.push(APP_VIEW, { op: "setClearColor", color });
+      bridge.flush();
+    },
+    setCopyOnSelect(on: boolean) {
+      bridge.push(APP_VIEW, { op: "setCopyOnSelect", on });
+      bridge.flush();
+    },
+    setShaderFps(fps: number) {
+      bridge.push(APP_VIEW, { op: "setShaderFps", fps });
       bridge.flush();
     },
     requestClipboardImage() {
@@ -1039,9 +1137,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   registerVideoHost(engineRoot, {
     open(path, receive) {
       const id = nextVideoId++;
-      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
-        videos.delete(id),
-      );
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () => {
+        videos.delete(id);
+        if (!videos.size) clearInterval(videoTimer);
+      });
+      const poll = installedBinding()?.pollVideoEvents;
+      if (!videos.size && poll && !process.versions.electron) videoTimer = setInterval(poll, 16).unref();
       videos.set(id, playback);
       playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
       return playback;

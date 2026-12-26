@@ -3,12 +3,14 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
+import type { Page } from "./web/page";
+import { browserHost } from "./web/provider";
 import type { PageHost } from "./web/host";
 import type { PageInput } from "./web/input";
 import type { TerminalTheme } from "./web/session";
 
 export interface ViewEntry {
-  host: PageHost | null;
+  host: Page | null;
   handle: object | null;
   devtoolsEnabled: boolean;
   externalDevtools: boolean;
@@ -16,6 +18,7 @@ export interface ViewEntry {
   externalDevtoolsCursor: ((shape: PointerShape) => void) | null;
   toggleDevtools(): void;
   handleKey(event: EngineKeyEvent): boolean;
+  release(): void;
 }
 
 export interface RegistryHooks {
@@ -56,7 +59,12 @@ export class ViewRegistry {
     if (this.focused === entry) this.focused = null;
   }
 
-  *hosts(): Iterable<PageHost> {
+  *localHosts(): Iterable<PageHost> {
+    if (!browserHost) return;
+    for (const host of this.hosts()) if (host instanceof browserHost.PageHost) yield host;
+  }
+
+  *hosts(): Iterable<Page> {
     for (const view of this.views) if (view.host) yield view.host;
   }
 

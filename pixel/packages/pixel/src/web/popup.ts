@@ -1,6 +1,7 @@
+import type { SurfaceSink } from "../react/surface";
 import { nativeImage } from "electron";
 import type { BrowserWindow } from "electron";
-import type { PointerShape, Surface } from "../react";
+import type { PointerShape } from "../react";
 import { cursorShapeFor } from "./cursor";
 import { PageInput } from "./input";
 import { scaleZoom, stepZoom } from "./zoom";
@@ -19,7 +20,7 @@ export class PopupWindow {
   cursorShape: PointerShape = "default";
   onCursorChange: (() => void) | null = null;
   private readonly window: BrowserWindow;
-  private readonly surface: Surface;
+  private surface: SurfaceSink | null;
   private readonly onChange: () => void;
   private readonly renderScale: number;
   private stateValue: PopupState;
@@ -31,7 +32,7 @@ export class PopupWindow {
 
   constructor(
     window: BrowserWindow,
-    surface: Surface,
+    surface: SurfaceSink | null,
     size: { width: number; height: number },
     renderScale: number,
     scale: () => number,
@@ -79,7 +80,7 @@ export class PopupWindow {
     );
     window.on("closed", () => {
       this.destroyed = true;
-      this.surface.clear();
+      this.surface?.clear();
       onClosed();
     });
     void this.startStreaming(size, renderScale).catch(() => {});
@@ -120,8 +121,15 @@ export class PopupWindow {
     this.syncScreencast(streamed);
   }
 
+  setSurface(surface: SurfaceSink | null) {
+    if (this.destroyed) return;
+    const streamed = this.streams();
+    this.surface = surface;
+    this.syncScreencast(streamed);
+  }
+
   private streams(): boolean {
-    return this.visible && this.terminalVisible;
+    return this.visible && this.terminalVisible && this.surface !== null;
   }
 
   private syncScreencast(streamed: boolean) {
@@ -151,7 +159,7 @@ export class PopupWindow {
       const image = nativeImage.createFromBuffer(Buffer.from(frame.data, "base64"));
       if (image.isEmpty()) return;
       const dims = image.getSize();
-      this.surface.present({ bgra: image.toBitmap(), width: dims.width, height: dims.height });
+      this.surface?.present({ bgra: image.toBitmap(), width: dims.width, height: dims.height });
     });
     await this.cdp("Page.enable");
     await this.cdp("Emulation.setDeviceMetricsOverride", {

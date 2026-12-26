@@ -7,6 +7,9 @@ import termios
 
 master, slave = os.openpty()
 fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+# On macOS a terminal stops working when the process that owns it exits, so own it here like a shell would.
+os.setsid()
+fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
 sys.stdout.write(os.ttyname(slave) + "\n")
 sys.stdout.flush()
 out = sys.stdout.buffer

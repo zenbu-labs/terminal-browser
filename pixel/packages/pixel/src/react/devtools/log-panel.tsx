@@ -181,7 +181,7 @@ export function LogPanel(props: { rem: number }) {
       <Divider />
       <Box
         ref={list}
-        style={{ flexDirection: "column", flexGrow: 1, flexBasis: 0, overflow: "scroll" }}
+        style={{ flexDirection: "column", flexGrow: 1, flexBasis: 0, overflow: "scroll", scrollAnchor: "end" }}
         onScroll={(e) => {
           follow.current = e.offset >= e.max - 2;
         }}

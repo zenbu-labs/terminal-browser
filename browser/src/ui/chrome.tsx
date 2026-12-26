@@ -199,8 +199,8 @@ export function Chrome({
         <Box
           style={{
             position: "absolute",
-            inset: { top: layout.page.y - layout.frame, left: layout.page.x - layout.frame },
-            width: Math.round(Math.min(1, progress) * (layout.page.width + layout.frame * 2)),
+            inset: { top: layout.page.y - layout.frame, left: layout.page.x },
+            width: Math.round(Math.min(1, progress) * layout.page.width),
             height: Math.max(layout.frame, layout.stroke),
             background: theme.accent,
             pointerEvents: "none",
@@ -582,6 +582,7 @@ function BrowserTabContents({
           key={tab.id}
           ref={tab.ref}
           src={tab.url}
+          page={tab.page ?? undefined}
           hidden={!tab.active || coveredByReview}
           autoFocus={tab.active}
           devtools={false}

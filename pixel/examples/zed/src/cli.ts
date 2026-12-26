@@ -23,19 +23,12 @@ function targetFolder(arg: string | undefined): string {
 }
 
 function spawnDaemon(): void {
-  const library = path.dirname(require.resolve("@zenbu-labs/pixel/package.json"));
-  const dist = path.join(library, "electron", "dist");
-  const electron =
-    process.platform === "darwin"
-      ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel")
-      : path.join(dist, "pixel");
-  const bootstrap = path.join(library, "dist", "bootstrap.js");
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") && key !== "ELECTRON_RUN_AS_NODE"),
+    Object.entries(process.env).filter(([key]) => (!key.startsWith("PIXEL_") || key === "PIXEL_ELECTRON_APP") && key !== "ELECTRON_RUN_AS_NODE"),
   );
   fs.mkdirSync(STATE_DIR, { recursive: true });
   const log = fs.openSync(path.join(STATE_DIR, "daemon.log"), "a");
-  const child = spawn(electron, [bootstrap, path.join(__dirname, "daemon.js")], {
+  const child = spawn(process.execPath, [path.join(__dirname, "daemon.js")], {
     detached: true,
     stdio: ["ignore", log, log],
     env,
@@ -55,6 +48,7 @@ async function daemon(): Promise<net.Socket> {
   try {
     return await connect();
   } catch {}
+  await require("../../check-browser.cjs")();
   spawnDaemon();
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
@@ -106,7 +100,7 @@ async function main(): Promise<number> {
         }
       }),
     );
-    socket.on("close", () => resolve(0));
+    socket.on("close", () => resolve(1));
     socket.on("error", () => resolve(1));
     process.on("SIGWINCH", () => send({ cmd: "resize" }));
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {

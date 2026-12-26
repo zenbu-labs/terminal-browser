@@ -1,7 +1,6 @@
 use std::ops::Range;
 use std::time::Instant;
 
-use crate::text_metrics::measure_marked;
 use crate::selection::{
     ClickGesture, ClickTracker, DocPos, DocSelection, line_end, line_range_at, line_start,
     next_char, next_word_boundary, prev_char, prev_word_boundary, word_range_at,
@@ -282,6 +281,18 @@ impl DocSelectionState {
         true
     }
 
+    pub(crate) fn restore(&mut self, doc: &impl DocLayout, saved: DocSelection, scope: Option<NodeId>) -> bool {
+        let valid = |pos: DocPos| doc.text_of(pos.node).is_some_and(|t| t.is_char_boundary(pos.offset));
+        if !valid(saved.anchor) || !valid(saved.focus) {
+            return false;
+        }
+        self.selection = Some(saved);
+        self.selecting = false;
+        self.goal_x = None;
+        self.scope = scope;
+        true
+    }
+
     pub(crate) fn collapse(&mut self, doc: &impl DocLayout) -> (bool, bool) {
         let had = self.range(doc).is_some();
         let changed = self.selection.take().is_some();
@@ -289,6 +300,28 @@ impl DocSelectionState {
         self.goal_x = None;
         self.scope = None;
         (had, changed)
+    }
+
+    pub(crate) fn retext(&mut self, doc: &impl DocLayout, id: NodeId, old: &str, new: &str) {
+        let same = |pos: &DocPos| {
+            pos.node != id
+                || (new.is_char_boundary(pos.offset)
+                    && old.get(..pos.offset).is_some_and(|before| new.starts_with(before)))
+        };
+        let ends_here = |sel: &DocSelection| {
+            let other = if sel.anchor.node == id { sel.focus } else { sel.anchor };
+            other.node == id || doc.order_of(other.node) < doc.order_of(id)
+        };
+        let selection = self.selection.is_none_or(|sel| {
+            (sel.anchor.node != id && sel.focus.node != id)
+                || (ends_here(&sel) && same(&sel.anchor) && same(&sel.focus))
+        });
+        let press = self.cell_press.is_none_or(|press| {
+            same(&press.at) && same(&press.cell.start) && same(&press.cell.end)
+        });
+        if !(selection && press) {
+            self.invalidate(id);
+        }
     }
 
     pub(crate) fn invalidate(&mut self, id: NodeId) {
@@ -410,7 +443,7 @@ impl DocSelectionState {
         let lines = wrap_lines(text, font, px, geometry.max_width, marks);
         let line = line_of_offset(&lines, focus.offset);
         let line_h = line_height(font, px);
-        let local_x = measure_marked(font, text, lines[line].start..focus.offset, px, marks);
+        let local_x = crate::text_metrics::measure_within(font, text, lines[line].start..focus.offset, lines[line].end, px, marks);
         let goal_x = self.goal_x.unwrap_or(geometry.origin.0 + local_x);
         let within = if up { line > 0 } else { line + 1 < lines.len() };
         let target = if within {

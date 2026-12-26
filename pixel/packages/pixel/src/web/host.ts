@@ -1,5 +1,6 @@
+import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, WheelEvent } from "../react";
 import {
   allowClipboardRead,
   onDownloadFor,
@@ -21,14 +22,12 @@ import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
 import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
-import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
+import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
 
-export const QUIT_URL = "pixel://quit";
-
-export type OpenWindowDecision = "popup" | "deny" | "navigate";
-export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
+export type { OpenWindowDecision, OpenWindowPolicy } from "./policy";
 
 type UnloadAction =
   | { kind: "navigate"; url: string }
@@ -36,15 +35,6 @@ type UnloadAction =
   | { kind: "forward" }
   | { kind: "reload" }
   | { kind: "close" };
-
-export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
-  return details.disposition === "new-window" ? "popup" : "navigate";
-}
-
-export function decideOpenWindow(policy: OpenWindowPolicy | undefined, details: Electron.HandlerDetails) {
-  if (typeof policy === "function") return policy(details);
-  return policy ?? defaultOpenWindow(details);
-}
 
 type ReservedWindowOptions = "width" | "height" | "useContentSize" | "show" | "paintWhenInitiallyHidden" | "webPreferences";
 type ReservedWebPreferences = "offscreen" | "disableDialogs" | "backgroundThrottling";
@@ -84,6 +74,11 @@ function windowOptions(
   };
 }
 
+export interface PageSurfaces {
+  page: SurfaceSink;
+  popup: SurfaceSink;
+}
+
 export interface HostOptions {
   url: string;
   background: string;
@@ -93,11 +88,10 @@ export interface HostOptions {
 }
 
 export class PageHost {
-  readonly surface: Surface;
-  private readonly popupSurface: Surface;
+  private surfaces: PageSurfaces | null = null;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
-  private readonly onState: (state: WebViewState) => void;
+  onState: ((state: WebViewState) => void) | null = null;
   private renderScale: number;
   private layout: SurfaceLayout;
   private state: WebViewState;
@@ -122,7 +116,8 @@ export class PageHost {
   private terminalVisible = true;
   private framePinned = false;
   private wholeSurfaceNext = true;
-  private readonly bitmaps: BitmapPresenter;
+  private bitmaps: BitmapPresenter | null = null;
+  private screenSize: ScreenSize | null = null;
   private lastFrameSize: { width: number; height: number } | null = null;
   onFrameSubmitted: (() => void) | null = null;
   cursorShape: PointerShape = "default";
@@ -149,21 +144,11 @@ export class PageHost {
   onContextMenu: ((params: Electron.ContextMenuParams) => void) | null = null;
   onClosed: (() => void) | null = null;
 
-  constructor(
-    surface: Surface,
-    popupSurface: Surface,
-    layout: SurfaceLayout,
-    options: HostOptions,
-    onState: (state: WebViewState) => void,
-  ) {
+  constructor(layout: SurfaceLayout, options: HostOptions) {
     this.clipboardRead = options.clipboardRead;
     this.browserWindowOptions = options.browserWindowOptions;
-    this.surface = surface;
-    this.bitmaps = new BitmapPresenter(surface);
-    this.popupSurface = popupSurface;
     this.background = options.background;
     this.layout = layout;
-    this.onState = onState;
     this.renderScale = renderScaleFor(layout);
     this.state = initialWebViewState(options.url);
     const size = this.contentSize(layout);
@@ -199,6 +184,11 @@ export class PageHost {
     screen.on("display-metrics-changed", this.onDisplayChange);
     this.window.webContents.on("paint", (event, dirtyRect, image) => {
       const shmFrame = event.softwareFrame;
+      if (!this.surfaces || !this.bitmaps) {
+        event.texture?.release();
+        shmFrame?.release();
+        return;
+      }
       const size = event.texture
         ? {
             width: event.texture.textureInfo.codedSize.width,
@@ -213,7 +203,7 @@ export class PageHost {
       const presented =
         event.texture || shmFrame
           ? presentPaint(
-              this.surface,
+              this.surfaces.page,
               event.texture,
               shmFrame,
               image,
@@ -286,11 +276,75 @@ export class PageHost {
       });
     }
     else void this.window.loadURL(options.url);
-    this.onState(this.state);
+  }
+
+  get closed(): boolean {
+    return this.stopped;
+  }
+
+  get currentState(): WebViewState {
+    return this.state;
+  }
+
+  show(surfaces: PageSurfaces) {
+    if (this.stopped) return;
+    this.surfaces = surfaces;
+    this.bitmaps = new BitmapPresenter(surfaces.page);
+    this.wholeSurfaceNext = true;
+    this.lastFrameSize = null;
+    for (const popup of this.popups) popup.setSurface(surfaces.popup);
+    void this.emulateScreen(null);
+    this.window.webContents.startPainting();
+    this.applyFrameRate();
+    this.window.webContents.invalidate();
+  }
+
+  /** The page keeps running without a view: it stops painting, but stays visible and focused. */
+  hide(screenSize: ScreenSize | null) {
+    if (this.stopped) return;
+    this.devtools?.close();
+    for (const popup of this.popups) popup.setSurface(null);
+    this.surfaces?.page.close();
+    this.surfaces = null;
+    this.bitmaps = null;
+    this.window.webContents.stopPainting();
+    this.framePinned = false;
+    this.setTerminalVisible(true);
+    this.setVisible(true);
+    this.applyFrameRate();
+    void this.focusContent();
+    void this.emulateScreen(screenSize);
+  }
+
+  private async emulateScreen(size: ScreenSize | null) {
+    if (this.screenSize === size) return;
+    this.screenSize = size;
+    await this.attachCdp().catch(() => {});
+    if (this.stopped || this.screenSize !== size) return;
+    const applied = size
+      ? this.cdp("Emulation.setDeviceMetricsOverride", {
+          width: 0,
+          height: 0,
+          deviceScaleFactor: 0,
+          mobile: false,
+          screenWidth: size.width,
+          screenHeight: size.height,
+        })
+      : this.cdp("Emulation.clearDeviceMetricsOverride");
+    await applied.catch(() => {});
   }
 
   get webContents(): Electron.WebContents {
     return this.window.webContents;
+  }
+
+  executeJavaScript(source: string) {
+    return this.webContents.executeJavaScript(source);
+  }
+
+  restartPainting() {
+    this.webContents.stopPainting();
+    this.webContents.startPainting();
   }
 
   setAudioMuted(muted: boolean) {
@@ -317,7 +371,7 @@ export class PageHost {
     this.layout = layout;
     this.renderScale = renderScaleFor(layout);
     if (!sizeChanged) return;
-    if (!options?.keepFrame) this.surface.clear();
+    if (!options?.keepFrame) this.surfaces?.page.clear();
     const size = this.contentSize(layout);
     this.window.setContentSize(size.width, size.height, false);
   }
@@ -524,7 +578,7 @@ export class PageHost {
     return this.setFocusEmulation(true).catch(() => {});
   }
 
-  openDevtools(surface: Surface, layout: SurfaceLayout, dock: DevtoolsDock) {
+  openDevtools(surface: SurfaceSink, layout: SurfaceLayout, dock: DevtoolsDock) {
     if (this.devtools || this.stopped) return;
     const devtools = new DevtoolsWindow(
       this.window.webContents,
@@ -645,7 +699,7 @@ export class PageHost {
     screen.off("display-added", this.onDisplayChange);
     screen.off("display-removed", this.onDisplayChange);
     screen.off("display-metrics-changed", this.onDisplayChange);
-    this.surface.close();
+    this.surfaces?.page.close();
   }
 
   private readonly onWindowClosed = () => {
@@ -695,7 +749,7 @@ export class PageHost {
 
   private updateState(update: Partial<WebViewState>) {
     this.state = { ...this.state, ...update };
-    this.onState(this.state);
+    this.onState?.(this.state);
   }
 
   private quitLink(url: string): boolean {
@@ -747,7 +801,7 @@ export class PageHost {
     child.webContents.on("did-create-window", (grandchild) => this.adoptPopup(grandchild));
     const popup = new PopupWindow(
       child,
-      this.popupSurface,
+      this.surfaces?.popup ?? null,
       size,
       this.renderScale,
       () => this.layout.scale,

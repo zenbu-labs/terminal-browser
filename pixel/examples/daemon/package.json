@@ -1,6 +1,7 @@
 {
   "name": "daemon",
   "private": true,
+  "pixel": { "webview": "required", "sandbox": true },
   "main": "dist/daemon.js",
   "bin": {
     "daemon-example": "dist/cli.js"

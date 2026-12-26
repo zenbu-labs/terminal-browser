@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use crate::text_metrics::{char_advance, measure_marked};
+use crate::text_metrics::{char_advance, kern_after, measure_marked};
 use crate::text_input::Mark;
 
 pub const WRAP_SLACK: f32 = 1.0;
@@ -53,10 +53,13 @@ fn wrap_logical_line(
             .checked_add(cursor)
             .expect("in bounds");
         let word_w = measure_marked(font, text, cursor..word_end, px, marks);
-        if pen > 0.0 && pen + word_w > max_width {
+        let joint = if pen > 0.0 { text[line_start..cursor].chars().next_back().map_or(0.0, |before| kern_after(font, before, text[cursor..].chars().next(), px)) } else { 0.0 };
+        if pen > 0.0 && pen + joint + word_w > max_width {
             out.push(line_start..cursor);
             line_start = cursor;
             pen = 0.0;
+        } else {
+            pen += joint;
         }
         if pen == 0.0 && word_w > max_width {
             pen = break_long_word(
@@ -106,15 +109,19 @@ fn break_long_word(
     out: &mut Vec<Range<usize>>,
 ) -> f32 {
     let mut pen = 0.0f32;
+    let mut previous: Option<char> = None;
     for (i, c) in text[word.clone()].char_indices() {
         let at = word.start + i;
         let advance = char_advance(font, c, at, px, marks);
-        if pen > 0.0 && pen + advance > max_width {
+        let kern = previous.map_or(0.0, |previous| kern_after(font, previous, Some(c), px));
+        if pen > 0.0 && pen + kern + advance > max_width {
             out.push(*line_start..at);
             *line_start = at;
-            pen = 0.0;
+            pen = advance;
+        } else {
+            pen += kern + advance;
         }
-        pen += advance;
+        previous = Some(c);
     }
     pen
 }

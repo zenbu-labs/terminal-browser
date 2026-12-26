@@ -10,7 +10,7 @@ use objc2_av_foundation::{
     AVMediaTypeAudio, AVMediaTypeVideo, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput,
     AVPlayerTimeControlStatus, AVURLAsset, AVVideoComposition,
 };
-use objc2_core_foundation::CFString;
+use objc2_core_foundation::{CFRunLoop, CFString, kCFRunLoopDefaultMode};
 use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
@@ -33,6 +33,12 @@ const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     fn CACurrentMediaTime() -> f64;
+}
+
+pub fn poll_video_events() {
+    if MainThreadMarker::new().is_some() {
+        unsafe { CFRunLoop::run_in_mode(kCFRunLoopDefaultMode, 0.0, false) };
+    }
 }
 
 fn engine_thread() -> MainThreadMarker {
@@ -82,12 +88,17 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     let mtm = engine_thread();
     let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) };
     let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, mtm) };
+    // An output added just after playback starts can stop giving frames about a second in, so add it before anything can play.
+    let output = video_output(None);
+    unsafe { item.addOutput(&output) };
     let player = unsafe { AVPlayer::playerWithPlayerItem(Some(&item), mtm) };
     Ok(Box::new(AvPlayer {
         asset,
         item,
         player,
-        output: None,
+        output,
+        output_size: None,
+        on_screen: false,
         info: None,
         playing: false,
         rate: 1.0,
@@ -105,7 +116,9 @@ struct AvPlayer {
     asset: Retained<AVURLAsset>,
     item: Retained<AVPlayerItem>,
     player: Retained<AVPlayer>,
-    output: Option<(Retained<AVPlayerItemVideoOutput>, (u32, u32))>,
+    output: Retained<AVPlayerItemVideoOutput>,
+    output_size: Option<(u32, u32)>,
+    on_screen: bool,
     info: Option<Info>,
     playing: bool,
     rate: f64,
@@ -131,29 +144,29 @@ impl AvPlayer {
         self.info.is_some_and(|info| self.current_ms() >= info.duration_ms - 1.0)
     }
 
-    fn attach_output(&mut self, width: u32, height: u32) {
-        let format = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_32BGRA);
-        let w = NSNumber::numberWithUnsignedInt(width);
-        let h = NSNumber::numberWithUnsignedInt(height);
-        let iosurface = NSDictionary::<NSString, AnyObject>::new();
-        let keys: [&NSString; 4] = unsafe {
-            [
-                ns(kCVPixelBufferPixelFormatTypeKey),
-                ns(kCVPixelBufferWidthKey),
-                ns(kCVPixelBufferHeightKey),
-                ns(kCVPixelBufferIOSurfacePropertiesKey),
-            ]
-        };
-        let values: [&AnyObject; 4] = [&format, &w, &h, &iosurface];
-        let attributes = NSDictionary::from_slices(&keys, &values);
-        let output = unsafe {
-            AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes))
-        };
-        unsafe { self.item.addOutput(&output) };
-        if let Some((old, _)) = self.output.replace((output, (width, height))) {
-            unsafe { self.item.removeOutput(&old) };
+    fn replace_output(&mut self, size: (u32, u32)) {
+        let output = video_output(Some(size));
+        unsafe {
+            self.item.addOutput(&output);
+            self.item.removeOutput(&self.output);
         }
+        self.output = output;
+        self.output_size = Some(size);
     }
+}
+
+fn video_output(size: Option<(u32, u32)>) -> Retained<AVPlayerItemVideoOutput> {
+    let format = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_32BGRA);
+    let iosurface = NSDictionary::<NSString, AnyObject>::new();
+    let mut keys: Vec<&NSString> = unsafe { vec![ns(kCVPixelBufferPixelFormatTypeKey), ns(kCVPixelBufferIOSurfacePropertiesKey)] };
+    let mut values: Vec<&AnyObject> = vec![&format, &iosurface];
+    let size = size.map(|(width, height)| (NSNumber::numberWithUnsignedInt(width), NSNumber::numberWithUnsignedInt(height)));
+    if let Some((width, height)) = &size {
+        keys.extend(unsafe { [ns(kCVPixelBufferWidthKey), ns(kCVPixelBufferHeightKey)] });
+        values.extend([width as &AnyObject, height as &AnyObject]);
+    }
+    let attributes = NSDictionary::from_slices(&keys, &values);
+    unsafe { AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes)) }
 }
 
 pub(crate) fn ns(key: &CFString) -> &NSString {
@@ -180,7 +193,7 @@ impl Player for AvPlayer {
             }
             self.info = Some(info);
         }
-        if self.seek.as_ref().is_some_and(|seek| seek.started.elapsed() > SEEK_GIVE_UP || self.output.is_none()) {
+        if self.seek.as_ref().is_some_and(|seek| seek.started.elapsed() > SEEK_GIVE_UP || !self.on_screen) {
             self.seek = None;
         }
         if self.seek.is_none()
@@ -254,25 +267,22 @@ impl Player for AvPlayer {
     }
 
     fn set_frame_size(&mut self, size: Option<(u32, u32)>) {
-        match size {
-            Some(size) if self.output.as_ref().is_some_and(|(_, current)| *current == size) => {}
-            Some((width, height)) => {
-                self.attach_output(width, height);
-                if !self.playing && self.seek.is_none() {
-                    let now = self.current_ms();
-                    self.seek(now, Tolerance::Exact);
-                }
-            }
-            None => {
-                if let Some((old, _)) = self.output.take() {
-                    unsafe { self.item.removeOutput(&old) };
-                }
-            }
+        let appeared = size.is_some() && !self.on_screen;
+        self.on_screen = size.is_some();
+        let Some(size) = size else { return };
+        let current = self.output_size.or(self.info.map(|info| (info.width, info.height)));
+        let resized = current != Some(size);
+        if resized {
+            self.replace_output(size);
+        }
+        if (appeared || resized) && !self.playing && self.seek.is_none() {
+            let now = self.current_ms();
+            self.seek(now, Tolerance::Exact);
         }
     }
 
     fn take_frame(&mut self, read: &mut dyn FnMut(Frame<'_>)) -> bool {
-        let Some((output, _)) = &self.output else { return false };
+        let output = &self.output;
         let now = unsafe { output.itemTimeForHostTime(CACurrentMediaTime()) };
         if !unsafe { output.hasNewPixelBufferForItemTime(now) } {
             return false;

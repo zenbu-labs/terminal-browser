@@ -5,7 +5,7 @@
     "build": "pnpm -r build",
     "browser": "node scripts/dev.mjs",
     "types": "scripts/plugin-types.sh",
-    "postinstall": "scripts/plugin-types.sh --if-missing",
+    "postinstall": "node pixel/packages/pixel/scripts/postinstall.mjs && scripts/plugin-types.sh --if-missing",
     "build:dist": "scripts/release.sh \"local-$(git rev-parse --short HEAD)\"",
     "install:dist": "scripts/install-local.sh",
     "dist": "pnpm build:dist && pnpm install:dist",

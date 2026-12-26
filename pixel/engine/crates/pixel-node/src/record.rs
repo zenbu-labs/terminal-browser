@@ -192,7 +192,13 @@ enum Markup {
         #[serde(rename = "fontPx")]
         font_px: f32,
         color: String,
+        #[serde(default = "scrim_default")]
+        scrim: bool,
     },
+}
+
+fn scrim_default() -> bool {
+    true
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -310,7 +316,8 @@ impl Frames {
         let reader = image::ImageReader::open(path)
             .and_then(|reader| reader.with_guessed_format())
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        if reader.format().is_some() {
+        let animated = reader.format() == Some(image::ImageFormat::Gif) && pixel_video::frame_times(path).is_ok_and(|times| times.len() > 1);
+        if reader.format().is_some() && !animated {
             let image = reader.decode().map_err(|e| format!("{}: {e}", path.display()))?;
             let mut image = image.into_rgba8();
             premultiply(&mut image);
@@ -339,7 +346,8 @@ impl Frames {
             }
             Self::Video(video) => {
                 let still = video.shown_at(index)?;
-                bgra_to_rgba(&still.bgra, rgba);
+                rgba.clear();
+                rgba.extend(still.bgra.chunks_exact(4).flat_map(|px| [px[2], px[1], px[0], px[3]]));
                 Ok((still.width, still.height))
             }
         }
@@ -922,11 +930,12 @@ fn composite(canvas: &mut Canvas, objects: &[Markup], font: &pixel_core::fonts::
                 pos,
                 font_px,
                 color,
+                scrim,
             } => {
                 let Some(metrics) = font.horizontal_line_metrics(*font_px) else {
                     continue;
                 };
-                if !text.is_empty() {
+                if *scrim && !text.is_empty() {
                     draw_text_scrim(canvas, text, *pos, *font_px, &metrics, font);
                 }
                 let mut baseline = pos.y + metrics.ascent;

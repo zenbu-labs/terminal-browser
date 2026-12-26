@@ -46,21 +46,26 @@
       "types": "./dist/pair/index.d.ts",
       "default": "./dist/pair/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    }
   },
   "files": [
     "dist",
     "scripts/postinstall.mjs",
-    "scripts/apparmor.sh"
+    "scripts/apparmor.sh",
+    "electron/electron.d.ts"
   ],
   "config": {
     "electron": "45.5.0"
   },
   "scripts": {
-    "postinstall": "node scripts/postinstall.mjs",
     "build": "tsc -p tsconfig.json",
     "build:native": "node scripts/build-native.mjs",
     "typecheck": "tsc --noEmit",
+    "test:browser": "npm run build && node --test test/webview-process.js",
     "test": "npm run build && node --test \"test/*.test.js\""
   },
   "dependencies": {

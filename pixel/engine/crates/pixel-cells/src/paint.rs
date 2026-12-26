@@ -232,6 +232,11 @@ impl ScenePainter<'_> {
                     self.clips.pop();
                 }
             }
+            Op::Shader(run) => {
+                for op in &run.source {
+                    self.op(op);
+                }
+            }
             Op::Rect { rect, color, .. } => self.fill_rect(*rect, *color, false),
             Op::Selection { rect, color } => self.fill_rect(*rect, *color, true),
             Op::Rule { rect, color } => self.rule(*rect, *color),
@@ -248,8 +253,10 @@ impl ScenePainter<'_> {
                 }
             }
             Op::Icon(icon) => {
-                if let Some(glyph) = &icon.glyph {
-                    self.label(icon.rect, glyph, icon.path.stroke.color);
+                let visible = |color: &[u8; 4]| color[3] > 0;
+                let color = icon.path.stroke.as_ref().map(|stroke| stroke.color).filter(visible).or(icon.path.fill.filter(visible));
+                if let (Some(glyph), Some(color)) = (&icon.glyph, color) {
+                    self.label(icon.rect, glyph, color);
                 }
             }
             Op::Image(image) => match (&image.glyph, image.status) {

@@ -99,6 +99,13 @@ pub enum ScrollAnchor {
     End,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum ScrollFollow {
+    #[default]
+    Snap,
+    Smooth(f32),
+}
+
 /**
  * hm, not sure if we want an explicit inset api
  */
@@ -304,6 +311,7 @@ pub struct Style {
     pub overflow_x: Overflow,
     pub layout: Layout,
     pub scroll_anchor: ScrollAnchor,
+    pub scroll_follow: ScrollFollow,
     pub justify_content: Option<Justify>,
     pub align_items: Option<Align>,
     pub background: Option<Paint>,
@@ -354,6 +362,7 @@ impl Default for Style {
             overflow_x: Overflow::default(),
             layout: Layout::default(),
             scroll_anchor: ScrollAnchor::default(),
+            scroll_follow: ScrollFollow::default(),
             justify_content: None,
             align_items: None,
             background: None,

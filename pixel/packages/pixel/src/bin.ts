@@ -5,10 +5,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { appExecutable } from "./app-executable";
+import { appSettings } from "./app-settings";
+import { browserSupport } from "./browser";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
-import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
 import type { GraphicsSupport } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
@@ -49,33 +49,6 @@ function resetTerminal(tty: string | undefined) {
     execFileSync("stty", ["sane"], { stdio: [fd, "ignore", "ignore"] });
   } catch {}
   if (fd !== 1) fs.closeSync(fd);
-}
-
-function appDir(entry: string): string {
-  for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
-    if (path.dirname(dir) === dir) return path.dirname(entry);
-  }
-}
-
-function electronBinary(): string {
-  const override = process.env.PIXEL_ELECTRON_APP;
-  if (override) {
-    try {
-      return appExecutable(override);
-    } catch (error) {
-      fail((error as Error).message);
-    }
-  }
-  const dist = path.resolve(__dirname, "..", "electron", "dist");
-  if (!fs.existsSync(path.join(dist, ".zenbu-electron-sha256"))) {
-    fail(
-      "the patched electron build is not installed. Run `node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs` (npm normally runs it for you on install).",
-    );
-  }
-  return process.platform === "darwin"
-    ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel")
-    : path.join(dist, "pixel");
 }
 
 function logFile(appDir: string): string {
@@ -139,29 +112,17 @@ async function main(): Promise<number> {
   let renderer = process.env[RENDERER_ENV];
   if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
-  const electron = electronBinary();
-  const chromiumArgs: string[] = [];
-  if (process.platform === "linux") {
-    let sandboxError = linuxSandboxError(electron);
-    if (sandboxError) {
-      apparmorSetup(electron);
-      sandboxError = linuxSandboxError(electron);
-    }
-    if (sandboxError) fail(sandboxError);
-    // headless ozone reports a 1x1 screen unless told otherwise:
-    // https://source.chromium.org/chromium/chromium/src/+/refs/tags/150.0.7871.212:ui/ozone/platform/headless/headless_screen.cc;l=37-46
-    if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-      chromiumArgs.push("--ozone-platform=headless", "--screen-info={8192x8192}");
-    }
+  const { dir, name, settings } = appSettings(entry);
+  if (settings.webview === "required") {
+    const support = browserSupport({ sandbox: settings.sandbox });
+    if (!support.available) fail(support.message);
   }
-
   const launcher: ResumeLauncher = {
     pid: process.pid,
     command: [process.execPath, path.resolve(process.argv[1]!), entry, "--"],
     cwd: process.cwd(),
   };
-  const bootstrap = path.join(__dirname, "bootstrap.js");
-  const log = logFile(appDir(entry));
+  const log = logFile(dir);
 
   let child: ChildProcess | null = null;
   let terminalClosed = false;
@@ -184,11 +145,13 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    env.PIXEL_BROWSER_SANDBOX = settings.sandbox ? "1" : "0";
+    env.PIXEL_BROWSER_NAME ??= name;
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
     else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;
     const stderr = fs.openSync(log, "a");
-    const spawned = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs], {
+    const spawned = spawn(process.execPath, [entry, ...launchArgs], {
       stdio: [streamed ? "ignore" : "inherit", streamed ? "ignore" : "inherit", stderr, "pipe"],
       env,
     });
@@ -197,7 +160,7 @@ async function main(): Promise<number> {
     spawned.stdio[RELAUNCH_FD]?.on("data", (chunk: Buffer) => (requested += chunk.toString("utf8")));
     const code = await new Promise<number>((resolve) => {
       spawned.on("error", (error) => {
-        process.stderr.write(`pixel: could not start electron: ${error.message}\n`);
+        process.stderr.write(`pixel: could not start app: ${error.message}\n`);
         resolve(1);
       });
       spawned.on("close", (code, signal) => {

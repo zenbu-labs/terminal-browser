@@ -101,6 +101,7 @@ struct Builder {
     row: Option<Vec<MarkdownCell>>,
     cell_images: Vec<MarkdownImage>,
     aligns: Vec<String>,
+    html_block: Option<(String, std::ops::Range<usize>)>,
 }
 
 impl Builder {
@@ -121,8 +122,11 @@ impl Builder {
         let Some(kind) = self.kind.take() else {
             return;
         };
-        let text = std::mem::take(&mut self.text);
-        let spans = std::mem::take(&mut self.spans);
+        let mut text = std::mem::take(&mut self.text);
+        let mut spans = std::mem::take(&mut self.spans);
+        if kind == "paragraph" || kind == "heading" {
+            drop_trailing_newlines(&mut text, &mut spans);
+        }
         let level = std::mem::take(&mut self.level);
         let language = std::mem::take(&mut self.language);
         let item_start = std::mem::take(&mut self.item_start);
@@ -228,6 +232,67 @@ impl Builder {
     }
 }
 
+fn drop_trailing_newlines(text: &mut String, spans: &mut Vec<MarkdownSpan>) {
+    let kept = text.trim_end_matches('\n').len();
+    text.truncate(kept);
+    let kept = kept as u32;
+    spans.retain(|span| span.start < kept);
+    for span in spans.iter_mut() {
+        span.end = span.end.min(kept);
+    }
+}
+
+fn is_line_break_tag(tag: &str) -> bool {
+    let after_name = tag[1..].trim_start_matches(|c: char| c.is_ascii_alphanumeric());
+    let name = &tag[1..tag.len() - after_name.len()];
+    name.eq_ignore_ascii_case("br") && after_name.starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+}
+
+fn html_comment_len(html: &str) -> Option<usize> {
+    let body = html.strip_prefix("<!--")?;
+    for empty in ["<!-->", "<!--->"] {
+        if html.starts_with(empty) {
+            return Some(empty.len());
+        }
+    }
+    Some(body.find("-->").map_or(html.len(), |end| 4 + end + 3))
+}
+
+fn tag_len(html: &str) -> Option<usize> {
+    let first = html[1..].chars().next()?;
+    if !(first.is_ascii_alphabetic() || first == '/') {
+        return None;
+    }
+    let mut quote = None;
+    for (at, c) in html.char_indices().skip(1) {
+        match (quote, c) {
+            (None, '"' | '\'') => quote = Some(c),
+            (Some(open), _) if c == open => quote = None,
+            (None, '>') => return Some(at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn line_break_tags_to_newlines(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let len = html_comment_len(rest).or_else(|| tag_len(rest)).unwrap_or(1);
+        let piece = &rest[..len];
+        match len > 1 && is_line_break_tag(piece) {
+            true => out.push('\n'),
+            false => out.push_str(piece),
+        }
+        rest = &rest[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn heading_level(level: HeadingLevel) -> u32 {
     match level {
         HeadingLevel::H1 => 1,
@@ -309,6 +374,7 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                 Tag::Strikethrough => b.strike += 1,
                 Tag::Link { dest_url, .. } => b.links.push(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => b.image = Some(dest_url.to_string()),
+                Tag::HtmlBlock => b.html_block = Some((String::new(), range.clone())),
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -356,6 +422,14 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
                 TagEnd::Link => {
                     b.links.pop();
                 }
+                TagEnd::HtmlBlock => {
+                    if let Some((html, range)) = b.html_block.take() {
+                        let html = line_break_tags_to_newlines(&html);
+                        if !html.trim().is_empty() {
+                            b.push_text(&html, false, &range);
+                        }
+                    }
+                }
                 TagEnd::Image => {
                     if let Some(src) = b.image.take() {
                         let alt = std::mem::take(&mut b.image_alt);
@@ -374,7 +448,11 @@ pub fn parse_markdown(source: String, streaming: Option<bool>) -> Vec<MarkdownBl
             Event::Code(t) => b.push_text(&t, true, &range),
             Event::SoftBreak => b.push_text(" ", false, &range),
             Event::HardBreak => b.push_text("\n", false, &range),
-            Event::Html(t) | Event::InlineHtml(t) => b.push_text(&t, false, &range),
+            Event::Html(t) => match b.html_block.as_mut() {
+                Some((html, _)) => html.push_str(&t),
+                None => b.push_text(&line_break_tags_to_newlines(&t), false, &range),
+            },
+            Event::InlineHtml(t) => b.push_text(&line_break_tags_to_newlines(&t), false, &range),
             Event::Rule => {
                 b.close();
                 b.open("rule", &range);
@@ -468,6 +546,90 @@ mod tests {
         assert_eq!(done.task, Some(true));
         let todo = blocks.iter().find(|b| b.text == "todo").unwrap();
         assert_eq!(todo.task, Some(false));
+    }
+
+    #[test]
+    fn br_tag_on_its_own_line_draws_nothing() {
+        let blocks = parse("I'll report as each file finishes ( ・ω・)\n\n<br>");
+        assert_eq!(
+            blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+            ["I'll report as each file finishes ( ・ω・)"]
+        );
+    }
+
+    #[test]
+    fn br_tag_between_paragraphs_draws_nothing() {
+        let blocks = parse("first\n\n<br>\n<br/>\n\nsecond");
+        assert_eq!(
+            blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>(),
+            ["first", "second"]
+        );
+    }
+
+    #[test]
+    fn inline_br_tags_become_line_breaks() {
+        for tag in ["<br>", "<br/>", "<br />", "<BR>", "<br class=\"wrap\">"] {
+            let blocks = parse(&format!("first{tag}second"));
+            assert_eq!(blocks[0].text, "first\nsecond", "{tag}");
+        }
+    }
+
+    #[test]
+    fn br_tag_ending_a_paragraph_adds_no_empty_line() {
+        let blocks = parse("**done**<br>");
+        assert_eq!(blocks[0].text, "done");
+        assert_eq!((blocks[0].spans[0].start, blocks[0].spans[0].end), (0, 4));
+    }
+
+    #[test]
+    fn br_tag_in_a_table_cell_breaks_the_cell() {
+        let blocks = parse("| a |\n| - |\n| one<br>two |");
+        assert_eq!(blocks[0].rows[1].cells[0].text, "one\ntwo");
+    }
+
+    #[test]
+    fn br_tag_with_a_quoted_greater_than_is_one_tag() {
+        let blocks = parse("first<br title=\"a>b\">second");
+        assert_eq!(blocks[0].text, "first\nsecond");
+    }
+
+    #[test]
+    fn br_text_inside_comments_and_other_tags_is_left_alone() {
+        let blocks = parse("<div title=\"<br class=x>\">\n<!-- <br class=x> -->\n</div>");
+        assert_eq!(
+            blocks[0].text,
+            "<div title=\"<br class=x>\">\n<!-- <br class=x> -->\n</div>"
+        );
+        let inline = parse("a <span title='<br>'>b</span> c<br>d");
+        assert_eq!(inline[0].text, "a <span title='<br>'>b</span> c\nd");
+    }
+
+    #[test]
+    fn empty_comments_end_where_they_start() {
+        let blocks = parse("<div>\n<!--> <br> <!---> <br>\n</div>");
+        assert_eq!(blocks[0].text, "<div>\n<!--> \n <!---> \n\n</div>");
+    }
+
+    #[test]
+    fn tags_that_only_start_with_br_keep_their_text() {
+        let blocks = parse("a <bracket>x</br> b");
+        assert_eq!(blocks[0].text, "a <bracket>x</br> b");
+    }
+
+    #[test]
+    fn html_blocks_keep_their_line_breaks() {
+        let crlf = parse("<div>\r\nFirst\r\nSecond\r\n</div>");
+        assert_eq!(crlf[0].text.replace('\r', ""), "<div>\nFirst\nSecond\n</div>");
+        let pre = parse("<pre>\nfirst\n\nsecond\n</pre>");
+        assert_eq!(pre[0].text, "<pre>\nfirst\n\nsecond\n</pre>");
+    }
+
+    #[test]
+    fn other_html_and_code_keep_their_text() {
+        let blocks = parse("a <kbd>x</kbd> b `<br>`\n\n```html\n<br>\n```\n\n<div>hi</div>");
+        assert_eq!(blocks[0].text, "a <kbd>x</kbd> b <br>");
+        assert_eq!(blocks[1].text, "<br>");
+        assert_eq!(blocks[2].text.trim_end(), "<div>hi</div>");
     }
 
     #[test]

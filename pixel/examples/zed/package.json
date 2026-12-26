@@ -1,6 +1,7 @@
 {
   "name": "zed",
   "private": true,
+  "pixel": { "webview": "required", "sandbox": true },
   "main": "dist/daemon.js",
   "bin": {
     "zed-example": "dist/cli.js"

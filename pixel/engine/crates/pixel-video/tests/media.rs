@@ -329,6 +329,12 @@ fn edit_lists_choose_what_is_shown() {
         let still = pixel_video::still(&delayed, 500.0 + frame_ms(frame), 320, 240, true).unwrap();
         assert_eq!(still_number(&still), frame, "delayed still at frame {frame}");
     }
+    for ms in [0.0, 250.0] {
+        for exact in [true, false] {
+            let still = pixel_video::still(&delayed, ms, 320, 240, exact).unwrap();
+            assert_eq!(still_number(&still), 0, "delayed still at {ms} ms before the first frame, exact {exact}");
+        }
+    }
 }
 
 // Rewrites the clip's edit list (stored after the media, so no offsets move) into two separate segments.
@@ -529,6 +535,43 @@ fn playing_advances_the_clock_and_the_frames_together() {
     });
 }
 
+fn single_keyframe_clip_with_audio() -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let path = source.with_file_name("one-keyframe-with-audio.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-shortest", "-c:v", "libx264", "-g", "1000", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&path)
+        .status();
+    assert!(status.is_ok_and(|status| status.success()), "ffmpeg could not make {}", path.display());
+    Some(path)
+}
+
+fn frames_keep_coming_when_playback_starts_before_the_size_is_known() {
+    let Some(clip) = single_keyframe_clip_with_audio() else { return };
+    for (delay_ms, size) in [(0, (320, 240)), (4, (320, 240)), (4, (160, 120))] {
+        let mut player = pixel_video::open(&clip).unwrap();
+        wait_for("the video to load", || player.status().info.is_some());
+        player.set_playing(true);
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        player.set_frame_size(Some(size));
+        wait_for("two seconds of playback", || {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), size);
+            });
+            player.status().time_ms > 2000.0
+        });
+        let mut fresh = 0;
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < deadline {
+            player.take_frame(&mut |_| fresh += 1);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(fresh >= 5, "only {fresh} new frames after two seconds, sized {delay_ms}ms after play to {size:?}");
+    }
+}
+
 // AVFoundation updates a player's status on the main thread, as it does in an app, where the main thread runs its own
 // loop while the engine thread polls the player. The tests poll from their own thread the same way.
 #[cfg(target_os = "macos")]
@@ -559,6 +602,10 @@ fn main() {
             the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame,
         ),
         ("playing_advances_the_clock_and_the_frames_together", playing_advances_the_clock_and_the_frames_together),
+        (
+            "frames_keep_coming_when_playback_starts_before_the_size_is_known",
+            frames_keep_coming_when_playback_starts_before_the_size_is_known,
+        ),
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),

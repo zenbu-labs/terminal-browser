@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><script src="counter.js"></script>
+<style>body { margin: 0; background: #161b22; overflow: hidden; } canvas { display: block; }</style></head>
+<body><canvas width="400" height="200"></canvas>
+<script>
+const canvas = document.querySelector("canvas");
+const context = canvas.getContext("2d");
+const draw = (time) => {
+  context.fillStyle = "#161b22";
+  context.fillRect(0, 0, 400, 200);
+  for (let i = 0; i < 12; i++) {
+    const angle = time / 400 + (i * Math.PI) / 6;
+    context.fillStyle = `hsl(${i * 30} 70% 60%)`;
+    context.fillRect(200 + Math.cos(angle) * 70 - 8, 100 + Math.sin(angle) * 70 - 8, 16, 16);
+  }
+  requestAnimationFrame(draw);
+};
+requestAnimationFrame(draw);
+</script>
+</body></html>

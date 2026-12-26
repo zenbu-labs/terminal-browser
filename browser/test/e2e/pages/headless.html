@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>headless</title>
+<style>
+  body { margin: 0; height: 100vh; background: #224466; }
+</style>
+<input aria-label="Name" />
+<button onclick="document.title = `answered:${confirm('sure?')}`">Ask</button>
+<script>
+  window.loadedAt = performance.timeOrigin;
+  window.countFrames = (ms) =>
+    new Promise((resolve) => {
+      let count = 0;
+      const start = performance.now();
+      requestAnimationFrame(function frame() {
+        count++;
+        if (performance.now() - start < ms) requestAnimationFrame(frame);
+        else resolve(count);
+      });
+    });
+</script>

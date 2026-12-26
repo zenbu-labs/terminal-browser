@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { browserSupport } from "@zenbu-labs/pixel/browser";
 import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -35,6 +36,7 @@ import { instances } from "./registry";
 import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
 import { appExecutable } from "@zenbu-labs/pixel/app-executable";
 import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
+import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
 import { claudeBridgeCommand } from "./claude-bridge";
@@ -92,6 +94,20 @@ function electronBinary(): string {
   return path.join(electronDist, "pixel");
 }
 
+// Without a display Chromium finds no mouse and no GPU, so pages would get their touch layout and
+// no WebGL. The pointer values are the ones Playwright uses for its headless browsers.
+const DESKTOP_WITHOUT_DISPLAY = [
+  "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+  "--enable-unsafe-swiftshader",
+];
+
+// Chromium turns the C locale, the default in containers, into a language called "c" that sites see.
+function lacksLocale(): boolean {
+  if (process.platform !== "linux") return false;
+  const { LANGUAGE, LC_ALL, LC_MESSAGES, LANG } = process.env;
+  return /^(C|POSIX)?(\.|$)/.test(LANGUAGE || LC_ALL || LC_MESSAGES || LANG || "");
+}
+
 function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
   let electron: string;
@@ -101,11 +117,9 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
     fail((error as Error).message);
   }
   const main = path.join(browserDir, "dist", "main.js");
-  for (const required of [electron, main]) {
-    if (!fs.existsSync(required)) {
-      fail(`missing ${required} — build the browser first (pnpm --filter terminal-browser build)`);
-    }
-  }
+  const support = browserSupport({ executable: electron, installCommand: "terminal-browser upgrade" });
+  if (!support.available) fail(support.message);
+  if (!fs.existsSync(main)) fail(`missing ${main} — build the browser first (pnpm --filter terminal-browser build)`);
   if (process.platform === "linux") {
     let sandboxError = linuxSandboxError(electron);
     if (sandboxError) {
@@ -117,7 +131,7 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   // headless ozone reports a 1x1 screen unless told otherwise:
   // https://source.chromium.org/chromium/chromium/src/+/refs/tags/150.0.7871.212:ui/ozone/platform/headless/headless_screen.cc;l=37-46
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-    argv = [...argv, "--ozone-platform=headless", "--screen-info={8192x8192}"];
+    argv = [...argv, "--ozone-platform=headless", "--screen-info={8192x8192}", ...DESKTOP_WITHOUT_DISPLAY];
   }
   ensureDataDir();
   fs.mkdirSync(LOGS_DIR, { recursive: true });
@@ -125,20 +139,21 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   const quoted = [electron, main, ...argv]
     .map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`)
     .join(" ");
-  const line = `exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
+  const language = lacksLocale() ? "export LANGUAGE=en_US; " : "";
+  const line = `${language}exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
   return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
 }
 
-function clientLaunchCommand(argv: string[]): string[] {
+function clientLaunchCommand(command: "open" | "attach", argv: string[]): string[] {
   const runner = DIST_ROOT
     ? [path.join(DIST_ROOT, "bin", "terminal-browser")]
     : [process.execPath, path.resolve(__dirname, "main.js")];
-  return [...runner, "open", ...argv];
+  return [...runner, command, ...argv];
 }
 
 function resumeCommand(): string[] {
   const launcher = process.env.TERMINAL_BROWSER_LAUNCHER;
-  return launcher && path.isAbsolute(launcher) ? [launcher, "open"] : clientLaunchCommand([]);
+  return launcher && path.isAbsolute(launcher) ? [launcher, "open"] : clientLaunchCommand("open", []);
 }
 
 function ownTtyPath(): string | null {
@@ -287,14 +302,24 @@ function nextReply(socket: net.Socket, onLine: (reply: DaemonReply) => void): vo
 }
 
 
-async function openSession(argv: string[], tty: string): Promise<{ socket: net.Socket; reply: DaemonReply }> {
+interface HeadlessOptions {
+  viewport: { width: number; height: number };
+  tunnel: SshTunnelRef | null;
+}
+
+async function openSession(
+  argv: string[],
+  tty: string | null,
+  headless?: HeadlessOptions,
+): Promise<{ socket: net.Socket; reply: DaemonReply }> {
   const payload = {
     cmd: "open",
     tty,
+    headless,
     argv,
     env: process.env,
     cwd: process.cwd(),
-    launcher: { pid: process.pid, command: resumeCommand(), cwd: process.cwd() },
+    launcher: headless ? undefined : { pid: process.pid, command: resumeCommand(), cwd: process.cwd() },
   };
   const ask = (socket: net.Socket, build: string | null) =>
     new Promise<DaemonReply>((resolve, reject) => {
@@ -390,10 +415,10 @@ async function kill(pid: number, why: string): Promise<number> {
   return 0;
 }
 
-async function attachHere(argv: string[]): Promise<never> {
+async function showHere(start: (tty: string) => Promise<{ socket: net.Socket; reply: DaemonReply }>): Promise<never> {
   const tty = process.env.PIXEL_TTY ?? ownTtyPath();
   if (!tty) throw new Error("not running on a tty");
-  const { socket, reply } = await openSession(argv, tty);
+  const { socket, reply } = await start(tty);
   if (reply.ok === false || !reply.session) {
     socket.destroy();
     throw new Error(reply.error ?? "daemon refused the session");
@@ -426,7 +451,7 @@ async function openHere(argv: string[]): Promise<never> {
   await sshSetup(argv).catch((error) =>
     fail(error instanceof Error ? error.message : String(error)),
   );
-  return attachHere(argv).catch((error) =>
+  return showHere((tty) => openSession(argv, tty)).catch((error) =>
     // fixme: placeholder copy
     fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}`),
   );
@@ -436,15 +461,26 @@ function flagEq(argv: string[], flag: string): string | undefined {
   return argv.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1);
 }
 
-async function sshSetup(argv: string[]): Promise<void> {
+async function sshSetup(argv: string[]): Promise<SshSession | null> {
   const target = flagEq(argv, "--ssh");
-  if (!target) return;
+  if (!target) return null;
   const interrupt = () => process.exit(130);
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, interrupt);
   const session = await connectSsh({ target, status: (line) => process.stdout.write(`ssh: ${line}\n`) });
   argv.push(`--socks-port=${session.socksPort}`);
   for (const signal of signals) process.removeListener(signal, interrupt);
+  return session;
+}
+
+async function attachSession(key: string, tty: string): Promise<{ socket: net.Socket; reply: DaemonReply }> {
+  const socket = await connectDaemon();
+  const reply = await new Promise<DaemonReply>((resolve, reject) => {
+    nextReply(socket, resolve);
+    socket.once("close", () => reject(new Error("the browser closed the connection")));
+    socket.write(`${JSON.stringify({ cmd: "attach", key, tty, env: process.env, cwd: process.cwd() })}\n`);
+  });
+  return { socket, reply };
 }
 
 const DIRECTIONS: Direction[] = ["right", "left", "down", "up"];
@@ -474,22 +510,20 @@ function takeSizeFlag(args: string[]): number | null {
 
 
 
+async function splitWith(terminal: Terminal, direction: Direction, command: string[], size: number | null): Promise<void> {
+  const from = await terminal.getCurrentPane?.({ tty: ownTtyPath() ?? callerTty().path, cwd: process.cwd() });
+  if (!from) fail(`could not work out which ${terminal.name} pane you are in`);
+  await terminal.split!({ from, direction, command, size, tty: ownTtyPath() ?? callerTty().path });
+}
+
 async function launchInSplit(
   terminal: Terminal,
   direction: Direction,
   argv: string[],
   size?: number | null,
 ): Promise<InstanceRecord> {
-  const from = await terminal.getCurrentPane?.({ tty: ownTtyPath() ?? callerTty().path, cwd: process.cwd() });
-  if (!from) fail(`could not work out which ${terminal.name} pane you are in`);
   const before = new Set((await instances()).map(recordKey));
-  await terminal.split!({
-    from,
-    direction,
-    command: clientLaunchCommand(argv),
-    size: size ?? null,
-    tty: ownTtyPath() ?? callerTty().path,
-  });
+  await splitWith(terminal, direction, clientLaunchCommand("open", argv), size ?? null);
   // ssh auth prompts run inside the new pane first
   const patience = argv.some((arg) => arg.startsWith("--ssh=")) ? 600_000 : 20_000;
   const deadline = Date.now() + patience;
@@ -533,14 +567,15 @@ function localFileOrUrl(arg: string): string {
 async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {
   const url = typed === undefined ? undefined : localFileOrUrl(typed);
   const check = await currentTerminal();
-  const target = chooseBrowser(await browsers(check.terminal), key);
+  const found = await browsers(check.terminal);
+  const target = chooseBrowser(key ? found : found.filter((browser) => !browser.headless || browser.attached), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
     const opened = (await control(target.socket, where)) as { openedTab?: number };
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
-  await requireGraphics(check);
+  await requireGraphicsToOpen(check);
   const argv = url ? [url] : [];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
@@ -604,7 +639,7 @@ async function clearBrowsingDataCommand(args: string[]): Promise<number> {
   return 0;
 }
 
-function unsupportedGraphicsMessage(color: boolean): string {
+function unsupportedGraphicsMessage(color: boolean, suggestHeadless: boolean): string {
   const sgr = (code: string, text: string) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
   return [
     "",
@@ -615,21 +650,131 @@ function unsupportedGraphicsMessage(color: boolean): string {
     "",
     `  ${sgr("2", "Note: any terminal that supports the kitty graphics protocol is supported")}`,
     "",
+    ...(suggestHeadless ? [`  ${sgr("2", "To use the browser headlessly, pass --headless to the CLI")}`, ""] : []),
   ].join("\n");
 }
 
-async function requireGraphics(check: TerminalCheck) {
+async function requireGraphics(check: TerminalCheck, suggestHeadless = true) {
   if (!check.passthrough && check.terminal) {
     if (interactiveTty() && (await askToAllowPassthrough(check.terminal))) {
       asked = checkTerminal(check.terminal);
-      return requireGraphics(await asked);
+      return requireGraphics(await asked, suggestHeadless);
     }
     process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
     process.exit(1);
   }
   if (check.graphics !== "unsupported") return;
-  process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
+  process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true, suggestHeadless));
   process.exit(1);
+}
+
+const NO_TERMINAL =
+  "Non interactive terminal session detected, could not open browser. To run terminal-browser headlessly, pass --headless to the CLI";
+
+async function requireGraphicsToOpen(check: TerminalCheck) {
+  const couldOpenPane = check.graphics !== "unsupported" && canSplit(check.terminal);
+  if (!couldOpenPane && !ownTtyPath()) {
+    const { path: tty, denied } = callerTty();
+    const pty = tty && /^\/dev\/(pts\/|ttys)/.test(tty);
+    if (!pty && !denied) {
+      process.stderr.write(`${NO_TERMINAL}\n`);
+      process.exit(1);
+    }
+  }
+  await requireGraphics(check);
+}
+
+const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
+
+function takeViewportFlag(args: string[]): HeadlessOptions["viewport"] | null {
+  const raw = takeFlag(args, "--viewport");
+  if (raw === undefined) return null;
+  const match = /^(\d+)x(\d+)$/.exec(raw);
+  const [width, height] = [Number(match?.[1]), Number(match?.[2])];
+  if (!match || [width, height].some((side) => side < 200 || side > 8192)) {
+    fail(`invalid --viewport ${raw} (<width>x<height> in CSS pixels, each from 200 to 8192)`);
+  }
+  return { width, height };
+}
+
+async function openHeadless(args: string[]): Promise<void> {
+  const viewport = takeViewportFlag(args) ?? DEFAULT_VIEWPORT;
+  for (const flag of ["--split", "--size", "--transparent"]) {
+    if (args.includes(flag)) fail(`${flag} cannot be used with --headless`);
+  }
+  takeSshFlags(args);
+  rejectUnknownFlags(args);
+  onlyOneUrl(args);
+  const argv = withLocalFiles(args);
+  const tty = callerTty().path;
+  if (tty) argv.push(`--parent-tty=${tty}`);
+  const ssh = await sshSetup(argv);
+  const { socket, reply } = await openSession(argv, null, { viewport, tunnel: ssh?.tunnel ?? null });
+  socket.destroy();
+  if (!reply.ok || !reply.session) fail(`could not start the browser: ${reply.error ?? "daemon refused the session"}`);
+  ssh?.leaveRunning();
+  process.stdout.write(`browser id: ${reply.session}\n`);
+}
+
+async function headlessBrowser(key: string | undefined): Promise<Browser> {
+  const found = await browsers((await currentTerminal()).terminal);
+  const headless = found.filter((browser) => browser.headless);
+  const target = chooseBrowser(key ? found : headless, key);
+  if (target && !target.headless) fail(`could not attach ${key}: ${key} is already opened`);
+  if (target) return target;
+  if (headless.length === 0) fail("no headless browsers running");
+  return fail(`browser id required. Running:\n${listBrowsers(headless)}`);
+}
+
+const ATTACH_LIMIT_MS = 20_000;
+
+async function attachCommand(args: string[]): Promise<number> {
+  const split = takeSplitFlag(args);
+  const size = takeSizeFlag(args);
+  if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
+  if (args.length > 1 || args[0]?.startsWith("-")) fail(`unexpected ${args.at(-1)} (see terminal-browser attach --help)`);
+  const browser = await headlessBrowser(args[0]);
+  const key = recordKey(browser);
+  if (browser.attached) fail(`${key} is already attached in another pane`);
+  if (process.env.PIXEL_EMBED) return attachHere(key);
+  const check = await currentTerminal();
+  await requireGraphics(check, false);
+  if (!split && interactiveTty()) return attachHere(key);
+  if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
+  await splitWith(check.terminal!, split ?? "right", clientLaunchCommand("attach", [key]), size);
+  const deadline = Date.now() + ATTACH_LIMIT_MS;
+  while (Date.now() < deadline) {
+    const shown = (await browsers(check.terminal)).find((browser) => recordKey(browser) === key);
+    if (!shown) fail(`${key} closed before attaching`);
+    if (shown.attached) {
+      process.stdout.write(`attached ${key}\n`);
+      return 0;
+    }
+    await sleep(50);
+  }
+  return fail(`timed out attaching ${key}`);
+}
+
+function attachHere(key: string): Promise<never> {
+  return showHere((tty) => attachSession(key, tty)).catch((error) =>
+    fail(`could not attach ${key}: ${error instanceof Error ? error.message : String(error)}`),
+  );
+}
+
+async function closeCommand(args: string[]): Promise<number> {
+  const [key] = args;
+  if (!key || args.length > 1) fail("browser id required (see terminal-browser ls --all)");
+  const target = chooseBrowser(await browsers((await currentTerminal()).terminal), key)!;
+  await control(target.socket, { cmd: "close" });
+  process.stdout.write(`closed ${key}\n`);
+  return 0;
+}
+
+function onlyOneUrl(args: string[]): void {
+  const positionals = args.filter((arg) => !arg.startsWith("-"));
+  if (positionals.length > 1) {
+    fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
+  }
 }
 
 const BROWSER_FLAGS = [
@@ -698,6 +843,8 @@ function withLocalFiles(args: string[]): string[] {
 
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  if (takeBoolFlag(args, "--headless")) return openHeadless(args);
+  if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
     return openHere(withLocalFiles(args));
@@ -707,11 +854,8 @@ async function openCommand(args: string[]) {
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   takeSshFlags(args);
   rejectUnknownFlags(args);
-  const positionals = args.filter((arg) => !arg.startsWith("-"));
-  if (positionals.length > 1) {
-    fail(`unexpected ${positionals[1]} (one url; --split <direction> opens a new pane)`);
-  }
-  await requireGraphics(await currentTerminal());
+  onlyOneUrl(args);
+  await requireGraphicsToOpen(await currentTerminal());
   const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
     return openHere(argv);
@@ -793,7 +937,12 @@ async function main(): Promise<number> {
     await lsCommand((await currentTerminal()).terminal, all, json);
     return 0;
   }
-  if (command === "setup") return setupCommand(electronBinary());
+  if (command === "setup") {
+    const binary = electronBinary();
+    const support = browserSupport({ executable: binary, installCommand: "terminal-browser upgrade" });
+    if (!support.available) fail(support.message);
+    return setupCommand(binary);
+  }
   if (command === "upgrade") return upgradeCommand();
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
@@ -802,6 +951,14 @@ async function main(): Promise<number> {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
     return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+  }
+  if (command === "attach") {
+    requirePaneAccess();
+    return attachCommand(args);
+  }
+  if (command === "close") {
+    requirePaneAccess();
+    return closeCommand(args);
   }
   if (command === "clear-browsing-data") {
     requirePaneAccess();

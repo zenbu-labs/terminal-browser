@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -6,23 +5,12 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { alive, page, sandbox, until } from "./harness.mjs";
+import { AGENT, alive, page, sandbox, until } from "./harness.mjs";
 
 const AGENT_PAGE = page("agent.html");
 const SECOND = page("second.html");
 const GRAB_PAGE = page("grab.html");
 const BUTTON = { col: 50, row: 25 };
-const REF_SCRIPT = path.resolve(import.meta.dirname, "../../../scripts/agent-browser.sh");
-
-function agentBrowser() {
-  if (process.env.TERMINAL_BROWSER_AGENT) return process.env.TERMINAL_BROWSER_AGENT;
-  const ref = execFileSync(REF_SCRIPT, ["--ref"], { encoding: "utf8" }).trim();
-  const cache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
-  const built = path.join(cache, "terminal-browser", "agent-browser", ref, "bin", "agent-browser");
-  return fs.existsSync(built) ? built : null;
-}
-
-const AGENT = agentBrowser();
 
 function agentDaemon(box, key) {
   const appDir = fs.readdirSync(box.dir).find((name) => name.startsWith("terminal-browser"));

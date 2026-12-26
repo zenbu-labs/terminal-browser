@@ -39,7 +39,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `engine/crates/pixel-kitty/` | the pixel kitty renderer: kitty graphics frames for kitty, Ghostty, iTerm2, rex, tmux and herdr, the frame transports (shared memory, files, inline), macOS native scroll |
 | `engine/crates/pixel-bridge/` | the JSON op/event protocol between JS and the engine, shared by every host |
 | `engine/crates/pixel-node/` | the node addon; `register_backend` adds backends, `PixelEngine.withBackend` makes one |
-| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), info and stills, and `Videos`, which the engine thread ticks |
+| `engine/crates/pixel-video/` | video playback: the `Player` trait, the AVFoundation backend (macOS), the in-process H.264 decoder (Linux, `src/linux/`), the GIF player (every platform, `src/gif/`), info and stills, and `Videos`, which the engine thread ticks |
 
 ## Examples
 
@@ -62,16 +62,17 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 ## Install and run
 
 ```
-npm install @zenbu-labs/pixel react@18
+npm install @zenbu-labs/pixel react@19.2
 ```
 
-- postinstall downloads the patched Electron runtime. pnpm needs `pnpm approve-builds`; bun needs `"trustedDependencies": ["@zenbu-labs/pixel"]`.
-- If the runtime is missing: `node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs`.
-- `pixel <entry|dir> [-- args]` runs a built JS entry inside the runtime in the current pane. A directory resolves to its `package.json` `main`.
+- Run apps with Node or use `pixel <entry|dir> [-- args]` for terminal detection, resume and relaunch. A directory resolves to its package.json main.
+- Add `"pixel": { "webview": "required", "sandbox": true }` for apps that need WebViews. For optional previews, check `browserSupport().available` and show the returned message when unavailable.
+- Design setup in the app using `browserSupport()` from `@zenbu-labs/pixel/browser`. After user consent, call `installBrowser()`, `installBrowserLibraries()`, or `installBrowserSandbox()` as needed and recheck support.
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
-- `createRoot()` throws outside the runtime.
+- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and reports any required AppArmor setup.
+
 
 Minimal app (`examples/hello/src/main.ts`):
 
@@ -90,6 +91,8 @@ const root = createRoot({
 const page = root.loadURL("https://github.com/zenbu-labs");
 page.onChange((state) => root.setTitle(state.title || state.url));
 ```
+
+Be careful with pages the app doesn't control, like this remote URL. Without `"pixel": { "sandbox": true }`, web pages still get no Node (`nodeIntegration` off, `contextIsolation` on), but nothing contains a page that exploits a Chromium bug: it runs with the user's full permissions, files and credentials included. Apps that load arbitrary or remote pages should turn the sandbox on; apps that only render their own content can leave it off.
 
 ## createRoot
 
@@ -112,6 +115,9 @@ function createRoot(options?: RootOptions): Root
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
 | `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
+| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd/ctrl+c or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
+| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd/ctrl+c does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
+| `shaderFps?: number` | default `0`, no cap. When above 0, every running shader steps its time `t` in whole frames of `1 / shaderFps` seconds and the engine repaints a shader only when its frame changes, so shaders animate at most that many times a second while everything else keeps the frame rate cap from `setRender`. A shader still ends at its real end time. A shader whose `ShaderUse` sets `fps` follows its own cap instead. Change it at runtime with `root.setShaderFps(fps)` |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
 | `onResize?({ width, height, basePx })` | pane resize, pixel size and base font size |
@@ -133,7 +139,7 @@ function createRoot(options?: RootOptions): Root
 | `loadURL(url, options?: LoadOptions): WebViewHandle` | renders a full size WebView, or navigates the mounted one |
 | `loadFile(path, options?: LoadOptions): WebViewHandle` | same for a local file |
 | `stop(code?)` | unmounts, restores the terminal, calls `onExit` |
-| `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
+| `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, terminal?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal; `terminal`: with the kitty renderer, the terminal its version reply names, `"ghostty"`, `"libghostty"`, `"kitty"`, `"monstar"`, `"rex"` or `"unknown"`); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
 | `displayScale: number` | device pixel ratio |
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
@@ -141,6 +147,8 @@ function createRoot(options?: RootOptions): Root
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
+| `setCopyOnSelect(on)` | turns `copyOnSelect` on or off |
+| `setShaderFps(fps)` | sets `shaderFps`; `0` removes the cap |
 | `registerFont(face: FontFace): Promise<void>` | adds a font file to a family after startup; text laid out afterwards can use it |
 | `createSurface(): Surface` | creates a pixel surface for `<Box surface>` |
 | `setRender({ maxFps?, highlightTransmits?, frameEvents?, tiles? })` | frame rate cap and render debug options; `tiles` (`"auto"`, `"on"`, `"off"`) sends image updates as non overlapping tiles instead of overlaid patches; `"auto"` tiles in rex |
@@ -180,12 +188,13 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `overflow` | `"visible" \| "hidden" \| "scroll"` (scrolls up and down) |
 | `overflowX` | `"visible" \| "hidden" \| "scroll"` (scrolls sideways, with its bar along the bottom; trackpads scroll it with a sideways swipe and mouse wheels with shift held; the box keeps its own width and its content can be wider. For rows that all run as wide as the longest one, put them in a column with `flexShrink: 0, minWidth: "100%"` inside it) |
 | `layout` | `"flex" \| "list"`, see Long lists |
-| `scrollAnchor` | `"auto" \| "end"` (`"end"`: a scroll box at its end stays at its end as its content grows) |
+| `scrollAnchor` | `"auto" \| "end"` (`"end"`: a scroll box at its end stays at its end as its content grows. On an `overflow: "hidden"` box, `"end"` keeps its content scrolled to the end the same way, with no scrollbar and without taking the wheel, so a clipped tail of growing content can follow with `scrollFollow` while the wheel scrolls whatever is behind it) |
+| `scrollFollow` | `"snap" \| { smooth: ms }` (how `scrollAnchor: "end"` follows growth: `"snap"`, the default, jumps to the new end in the same frame; `{ smooth: ms }` glides there with a time constant of `ms` milliseconds, and jumps straight there when the end is more than a screen away. Following is decided by where the scroll is headed, so a glide in progress still counts as at the end; scrolling away stops it) |
 | `justifyContent` | `"start" \| "center" \| "end" \| "space-between"` |
 | `alignItems` | `"start" \| "center" \| "end" \| "stretch"` |
 | `background` | `Color \| { from: [x, y], to: [x, y], stops: [{ at, color }] }` |
 | `mask` | `{ from: [x, y], to: [x, y], stops: [{ at, alpha }] }`. Fades the box and everything in it: each stop sets how much shows (0 to 1) at that point along `from`→`to`, which are fractions of the box. `at` is a fraction of that line or a pixel distance along it (`"48px"`). Fading a clipped box's top edge: `{ from: [0, 0], to: [0, 1], stops: [{ at: 0, alpha: 0 }, { at: "48px", alpha: 1 }] }`. It fades the box's own pixels, so whatever is behind shows through, a translucent terminal included. In the cell renderer a cell's colors mix toward what was under it |
-| `backgroundBlend` | `BlendMode`, canvas `globalCompositeOperation` names (`"source-over"` default, `"copy"`, `"multiply"`, `"destination-out"`, …). Applies only inside the box's shape, to `background` and `hoverBackground`. `"copy"` replaces what is beneath, so a translucent background shows the terminal instead of the content under the box: use it for sticky headers and popovers over a see-through page. The cell renderer draws `"copy"` (it clears the text under the box) and treats every other mode as `"source-over"`. A list with a blended box stuck or drawn over it is repainted on scroll instead of moved as a terminal image |
+| `backgroundBlend` | `BlendMode`, canvas `globalCompositeOperation` names (`"source-over"` default, `"copy"`, `"multiply"`, `"destination-out"`, …). Applies only inside the box's shape, to `background` and `hoverBackground`. `"copy"` replaces what is beneath, so a translucent background shows the terminal instead of the content under the box: use it for sticky headers and popovers over a see-through page. The cell renderer draws `"copy"` (it clears the text under the box) and treats every other mode as `"source-over"`. A list still scrolls as a moved terminal image under a blended box that is stuck to its top or lies along its top or bottom edge: the rows the box fills are drawn with the rest of the window and the rows beside them move. A blended box over the middle of a list makes the list repaint on scroll |
 | `backdropFilter` | `{ blur }[]`. Blurs what is already drawn under the box (`blur` is the standard deviation in pixels) before the box draws; with a `mask` on the same box the blur fades out along it. Not drawn by the cell renderer |
 | `cornerRadius` | `number \| { topLeft, topRight, bottomRight, bottomLeft }` |
 | `border` | `{ width, color } \| { top?, right?, bottom?, left?: [width, color] }` |
@@ -198,7 +207,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `ellipsis` | `boolean \| { range?: [start, end], at?: "end" \| "start" \| "middle", marker? }`. A line that doesn't wrap and is too wide for its box is cut and shows `marker` (`"…"` by default) where it was cut. `range` is the part that gives way, as UTF-8 byte offsets into the text (the whole line when unset), and `at` is where in it the cut goes. Text with spans is cut too; the marker takes the look of the text just before the cut. `Bash(` + args + `)` with `range` over the args keeps the closing paren. In a row, text with `ellipsis` shrinks to fit like any clipped box rather than holding the row open at its full width; a `minWidth` still holds |
 | `scrollbar` | `ScrollbarStyle`: `width`, `hoverWidth`, `margin`, `minThumb`, `thumbColor`, `thumbHoverColor`, `trackColor`, and `radius` for the corners of the thumb and track (fully round when unset, `0` for square corners) |
 | `selectionMode` | `"text" \| "unified"` |
-| `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...) |
+| `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...). Text under a span with a `link` always shows `"pointer"` |
 | `pointerEvents` | `"auto" \| "none"`, inherited. `"none"` lets the pointer pass through the node and its children; a child can set `"auto"` to take it again |
 
 `Color` = `[r, g, b, a] \| [r, g, b] \| "#rgb" \| "#rgba" \| "#rrggbb" \| "#rrggbbaa"`. There is no `minHeight`.
@@ -207,27 +216,114 @@ The engine sets the mouse cursor from whatever is under it. The nearest `pointer
 
 ### Long lists
 
-A scroll box with `layout: "list"` lays its children out one at a time as rows at its own width, stacked with `gap` inside `padding`, instead of as one flexbox; the box gets its size from its parent like any scroll box. Changing, adding or removing a row only lays out that row, and scrolling only places and draws the rows on screen, so a list of thousands of rows scrolls and streams as fast as a short one. Rows far from the viewport are laid out in idle time; until then they keep their last height (or the average row height). When rows above the viewport change height, the first visible row keeps its place, so what you are reading never jumps. Use `scrollAnchor: "end"` to keep following new rows at the end, and `position: "sticky"` with `onStick` for headers that stay at the top while their section scrolls by.
+A scroll box with `layout: "list"` lays its children out one at a time as rows at its own width, stacked with `gap` inside `padding`, instead of as one flexbox; the box gets its size from its parent like any scroll box. Changing, adding or removing a row only lays out that row, and scrolling only places and draws the rows on screen, so a list of thousands of rows scrolls and streams as fast as a short one. Rows far from the viewport are laid out in idle time; until then they keep their last height (or the average row height). When rows above the viewport change height, the first visible row keeps its place, so what you are reading never jumps. `scrollIntoView` on a row, and `scrollTo` at or past the end, first lay out the rows around the target, so they land on it even in a list that just opened. Any other `scrollTo` offset counts the estimated heights of rows that are not laid out yet, so scroll to a row with `scrollIntoView`. Use `scrollAnchor: "end"` to keep following new rows at the end, and `position: "sticky"` with `onStick` for headers that stay at the top while their section scrolls by.
 
 Mounting thousands of rows in one commit still costs seconds of React and engine work before anything shows. To open a long list instantly, mount only the rows that fill the screen, then mount older ones a slice at a time with `requestIdle(callback)` (exported from `@zenbu-labs/pixel`, like the browser's `requestIdleCallback`): it calls back once the engine has applied every change made so far and has nothing left to draw, with `applyMs`, how long the engine spent applying changes since the previous idle callback. Size each slice so `applyMs` stays a couple of milliseconds and frames never wait on it. Rows mounted above the viewport don't move what is on screen. It returns a function that cancels the callback.
 
 ## Components
 
-Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/pixel/src/react/components.ts`. Every component takes `ref` → `NodeHandle` (`components.ts:24`): `focus()`, `blur()`, `scrollTo(offset, smooth?, reveal?, axis?)`, `scrollBy(delta, reveal?, axis?)` (`reveal` flashes the scrollbar when the scroll moves; `axis` is `"y"` or `"x"`, default `"y"`, so a sideways scroll is `scrollBy(delta, false, "x")`), `scrollIntoView(smooth?)`, `splice(start, end, text)`, `selectAll()`, `addMark(mark, offset?)`, `removeMark(mark)`.
+Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/pixel/src/react/components.ts`. Every component takes `ref` → `NodeHandle` (`components.ts:24`): `focus()`, `blur()`, `scrollTo(offset, smooth?, reveal?, axis?)`, `scrollBy(delta, reveal?, axis?)` (`reveal` flashes the scrollbar when the scroll moves; `axis` is `"y"` or `"x"`, default `"y"`, so a sideways scroll is `scrollBy(delta, false, "x")`), `scrollIntoView(smooth?, reveal?, align?)` (`align` is `"start"`, the default, which puts the node at the top, or `"nearest"`, which scrolls only as far as needed to show the whole node), `splice(start, end, text)`, `selectAll()`, `addMark(mark, offset?)`, `removeMark(mark)`, `toImage()` (draws the node and everything inside it at its current layout size into a PNG `Buffer`, whether or not it is on screen; returns `null` when the native engine is not available).
 
 | component | props (file:line) |
 | --- | --- |
-| `Box` | `BoxProps` `:123`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; it bubbles like other pointer events, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it; pointer events stop bubbling at it, but key events from a focused input inside it still reach `onKey`/`onKeyCapture` on its ancestors), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (a layout change under a still pointer fires leave, never enter), `onMouseDown(MouseDownEvent)`, `onKey(KeyEvent)`, the `on…Capture` variants, `onMouseMove({ x, y })`, `onDrag(DragEvent)`, `onScroll(ScrollEvent)`, `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `contentHeight`, `surface: Surface` |
-| `Text` | `TextProps` `:166`. children must be strings or numbers. `spans: { start, end, color, background?, bold?, italic?, underline?, strikethrough? }[]`, `onClick`, `onMouseEnter`, `onMouseLeave` |
-| `Input` | `InputProps` `:233`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)`, `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (passive by default: it sees the paste after it lands. Wrapped in `cancelable(...)` it runs before pasted text is inserted and `event.preventDefault()` keeps it out; it must be called synchronously. The engine waits for a cancelable handler, and keys typed meanwhile land after the paste), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
-| `Image` | `ImageProps` `:270`. `src` path or url; a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
-| `Path` | `PathProps` `:144`. SVG path data. `d`, `viewBox`, `stroke: { width, color, cap?, join? }`, `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
+| `Box` | `BoxProps` `:123`. `style`, `id`, `hidden`, `onClick(ClickEvent)`, `onClickOutside`, `onContextMenu({ x, y })` (right click on the box or anything inside it; it bubbles like other pointer events, `x`/`y` are window coordinates, and pixel's default menu does not open), `modal` (while shown only this subtree takes clicks, hover, wheel, selection and keys; a click outside lands on it; pointer events stop bubbling at it, but key events from a focused input inside it still reach `onKey`/`onKeyCapture` on its ancestors), `onPointer(PointerEvent)`, `onMouseEnter`, `onMouseLeave` (a layout change under a still pointer fires leave, never enter), `onMouseDown(MouseDownEvent)`, `onKey(KeyEvent)`, the `on…Capture` variants, `onMouseMove({ x, y, offset })` (`offset` is the character under the pointer when it is over text), `onDrag(DragEvent)`, `onScroll(ScrollEvent)` (called when the offset moves and when `max` changes under a still offset, such as content growing, shrinking or the box resizing; `following` is true while a `scrollAnchor: "end"` box follows its end, including during a `scrollFollow` glide), `onStick(stuck)` (sticky boxes: called when one starts or stops being held at the top), `onWheel(WheelEvent)`, `onSelection(ContainerSelection)`, `onCopy(CopyEvent)` (after a copy of a selection inside this box, or from an `Input` inside it; bubbles from the innermost box holding everything copied up to the root option, see `RootOptions.onCopy`), `contentHeight`, `surface: Surface`, `shader: ShaderUse`, `onShaderEnd(id)` (see Shaders) |
+| `Text` | `TextProps` `:166`. children must be strings or numbers. `spans: { start, end, color?, background?, bold?, italic?, underline?, strikethrough?, shader? }[]` (a span without `color` only carries its `shader` and leaves the text's look alone), `onShaderEnd(id)`, `onClick`, `onMouseEnter`, `onMouseLeave` |
+| `Input` | `InputProps` `:233`. multi-line editor; with `style.wrap: false` it is single-line: Enter (with or without shift) goes to the app instead of the text, line breaks in pasted or spliced text are dropped, and its text is vertically centered when the box is taller than one line. `value`, `defaultValue`, `autoFocus` (only inputs take focus on click; clicking or selecting other content leaves focus where it is, so call `blur()` from `onClickOutside` to drop it), `onChange(text, ChangeInfo)`, `onSubmit(text, marks)`, `onCaret(CaretInfo)` (`CaretInfo` and `ChangeInfo` carry `selection: { start, end } | null`, the selected byte range), `onLines(lines)` (the wrapped visual line ranges `{ start, end }` in byte offsets, sent after layout whenever the text, width, font or marks change), `onPaste(PasteEvent)` (passive by default: it sees the paste after it lands. Wrapped in `cancelable(...)` it runs before pasted text is inserted and `event.preventDefault()` keeps it out; it must be called synchronously. The engine waits for a cancelable handler, and keys typed meanwhile land after the paste), `caretColor`, `caretShape: "bar" | "block" | "underscore"` (block and underscore are one character wide; block redraws the character under it in black or white for contrast), `selectionColor`, `spans` (as on `Text`, `shader` included), `onShaderEnd(id)`, `gutter: { color, activeColor }`, `activeLine`, `defaultMarks`, `renderMark(id)`, `serializeMark(id)` |
+| `Image` | `ImageProps` `:270`. `src` path or url; an animated GIF file plays on a loop, muted, from the moment it is shown (the cells renderer shows its first frame); a video file (`.mp4`, `.mov`, `.m4v`) shows its first frame, or the frame at `#t=<seconds>` (`clip.mp4#t=1.5`), decoded at the drawn size like any image, `placeholder`, `error`, `onClick`, `glyph` (the character a device that cannot draw pictures shows instead; without it the cells renderer draws half blocks) |
+| `Path` | `PathProps` `:144`. SVG path data (every verb, absolute and relative, including arcs). `d`, `viewBox`, `fill?`, `stroke?: { width, color, cap?, join?, dash? }` (give `fill`, `stroke`, or both; `dash` is a list of on and off lengths in `viewBox` units), `onClick`, `onDrag`, `glyph` (the character a device that draws text, not paths, shows, e.g. `"›"`; without it nothing is drawn there) |
 | `MarkedText` | `MarkedTextProps` `:255`. `text`, `marks`, `renderMark`, `serializeMark` |
 | `Link` | `packages/pixel/src/react/link.tsx`. `href`, `children`, `style`, `onClick(ClickEvent)`. Opens `href` in the default browser on click (`onClick` replaces that), shows the pointer cursor on hover. String children render as `Text` with `style`; use `style.hoverColor` for a hover state |
-| `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `onImageClick(src)` (a click on an image block, given the path or url as written), `highlight`, `highlightBg` |
+| `Markdown` | `packages/pixel/src/react/markdown.tsx:25`. `text`, `theme: MarkdownTheme`, `rem`, `streaming`, `codeFamily` (code blocks, default `"monospace"`), `onLinkClick(href)`, `linkUnderline` (`"always"`, the default, or `"hover"` to underline a link only while the pointer is over it), `onImageClick(src)` (a click on an image block, given the path or url as written), `highlight`, `highlightBg`, `id` (starts the key of every text node it renders: block `i` is `${id}:${i}`, table cell `r`, `c` of block `i` is `${id}:${i}:${r}:${c}`; defaults to an id unique to the instance, so selection and copy parts always say which Markdown they came from), `shaders: MarkdownShader[]` (`{ key, start, end, shader }`: a span shader on bytes `start`..`end` of the text node `key`, the same keys and byte ranges `SelectionPart`s and `CopyEvent` parts report, so a copy's parts can be handed straight back; a range across blocks is one entry per block with the same shader `id`), `layout: Partial<MarkdownLayout>` (sizes in multiples of `rem`, merged over `MARKDOWN_LAYOUT`: `blockGap`, `listGap` (space between two items of a list), `quoteGap`, `quoteBarWidth`, `listIndent`, `markerWidth`, `codePaddingX`, `codePaddingY`, `codeRadius`, `cellPaddingX`, `cellPaddingY`, `imageMaxHeight`, `imageRadius`, `headingScale`), `marker(block)` (the text before a list item), `labels: { copy, copied }` (the code block copy button), `renderBlock(block, index, draw)` (draws a block in place of the default; `undefined` keeps the default and `draw()` returns it for wrapping; list markers, indents and the search highlight still surround the result) |
 | `WebView` | see WebView |
 | `Video` | `packages/pixel/src/video.tsx`. `src`, `fit: "contain" \| "cover" \| "fill"`, `muted`, `loop`, `rate`, `volume`, `range`, `onReady`, `onTime`, `onState`, `ref` → `VideoHandle`, plus `Box` props except `surface` and `children`. See Video |
 | `DevTools` | `packages/pixel/src/devtools.tsx:100`. `target: RefObject<WebViewHandle> \| WebViewHandle`, `dock: "bottom" \| "right"`, `panel`, `onAction("close" \| "dock-bottom" \| "dock-right")`, `style`, `keepFrame` |
+
+### Shaders
+
+A shader is a small program in the pxs language that moves and recolours the pixels of a text span or a box, frame by frame, entirely inside the engine. The normative definition of the language is `engine/crates/pixel-shader/SPEC.md`; this is a summary.
+
+```ts
+shader(source: string): Shader            // compiles synchronously; throws ShaderError { kind, line, column, message } on bad source
+ShaderUse { program: Shader, id: string, params?: Record<string, number | [number, number] | Color>, time?: number, fps?: number, overflow?: "clip" | "visible", source?: "ink" | "cells", margin?: number }
+```
+
+Put a `ShaderUse` on a span (`spans: [{ start, end, color, shader }]` on `Text` or `Input`) or on a `Box` (`shader`). The engine renders what it would draw there once into an offscreen buffer (the span's glyphs, or the box with its subtree, inside the box's rectangle), cuts it into square blocks, and runs the program over the blocks every frame. It knows where the span is through wraps, scrolls and resizes, so the app never measures text. Output may fly outside the source; it is clipped to the nearest clipping ancestor (or only to the window with `overflow: "visible"`) and never changes layout. Only the area the effect covered last frame or covers now is repainted, and nothing runs while no shader is live.
+
+A span shader's `source` says what it reads. `"ink"` (the default) is the span's glyphs alone, drawn on a clear buffer, so output outside the glyphs shows what is behind. `"cells"` is everything drawn in the span's cells up to and including its glyphs: the background, a span `background`, the selection highlight, the glyphs. The cells include a one-space slot after each line break inside the span, where the selection highlight reaches past the line's text, so a moved or scaled span leaves no highlight behind. A pixel of the cells that an output lands on is replaced by it (set back to the view's clear colour, then the output composited over it); a pixel of the cells nothing lands on keeps what was under the span without its glyphs. The program runs only over the span's region, so the cost follows the length of the span. Use `"cells"` for effects behind the letters, like a glint across a copied selection, or a scale that redraws the whole cell area; box shaders always read the box.
+
+`margin` grows a span's region by that many device pixels on every side. For a source of cells the margin reads as transparent but has blocks, so a program can gather into it. With `overflow: "clip"` a cells shader's output stays in its cells; with `overflow: "visible"` it may cover anything in the view, and only what it covers is repainted. `sample(p)` reads the source picture at any point of the region (nearest pixel); `smooth(p)` mixes the four pixels around `p`, which keeps strokes even when the picture is drawn at a fraction of a pixel. `sample` at 1.04 to 1.10 doubles and drops pixel columns, so letters look unevenly bold; use `smooth` when a stage needs to read between pixels.
+
+To move the whole source, set the top-level outputs `scale` and `pivot` (both `vec2`, per frame, so they may depend on `t`): every pixel of the region then shows the source scaled by `scale` about `pivot` (default the region's middle), and a pixel of the cells the scaled source no longer covers is cleared, filtered like `smooth` but done natively, row by row and on several threads, so it costs a few nanoseconds a pixel instead of running the program per pixel. `band` and `across` (`vec2`s) narrow where the `blocks` stage runs: only blocks whose `home.x * across.x + home.y * across.y` is in `[band.x, band.y)` run it, and see the scaled picture as `src`; the rest show the picture unchanged, so a moving stripe costs only its own area. Setting any of the four turns this on. To pop a span by `k` without cropping, use `scale = vec2(k, k)`, `overflow: "visible"` and a `margin` of at least `(k - 1) / 2` times the larger side of the region. A full screen of copied text (1300 × 600 device pixels) scaled every frame with a stripe in a band costs about 2 ms a frame on an M4, so it keeps up with a 120 Hz display; doing the same scale with `smooth` in the stage costs about 100 ms.
+
+A program that never reads `t` and has no `dur` is not animated: it runs when it appears and again only when its source, params, region or the view change, and costs nothing in between. An animated program runs every frame, but frames whose output matches the last one repaint nothing.
+
+`origin` and `view` put a program in window space. `view` is the size of the app's pane and `origin` is where the shader's region starts in it, both in device pixels, in the same coordinates as `useRect` and `CaretInfo` (`origin` is floored to whole pixels). `home + origin` is a block's position on screen, so every run that computes from it draws one continuous pattern across text nodes, Markdown blocks and boxes, whatever each run's region is. Both are read every frame, so they follow scrolling, reflow and resizes while the effect runs; `block` and `dur` cannot depend on them. The region is the box's rectangle for a box shader, and the bounding box of the span's cells for a span (grown by `ceil(font / 4)` when it reads its ink). A diagonal sweep shared by every node of a copied selection:
+
+```
+pxs 1
+dur = 930
+blocks {
+  let w = home + origin
+  let front = t / 930 * (view.x + view.y)
+  let d = front - (w.x + w.y * 0.8)
+  tint = if d >= 0 && d < 9 { #4f8cff } else { #00000000 }
+}
+```
+
+`fps` caps how often that one shader animates, in frames a second, like `shaderFps` does for every shader; `0` removes the cap for it, and leaving it unset follows `shaderFps`. `id` names one run: the engine's clock starts when an id first appears and keeps going while it stays. `time` (milliseconds) fixes the clock instead, for tests and scrubbing. When a program with a `dur` passes it, the source is drawn exactly as without the shader and `onShaderEnd(id)` fires once on that `Text`, `Input` or `Box`; remove the shader then. `params` are matched by name against the program's `param` declarations; an unknown name or a value of the wrong type is a `TypeError`. The cells renderer draws the text plainly and still fires `onShaderEnd`. While a shader runs inside a list, that list is repainted instead of kept as a scroll layer.
+
+A program is `pxs 1` followed by params, settings (`block`, the block size in device pixels, and `dur`), top-level `let`s, sprites, and up to two stages: `blocks { }` runs once per block that has ink (inputs `home`, `src`, `index`, `char`; outputs `pos`, `tint`, `solid`, `alpha`) and `emit N { }` runs for N particles (input `i`; outputs `pos`, `side`, `color`, `alpha`, `shape`, `frame`, `tint`). The top level may also set `scale`, `pivot`, `band` and `across` (see above). Everywhere: `t` (ms), `n` (characters), `size`, `font`, `block`, `dur`, `pi`, `origin` and `view`. Types are `num`, `vec2` and `color` (`#rrggbb[aa]`); there are no loops or user functions, and every builtin is exactly defined, so a program gives the same pixels on every platform. Builtins: `abs floor round fract min max clamp mix mod snap sqrt sin cos len vec2 hsl hash rand cell sample smooth` (`rand`, `sample` and `smooth` only in stages).
+
+```tsx
+const rise = shader(`pxs 1
+param gap = 40
+block = max(1, round(font / 7))
+dur = n * gap + 300
+blocks {
+  let k = clamp((t - char * gap) / 300, 0, 1)
+  pos = if k >= 1 { home } else { snap(home + vec2(0, (1 - k) * 6 * block), block) }
+  tint = if k >= 1 { #00000000 } else { #ffd166 }
+  alpha = if t < char * gap { 0 } else { 1 }
+}`);
+
+<Input spans={[{ start: 0, end: 13, color: theme.text, shader: { program: rise, id: `rise-${n}` } }]} onShaderEnd={() => setRising(null)} />
+```
+
+A copy glint that sweeps across a copied Markdown selection from its own top-left, behind the letters, while the whole copy pops by up to 6% about its middle. Positions are worked out in view space (`origin` turns them into each block's own region), so every block of the copy scales about the same point and the stripe lines up across them:
+
+```tsx
+const glint = shader(`pxs 1
+param from = 0
+param to = 0
+param middle = vec2(0, 0)
+dur = 930
+let p = t / 930
+let k = 1 + 0.06 * sin(p * pi)
+scale = vec2(k, k)
+pivot = middle - origin
+let front = from + p * (to - from + 40) - 20 - (origin.x + origin.y * 0.8)
+band = vec2(front - 9, front)
+across = vec2(1, 0.8)
+blocks {
+  tint = if src.a > 0 { #4f8cff } else { src }
+  solid = 1
+  alpha = src.a
+}`);
+
+function copyShaders(copy: CopyEvent): MarkdownShader[] {
+  const rects = copy.parts.flatMap((part) => part.rects);
+  const left = Math.min(...rects.map((r) => r.x)), top = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.w)), bottom = Math.max(...rects.map((r) => r.y + r.h));
+  const params = { from: left + top * 0.8, to: right + bottom * 0.8, middle: [(left + right) / 2, (top + bottom) / 2] as [number, number] };
+  const margin = Math.ceil(0.03 * Math.max(right - left, bottom - top)) + 2;
+  return copy.parts.map((part) => ({ ...part, shader: { program: glint, id: "copy", source: "cells", overflow: "visible", margin, params } }));
+}
+
+const [copied, setCopied] = useState<CopyEvent | null>(null);
+<Box onCopy={setCopied}>
+  <Markdown id="answer" text={text} theme={theme} rem={14} shaders={copied ? copyShaders(copied) : undefined} />
+</Box>
+```
 
 ### Events
 
@@ -235,17 +331,17 @@ Props: `packages/pixel/src/react/reconciler-config.ts`. Definitions: `packages/p
 
 ```ts
 PropagatingEvent { defaultPrevented, stopPropagation(), preventDefault() } // events.ts:19
-ClickEvent       extends PropagatingEvent { x, y, offset? }              // :12
+ClickEvent       extends PropagatingEvent { x, y, offset?, character? }              // :12
 ContextMenuEvent extends PropagatingEvent { x, y }                       // :18
 ScrollEvent      { offset, max, offsetX, maxX }                          // :23
 WheelEvent       extends PropagatingEvent { x, y, deltaX, deltaY, precise, mods } // :39
 PointerEvent     extends PropagatingEvent { kind: "down" | "up" | "move", button: "left" | "middle" | "right" | "none", mods, x, y } // :48
 DragEvent        extends PropagatingEvent { phase: "start" | "move" | "end", x, y, mods } // :61
-MouseMoveEvent   extends PropagatingEvent { x, y }                       // :68
+MouseMoveEvent   extends PropagatingEvent { x, y, offset? }                       // :68
 MouseDownEvent   extends PropagatingEvent { button: "left" | "middle" | "right" | "none", mods, x, y } // :73
 KeyEvent         extends PropagatingEvent { key, kind: "press" | "repeat" | "release", text?, mods } // :80
 PastedImage      { path, width, height, source: "clipboard" | "osc" | "file" } // :185
-PasteEvent       { text, path, image, defaultPrevented, preventDefault() } // :192. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text
+PasteEvent       { text, path, image, defaultPrevented, preventDefault() } // :192. path: the file the text names, when it is one existing file (quotes, `\ ` escapes, file:// and ~/ undone); image: a pasted bitmap or image file, with empty text. A terminal with the kitty clipboard protocol sends the bitmap itself, so an image pasted over ssh arrives the same way, with source `"osc"`
 ```
 
 Coordinates are pixels relative to the element.
@@ -287,7 +383,7 @@ KeyMods        { shift: boolean; alt: boolean; ctrl: boolean; super: boolean }
 
 `packages/pixel/src/video.tsx`, `packages/pixel/src/react/video-files.ts`, engine side `engine/crates/pixel-video/`.
 
-`<Video>` plays a video file the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
+`<Video>` plays a video file or an animated GIF the way `<video>` does in the DOM: mounting it opens the file in the engine it is rendered in, unmounting closes it, and changing `src` closes the old playback and opens the new one. The engine decodes (AVFoundation on macOS, in hardware where it can; openh264 in software on Linux), keeps the clock, plays the sound (macOS only) and draws each new frame at the size the box lays out to. No video pixels pass through JS. Settings are props; actions are on the ref. Each `<Video>` is its own playback.
 
 ```tsx
 const video = useRef<VideoHandle>(null);
@@ -334,7 +430,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 
 ### Files without a player
 
-`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
 
 ### How a frame travels
 
@@ -343,12 +439,15 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 - While a video plays the engine wakes about twice per source frame; when paused it sleeps. On macOS AVPlayer owns the clock, the sound and A/V sync; on Linux the player keeps the clock itself (`src/linux/player.rs`).
 - On Linux there are no system libraries: `mp4parse` reads the container and `openh264`, compiled from source into `pixel.node`, decodes, in the process (`src/linux/`). Each playback has one decoder on its own thread, which decodes a few frames ahead of the playhead into a small ring, already scaled and converted to BGRA at the drawn size in one bilinear pass (BT.709 or BT.601, limited or full range, from the stream's VUI) and turned by the file's rotation. An exact seek decodes from the keyframe before the target and drops frames up to it; a fast seek lands on the nearest keyframe; a step forward to a frame already decoded is free. `videoInfo` and `videoStill` use their own parser and decoder, and stills decode at the requested size.
 - What Linux plays: 8-bit 4:2:0 progressive H.264 (Baseline, Main and High profiles, CABAC and B-frames included) in MP4, MOV and M4V files, with rotation. It plays them silently. Anything else (HEVC, VP8/9, AV1, ProRes, Matroska/WebM and other containers, 10-bit, 4:2:2, 4:4:4, interlaced) fails to open with an error naming what the file is and what is supported; the list is at the top of `src/linux/mod.rs`.
+- GIFs play the same on macOS and Linux (`src/gif/`). A file is a GIF when it starts with the GIF signature, whatever its name. Opening one reads where each frame starts and how long it shows (a delay under 20 ms counts as 100 ms, as in browsers); the duration is the sum of the delays and `frameRate` is the average. Seeks and playback follow the real frame times, so a last frame shorter than the others is still reached and shown for its whole delay. One thread per playback draws each frame over what the earlier frames left, following the file's disposal methods, and scales the result to the drawn size. It keeps a copy of the picture every few frames, at most 48 MB per playback, so a seek or a step backwards redraws from the nearest copy. Every seek is exact. See-through pixels stay see-through: the box's background shows behind a playing GIF and a still is a PNG with alpha. A file cut short plays the frames that are whole. `<Image src="clip.gif">` plays an animated GIF through the same player: it opens a muted, looping playback, the engine draws the still first frame until the first played frame arrives, and frames are decoded at the size the image is drawn. Use `<Video>` when the app needs to pause, seek or step.
 - Build: nothing extra on macOS or Linux. Other platforms don't build.
-- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
+- Tests: `cargo test -p pixel-video` generates a High-profile clip with B-frames with ffmpeg, whose frames spell their own number, and checks exact stills, exact seeks, the clock, rotation (the same clip tagged `-display_rotation 90`), Baseline and Main profiles and MOV/M4V against it; on Linux it also checks that HEVC, Matroska, 10-bit, 4:2:2 and interlaced files are refused by name. `src/gif/tests.rs` encodes small GIFs and checks delays, disposal, scaling, seeks, steps and playback. `packages/pixel/test/video.test.js` covers the component, its ref and hooks against a fake engine.
 
 ## WebView
 
 `packages/pixel/src/webview.tsx`
+
+A WebView that loads pages the app doesn't control needs the Chromium sandbox; see the note under Install and run.
 
 ### WebViewProps (`:48`)
 
@@ -378,11 +477,26 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 
 `{ url, title, loading, canGoBack, canGoForward, findMatches: { active, total } | null, zoom, favicon: string | null }`
 
+### createPage
+
+`packages/pixel/src/page.ts`. A page that runs without a root, an engine or a terminal, and that a `<WebView>` can show later.
+
+| export | what it does |
+| --- | --- |
+| `createPage(options: PageOptions): Page` | starts a page of `options.size` CSS pixels. It loads, runs timers and animation frames, and reports itself visible and focused, but it never paints |
+| `<WebView page={page} src={page.state.url}>` | shows it: painting starts and the page takes the view's size. Its handlers come from the `<WebView>` while it is mounted |
+| unmounting that `<WebView>`, or stopping its root | hides it: painting stops and `PageOptions` handlers, `size` and `screen` apply again. The page keeps running |
+| `page.close()` | ends the page. Nothing else does |
+| `createRoot({ pageScale })` | the `scale` the pages were created with. A page's device scale can't change, so on a display with another scale pixel zooms pages by `root.pageZoom` instead |
+| `zoomPages(pages, ratio)` | applies `root.pageZoom` to existing pages when a root shows them, and its inverse when it stops |
+
 ### WebViewHandle (`:67`)
 
 | member | what it does |
 | --- | --- |
-| `webContents` | Electron `WebContents` |
+| `executeJavaScript(source)` | executes a script in the page and returns a promise |
+| `restartPainting()` | restarts offscreen painting |
+| `webContents` | available only inside the Electron host |
 | `state` | current `WebViewState` |
 | `onChange(listener): () => void` | subscribes to state changes |
 | `loadURL(url)` | navigates |
@@ -430,7 +544,7 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 The job names its frames with exactly one of:
 
 - `captureDir`: a folder of frames pixel recorded.
-- `sourceFile`: an image (png, jpg, gif's first frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v), read at its full size, turned upright, at the times its frames show.
+- `sourceFile`: an image (png, jpg, a gif with one frame, webp, bmp) shown as one frame at 0 ms, or a video pixel can play (mp4, mov, m4v, an animated gif), read at its full size, turned upright, at the times its frames show.
 
 `crops[]` and `shots[]` take an optional `frame`, an index into the source's frames; without it the frame on screen at `tMs` is used. Everything else (`markup`, `region`, `trim`, `pointer`, `clicks`, `links`, `stage: "stills" | "video"`) works the same for both.
 
@@ -529,7 +643,7 @@ Tests: `packages/pixel/test/pair.test.js`.
 
 | export | what it does |
 | --- | --- |
-| `detect(env?, run?): Terminal \| null` | detects herdr, tmux, tty7, wezterm, kitty, cmux, supacode, ghostty, vscode, in that order |
+| `detect(env?, run?): Terminal \| null` | detects herdr, tmux, the herdr desktop app, tty7, wezterm, kitty, cmux, supacode, ghostty, vscode, in that order |
 | `checkTerminal(terminal, env?): Promise<{ terminal, graphics }>` | detection plus kitty graphics probe |
 | `probeGraphics(terminal)` | kitty graphics query with a 500ms timeout |
 | `canSplit(terminal)` | whether the terminal implements `split` |
@@ -589,8 +703,9 @@ The engine is device-neutral. It knows how text measures and what step layout la
 The engine draws through `pixel_core::backend::Backend` (`engine/crates/pixel-core/src/backend.rs`). The terminal is one backend (`pixel-terminal`); others live in their own repos and depend on `pixel-core`, `pixel-bridge` and usually `pixel-raster`.
 
 - Required: `start` (first size, colors and `Device`), `waker`, `poll(timeout)` (the only place the engine thread blocks), `present(Frame)`.
-- Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_status`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard), `message` (app to backend), `describe` (extra `root.info` fields).
-- Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`). `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
+- Optional hooks: `poll_metrics` (hosts that ask for their size), `pending_present`, `animating`, `before_frame`, `idle`, `spare` (idle time before a deadline, e.g. to warm glyphs), `deadline`, `schedule_present` / `take_presented_at` (pacing), `byte_rate_limit`, `set_title`, `set_status`, `set_pointer_shape`, clipboard reads and writes, `system_clipboard` (where image pastes are read from; the terminal uses arboard, and returns none inside an ssh session, where that clipboard belongs to the other machine), `message` (app to backend), `describe` (extra `root.info` fields).
+- Timed waits (the terminal's input poll up to the next frame, the present wait) go through `pixel_core::backend::wait_readable` and `sleep_until`. On macOS these use a kqueue timer marked critical, because a process started from a background launchd job (an agent or CI daemon) otherwise has every sleep and poll timeout stretched by up to 100 ms, which drops a 120 Hz animation to about 10 fps.
+- Backend events: input (`Key`, `Mouse`, `Wheel` steps, `Pinch`, `Paste`, `Focus`) and host changes (`Resize`, `Colors`, `Device`, `Visible`, `Redraw`, `Closed`, `ClipboardData`, `ClipboardPaste`). `ClipboardPaste` is a paste made in a terminal that has the kitty clipboard protocol (mode 5522): it carries the MIME types on the clipboard and a one time password, and the engine reads `text/plain` when it is offered, otherwise the first image type, holding typed keys until pasted text arrives. `Message(json)` reaches the app as an event with its own `type`; unknown types go to `onBackendMessage` on a `@zenbu-labs/pixel/core` root, and its `sendToBackend(message)` goes the other way.
 - Surfaces drawn by the host: match them to JS surfaces with `surfaceId` from `@zenbu-labs/pixel/core`.
 - Binding code that knows its backend reaches it with `engine.backend.downcast_mut::<B>()` (pixel-node does this for the presenter overlay).
 - Node: a backend package ships its own `.node` built from `pixel-node` plus its crate, calls `register_backend`, and makes its engine with `PixelEngine.withBackend(name, options)`.

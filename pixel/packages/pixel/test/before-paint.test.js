@@ -48,18 +48,24 @@ function Opening({ show }) {
   const rect = useRect(box, { beforePaint: true });
   const [open, setOpen] = useState(false);
   show.current = () => setOpen(true);
-  return createElement(Box, null, open && createElement(Box, { ref: box }, createElement(Text, null, `opened at ${rect?.width ?? "unknown"}`)));
+  return createElement(Box, null, createElement(Text, null, "ready"), open && createElement(Box, { ref: box }, createElement(Text, null, `opened at ${rect?.width ?? "unknown"}`)));
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const measures = (engine) => engine.calls.filter((call) => call.kind === "measure");
 const carrying = (engine, text) => engine.calls.findIndex((call) => call.ops.includes(text));
 
+async function settleAfter(engine, ...texts) {
+  const deadline = Date.now() + 10000;
+  while (!texts.every((text) => carrying(engine, text) >= 0) && Date.now() < deadline) await settle();
+  await settle();
+}
+
 test("a before-paint rect reaches the engine with the commit that mounts it, and the paint waits for it", async () => {
   const engine = fakeEngine();
   const root = createRoot({ engine });
   root.render(createElement(Sized, { beforePaint: true }));
-  await settle();
+  await settleAfter(engine, "width 100");
 
   const mounted = carrying(engine, "width unknown");
   const measured = carrying(engine, "width 100");
@@ -73,7 +79,7 @@ test("a plain rect never blocks on a measure", async () => {
   const engine = fakeEngine();
   const root = createRoot({ engine });
   root.render(createElement(Sized, { beforePaint: false }));
-  await settle();
+  await settleAfter(engine, "width unknown");
   assert.equal(engine.calls.filter((call) => call.kind === "measure").length, 0);
   assert.equal(engine.calls[carrying(engine, "width unknown")].kind, "apply");
   root.stop();
@@ -83,7 +89,7 @@ test("an engine without measure falls back to asking for layout after the commit
   const engine = fakeEngine({ measures: false });
   const root = createRoot({ engine });
   root.render(createElement(Sized, { beforePaint: true }));
-  await settle();
+  await settleAfter(engine, "width unknown", '"op":"queryLayout"');
   assert.ok(carrying(engine, "width unknown") >= 0);
   assert.ok(carrying(engine, '"op":"queryLayout"') >= 0);
   root.stop();
@@ -94,11 +100,11 @@ test("a target that mounts after its ref's hook is still measured before it pain
   const root = createRoot({ engine });
   const show = { current: null };
   root.render(createElement(Opening, { show }));
-  await settle();
+  await settleAfter(engine, "ready");
   assert.equal(measures(engine).length, 0);
 
   root.flushSync(() => show.current());
-  await settle();
+  await settleAfter(engine, "opened at 100");
   assert.equal(engine.calls[carrying(engine, "opened at unknown")].kind, "measure");
   assert.equal(engine.calls[carrying(engine, "opened at 100")].kind, "measure");
   root.stop();
@@ -109,10 +115,10 @@ test("a key acknowledgment between the measure and React's next render leaves th
   const show = { current: null };
   const root = createRoot({ engine, onKey: () => show.current() });
   root.render(createElement(Opening, { show }));
-  await settle();
+  await settleAfter(engine, "ready");
 
   engine.emit({ type: "key", view: 0, key: "o", kind: "press", mods: {}, token: 1 });
-  await settle();
+  await settleAfter(engine, '"op":"ackKey"', "opened at 100");
   const ack = carrying(engine, '"op":"ackKey"');
   assert.equal(engine.calls[ack].kind, "apply");
   assert.ok(!engine.calls[ack].ops.includes("releasePaint"));
