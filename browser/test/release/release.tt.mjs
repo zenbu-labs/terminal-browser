@@ -92,7 +92,7 @@ if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync
     fs.writeFileSync(path.join(tools, "ldd"), "#!/bin/sh\necho 'libnspr4.so => not found'\n", { mode: 0o755 });
     const options = { cols: 100, env: { ...env, XDG_RUNTIME_DIR: tools, PATH: tools + ":" + process.env.PATH } };
     const setup = launch([BIN, "setup"], options);
-    await expect(setup).toHaveText("terminal-browser needs these missing system libraries");
+    await expect(setup).toHaveText("terminal-browser requires the following system libraries to be installed:");
     await expect(setup).toHaveText("libnspr4");
     await expect(setup).toHaveText("Install them using sudo? [Y/n]");
     await setup.type("n\n");
