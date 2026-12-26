@@ -11,8 +11,8 @@ const SECOND = page("second.html");
 async function openHeadless(launch, box, args, options = {}) {
   const term = box.run(launch, ["node", CLI, "--headless", ...args], { capabilities: "xterm", ...options });
   await expect(term).toHaveExited({ code: 0 }, { timeout: 60000 });
-  await expect(term).toHaveText(/browser: \S+/);
-  const key = (await term.screen()).text.match(/browser: (\S+)/)[1];
+  await expect(term).toHaveText(/browser id: \S+/);
+  const key = (await term.screen()).text.match(/browser id: (\S+)/)[1];
   return {
     key,
     term,
@@ -149,7 +149,7 @@ agentTest("an agent without a terminal opens one, answers a confirm, follows a p
   try {
     await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
     const opened = await box.cli(["open", "--headless", PAGE]);
-    const key = opened.match(/browser: (\S+)/)[1];
+    const key = opened.match(/browser id: (\S+)/)[1];
     const agent = { TERMINAL_BROWSER_AGENT: AGENT };
     const action = (...command) => box.cli(["action", "--browser", key, "--", ...command], agent);
     expect(await box.cli(["ls", "--all"])).toContain(`${key}  headless`);
@@ -220,7 +220,7 @@ test("new-tab without a key never lands in a browser nobody can see, or one show
   try {
     const shell = box.run(launch, ["bash", "--noprofile", "--norc"], { capabilities: "xterm" });
     await shell.type(`node '${CLI}' --headless '${PAGE}'\n`);
-    await expect(shell).toHaveText(/browser: \S+/, { timeout: 60000 });
+    await expect(shell).toHaveText(/browser id: \S+/, { timeout: 60000 });
     const newTab = async (round) => {
       await shell.type(`clear; node '${CLI}' new-tab '${SECOND}'; echo round-${round}:$?\n`);
       await expect(shell).toHaveText(`round-${round}:1`);
@@ -257,7 +257,7 @@ test("a headless browser over ssh keeps its tunnel until it closes", async ({ la
   fs.symlinkSync(path.resolve(import.meta.dirname, "fake-ssh.mjs"), path.join(bin, "ssh"));
   const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: path.join(box.dir, "ssh.log") };
   const tunnels = () => fs.readFileSync(env.FAKE_SSH_LOG, "utf8").trim().split("\n").map(Number);
-  const open = async (url) => (await box.cli(["--headless", "--ssh", "dev@box.test", url], env)).match(/browser: (\S+)/)[1];
+  const open = async (url) => (await box.cli(["--headless", "--ssh", "dev@box.test", url], env)).match(/browser id: (\S+)/)[1];
   const loaded = (key, title) =>
     until(async () => (await box.browsers()).find((browser) => browser.key === key).tabs.at(-1).title === title, `${title} to load`);
   try {

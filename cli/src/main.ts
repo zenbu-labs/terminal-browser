@@ -715,7 +715,7 @@ async function openHeadless(args: string[]): Promise<void> {
   socket.destroy();
   if (!reply.ok || !reply.session) fail(`could not start the browser: ${reply.error ?? "daemon refused the session"}`);
   ssh?.leaveRunning();
-  process.stdout.write(`browser: ${reply.session}\n`);
+  process.stdout.write(`browser id: ${reply.session}\n`);
 }
 
 async function headlessBrowser(key: string | undefined): Promise<Browser> {

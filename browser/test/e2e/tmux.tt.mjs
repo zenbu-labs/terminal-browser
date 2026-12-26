@@ -204,7 +204,7 @@ tmuxTest("a headless browser opened in tmux is shown in a split without naming i
     await expect(term).toHaveText(SHELL_PROMPT);
     await term.type("terminal-browser --headless tmux.html");
     await term.press("Enter");
-    await expect(term).toHaveText(/browser: \S+/, { timeout: 60000 });
+    await expect(term).toHaveText(/browser id: \S+/, { timeout: 60000 });
     expect(shell.panes().length).toBe(1);
 
     await term.type("clear; terminal-browser attach --split right");
