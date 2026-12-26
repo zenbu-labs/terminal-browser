@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useReducer, useRef, useSyncExternalStore } from "react";
+import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useSyncExternalStore } from "react";
 import type { RefObject } from "react";
 
 import type { NodeHandle } from "./react";
@@ -45,12 +45,5 @@ export function useNodeRect(node: RefObject<NodeHandle | null>, registry: ViewRe
     asked.current = id;
     if (!registry.layout.get().rects.has(id)) registry.measureBeforePaint(measured);
   });
-  useEffect(() => {
-    const ask = () => registry.queryLayout();
-    registry.resizeListeners.add(ask);
-    return () => {
-      registry.resizeListeners.delete(ask);
-    };
-  }, [registry]);
   return rect;
 }
