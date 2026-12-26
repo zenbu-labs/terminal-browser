@@ -14,8 +14,6 @@ const UNANSWERED_PROBE_TIMEOUT_MS = 3000;
 
 const PROBE_RETRY_MS = 250;
 
-const LATE_ANSWER_WAIT_MS = 2 * PROBE_RETRY_MS;
-
 const PANE_PIXELS_TIMEOUT_MS = 500;
 
 function passthrough(seq: string): string {
@@ -62,6 +60,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     let timer: NodeJS.Timeout | null = null;
     let retry: NodeJS.Timeout | null = null;
     let sent = 0;
+    let settling = false;
     let done = false;
     const inTmux = terminal?.wrapper === "tmux";
 
@@ -79,15 +78,19 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
       resolve(graphics);
     };
 
+    const answered = () => (graphicsReply(buffer) ? "supported" : "unsupported");
+
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
       const answers = countAnswers(buffer);
+      if (answers >= sent) return finish(answered());
       if (answers > 0) {
-        const answer = graphicsReply(buffer) ? "supported" : "unsupported";
-        if (answers >= sent) return finish(answer);
-        // tmux would type a reply that arrives after this into the app, so wait for the ones still on their way.
+        if (settling) return;
+        settling = true;
+        if (timer) clearTimeout(timer);
         if (retry) clearTimeout(retry);
-        retry = setTimeout(() => finish(answer), LATE_ANSWER_WAIT_MS);
+        // tmux types a late reply into the app, so wait for the rest. They arrive as far apart as the probes were sent.
+        timer = setTimeout(() => finish(answered()), sent * PROBE_RETRY_MS);
         return;
       }
       if (buffer.length > 1024) finish("unknown");
