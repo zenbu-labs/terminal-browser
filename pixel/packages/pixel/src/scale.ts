@@ -1,3 +1,4 @@
+import { linuxDisplayHz } from "./linux-display";
 import { installedBinding } from "./react/binding";
 import { browserHost } from "./web/provider";
 
@@ -19,7 +20,8 @@ export interface Displays {
 
 export function displayHz(): number {
   const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? activeDisplays()[0]?.hz;
-  return hz && hz > 0 ? Math.round(hz) : 60;
+  if (hz && hz > 0) return Math.round(hz);
+  return process.platform === "linux" ? Math.round(linuxDisplayHz()) : 60;
 }
 
 function activeDisplays() {

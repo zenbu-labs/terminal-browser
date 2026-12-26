@@ -81,6 +81,11 @@ for (const candidate of mirrors) {
 if (!shasums) {
   const error = lastError;
   if (skipBinary && fs.existsSync(typesFile)) process.exit(0);
+  if (browserOnly) {
+    // fixme: placeholder copy
+    process.stderr.write("Could not fetch the browser engine download details.\n");
+    process.exit(1);
+  }
   process.stderr.write(
     `pixel: no patched electron v${version} is published (${error.message}). ` +
       `This release of pixel is built against electron ${version}; a newer pixel may be needed.\n`,

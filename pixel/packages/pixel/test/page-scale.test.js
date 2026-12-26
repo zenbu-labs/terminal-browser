@@ -111,3 +111,13 @@ test("a page asked for in CSS pixels gets exactly that size at every display sca
     }
   }
 });
+
+test("Linux display rates use the current mode, preferring the primary X11 output", () => {
+  const { x11Hz, waylandHz } = require("../dist/linux-display.js");
+  const outputs = "HDMI-1 connected 1280x720\n  1280x720 60.00*+\nDP-1 connected primary 2560x1440\n  2560x1440 165.00 + 143.97*";
+  assert.equal(x11Hz(outputs), 143.97);
+  assert.equal(x11Hz(outputs.replace(" primary", "")), 60);
+  assert.equal(waylandHz("refresh: 60.000 Hz, flags: preferred\nrefresh: 119.980 Hz, flags: current"), 119.98);
+  assert.equal(x11Hz(""), undefined);
+  assert.equal(waylandHz(""), undefined);
+});
