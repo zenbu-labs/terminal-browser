@@ -171,7 +171,7 @@ export function createRoot(options: RootOptions = {}): Root {
       const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {
         if (ratio != null) zoomPages(registry, ratio, scaler!.pageZoom);
-        for (const listener of registry.resizeListeners) listener();
+        registry.queryLayout();
       }
       options.onResize?.(size);
     },

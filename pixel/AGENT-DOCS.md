@@ -50,7 +50,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script |
 | `examples/transparent` | transparent root and transparent `WebView` |
 | `examples/ssh` | `connectSsh` with a remote bundle, proxied `WebView` |
-| `examples/daemon` | one Electron process serving many terminals via `createRoot({ tty, sessionEnv })` |
+| `examples/daemon` | one Node process serving many terminals via `createRoot({ tty, sessionEnv })` |
 | `examples/tui-host-ts` | TypeScript TUI that embeds a pixel app with `PIXEL_EMBED` |
 | `examples/tui-host` | the same host in Python |
 | `examples/geometry-debug` | WebView with custom chrome and a live panel of engine geometry, resize events and transmits |
@@ -66,12 +66,15 @@ npm install @zenbu-labs/pixel react@19.2
 ```
 
 - Run apps with Node or use `pixel <entry|dir> [-- args]` for terminal detection, resume and relaunch. A directory resolves to its package.json main.
-- Add `"pixel": { "webview": "required", "sandbox": true }` for apps that need WebViews. For optional previews, check `browserSupport().available` and show the returned message when unavailable.
-- Design setup in the app using `browserSupport()` from `@zenbu-labs/pixel/browser`. After user consent, call `installBrowser()`, `installBrowserLibraries()`, or `installBrowserSandbox()` as needed and recheck support.
+- Use `pixel dev <entry|dir>` during development. The first `<WebView>` or `createPage` downloads the browser engine to `node_modules/@zenbu-labs/pixel/electron/dist` without blocking the app. `loadURL`, `executeJavaScript` and other calls wait for the engine; pointer, key and paste input to the page is dropped until the engine runs.
+- `pixel <entry|dir>` never downloads. With no engine, `<WebView>` shows the error and calls `onBrowserError`.
+- To bundle the engine, run `node node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs <target>` inside the app being bundled. Targets: `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`.
+- `PIXEL_ELECTRON_MIRROR` is the URL of a folder with the engine zip and `SHASUMS256.txt`. `PIXEL_ELECTRON_APP` is the path of an engine already on the machine.
+- `@zenbu-labs/pixel/browser` exports `checkMachineWebViewSupport({ executable?, sandbox? })`, `installSystemLibraries(executable?)` and `installAppArmorProfile(executable?)`. The check changes nothing and returns `{ available: true, executable }` or `{ available: false, reason, message, libraries, packages?, command?, needsAppArmor? }` with `reason` one of `missing`, `libraries`, `loader`, `sandbox`. The installers use sudo, so ask the user first; each returns a new check.
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
-- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and reports any required AppArmor setup.
+- The `pixel` command runs the browser engine without Chromium's sandbox (`--no-sandbox`), so on Linux it needs no user namespaces and no AppArmor profile. An app started directly with Node uses the sandbox unless `PIXEL_BROWSER_SANDBOX=0` is set. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux the `<WebView>` then checks that Chromium can sandbox, and reports any required AppArmor setup.
 
 
 Minimal app (`examples/hello/src/main.ts`):

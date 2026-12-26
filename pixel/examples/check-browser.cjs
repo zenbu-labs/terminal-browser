@@ -12,18 +12,18 @@ async function confirmProfile() {
   }
 }
 
-async function checkBrowser(browser = require("../packages/pixel/dist/browser"), confirm = confirmProfile) {
-  let support = browser.browserSupport({ sandbox: true });
+async function checkBrowser(browser = require("../packages/pixel/dist/browser"), confirm = confirmProfile, downloads = false) {
+  let support = browser.checkMachineWebViewSupport({ sandbox: true });
   if (!support.available && support.needsAppArmor && await confirm()) {
-    support = browser.installBrowserSandbox();
+    support = browser.installAppArmorProfile();
   }
-  if (!support.available) throw new Error(support.message);
+  if (!support.available && !(downloads && support.reason === "missing")) throw new Error(support.message);
 }
 
 module.exports = checkBrowser;
 
 if (require.main === module) {
-  checkBrowser().catch(error => {
+  checkBrowser(undefined, undefined, true).catch(error => {
     console.error(error.message);
     process.exitCode = 1;
   });

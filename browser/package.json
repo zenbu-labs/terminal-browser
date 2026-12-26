@@ -2,7 +2,7 @@
   "name": "terminal-browser",
   "version": "0.1.0",
   "private": true,
-  "pixel": { "webview": "required", "sandbox": true },
+  "pixel": { "sandbox": true },
   "main": "dist/main.js",
   "scripts": {
     "postinstall": "bash ../scripts/copy-react-grab.sh",

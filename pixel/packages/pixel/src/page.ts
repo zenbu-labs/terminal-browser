@@ -176,6 +176,7 @@ export class Page implements PageHandle {
 
   leaveView() {
     if (this.host.closed) return;
+    this.host.onEngine = null;
     this.host.onCursorChange = null;
     this.host.onPopupChange = null;
     this.host.onDevtoolsChange = null;

@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { appSettings } from "./app-settings";
-import { browserSupport } from "./browser";
 import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
 import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
@@ -85,10 +84,13 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
+  const dev = own[0] === "dev";
+  if (dev) own.shift();
   const appArgs = passthrough < 0 ? [] : args.slice(passthrough + 1);
   if (own.includes("--help") || own.includes("-h")) {
     process.stdout.write(
-      "usage: pixel [entry|dir] [-- app args]\n  Runs an app's main file inside the pixel runtime, in this terminal pane.\n",
+      // fixme: placeholder copy
+      "usage: pixel [dev] [entry|dir] [-- app args]\n  Runs an app's main file inside the pixel runtime, in this terminal pane.\n  dev downloads the browser engine when a WebView needs it.\n",
     );
     return 0;
   }
@@ -113,13 +115,9 @@ async function main(): Promise<number> {
   if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
   const { dir, name, settings } = appSettings(entry);
-  if (settings.webview === "required") {
-    const support = browserSupport({ sandbox: settings.sandbox });
-    if (!support.available) fail(support.message);
-  }
   const launcher: ResumeLauncher = {
     pid: process.pid,
-    command: [process.execPath, path.resolve(process.argv[1]!), entry, "--"],
+    command: [process.execPath, path.resolve(process.argv[1]!), ...(dev ? ["dev"] : []), entry, "--"],
     cwd: process.cwd(),
   };
   const log = logFile(dir);
@@ -145,6 +143,8 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
+    if (dev) env.PIXEL_DEV = "1";
+    else delete env.PIXEL_DEV;
     env.PIXEL_BROWSER_SANDBOX = settings.sandbox ? "1" : "0";
     env.PIXEL_BROWSER_NAME ??= name;
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);

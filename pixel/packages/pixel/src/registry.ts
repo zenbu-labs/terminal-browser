@@ -30,7 +30,6 @@ export interface RegistryHooks {
 export class ViewRegistry {
   readonly views = new Set<ViewEntry>();
   focused: ViewEntry | null = null;
-  readonly resizeListeners = new Set<() => void>();
   readonly rectWatchers = new Set<() => number | undefined>();
 
   readonly layout: Store<LayoutSnapshot> = createStore<LayoutSnapshot>({

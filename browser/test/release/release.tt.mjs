@@ -103,7 +103,7 @@ if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync
     await expect(retry).toHaveText("Install them using sudo? [Y/n]");
     await retry.type("y\n");
     await expect(retry).toHaveText("sudo apt-get update");
-    await expect(retry).toHaveText("Browser library installation failed");
+    await expect(retry).toHaveText("Could not install the system libraries.");
     await expect(retry).toHaveExited({ code: 1 });
     const open = launch([BIN, "open", FIRST], options);
     await expect(open).toHaveText("Run terminal-browser setup");

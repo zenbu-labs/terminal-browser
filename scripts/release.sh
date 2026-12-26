@@ -76,7 +76,7 @@ FRAMEWORK_BINARY="$ELECTRON_DIST/Electron.app/Contents/Frameworks/Electron Frame
 if [ -n "$DARWIN_ARCH" ] && [ -e "$FRAMEWORK_BINARY" ] && [ ! -L "$FRAMEWORK_BINARY" ]; then
   echo "electron bundle lost its symlinks; re-extracting" >&2
   rm -rf "$ELECTRON_DIST"
-  node "$(dirname "$ELECTRON_DIST")/../scripts/postinstall.mjs"
+  node "$(dirname "$ELECTRON_DIST")/../scripts/download-engine.mjs"
   if [ ! -L "$FRAMEWORK_BINARY" ]; then
     echo "refusing to build: electron framework is still not a proper bundle after re-extraction" >&2
     exit 1

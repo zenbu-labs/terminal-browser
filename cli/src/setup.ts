@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { browserSupport, installBrowserLibraries } from "@zenbu-labs/pixel/browser";
+import { checkMachineWebViewSupport, installSystemLibraries } from "@zenbu-labs/pixel/browser";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -223,8 +223,10 @@ function reportEditorFailures(): number {
 }
 
 function missingPackages(executable: string) {
-  const support = browserSupport({ executable, installCommand: "terminal-browser upgrade" });
+  const support = checkMachineWebViewSupport({ executable, sandbox: false });
   if (support.available) return;
+  // fixme: placeholder copy
+  if (support.reason === "missing") throw new Error("The browser engine is missing. Run terminal-browser upgrade to download it again.");
   if (support.reason !== "libraries") throw new Error(support.message);
   if (!support.packages) {
     // fixme: placeholder copy
@@ -251,7 +253,7 @@ function setupLibraries(executable: string): boolean {
     console.error("To install later, run terminal-browser setup");
     return false;
   }
-  const result = installBrowserLibraries(executable);
+  const result = installSystemLibraries(executable);
   if (!result.available) throw new Error(result.message);
   // fixme: placeholder copy
   console.log("System libraries installed.");
