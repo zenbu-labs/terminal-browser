@@ -3,8 +3,8 @@
   "private": true,
   "main": "dist/main.js",
   "scripts": {
-    "start": "tsc -p tsconfig.json && pixel dev . --",
-    "launch": "pixel dev . --",
+    "dev": "tsc -p tsconfig.json && pixel dev . --",
+    "start": "tsc -p tsconfig.json && pixel . --",
     "build": "tsc -p tsconfig.json",
     "bundle": "npm run build && sh bundle.sh",
     "typecheck": "tsc --noEmit"

@@ -84,7 +84,6 @@ for (const candidate of mirrors) {
 if (!shasums) {
   const error = lastError;
   if (skipBinary && fs.existsSync(typesFile)) process.exit(0);
-  // fixme: placeholder copy
   process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
 }
@@ -172,7 +171,6 @@ try {
     fs.renameSync(unpacked, dest);
   }
 } catch (error) {
-  // fixme: placeholder copy
   process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
 }

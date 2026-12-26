@@ -12,7 +12,6 @@ const { version } = JSON.parse(fs.readFileSync(path.join(packageDir, "package.js
 
 const DEFAULT_TARGET_DIR = "pixel-app";
 
-// fixme: placeholder copy
 const USAGE = `usage: npm create @zenbu-labs/pixel@latest [dir] [-- options]
 
   Creates a pixel app in [dir]. Without [dir] it asks for a project name; "." uses
@@ -137,7 +136,6 @@ if (fs.existsSync(root) && !isEmpty(root)) {
 
 let webview = flags.webview ?? false;
 if (interactive && !webview) {
-  // fixme: placeholder copy
   const answer = await prompts.confirm({ message: "Will your app use WebViews?", initialValue: false });
   if (prompts.isCancel(answer)) cancel();
   webview = answer;
@@ -168,7 +166,7 @@ if (!webview) {
   fs.writeFileSync(bundlePath, lines.filter((line) => !line.includes("download-engine.mjs")).join("\n"));
 }
 
-const start = pm === "npm" ? ["run", "start"] : ["start"];
+const dev = pm === "npm" ? ["run", "dev"] : ["dev"];
 
 const install = !flags["no-install"];
 if (install) {
@@ -182,5 +180,5 @@ const relative = path.relative(process.cwd(), root);
 const steps = [];
 if (root !== process.cwd()) steps.push(`cd ${relative.includes(" ") ? `"${relative}"` : relative}`);
 if (!install) steps.push(`${pm} install`);
-steps.push(`${pm} ${start.join(" ")}`);
+steps.push(`${pm} ${dev.join(" ")}`);
 prompts.outro(`Done. Now run:\n\n${steps.map((step) => `  ${step}`).join("\n")}`);

@@ -74,7 +74,6 @@ function launch() {
   };
   function close(id: number) {
     if (live) return live.send(id, { type: "stop" });
-    // fixme: placeholder copy
     const error = new Error("The page was closed");
     const mine = waiting.filter(entry => entry.id === id);
     waiting = waiting.filter(entry => entry.id !== id);
@@ -108,7 +107,6 @@ function launch() {
     if (failure) return;
     idle = setTimeout(() => {
       if (views.size || waiting.length) return;
-      // fixme: placeholder copy
       failure ??= new Error("Browser connection closed");
       if (shared === host) shared = undefined;
       stop();
