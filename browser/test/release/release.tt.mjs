@@ -85,3 +85,28 @@ test("the installed browser loads a page, takes input, lets agent-browser drive 
     } catch {}
   }
 });
+
+if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync("/etc/os-release", "utf8"))) {
+  test("missing libraries can be deferred and retried from setup", async ({ launch }) => {
+    const tools = fs.mkdtempSync(path.join(home, "tools-"));
+    fs.writeFileSync(path.join(tools, "ldd"), "#!/bin/sh\necho 'libnspr4.so => not found'\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(tools, "sudo"), '#!/bin/sh\necho "sudo $*"\nexit 1\n', { mode: 0o755 });
+    const options = { cols: 100, env: { ...env, XDG_RUNTIME_DIR: tools, PATH: tools + ":" + process.env.PATH } };
+    const setup = launch([BIN, "setup"], options);
+    await expect(setup).toHaveText("terminal-browser requires the following system libraries to be installed:");
+    await expect(setup).toHaveText("libnspr4");
+    await expect(setup).toHaveText("Install them using sudo? [Y/n]");
+    await setup.type("n\n");
+    await expect(setup).toHaveText("To install later, run terminal-browser setup");
+    await expect(setup).toHaveExited({ code: 1 });
+    const retry = launch([BIN, "setup"], options);
+    await expect(retry).toHaveText("Install them using sudo? [Y/n]");
+    await retry.type("y\n");
+    await expect(retry).toHaveText("sudo apt-get update");
+    await expect(retry).toHaveText("Browser library installation failed");
+    await expect(retry).toHaveExited({ code: 1 });
+    const open = launch([BIN, "open", FIRST], options);
+    await expect(open).toHaveText("Run terminal-browser setup");
+    await expect(open).toHaveExited({ code: 1 });
+  });
+}

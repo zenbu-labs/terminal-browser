@@ -71,9 +71,14 @@ chmod +x "$BIN_HOME/terminal-browser"
 
 echo "installed terminal-browser $(cat "$APP/VERSION")${CHANNEL:+ ($CHANNEL)}"
 
+ready=1
 if [ -z "${TERMINAL_BROWSER_SKIP_SETUP:-}" ]; then
   echo
-  "$APP/bin/terminal-browser" setup || true
+  if ( : </dev/tty ) 2>/dev/null; then
+    "$APP/bin/terminal-browser" setup </dev/tty || ready=0
+  else
+    "$APP/bin/terminal-browser" setup </dev/null || ready=0
+  fi
 fi
 case ":$PATH:" in
   *":$BIN_HOME:"*) ;;
@@ -87,5 +92,7 @@ case ":$PATH:" in
     esac
     ;;
 esac
-echo
-echo "terminal-browser open terminal-browser.com"
+if [ "$ready" = 1 ]; then
+  echo
+  echo "terminal-browser open terminal-browser.com"
+fi
