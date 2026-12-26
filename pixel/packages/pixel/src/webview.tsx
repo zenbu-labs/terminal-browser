@@ -602,7 +602,6 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
           {engine !== "ready" && (
             <Box style={{ width: "100%", height: "100%", padding: rem, alignItems: "center", justifyContent: "center" }}>
               <Text style={{ maxWidth: "100%", wrap: true, fontSize: rem * 0.85, color: engine === "downloading" ? theme.muted : theme.fg }}>
-                {/* fixme: placeholder copy */}
                 {engine === "downloading" ? "Downloading browser engine..." : engine.message}
               </Text>
             </Box>

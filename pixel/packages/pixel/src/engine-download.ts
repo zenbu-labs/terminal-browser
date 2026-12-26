@@ -12,7 +12,6 @@ function run() {
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => (errors += chunk));
   return new Promise<void>((resolve, reject) => {
     child.once("error", reject);
-    // fixme: placeholder copy
     child.once("close", code => code === 0 ? resolve() : reject(new Error(errors.trim() || "Could not download the browser engine.")));
   }).finally(() => process.removeListener("exit", kill));
 }
