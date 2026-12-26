@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -250,11 +249,6 @@ function setupLibraries(executable: string): boolean {
   if (answer === null || !/^(y|yes|)$/i.test(answer.trim())) {
     // fixme: placeholder copy
     console.error("To install later, run terminal-browser setup");
-    return false;
-  }
-  if (spawnSync("/bin/sh", ["-c", "command -v sudo"], { stdio: "ignore" }).status !== 0) {
-    // fixme: placeholder copy
-    console.error(`sudo is unavailable. Ask an administrator to run:\n  apt-get update && apt-get install ${packages.join(" ")}`);
     return false;
   }
   const result = installBrowserLibraries(executable);
