@@ -27,7 +27,7 @@ for (const [where, app] of [["without the browser sandbox", APP], ["with the bro
       await pause();
 
       await click("Lone 3");
-      await waitForColor(term, { x: 0.05, y: 0.14 }, POPUP);
+      await waitForColor(term, { x: 0.0205, y: 0.15 }, POPUP);
       await expect(term).toHaveTitle(/tabs:1 create:This app does not support opening or changing tabs from extensions\. \| popup:open/);
       await pause();
       await click("Lone 3");

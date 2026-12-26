@@ -405,12 +405,15 @@ tmuxTest("windows.create opens a new terminal pane, and windows.remove closes on
     await until(() => panes().length === 2, "a second tmux pane", 30000);
     const { width } = readPng((await term.screenshot({ name: "size" })).path);
     const pane = await waitForColorBox(term, PANE_PAGE, "the new window in the right pane", () => true, 30000, TOOLBAR_PX, Infinity, Math.round(width * 0.52));
+    await waitForColor(term, { x: 0.25, y: 0.3 }, MAGENTA);
     await until(async () => /normal window \d+/.test(await evaluate(cdpPort, windowUrl, "document.body.innerText")), "the pane to know its window id");
     await pause(PAUSE_MS * 2);
 
     await click(windowUrl, "Close the first window", { x: pane.x0, y: pane.y0 });
     await until(async () => (await evaluate(cdpPort, windowUrl, "document.getElementById('error').textContent")).includes("cannot close"), "windows.remove to refuse the user's pane");
     expect(panes().length).toBe(2);
+    await waitForColor(term, { x: 0.25, y: 0.3 }, MAGENTA);
+    await waitForColor(term, { x: 0.75, y: 0.6 }, PANE_PAGE);
     await pause(PAUSE_MS * 3);
 
     await click(windowUrl, "Close this window", { x: pane.x0, y: pane.y0 });

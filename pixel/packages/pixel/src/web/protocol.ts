@@ -68,7 +68,7 @@ export function connect<Incoming, Outgoing>(stream: Duplex, handle: (view: numbe
     if ("reply" in packet) {
       const waiter = pending.get(packet.reply);
       pending.delete(packet.reply);
-      if (packet.error) waiter?.reject(new Error(packet.error));
+      if (packet.error !== undefined) waiter?.reject(new Error(packet.error));
       else waiter?.resolve(packet.result);
       return;
     }
@@ -77,7 +77,7 @@ export function connect<Incoming, Outgoing>(stream: Duplex, handle: (view: numbe
     void run().then(result => {
       if (id) write({ reply: id, result });
     }, error => {
-      if (id) write({ reply: id, error: String(error) });
+      if (id) write({ reply: id, error: error instanceof Error ? error.message : String(error) });
       else process.emitWarning(error);
     });
   }

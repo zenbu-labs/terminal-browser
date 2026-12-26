@@ -162,7 +162,7 @@ export function readManifestFile(dir: string): Record<string, unknown> {
   }
   // fixme: placeholder copy
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ManifestError(`${file} is not a JSON object`);
-  return parsed as Record<string, unknown>;
+  return translated(parsed as Record<string, unknown>, readerFor(dir));
 }
 
 export function checkManifest(manifest: Record<string, unknown>, file = "manifest.json", allowV2 = false): void {
@@ -183,28 +183,50 @@ export function checkManifest(manifest: Record<string, unknown>, file = "manifes
   }
 }
 
-export function displayName(manifest: Record<string, unknown>, read: (file: string) => Buffer | null): string {
-  const name = String(manifest.name ?? "");
-  const match = /^__MSG_(\w+)__$/.exec(name);
+type ReadFile = (file: string) => Buffer | null;
+
+function messagesOf(manifest: Record<string, unknown>, read: ReadFile): Map<string, string> {
   const locale = typeof manifest.default_locale === "string" ? manifest.default_locale : null;
-  if (!match || !locale) return name;
-  const bytes = read(`_locales/${locale}/messages.json`);
-  if (!bytes) return name;
+  const bytes = locale && read(`_locales/${locale}/messages.json`);
+  if (!bytes) return new Map();
   try {
     const messages = JSON.parse(bytes.toString("utf8").replace(/^\ufeff/, "")) as Record<string, { message?: string }>;
-    const key = Object.keys(messages).find((candidate) => candidate.toLowerCase() === match[1].toLowerCase());
-    return (key && messages[key]?.message) || name;
+    return new Map(Object.entries(messages).map(([key, entry]) => [key.toLowerCase(), entry?.message ?? ""]));
   } catch {
-    return name;
+    return new Map();
   }
 }
 
-export function directoryDisplayName(dir: string, manifest: Record<string, unknown>): string {
-  return displayName(manifest, (file) => {
+function translated(manifest: Record<string, unknown>, read: ReadFile): Record<string, unknown> {
+  let messages: Map<string, string> | null = null;
+  const text = (value: string) =>
+    value.replace(/__MSG_([\w@]+)__/g, (placeholder, key: string) => {
+      messages ??= messagesOf(manifest, read);
+      return messages.get(key.toLowerCase()) || placeholder;
+    });
+  const visit = (value: unknown): unknown => {
+    if (typeof value === "string") return text(value);
+    if (Array.isArray(value)) return value.map(visit);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, visit(entry)]));
+    return value;
+  };
+  return visit(manifest) as Record<string, unknown>;
+}
+
+export function displayName(manifest: Record<string, unknown>, read: ReadFile): string {
+  return String(translated({ name: manifest.name ?? "", default_locale: manifest.default_locale }, read).name);
+}
+
+function readerFor(dir: string): ReadFile {
+  return (file) => {
     try {
       return fs.readFileSync(path.join(dir, file));
     } catch {
       return null;
     }
-  });
+  };
+}
+
+export function directoryDisplayName(dir: string, manifest: Record<string, unknown>): string {
+  return displayName(manifest, readerFor(dir));
 }
