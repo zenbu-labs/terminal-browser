@@ -100,7 +100,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
         return finish("unknown");
       }
       sent++;
-      // tmux drops the probe if its client is still attaching or redrawing.
+      // tmux on a busy machine can drop the probe before it reaches the terminal.
       if (inTmux) retry = setTimeout(send, PROBE_RETRY_MS);
     };
 
