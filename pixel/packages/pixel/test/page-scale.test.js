@@ -101,3 +101,13 @@ test("standalone WebViews follow the cursor and the display containing most of t
   assert.equal(electronDisplays.scaleAt({ x: 1400, y: 0, width: 800, height: 600 }), 1);
   assert.equal(electronDisplays.scaleAt({ x: 800, y: 0, width: 800, height: 600 }), 2);
 });
+
+test("a page asked for in CSS pixels gets exactly that size at every display scale", () => {
+  const { cssSize, deviceSize } = require("../dist/web/types.js");
+  for (const scale of [1, 1.1, 1.25, 4 / 3, 1.5, 1.75, 1.7999999523162842, 2, 2.25, 3]) {
+    for (let side = 200; side <= 8192; side++) {
+      const device = deviceSize(side, side, scale);
+      assert.deepEqual(cssSize(device.width, device.height, scale), { width: side, height: side });
+    }
+  }
+});

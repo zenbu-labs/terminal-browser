@@ -8,17 +8,18 @@ import type { SurfaceSink } from "../react/surface";
 import { appSettings } from "../app-settings";
 import type { OpenWindowPolicy } from "./policy";
 import type { Page } from "./page";
-import { nextZoom } from "./zoom";
+import { initialWebViewState } from "./types";
+import { nextZoom, zoomHosts } from "./zoom";
 import { browserHost } from "./provider";
 import { connect, methods, type Command, type Event, type Frame, type Layer, type PageArgs } from "./protocol";
 import type { TerminalTheme } from "./session";
 
-interface Options {
+export interface Options {
   theme: TerminalTheme | null;
   navigationPrefix?: string;
   openWindow?: OpenWindowPolicy;
-  onExternalNavigation(url: string): void;
-  onError(error: Error): void;
+  onExternalNavigation?(url: string): void;
+  onError?(error: Error): void;
 }
 
 interface View {
@@ -41,9 +42,11 @@ function launch() {
   const binding = requireBinding();
   const name = "org.pixel." + randomUUID();
   const [port, sender] = binding.openFrameChannel(name);
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(support.executable, [path.resolve(__dirname, "../bootstrap.js"), ...args], {
     stdio: ["ignore", "ignore", "inherit", "pipe", sender || "ignore"],
-    env: { ...process.env, PIXEL_FRAME_CHANNEL: name, PIXEL_BROWSER_NAME: process.env.PIXEL_BROWSER_NAME || appSettings(process.argv[1] ?? "pixel").name },
+    env: { ...env, PIXEL_FRAME_CHANNEL: name, PIXEL_BROWSER_NAME: process.env.PIXEL_BROWSER_NAME || appSettings(process.argv[1] ?? "pixel").name },
   });
   if (sender) binding.closeFrameChannel(sender);
   const pipe = child.stdio[3];
@@ -122,13 +125,47 @@ export function clearFavicons(): Promise<void> {
   return browserHost ? browserHost.clearFavicons() : browser().link.request(0, { type: "clearFavicons" });
 }
 
+const viewIds = new WeakMap<Page, number>();
+
+export function zoomPagesByHost(hosts: Iterable<Page>, ratio: number) {
+  if (ratio === 1) return;
+  if (browserHost) {
+    const { PageHost } = browserHost;
+    return zoomHosts([...hosts].filter(host => host instanceof PageHost), ratio);
+  }
+  const ids = [...hosts].flatMap(host => viewIds.get(host) ?? []);
+  if (ids.length) shared?.link.send(0, { type: "zoomHosts", ids, ratio });
+}
+
 export function createPage(...args: [...PageArgs, Options]): Page {
-  const [surface, popup, layout, options, onState, hooks] = args;
-  if (browserHost) return new browserHost.PageHost(surface, popup, layout, options, onState);
+  const [layout, options, hooks] = args;
+  if (browserHost) return new browserHost.PageHost(layout, options);
   const { views, link, retire } = browser();
   const id = ++nextView;
   const send = (command: Command) => link.send(id, command);
-  const layers: View["layers"] = { page: surface, popup };
+  const layers: View["layers"] = {};
+  let state = initialWebViewState(options.url);
+  let closed = false;
+  function detach() {
+    layers.page?.close();
+    delete layers.page;
+    delete layers.popup;
+    delete layers.devtools;
+  }
+  function dispose() {
+    if (closed) return;
+    closed = true;
+    send({ type: "stop" });
+    views.delete(id);
+    detach();
+    if (!views.size) retire();
+    host.onClosed?.();
+  }
+  function fail(error: Error) {
+    dispose();
+    if (hooks.onError) hooks.onError(error);
+    else console.error(error);
+  }
   let size: Frame["size"] = null;
   let zoom = 1;
   function child(target: "popup" | "devtools") {
@@ -145,6 +182,20 @@ export function createPage(...args: [...PageArgs, Options]): Page {
   }
   const host: Page = {
     cursorShape: "default", popup: null, devtools: null, devtoolsFocused: false,
+    get closed() { return closed; },
+    get currentState() { return state; },
+    show({ page, popup }) {
+      if (closed) return;
+      layers.page = page;
+      layers.popup = popup;
+      size = null;
+      send({ type: "show" });
+    },
+    hide(screen) {
+      detach();
+      call("hide", screen);
+    },
+    blurContent: () => call("blurContent"),
     setTheme: theme => send({ type: "theme", theme }),
     frameSize: () => size,
     focusDevtools() { host.devtoolsFocused = true; call("focusDevtools"); },
@@ -192,20 +243,19 @@ export function createPage(...args: [...PageArgs, Options]): Page {
       host.devtools = child("devtools");
       send({ type: "tools", args: [layout, dock] });
     },
-    stop() {
-      send({ type: "stop" });
-      views.delete(id);
-      surface.close();
-      popup.close();
-      if (!views.size) retire();
-    },
+    stop: dispose,
   };
+  viewIds.set(host, id);
   views.set(id, {
-    layers, error: hooks.onError,
+    layers, error: fail,
     event(event) {
       switch (event.type) {
-        case "state": zoom = event.state.zoom; return onState(event.state);
-        case "external": return hooks.onExternalNavigation(event.url);
+        case "closed": return dispose();
+        case "state":
+          state = event.state;
+          zoom = state.zoom;
+          return host.onState?.(state);
+        case "external": return hooks.onExternalNavigation?.(event.url);
         case "frame":
           if (event.frame.layer === "page") {
             size = event.frame.size;
@@ -236,6 +286,6 @@ export function createPage(...args: [...PageArgs, Options]): Page {
   void link.request(id, { type: "create", config: {
     layout, options, theme: hooks.theme, navigationPrefix: hooks.navigationPrefix,
     openWindow: typeof hooks.openWindow === "function" ? "ask" : hooks.openWindow,
-  } }).catch(error => { if (views.has(id)) hooks.onError(error); });
+  } }).catch(error => { if (views.has(id)) fail(error); });
   return host;
 }

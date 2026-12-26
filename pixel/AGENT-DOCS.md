@@ -477,6 +477,19 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 
 `{ url, title, loading, canGoBack, canGoForward, findMatches: { active, total } | null, zoom, favicon: string | null }`
 
+### createPage
+
+`packages/pixel/src/page.ts`. A page that runs without a root, an engine or a terminal, and that a `<WebView>` can show later.
+
+| export | what it does |
+| --- | --- |
+| `createPage(options: PageOptions): Page` | starts a page of `options.size` CSS pixels. It loads, runs timers and animation frames, and reports itself visible and focused, but it never paints |
+| `<WebView page={page} src={page.state.url}>` | shows it: painting starts and the page takes the view's size. Its handlers come from the `<WebView>` while it is mounted |
+| unmounting that `<WebView>`, or stopping its root | hides it: painting stops and `PageOptions` handlers, `size` and `screen` apply again. The page keeps running |
+| `page.close()` | ends the page. Nothing else does |
+| `createRoot({ pageScale })` | the `scale` the pages were created with. A page's device scale can't change, so on a display with another scale pixel zooms pages by `root.pageZoom` instead |
+| `zoomPages(pages, ratio)` | applies `root.pageZoom` to existing pages when a root shows them, and its inverse when it stops |
+
 ### WebViewHandle (`:67`)
 
 | member | what it does |

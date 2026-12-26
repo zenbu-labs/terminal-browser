@@ -8,8 +8,8 @@ import type { PointerShape } from "../react";
 export type PageArgs = ConstructorParameters<typeof PageHost>;
 export type Layer = "page" | "popup" | "devtools";
 export type Create = {
-  layout: PageArgs[2];
-  options: PageArgs[3];
+  layout: PageArgs[0];
+  options: PageArgs[1];
   theme: TerminalTheme | null;
   navigationPrefix?: string;
   openWindow?: "deny" | "popup" | "navigate" | "ask";
@@ -24,6 +24,7 @@ export type Event =
   | { type: "frame"; frame: Frame }
   | { type: "clear"; layer: Layer }
   | { type: "state"; state: WebViewState }
+  | { type: "closed" }
   | { type: "external"; url: string }
   | { type: "cursor"; cursor: PointerShape; popup?: PointerShape; devtools?: PointerShape }
   | { type: "popup"; state?: NonNullable<PageHost["popup"]>["state"] }
@@ -128,7 +129,7 @@ export function connect<Incoming, Outgoing>(stream: Duplex, handle: (view: numbe
 }
 
 export const methods = [
-  "back", "forward", "reload", "navigate", "focusContent", "focusDevtools", "setActive",
+  "hide", "blurContent", "back", "forward", "reload", "navigate", "focusContent", "focusDevtools", "setActive",
   "setAudioMuted", "setVisible", "setTerminalVisible", "setBackground", "resize", "inspect",
   "find", "findNext", "stopFind", "key", "wheel", "pointer", "paste", "pasteEvent",
   "scaleZoom", "zoom", "invalidate", "pinFrameRate", "closeDevtools", "cdp", "selectionText",
@@ -139,7 +140,8 @@ export type Command =
   | { type: "create"; config: Create }
   | { type: "release"; serial: number }
   | { type: "theme"; theme: TerminalTheme }
-  | { type: "stop" | "clipboard" | "clearFavicons" }
+  | { type: "zoomHosts"; ids: number[]; ratio: number }
+  | { type: "show" | "stop" | "clipboard" | "clearFavicons" }
   | { type: "call"; method: typeof methods[number]; args: unknown[] }
   | { type: "tools"; args: Parameters<PageHost["openDevtools"]> extends [unknown, ...infer A] ? A : never }
   | { type: "child"; target: "popup" | "devtools"; method: string; args: unknown[] };

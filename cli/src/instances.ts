@@ -19,6 +19,8 @@ export interface Browser extends InstanceRecord {
   pane: string | null;
   paneTab: string | null;
   inCurrentTab: boolean;
+  headless: boolean;
+  attached: boolean;
 }
 
 export function recordKey(record: InstanceRecord): string {
@@ -29,6 +31,8 @@ export interface Where {
   terminal: string | null;
   tab: string | null;
   pane: string | null;
+  headless: boolean;
+  attached: boolean;
 }
 
 export async function asked(records: InstanceRecord[]): Promise<Map<string, Where>> {
@@ -49,6 +53,7 @@ export function locate(
   terminalName: string | null,
   answers: Map<string, Where> = new Map(),
   livePanes: Map<string, PaneDetails> | null = null,
+  tty: string | null = null,
 ): Browser[] {
   return records.map((record) => {
     const said = answers.get(recordKey(record));
@@ -57,11 +62,15 @@ export function locate(
     const sameTty = !live?.tty || !record.tty || live.tty === record.tty;
     const pane = claimed?.pane && (!livePanes || (live && sameTty)) ? claimed.pane : null;
     const paneTab = pane ? (live?.tab ?? claimed?.tab ?? null) : null;
+    const headless = said?.headless ?? false;
+    const openedHere = headless && !said?.attached && tty !== null && record.parentTty === tty;
     return {
       ...record,
       pane,
       paneTab,
-      inCurrentTab: !!paneTab && !!current && paneTab === current.tab,
+      inCurrentTab: openedHere || (!!paneTab && !!current && paneTab === current.tab),
+      headless,
+      attached: said?.attached ?? false,
     };
   });
 }
@@ -77,10 +86,11 @@ export function reusable(
 }
 
 export async function browsers(terminal: Terminal | null): Promise<Browser[]> {
-  const current = (await terminal?.getCurrentPane?.({ tty: callerTty().path, cwd: process.cwd() })) ?? null;
+  const tty = callerTty().path;
+  const current = (await terminal?.getCurrentPane?.({ tty, cwd: process.cwd() })) ?? null;
   const records = await instances();
   const answers = await asked(records);
-  return locate(records, current, terminal?.name ?? null, answers, await livePanes(terminal, answers));
+  return locate(records, current, terminal?.name ?? null, answers, await livePanes(terminal, answers), tty);
 }
 
 async function livePanes(terminal: Terminal | null, answers: Map<string, Where>): Promise<Map<string, PaneDetails> | null> {
@@ -97,8 +107,12 @@ export async function targets(browser: Browser): Promise<TabTarget[]> {
   return reply.tabs ?? [];
 }
 
+export function whereIs(browser: Browser): string {
+  if (browser.pane) return `${browser.paneTab}:${browser.pane}`;
+  return browser.headless && !browser.attached ? "headless" : "no pane";
+}
+
 export function describe(browser: Browser): string {
-  const where = browser.pane ? `${browser.paneTab}:${browser.pane}` : "no pane";
-  return `${recordKey(browser)} (${where}) ${browser.url}`;
+  return `${recordKey(browser)} (${whereIs(browser)}) ${browser.url}`;
 }
 

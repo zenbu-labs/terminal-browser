@@ -1,5 +1,6 @@
-import path from "node:path";
-
+import { readClipboard } from "./web/client";
+import { browserHost } from "./web/provider";
+import type { Page as ViewHost } from "./web/page";
 import {
   forwardRef,
   useContext,
@@ -41,14 +42,11 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
 } from "./web/browser-session";
-
-import { createPage, readClipboard } from "./web/client";
 import type { DialogAnswer, DialogRequest, DialogType } from "./web/dialogs";
-import type { Page } from "./web/page";
-import { browserHost } from "./web/provider";
-import { decideOpenWindow, unansweredDialog, memoryPartition, persistentPartition } from "./web/policy";
 import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from "./web/host";
 import type { ProxySetting } from "./web/browser-session";
+import { connectHandlers, createPageHost } from "./page";
+import type { Page, PageHandlers } from "./page";
 import { initialWebViewState, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
@@ -68,8 +66,10 @@ export type {
   WebViewState,
 };
 
-export interface WebViewProps {
+export interface WebViewProps extends PageHandlers {
   src: string;
+  /** Shows a page made with createPage() instead of making one. Unmounting leaves the page running. */
+  page?: Page;
   style?: Style;
   preload?: string;
   partition?: string;
@@ -85,14 +85,8 @@ export interface WebViewProps {
   devtools?: boolean | DevtoolsDock;
   hidden?: boolean;
   keepFrame?: boolean;
-  onChange?(state: WebViewState): void;
   onPointer?(event: PointerEvent): void;
   onContextMenu?(params: Electron.ContextMenuParams): void;
-  onOpenWindow?: OpenWindowPolicy;
-  onDownload?(progress: DownloadProgress): void;
-  onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
-  onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
-  onDialog?(request: DialogRequest): Promise<DialogAnswer>;
 }
 
 export interface WebViewHandle {
@@ -156,9 +150,9 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const boxRef = useRef<NodeHandle>(null);
   const rect = useNodeRect(boxRef, registry);
 
-  const hostRef = useRef<Page | null>(null);
+  const hostRef = useRef<ViewHost | null>(null);
   const surfaces = useRef<{ page: Surface; popup: Surface; devtools: Surface } | null>(null);
-  const stateRef = useRef<WebViewState>(initialWebViewState(props.src));
+  const stateRef = useRef<WebViewState>(props.page?.state ?? initialWebViewState(props.src));
   const propsRef = useRef(props);
   propsRef.current = props;
   const dragging = useRef(false);
@@ -196,6 +190,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       externalDevtoolsCursor: null,
       toggleDevtools: () => { },
       handleKey: () => false,
+      release: () => { },
     }),
     [],
   );
@@ -233,7 +228,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     entry.externalDevtoolsCursor?.(host?.devtools?.cursorShape ?? "default");
   };
 
-  const readPopup = (host: Page): PopupView | null => {
+  const readPopup = (host: ViewHost): PopupView | null => {
     const top = host.popup;
     if (!top) return null;
     let hostName = "";
@@ -258,47 +253,35 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     surfaces.current = created;
     registry.register(entry);
     const initial = propsRef.current;
-    const passthrough = initial.browserWindowOptions ?? {};
-    const browserWindowOptions = {
-      ...passthrough,
-      webPreferences: {
-        zoomFactor: registry.pageZoom,
-        ...passthrough.webPreferences,
-        ...(initial.partition
-          ? { partition: initial.persist === false ? memoryPartition(initial.partition) : persistentPartition(initial.partition) }
-          : {}),
-        ...(initial.preload ? { preload: path.resolve(initial.preload) } : {}),
-      },
-    };
     const info = registry.root.info;
-    const host = createPage(
-      created.page,
-      created.popup,
-      { x: 0, y: 0, width: info.width, height: info.height, scale },
-      {
-        url: initial.src,
-        background: registry.background(),
-        clipboardRead: !!initial.clipboardRead,
-        proxy: initial.proxy ?? null,
-        browserWindowOptions,
-      },
-      (state) => {
-        debug("state", state);
-        stateRef.current = state;
-        propsRef.current.onChange?.(state);
-        for (const listener of changeListeners.current) listener(state);
-      },
-      {
-        theme: registry.theme(),
-        navigationPrefix: initial.navigationPrefix,
-        onExternalNavigation: url => propsRef.current.onExternalNavigation?.(url),
-        onError: error => propsRef.current.onBrowserError?.(error),
-        openWindow: initial.onOpenWindow,
-      },
-    );
+    const adopted = initial.page ?? null;
+    const host =
+      adopted?.host ??
+      createPageHost(
+        { x: 0, y: 0, width: info.width, height: info.height, scale },
+        { ...initial, background: registry.background(), zoomFactor: registry.pageZoom },
+        {
+          theme: registry.theme(),
+          navigationPrefix: initial.navigationPrefix,
+          onExternalNavigation: url => propsRef.current.onExternalNavigation?.(url),
+          onError: error => propsRef.current.onBrowserError?.(error),
+        },
+      );
     hostRef.current = host;
     entry.host = host;
     debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
+    connectHandlers(host, () => propsRef.current, (state) => {
+      debug("state", state);
+      stateRef.current = state;
+      for (const listener of changeListeners.current) listener(state);
+    });
+    host.show({ page: created.page, popup: created.popup });
+    if (adopted) {
+      if (initial.hidden) host.blurContent();
+      void host.setBackground(registry.background());
+      setPopup(readPopup(host));
+    }
+    propsRef.current.onChange?.(host.currentState);
     host.onCursorChange = () => syncCursor();
     host.onPopupChange = () => {
       setPopup(readPopup(host));
@@ -323,24 +306,22 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       if (custom) custom(params);
       else openMenu(params);
     };
-    host.onOpenWindow = (details) => decideOpenWindow(propsRef.current.onOpenWindow, details);
-    host.onDownload = (progress) => propsRef.current.onDownload?.(progress);
-    host.onPermission = {
-      request: (request) =>
-        propsRef.current.onPermissionRequest?.(request) ?? Promise.resolve(false),
-      check: (check) => propsRef.current.onPermissionCheck?.(check) ?? false,
-    };
-    host.onDialog = (request) =>
-      propsRef.current.onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
     host.onQuit = () => registry.quit(entry);
     host.onFrameSubmitted = () => {
       for (const listener of frameListeners.current) listener();
     };
     host.setVisible(!initial.hidden);
     if (!initial.hidden && (initial.autoFocus ?? registry.views.size === 1)) registry.focus(entry);
+    let released = false;
+    entry.release = () => {
+      if (released) return;
+      released = true;
+      if (adopted) adopted.leaveView();
+      else host.stop();
+    };
     return () => {
+      entry.release();
       registry.unregister(entry);
-      host.stop();
       hostRef.current = null;
       entry.host = null;
       created.popup.close();

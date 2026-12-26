@@ -26,13 +26,20 @@ test("two pages share a host, keep separate frames and release their handles", {
       },
     };
     const html = `<title>${id}</title><body><script>let n=0;function tick(){document.body.style.background='rgb(32,'+(++n%240)+',80)';requestAnimationFrame(tick)}tick()</script>`;
-    const view = createPage(surface, surface, { x: 0, y: 0, width: 1280, height: 720, scale: 1 }, {
+    const view = createPage({ x: 0, y: 0, width: 1280, height: 720, scale: 1 }, {
       url: "data:text/html," + encodeURIComponent(html), background: "#ffffff",
       clipboardRead: false, proxy: null, browserWindowOptions: {},
-    }, () => {}, { theme: null, onError: reject });
+    }, { theme: null, onError: reject });
+    view.show({ page: surface, popup: surface });
     views.push(view);
     await promise;
     assert.equal(await view.executeJavaScript("document.title"), id);
+    view.hide(null);
+    assert.equal(await view.executeJavaScript("document.title"), id);
+    const resumed = Promise.withResolvers();
+    view.onFrameSubmitted = resumed.resolve;
+    view.show({ page: surface, popup: surface });
+    await resumed.promise;
     const fps = 99000 / (frames[99] - frames[0]);
     t.diagnostic(`${id} delivered ${fps.toFixed(1)} shared frames per second`);
   }

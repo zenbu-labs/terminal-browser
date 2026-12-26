@@ -9,7 +9,7 @@ export type Tools = Pick<DevtoolsWindow, "cursorShape" | "resize" | "setDock" | 
 type Popup = Pick<PopupWindow, "cursorShape" | "state" | "close"> & { input: Input };
 
 type Callbacks = Extract<keyof PageHost, `on${string}`>;
-type Api = Pick<PageHost, typeof methods[number] | "frameSize" | "stop" | "cursorShape" | "openDevtools" | "devtoolsFocused">;
+type Api = Pick<PageHost, typeof methods[number] | "show" | "closed" | "currentState" | "frameSize" | "stop" | "cursorShape" | "openDevtools" | "devtoolsFocused">;
 export type Page = Api & Partial<Pick<PageHost, Callbacks>> & {
   setTheme?(theme: import("./session").TerminalTheme): void;
   popup: Popup | null;

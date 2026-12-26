@@ -3,6 +3,7 @@ import { app, clipboard } from "electron";
 import "../react/node-binding";
 import { requireBinding } from "../react/binding";
 import type { SurfaceSink, SurfaceFrame } from "../react/surface";
+import { zoomHosts } from "./zoom";
 import { PageHost } from "./host";
 import { clearFavicons } from "./favicon";
 import { flushSessions, installEmbedderApi, uninstallEmbedderApi } from "./session";
@@ -43,8 +44,9 @@ function create(view: number, config: Create) {
       },
     } satisfies SurfaceSink;
   };
-  const host = new PageHost(layer("page"), layer("popup"), config.layout, config.options,
-    state => send({ type: "state", state }));
+  const host = new PageHost(config.layout, config.options);
+  host.onState = state => send({ type: "state", state });
+  host.onClosed = () => send({ type: "closed" });
   const embedder = { hosts: () => [host], theme: () => config.theme, quit: () => host.onQuit?.() };
   installEmbedderApi(embedder);
   if (config.navigationPrefix) {
@@ -79,6 +81,8 @@ function create(view: number, config: Create) {
 const layers = new Map<number, ReturnType<typeof create>>();
 function handle(view: number, command: Command): unknown {
   switch (command.type) {
+    case "zoomHosts":
+      return zoomHosts(command.ids.flatMap(id => views.get(id)?.host ?? []), command.ratio);
     case "clipboard": return clipboard.readText();
     case "clearFavicons": return clearFavicons();
     case "create": layers.set(view, create(view, command.config)); return;
@@ -103,6 +107,10 @@ function handle(view: number, command: Command): unknown {
   const host = views.get(view)?.host;
   if (!host) return;
   switch (command.type) {
+    case "show": {
+      const layer = layers.get(view)!;
+      return host.show({ page: layer("page"), popup: layer("popup") });
+    }
     case "tools": return host.openDevtools(layers.get(view)!("devtools"), ...command.args);
     case "call":
       if (methods.includes(command.method)) return Reflect.apply(host[command.method], host, command.args);

@@ -18,6 +18,7 @@ export interface ViewEntry {
   externalDevtoolsCursor: ((shape: PointerShape) => void) | null;
   toggleDevtools(): void;
   handleKey(event: EngineKeyEvent): boolean;
+  release(): void;
 }
 
 export interface RegistryHooks {
