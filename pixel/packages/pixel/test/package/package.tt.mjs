@@ -64,14 +64,14 @@ async function drawnPixels(term, timeout = 15000) {
   return drawn;
 }
 
-test("the app draws and quits cleanly", async ({ launch }) => {
+async function verifyApp(launch, command, cwd, env = {}) {
   const screenSocket = screenSocketPath();
   const screen = new Screen(screenSocket);
-  const term = launch(["npm", "start"], {
-    cwd: app,
+  const term = launch(command, {
+    cwd,
     cols: 100,
     rows: 30,
-    env: { PIXEL_SCREEN_SOCKET: screenSocket },
+    env: { ...env, PIXEL_SCREEN_SOCKET: screenSocket },
     timeout: 15000,
   });
   try {
@@ -89,4 +89,25 @@ test("the app draws and quits cleanly", async ({ launch }) => {
     screen.close();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
+}
+
+test("the app draws and quits cleanly", async ({ launch }) => {
+  await verifyApp(launch, ["npm", "start"], app);
 }, { timeout: 120000 });
+
+test("the extracted app runs on its own Node without a browser", async ({ launch }) => {
+  run("npm", ["run", "bundle"], app);
+  const destination = path.join(work, "standalone app");
+  fs.mkdirSync(destination);
+  run("tar", ["-xzf", path.join(app, `app-${PLATFORM}.tar.gz`)], destination);
+  const root = path.join(destination, "app");
+  expect(fs.existsSync(path.join(root, "node_modules/@zenbu-labs/pixel/electron/dist"))).toBe(false);
+  expect(fs.existsSync(path.join(root, "bin/node.LICENSE"))).toBe(true);
+  const tools = path.join(work, "tools");
+  fs.mkdirSync(tools);
+  fs.writeFileSync(path.join(tools, "node"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+  await verifyApp(launch, [path.join(root, "run")], work, {
+    PATH: `${tools}:${process.env.PATH}`,
+    XDG_CACHE_HOME: path.join(work, "empty-cache"),
+  });
+}, { timeout: 300000 });

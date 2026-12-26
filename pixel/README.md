@@ -35,6 +35,27 @@ PixelGUI allows for GUIs in the terminal by using a terminal feature to display 
 
 Under the hood, the PixelGUI library is converting UI definitions into kitty graphics instructions.
 
+## Ship a standalone app without WebViews
+
+The [starter app](packages/create-pixel/template/src/main.tsx) renders with Pixel and React. It leaves `pixel.webview` unset. Its [package.json](packages/create-pixel/template/package.json) runs TypeScript for `npm run build` and calls [bundle.sh](packages/create-pixel/template/bundle.sh) for distribution.
+
+```sh
+npm create @zenbu-labs/pixel@latest my-app
+cd my-app
+npm run bundle
+```
+
+The example uses npm and its `package-lock.json`. Commit the lockfile and run `npm ci` before `npm run bundle` in CI. Build once on each target machine or matching CI runner. The script supports macOS and Linux on x64 and arm64.
+
+For example, on an Apple silicon Mac, send the user `app-darwin-arm64.tar.gz`. They can extract it anywhere and run it with these commands.
+
+```sh
+tar -xzf app-darwin-arm64.tar.gz
+./app/run
+```
+
+The archive contains the compiled app, production dependencies including the matching native Pixel renderer, and a pinned Node executable with its license. The launcher uses the local Node binary to start Pixel and forwards arguments to the app. Users need neither Node nor npm installed. Chromium is absent. If the app reads assets from disk, copy those assets into the staging directory alongside `dist` in the bundle script.
+
 ## Optional browser support
 
 Pixel apps run on Node. Installing the library gives you the terminal renderer. Each app decides how to offer Chromium for WebViews. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.

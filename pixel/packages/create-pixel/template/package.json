@@ -6,6 +6,7 @@
     "start": "tsc -p tsconfig.json && pixel . --",
     "launch": "pixel . --",
     "build": "tsc -p tsconfig.json",
+    "bundle": "npm run build && sh bundle.sh",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
