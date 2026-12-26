@@ -129,3 +129,15 @@ test("Linux display rates use the current mode, preferring the primary X11 outpu
   assert.equal(x11Hz(""), undefined);
   assert.equal(waylandHz(""), undefined);
 });
+
+test("Linux without a display leaves the frame rate unlimited", (t) => {
+  const { linuxDisplayHz } = require("../dist/linux-display.js");
+  const { DISPLAY, WAYLAND_DISPLAY } = process.env;
+  t.after(() => {
+    if (DISPLAY !== undefined) process.env.DISPLAY = DISPLAY;
+    if (WAYLAND_DISPLAY !== undefined) process.env.WAYLAND_DISPLAY = WAYLAND_DISPLAY;
+  });
+  delete process.env.DISPLAY;
+  delete process.env.WAYLAND_DISPLAY;
+  assert.equal(linuxDisplayHz(), 0);
+});

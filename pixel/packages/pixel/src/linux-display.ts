@@ -22,6 +22,6 @@ export function linuxDisplayHz() {
   if (cached !== undefined) return cached;
   const wayland = process.env.WAYLAND_DISPLAY && waylandHz(query("wayland-info", []));
   const hz = wayland || (process.env.DISPLAY && x11Hz(query("xrandr", ["--current"])));
-  cached = hz || 60;
+  cached = hz || 0;
   return cached;
 }
