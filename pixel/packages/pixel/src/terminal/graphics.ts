@@ -36,6 +36,19 @@ function deviceAttributesReply(buffer: string): boolean {
   return /\x1b\[\?[\d;]*c/.test(buffer);
 }
 
+/**
+ * Decides what a probe buffer says so far. `null` means the probe is still
+ * waiting: under tmux the wrapped DA1 probe is answered by tmux itself before
+ * the outer terminal's kitty reply can come back through passthrough, so that
+ * early DA1 must not end the probe as unsupported.
+ */
+export function evaluateGraphicsProbe(buffer: string, wrapped: boolean): GraphicsSupport | null {
+  const reply = graphicsReply(buffer);
+  if (reply !== null) return reply ? "supported" : "unsupported";
+  if (!wrapped && deviceAttributesReply(buffer)) return "unsupported";
+  return null;
+}
+
 const SAVE_CURSOR = "\x1b7";
 
 // Terminals without graphics support may print the probe's payload as plain text.
@@ -57,6 +70,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     let buffer = "";
     let timer: NodeJS.Timeout | null = null;
     let done = false;
+    const wrapped = terminal?.wrapper === "tmux";
 
     const finish = (graphics: GraphicsSupport) => {
       if (done) return;
@@ -73,7 +87,8 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
 
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
-      if (deviceAttributesReply(buffer)) return finish(graphicsReply(buffer) ? "supported" : "unsupported");
+      const outcome = evaluateGraphicsProbe(buffer, wrapped);
+      if (outcome) return finish(outcome);
       if (buffer.length > 1024) finish("unknown");
     };
 
@@ -86,13 +101,11 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     stdin.on("data", onData);
 
     timer = setTimeout(() => {
-      const reply = graphicsReply(buffer);
-      if (reply !== null) return finish(reply ? "supported" : "unsupported");
-      finish(terminal?.wrapper ? "unsupported" : "unknown");
+      finish(evaluateGraphicsProbe(buffer, wrapped) ?? "unknown");
     }, UNANSWERED_PROBE_TIMEOUT_MS);
 
     try {
-      fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(terminal?.wrapper === "tmux")}`);
+      fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(wrapped)}`);
     } catch {
       finish("unknown");
     }
