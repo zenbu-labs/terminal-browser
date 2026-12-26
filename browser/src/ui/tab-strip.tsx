@@ -208,7 +208,7 @@ function TabLeading({
   sidePad,
   compact,
   dotPulse,
-  metrics: { rem, slotW, innerGap },
+  metrics: { rem, slotW },
   theme,
   onClose,
 }: {
@@ -221,16 +221,15 @@ function TabLeading({
   theme: Theme;
   onClose?(): void;
 }) {
-  const [pointerOver, setPointerOver] = useState(false);
   return (
     <Box
       style={{
         width,
         height: "100%",
-        margin: compact ? undefined : { right: -innerGap },
-        padding: { left: sidePad },
+        padding: { left: onClose ? 0 : sidePad },
         alignItems: "center",
-        justifyContent: compact ? "center" : undefined,
+        justifyContent: onClose || compact ? "center" : undefined,
+        hoverBackground: onClose && theme.hoverStrong,
         flexShrink: 0,
       }}
       onClick={
@@ -241,22 +240,9 @@ function TabLeading({
             }
           : undefined
       }
-      onMouseEnter={() => setPointerOver(true)}
-      onMouseLeave={() => setPointerOver(false)}
     >
       {onClose ? (
-        <Box
-          style={{
-            width: slotW,
-            height: slotW,
-            alignItems: "center",
-            justifyContent: "center",
-            background: pointerOver ? theme.hoverStrong : undefined,
-            flexShrink: 0,
-          }}
-        >
-          <Icon icon="close" size={rem * 0.8} color={theme.muted} />
-        </Box>
+        <Icon icon="close" size={rem * 0.8} color={theme.muted} />
       ) : tab.agentControlled && !tab.active ? (
         <Box
           style={{
@@ -360,7 +346,7 @@ function TabFace({
         height: tabH,
         margin: single || floating ? undefined : { bottom: frame },
         alignItems: "center",
-        justifyContent: single || compact ? "center" : undefined,
+        justifyContent: compact ? "center" : undefined,
         gap: innerGap,
         padding: { right: sidePad },
         position: floating ? "absolute" : undefined,
@@ -395,7 +381,7 @@ function TabFace({
         <>
           <TabLeading
             tab={tab}
-            width={compact ? width : sidePad + slotW + innerGap}
+            width={compact ? width : sidePad + slotW}
             sidePad={sidePad}
             compact={compact}
             dotPulse={dotPulse}

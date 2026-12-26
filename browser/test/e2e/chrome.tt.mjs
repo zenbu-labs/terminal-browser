@@ -148,7 +148,7 @@ test("localhost pages show their url in an inactive tab and in the pages visited
   }
 });
 
-test("clicking anywhere between a tab's left edge and its title closes the tab, and clicking the title switches to it", async ({ launch }) => {
+test("clicking the corner of a tab's close button closes the tab, and clicking the title switches to it", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
   const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
@@ -165,15 +165,15 @@ test("clicking anywhere between a tab's left edge and its title closes the tab, 
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await open(SECOND, /^second$/);
     const first = await screen.settledNode("first");
-    const beside = { x: padding + first.x - 2, y: padding + first.y + 1 };
+    const corner = { x: padding + first.x - first.h * 1.3, y: padding + first.y + 1 };
     const icon = { x: Math.round(padding + first.x - first.h), y: Math.round(padding + first.y), w: Math.round(first.h * 0.7), h: Math.round(first.h) };
-    await term.move(beside);
+    await term.move(corner);
     await until(async () => {
       const { rgba } = await term.pixels({ region: icon });
       return rgba.some((value, i) => value !== rgba[i % 4]);
       // fixme: placeholder copy
     }, "the close icon on the first tab");
-    await term.click(beside);
+    await term.click(corner);
     // fixme: placeholder copy
     await screen.until((drawn) => !startOf("first")(drawn) && !startOf("second")(drawn) && drawn, "only the second tab, showing its address");
     await expect(term).toHaveTitle(/^second$/);
