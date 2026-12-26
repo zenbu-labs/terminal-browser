@@ -228,10 +228,8 @@ function ago(ms: number): string {
 }
 
 function visitedItem(entry: RecentEntry, now: number): NewTabItem {
-  const shown = displayUrl(entry.url);
   return {
-    text: entry.title || shown,
-    detail: entry.title ? shown : null,
+    text: entry.title || displayUrl(entry.url),
     meta: ago(now - entry.lastVisit),
     favicon: entry.favicon,
     icon: /^https?:/.test(entry.url) ? "globe" : "file",
@@ -1871,12 +1869,11 @@ class Session {
   private newTabResults(session: NewTabState): NewTabItem[] {
     if (!session.query.trim()) return this.lastVisited();
     const history: NewTabItem[] = session.history
-      ? [{ text: TAB_HISTORY_COPY.label, detail: null, meta: null, favicon: null, icon: "history", open: "browse" }]
+      ? [{ text: TAB_HISTORY_COPY.label, meta: null, favicon: null, icon: "history", open: "browse" }]
       : [];
     const recent = session.recent.map(
       (match): NewTabItem => ({
         text: displayUrl(match.url),
-        detail: null,
         meta: null,
         favicon: match.favicon,
         icon: /^https?:/.test(match.url) ? "globe" : "file",
@@ -1886,7 +1883,7 @@ class Session {
     const shown = new Set(recent.map((result) => result.text.toLowerCase()));
     const searches = session.suggestions
       .filter((text) => !shown.has(text.toLowerCase()))
-      .map((text): NewTabItem => ({ text, detail: null, meta: null, favicon: null, icon: "search", open: { search: text } }));
+      .map((text): NewTabItem => ({ text, meta: null, favicon: null, icon: "search", open: { search: text } }));
     return [...history, ...recent, ...searches];
   }
 
