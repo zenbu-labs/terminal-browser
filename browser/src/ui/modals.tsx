@@ -275,16 +275,13 @@ export function NewTabCard({
       )}
       {view.results.length > 0 && (
         <Box style={{ flexDirection: "column" }}>
-          {view.results.map(({ text, detail, meta, favicon, icon }, i) => {
+          {view.results.map(({ text, meta, favicon, icon }, i) => {
             const room = cardW - rem * 4.05 - (meta ? charW(1) * (meta.length + 2) : 0);
-            const title = fit(text, Math.floor((detail ? room * 0.55 : room) / charW(1.2)));
-            const rest = detail
-              ? fit(detail, Math.floor((room - title.length * charW(1.2) - rem * 0.8) / charW(1)))
-              : null;
+            const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
               <Box
-                key={`${i}:${icon}:${text}:${detail ?? ""}`}
+                key={`${i}:${icon}:${text}`}
                 style={{
                   height: rowH,
                   alignItems: "center",
@@ -307,8 +304,8 @@ export function NewTabCard({
                 <Text
                   style={{
                     flexShrink: 1,
-                    flexGrow: rest ? 0 : 1,
-                    flexBasis: rest ? "auto" : 0,
+                    flexGrow: 1,
+                    flexBasis: 0,
                     fontSize: rem * 1.2,
                     color: selected ? theme.fg : theme.muted,
                     wrap: false,
@@ -318,22 +315,6 @@ export function NewTabCard({
                 >
                   {title}
                 </Text>
-                {rest && (
-                  <Text
-                    style={{
-                      flexGrow: 1,
-                      flexBasis: 0,
-                      flexShrink: 1,
-                      fontSize: rem * 1,
-                      color: theme.disabled,
-                      wrap: false,
-                      selectable: false,
-                      overflow: "hidden",
-                    }}
-                  >
-                    {rest}
-                  </Text>
-                )}
                 {meta && (
                   <Text style={{ fontSize: rem * 1, color: theme.disabled, wrap: false, selectable: false, flexShrink: 0 }}>
                     {meta}

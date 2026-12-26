@@ -22,8 +22,8 @@ function startOf(full, length = 3) {
 function showsRows(titles) {
   return (drawn) => {
     const ages = drawn.nodes.filter((node) => node.text === "now");
-    const rows = ages.map((age) => drawn.nodes.filter((node) => node.y < age.y + age.h && age.y < node.y + node.h).map((node) => node.text));
-    return rows.length === titles.length && titles.every((title, i) => rows[i].includes(title));
+    const rows = ages.map((age) => drawn.nodes.filter((node) => node.y < age.y + age.h && age.y < node.y + node.h).map((node) => node.text).filter(Boolean));
+    return rows.length === titles.length && titles.every((title, i) => rows[i].join(" ") === `${title} now`);
   };
 }
 
@@ -85,7 +85,7 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
   const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
   const screen = new Screen(screenSocket);
   // fixme: placeholder copy
-  const recentRows = () => screen.until(showsRows(["second", "first"]), "both visited pages, newest first");
+  const recentRows = () => screen.until(showsRows(["second", "first"]), "only the titles and ages of both visited pages, newest first");
 
   try {
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
