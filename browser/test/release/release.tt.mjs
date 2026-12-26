@@ -90,7 +90,8 @@ if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync
   test("missing libraries can be deferred and retried from setup", async ({ launch }) => {
     const tools = fs.mkdtempSync(path.join(home, "tools-"));
     fs.writeFileSync(path.join(tools, "ldd"), "#!/bin/sh\necho 'libnspr4.so => not found'\n", { mode: 0o755 });
-    const options = { cols: 100, env: { ...env, XDG_RUNTIME_DIR: tools, PATH: tools + ":" + process.env.PATH } };
+    for (const tool of ["dirname", "readlink"]) fs.symlinkSync("/usr/bin/" + tool, path.join(tools, tool));
+    const options = { cols: 100, env: { ...env, XDG_RUNTIME_DIR: tools, PATH: tools } };
     const setup = launch([BIN, "setup"], options);
     await expect(setup).toHaveText("terminal-browser requires the following system libraries to be installed:");
     await expect(setup).toHaveText("libnspr4");
@@ -98,7 +99,13 @@ if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync
     await setup.type("n\n");
     await expect(setup).toHaveText("To install later, run terminal-browser setup");
     await expect(setup).toHaveExited({ code: 1 });
-    const open = launch([BIN, "open", FIRST], options);
+    const retry = launch([BIN, "setup"], options);
+    await expect(retry).toHaveText("Install them using sudo? [Y/n]");
+    await retry.type("y\n");
+    await expect(retry).toHaveText("sudo is unavailable");
+    await expect(retry).toHaveText("apt-get update && apt-get install libnspr4");
+    await expect(retry).toHaveExited({ code: 1 });
+    const open = launch([BIN, "open", FIRST], { ...options, env: { ...options.env, PATH: tools + ":" + process.env.PATH } });
     await expect(open).toHaveText("Run terminal-browser setup");
     await expect(open).toHaveExited({ code: 1 });
   });

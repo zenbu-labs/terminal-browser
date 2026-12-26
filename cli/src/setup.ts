@@ -245,16 +245,16 @@ function setupLibraries(executable: string): boolean {
   if (!packages) return true;
   // fixme: placeholder copy
   console.error(`terminal-browser requires the following system libraries to be installed:\n  ${packages.join(", ")}\n`);
-  if (spawnSync("/bin/sh", ["-c", "command -v sudo"], { stdio: "ignore" }).status !== 0) {
-    // fixme: placeholder copy
-    console.error(`sudo is unavailable. Ask an administrator to run:\n  apt-get update && apt-get install ${packages.join(" ")}`);
-    return false;
-  }
   // fixme: placeholder copy
   const answer = askOnTerminal("Install them using sudo? [Y/n] ");
   if (answer === null || !/^(y|yes|)$/i.test(answer.trim())) {
     // fixme: placeholder copy
     console.error("To install later, run terminal-browser setup");
+    return false;
+  }
+  if (spawnSync("/bin/sh", ["-c", "command -v sudo"], { stdio: "ignore" }).status !== 0) {
+    // fixme: placeholder copy
+    console.error(`sudo is unavailable. Ask an administrator to run:\n  apt-get update && apt-get install ${packages.join(" ")}`);
     return false;
   }
   const result = installBrowserLibraries(executable);
