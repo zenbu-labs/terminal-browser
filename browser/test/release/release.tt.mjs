@@ -85,3 +85,20 @@ test("the installed browser loads a page, takes input, lets agent-browser drive 
     } catch {}
   }
 });
+
+if (process.platform === "linux" && /^ID=(ubuntu|debian)$/m.test(fs.readFileSync("/etc/os-release", "utf8"))) {
+  test("missing libraries can be deferred and retried from setup", async ({ launch }) => {
+    const tools = fs.mkdtempSync(path.join(home, "tools-"));
+    fs.writeFileSync(path.join(tools, "ldd"), "#!/bin/sh\necho 'libnspr4.so => not found'\n", { mode: 0o755 });
+    const options = { cols: 100, env: { ...env, PATH: tools + ":" + process.env.PATH } };
+    const setup = launch([BIN, "setup"], options);
+    await expect(setup).toHaveText("libnspr4");
+    await expect(setup).toHaveText("Install them using sudo? [Y/n]");
+    await setup.type("n\n");
+    await expect(setup).toHaveText("To install later, run terminal-browser setup");
+    await expect(setup).toHaveExited({ code: 1 });
+    const open = launch([BIN, "open", FIRST], options);
+    await expect(open).toHaveText("Run terminal-browser setup");
+    await expect(open).toHaveExited({ code: 1 });
+  });
+}

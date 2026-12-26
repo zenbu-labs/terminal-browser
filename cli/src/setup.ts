@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { browserSupport, installBrowserLibraries } from "@zenbu-labs/pixel/browser";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -169,7 +170,7 @@ function askOnTerminal(prompt: string): string | null {
         if ((error as NodeJS.ErrnoException).code === "EAGAIN") continue;
         throw error;
       }
-      if (read === 0) break;
+      if (read === 0) return null;
       const ch = byte.toString();
       if (ch === "\n") break;
       line += ch;
@@ -221,7 +222,44 @@ function reportEditorFailures(): number {
   return failed.length > 0 ? 1 : 0;
 }
 
+function missingPackages(executable: string) {
+  const support = browserSupport({ executable, installCommand: "terminal-browser upgrade" });
+  if (support.available) return;
+  if (support.reason !== "libraries") throw new Error(support.message);
+  if (!support.packages) {
+    // fixme: placeholder copy
+    throw new Error(`Missing system libraries: ${support.libraries.join(", ")}. Install them with your package manager.`);
+  }
+  return support.packages;
+}
+
+export function checkBrowser(executable: string): void {
+  if (!missingPackages(executable)) return;
+  // fixme: placeholder copy
+  throw new Error("Missing system libraries. Run terminal-browser setup to install them.");
+}
+
+function setupLibraries(executable: string): boolean {
+  const packages = missingPackages(executable);
+  if (!packages) return true;
+  // fixme: placeholder copy
+  console.error(`Terminal Browser needs these missing system libraries to open pages:\n  ${packages.join(", ")}\n`);
+  // fixme: placeholder copy
+  const answer = askOnTerminal("Install them using sudo? [Y/n] ");
+  if (answer === null || !/^(y|yes|)$/i.test(answer.trim())) {
+    // fixme: placeholder copy
+    console.error("To install later, run terminal-browser setup");
+    return false;
+  }
+  const result = installBrowserLibraries(executable);
+  if (!result.available) throw new Error(result.message);
+  // fixme: placeholder copy
+  console.log("System libraries installed.");
+  return true;
+}
+
 export function setupCommand(electronBinary: string): number {
+  if (!setupLibraries(electronBinary)) return 1;
   const sandbox = apparmorSetup(electronBinary);
   const install = wantsSkill();
   rememberSkillChoice(install);
