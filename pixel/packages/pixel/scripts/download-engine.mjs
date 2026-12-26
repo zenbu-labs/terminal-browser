@@ -44,6 +44,10 @@ async function fetchBytes(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
+function reason(error) {
+  return error.cause?.message || error.cause?.code || error.message;
+}
+
 function sha256(bytes) {
   return crypto.createHash("sha256").update(bytes).digest("hex");
 }
@@ -81,7 +85,7 @@ if (!shasums) {
   const error = lastError;
   if (skipBinary && fs.existsSync(typesFile)) process.exit(0);
   // fixme: placeholder copy
-  process.stderr.write(`Could not download the browser engine: ${error.cause?.message ?? error.message}\n`);
+  process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
 }
 const listed = (name) =>
@@ -169,6 +173,6 @@ try {
   }
 } catch (error) {
   // fixme: placeholder copy
-  process.stderr.write(`Could not download the browser engine: ${error.cause?.message ?? error.message}\n`);
+  process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
 }

@@ -53,13 +53,14 @@ function isLauncherScript(binary: string): boolean {
 }
 
 export function checkMachineWebViewSupport(options: { executable?: string; sandbox?: boolean } = {}): WebViewSupport {
-  let binary = options.executable || process.env.PIXEL_ELECTRON_APP || ENGINE;
+  const chosen = options.executable || process.env.PIXEL_ELECTRON_APP;
+  let binary = chosen || ENGINE;
   try {
     binary = appExecutable(binary);
     fs.accessSync(binary, fs.constants.X_OK);
   } catch {
     // fixme: placeholder copy
-    const message = `The browser engine is missing: ${binary}\nRun the app with pixel dev to download it, or add it when you bundle the app.`;
+    const message = chosen ? `There is no browser engine at ${chosen}` : "The browser engine is missing.\nRun the app with pixel dev to download it, or add it when you bundle the app.";
     return { available: false, reason: "missing", libraries: [], message };
   }
   if (process.platform === "linux") {
