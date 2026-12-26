@@ -1,11 +1,12 @@
 {
   "name": "transparent",
   "private": true,
+  "pixel": { "webview": "required", "sandbox": true },
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "start": "tsc -p tsconfig.json && pixel . --"
+    "start": "tsc -p tsconfig.json && node ../check-browser.cjs && pixel . --"
   },
   "dependencies": {
     "react": "~19.2.0",

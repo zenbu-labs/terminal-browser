@@ -69,15 +69,6 @@ exec "$APP/bin/terminal-browser" "\$@"
 EOF
 chmod +x "$BIN_HOME/terminal-browser"
 
-if [ "$(uname -s)" = Linux ]; then
-  missing="$(ldd "$APP/electron/pixel" 2>/dev/null | awk '/not found/{print $1}' | sort -u)"
-  if [ -n "$missing" ]; then
-    echo "warning: missing system libraries:" >&2
-    printf '  %s\n' $missing >&2
-    echo "sudo apt-get install libnss3 libgtk-3-0 libasound2t64 libgbm1" >&2
-  fi
-fi
-
 echo "installed terminal-browser $(cat "$APP/VERSION")${CHANNEL:+ ($CHANNEL)}"
 
 if [ -z "${TERMINAL_BROWSER_SKIP_SETUP:-}" ]; then

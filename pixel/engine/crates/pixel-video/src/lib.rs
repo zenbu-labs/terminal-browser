@@ -10,6 +10,8 @@ compile_error!("pixel-video plays video on macOS (AVFoundation) and Linux (openh
 
 #[cfg(target_os = "macos")]
 mod avfoundation;
+#[cfg(target_os = "macos")]
+pub use avfoundation::poll_video_events;
 #[cfg(target_os = "linux")]
 mod linux;
 

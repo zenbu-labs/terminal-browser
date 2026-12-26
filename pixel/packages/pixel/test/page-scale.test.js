@@ -1,14 +1,8 @@
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const { test } = require("node:test");
 
-// scale.js imports electron for display scale lookups, which only exist inside the Electron runtime.
-const load = Module._load;
-Module._load = function (request, ...rest) {
-  return request === "electron" ? {} : load.call(this, request, ...rest);
-};
-
-const { PageScaler, hostDisplayScale } = require("../dist/scale.js");
+const { installedBinding, setBinding } = require("../dist/react/binding.js");
+const { PageScaler, hostDisplayScale, electronDisplays, displayHz } = require("../dist/scale.js");
 
 function pane(width, height, cellWidth, cellHeight, basePx) {
   return { width, height, cellWidth, cellHeight, basePx };
@@ -94,6 +88,20 @@ test("a pane that grows wider and taller by different amounts is a resize, not a
   near(scaler.pageZoom, 1);
 });
 
+test("standalone WebViews follow the cursor and the display containing most of the terminal", t => {
+  const previous = installedBinding();
+  t.after(() => setBinding(previous));
+  setBinding({
+    activeDisplays: () => [LAPTOP, MONITOR].map(m => ({ ...m, scale: m.scaleFactor, hz: 120 })),
+    cursorPosition: () => [1600, 100],
+  });
+  assert.equal(displayHz(), 120);
+  assert.deepEqual(electronDisplays.scaleFactors(), [2, 1]);
+  assert.equal(electronDisplays.cursorScale(), 1);
+  assert.equal(electronDisplays.scaleAt({ x: 1400, y: 0, width: 800, height: 600 }), 1);
+  assert.equal(electronDisplays.scaleAt({ x: 800, y: 0, width: 800, height: 600 }), 2);
+});
+
 test("a page asked for in CSS pixels gets exactly that size at every display scale", () => {
   const { cssSize, deviceSize } = require("../dist/web/types.js");
   for (const scale of [1, 1.1, 1.25, 4 / 3, 1.5, 1.75, 1.7999999523162842, 2, 2.25, 3]) {
@@ -102,4 +110,22 @@ test("a page asked for in CSS pixels gets exactly that size at every display sca
       assert.deepEqual(cssSize(device.width, device.height, scale), { width: side, height: side });
     }
   }
+});
+
+test("Linux display rates use the current mode, preferring the primary X11 output", () => {
+  const { x11Hz, waylandHz } = require("../dist/linux-display.js");
+  const outputs = "HDMI-1 connected 1280x720\n  1280x720 60.00*+\nDP-1 connected primary 2560x1440\n  2560x1440 165.00 + 143.97*";
+  assert.equal(x11Hz(outputs), 143.97);
+  assert.equal(x11Hz(outputs.replace(" primary", "")), 60);
+  const modes = [
+    "mode:",
+    "  width: 1920 px, height: 1080 px, refresh: 60.000 Hz,",
+    "  flags: preferred",
+    "mode:",
+    "  width: 1920 px, height: 1080 px, refresh: 119.980 Hz,",
+    "  flags: current",
+  ];
+  assert.equal(waylandHz(modes.join("\n")), 119.98);
+  assert.equal(x11Hz(""), undefined);
+  assert.equal(waylandHz(""), undefined);
 });

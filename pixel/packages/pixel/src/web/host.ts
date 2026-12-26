@@ -1,5 +1,6 @@
+import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, SurfaceCapture, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, WheelEvent } from "../react";
 import {
   allowClipboardRead,
   onDownloadFor,
@@ -25,10 +26,8 @@ import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./ty
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
 
-export const QUIT_URL = "pixel://quit";
-
-export type OpenWindowDecision = "popup" | "deny" | "navigate";
-export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
+export type { OpenWindowDecision, OpenWindowPolicy } from "./policy";
 
 type UnloadAction =
   | { kind: "navigate"; url: string }
@@ -36,15 +35,6 @@ type UnloadAction =
   | { kind: "forward" }
   | { kind: "reload" }
   | { kind: "close" };
-
-export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
-  return details.disposition === "new-window" ? "popup" : "navigate";
-}
-
-export function decideOpenWindow(policy: OpenWindowPolicy | undefined, details: Electron.HandlerDetails) {
-  if (typeof policy === "function") return policy(details);
-  return policy ?? defaultOpenWindow(details);
-}
 
 type ReservedWindowOptions = "width" | "height" | "useContentSize" | "show" | "paintWhenInitiallyHidden" | "webPreferences";
 type ReservedWebPreferences = "offscreen" | "disableDialogs" | "backgroundThrottling";
@@ -85,8 +75,8 @@ function windowOptions(
 }
 
 export interface PageSurfaces {
-  page: Surface;
-  popup: Surface;
+  page: SurfaceSink;
+  popup: SurfaceSink;
 }
 
 export interface HostOptions {
@@ -344,13 +334,17 @@ export class PageHost {
     await applied.catch(() => {});
   }
 
-  startCapture(dir: string): SurfaceCapture {
-    if (!this.surfaces) throw new Error("this page has no view to record");
-    return this.surfaces.page.startCapture(dir);
-  }
-
   get webContents(): Electron.WebContents {
     return this.window.webContents;
+  }
+
+  executeJavaScript(source: string) {
+    return this.webContents.executeJavaScript(source);
+  }
+
+  restartPainting() {
+    this.webContents.stopPainting();
+    this.webContents.startPainting();
   }
 
   setAudioMuted(muted: boolean) {
@@ -584,7 +578,7 @@ export class PageHost {
     return this.setFocusEmulation(true).catch(() => {});
   }
 
-  openDevtools(surface: Surface, layout: SurfaceLayout, dock: DevtoolsDock) {
+  openDevtools(surface: SurfaceSink, layout: SurfaceLayout, dock: DevtoolsDock) {
     if (this.devtools || this.stopped) return;
     const devtools = new DevtoolsWindow(
       this.window.webContents,

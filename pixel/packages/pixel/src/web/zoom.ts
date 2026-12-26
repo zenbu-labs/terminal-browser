@@ -8,16 +8,15 @@ export type ZoomDirection = 1 | -1 | 0;
 
 
 export function stepZoom(contents: WebContents, direction: ZoomDirection): number {
-  const current = contents.getZoomFactor();
-  const factor =
-    direction === 0
-      ? 1
-      : direction === 1
-        ? (ZOOM_PRESETS.find((preset) => preset > current * 1.001) ?? ZOOM_PRESETS.at(-1)!)
-        : ([...ZOOM_PRESETS].reverse().find((preset) => preset < current * 0.999) ??
-          ZOOM_PRESETS[0]);
+  const factor = nextZoom(contents.getZoomFactor(), direction);
   contents.setZoomFactor(factor);
   return factor;
+}
+
+export function nextZoom(current: number, direction: ZoomDirection) {
+  if (!direction) return 1;
+  if (direction === 1) return ZOOM_PRESETS.find(preset => preset > current * 1.001) ?? ZOOM_PRESETS.at(-1)!;
+  return [...ZOOM_PRESETS].reverse().find(preset => preset < current * 0.999) ?? ZOOM_PRESETS[0];
 }
 
 

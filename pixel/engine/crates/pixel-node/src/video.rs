@@ -12,6 +12,12 @@ use napi::Result;
 use napi_derive::napi;
 use serde_json::json;
 
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn poll_video_events() {
+    pixel_video::poll_video_events();
+}
+
 #[derive(Default)]
 pub struct VideoInbox(Mutex<Vec<pixel_video::Command>>);
 

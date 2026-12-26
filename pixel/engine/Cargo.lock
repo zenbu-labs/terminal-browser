@@ -1063,6 +1063,7 @@ dependencies = [
 name = "pixel-node"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "image",
  "libc",
  "lz4_flex",

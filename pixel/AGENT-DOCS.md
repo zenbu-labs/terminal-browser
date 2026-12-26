@@ -62,17 +62,17 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 ## Install and run
 
 ```
-npm install @zenbu-labs/pixel react@18
+npm install @zenbu-labs/pixel react@19.2
 ```
 
-- postinstall downloads the patched Electron runtime. pnpm needs `pnpm approve-builds`; bun needs `"trustedDependencies": ["@zenbu-labs/pixel"]`.
-- If the runtime is missing: `node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs`.
-- `pixel <entry|dir> [-- args]` runs a built JS entry inside the runtime in the current pane. A directory resolves to its `package.json` `main`.
+- Run apps with Node or use `pixel <entry|dir> [-- args]` for terminal detection, resume and relaunch. A directory resolves to its package.json main.
+- Add `"pixel": { "webview": "required", "sandbox": true }` for apps that need WebViews. For optional previews, check `browserSupport().available` and show the returned message when unavailable.
+- Design setup in the app using `browserSupport()` from `@zenbu-labs/pixel/browser`. After user consent, call `installBrowser()`, `installBrowserLibraries()`, or `installBrowserSandbox()` as needed and recheck support.
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
-- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and on Ubuntu 23.10 and newer it installs an AppArmor profile with sudo.
-- `createRoot()` throws outside the runtime.
+- Electron runs without Chromium's sandbox (`--no-sandbox`), so on Linux `pixel` needs no user namespaces and no AppArmor profile. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux `pixel` then checks that Chromium can sandbox, and reports any required AppArmor setup.
+
 
 Minimal app (`examples/hello/src/main.ts`):
 
@@ -494,7 +494,9 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 
 | member | what it does |
 | --- | --- |
-| `webContents` | Electron `WebContents` |
+| `executeJavaScript(source)` | executes a script in the page and returns a promise |
+| `restartPainting()` | restarts offscreen painting |
+| `webContents` | available only inside the Electron host |
 | `state` | current `WebViewState` |
 | `onChange(listener): () => void` | subscribes to state changes |
 | `loadURL(url)` | navigates |

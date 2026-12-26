@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { app } from "@zenbu-labs/pixel/electron";
+
 import { createRoot, WebView } from "@zenbu-labs/pixel";
 import type { Root } from "@zenbu-labs/pixel";
 
@@ -17,7 +17,7 @@ let idle: ReturnType<typeof setTimeout> | null = null;
 function scheduleIdleExit() {
   if (idle) clearTimeout(idle);
   idle = setTimeout(() => {
-    if (roots.size === 0) app.exit(0);
+    if (roots.size === 0) process.exit(0);
   }, IDLE_EXIT_MS);
 }
 
@@ -87,7 +87,7 @@ const server = net.createServer((connection) => {
           return;
         case "shutdown":
           for (const open of roots) open.stop();
-          setTimeout(() => app.exit(0), 100);
+          setTimeout(() => process.exit(0), 100);
           return;
       }
     }),
@@ -98,7 +98,7 @@ const server = net.createServer((connection) => {
 
 server.on("error", (error) => {
   process.stderr.write(`daemon socket error: ${error.message}\n`);
-  app.exit(1);
+  process.exit(1);
 });
 server.listen(SOCKET);
 scheduleIdleExit();
@@ -106,6 +106,6 @@ scheduleIdleExit();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
     for (const open of roots) open.stop();
-    setTimeout(() => app.exit(0), 200);
+    setTimeout(() => process.exit(0), 200);
   });
 }
