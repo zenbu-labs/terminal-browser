@@ -202,6 +202,80 @@ function closeButtonOffset(tab: TabRow, width: number, single: boolean, metrics:
   return isCompact(tab, width, single, metrics) ? (width - metrics.slotW) / 2 : Math.min(metrics.padX, width * 0.25);
 }
 
+function TabLeading({
+  tab,
+  width,
+  sidePad,
+  compact,
+  dotPulse,
+  metrics: { rem, slotW },
+  theme,
+  onClose,
+}: {
+  tab: TabRow;
+  width: number;
+  sidePad: number;
+  compact: boolean;
+  dotPulse: number;
+  metrics: TabMetrics;
+  theme: Theme;
+  onClose?(): void;
+}) {
+  return (
+    <Box
+      style={{
+        width,
+        height: "100%",
+        padding: { left: onClose ? 0 : sidePad },
+        alignItems: "center",
+        justifyContent: onClose || compact ? "center" : undefined,
+        hoverBackground: onClose && theme.hoverStrong,
+        flexShrink: 0,
+      }}
+      onClick={
+        onClose
+          ? (event) => {
+              event.stopPropagation();
+              onClose();
+            }
+          : undefined
+      }
+    >
+      {onClose ? (
+        <Icon icon="close" size={rem * 0.8} color={theme.muted} />
+      ) : tab.agentControlled && !tab.active ? (
+        <Box
+          style={{
+            width: slotW,
+            height: slotW,
+            alignItems: "center",
+            justifyContent: "center",
+            flexShrink: 0,
+          }}
+        >
+          <Box
+            style={{
+              width: slotW * 0.5,
+              height: slotW * 0.5,
+              background: withAlpha(theme.accent, Math.round(255 * dotPulse)),
+            }}
+          />
+        </Box>
+      ) : tab.favicon ? (
+        <Image
+          src={tab.favicon}
+          error={<Box />}
+          style={{
+            width: slotW,
+            height: slotW,
+            flexShrink: 0,
+          }}
+        />
+      ) : null}
+    </Box>
+  );
+}
+
 function TabFace({
   tab,
   width,
@@ -257,6 +331,8 @@ function TabFace({
   if (rect) onRect?.(rect);
   const visible = !ghost && !lifted;
   const compact = isCompact(tab, width, single, metrics);
+  const closable = hovered && (!compact || closing);
+  const sidePad = compact ? 0 : Math.min(padX, width * 0.25);
   const raised = floating || (!single && tab.active && visible);
   const raisedFill = floating
     ? mix(theme.overlay, theme.fg, ACTIVE_TAB_ALPHA)
@@ -270,14 +346,9 @@ function TabFace({
         height: tabH,
         margin: single || floating ? undefined : { bottom: frame },
         alignItems: "center",
-        justifyContent: single || compact ? "center" : undefined,
+        justifyContent: compact ? "center" : undefined,
         gap: innerGap,
-        padding: compact
-          ? 0
-          : {
-              left: Math.min(padX, width * 0.25),
-              right: Math.min(padX, width * 0.25),
-            },
+        padding: { right: sidePad },
         position: floating ? "absolute" : undefined,
         inset,
         background: raised ? raisedFill : undefined,
@@ -308,46 +379,16 @@ function TabFace({
       )}
       {!lifted && !ghost && (
         <>
-          {hovered && !ghost && (!compact || closing) ? (
-            <Indicator
-              icon="close"
-              color={theme.muted}
-              rem={rem}
-              slot={slotW}
-              hover={theme.hoverStrong}
-              onClick={onClose ?? (() => actions.tabClose(tab.id))}
-            />
-          ) : tab.agentControlled && !tab.active && !ghost ? (
-            <Box
-              style={{
-                width: slotW,
-                height: slotW,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              <Box
-                style={{
-                  width: slotW * 0.5,
-                  height: slotW * 0.5,
-                  background: withAlpha(theme.accent, Math.round(255 * dotPulse)),
-                }}
-              />
-            </Box>
-          ) : tab.favicon ? (
-            <Image
-              src={tab.favicon}
-              error={<Box />}
-              style={{
-                width: slotW,
-                height: slotW,
-                flexShrink: 0,
-              }}
-            />
-          ) : (
-            <Box style={{ width: slotW, height: slotW, flexShrink: 0 }} />
-          )}
+          <TabLeading
+            tab={tab}
+            width={compact ? width : sidePad + slotW}
+            sidePad={sidePad}
+            compact={compact}
+            dotPulse={dotPulse}
+            metrics={metrics}
+            theme={theme}
+            onClose={closable ? (onClose ?? (() => actions.tabClose(tab.id))) : undefined}
+          />
           {tab.renaming && visible && !floating ? (
             <RenameInput tab={tab} actions={actions} rem={rem} theme={theme} />
           ) : compact ? null : (
