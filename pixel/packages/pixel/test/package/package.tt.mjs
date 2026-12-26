@@ -93,7 +93,7 @@ async function verifyApp(launch, command, cwd, env = {}) {
 }
 
 test("the app draws and quits cleanly", async ({ launch }) => {
-  await verifyApp(launch, ["npm", "start"], app);
+  await verifyApp(launch, ["npm", "run", "dev"], app);
 }, { timeout: 120000 });
 
 test("the extracted app runs on its own Node without a browser", async ({ launch }) => {

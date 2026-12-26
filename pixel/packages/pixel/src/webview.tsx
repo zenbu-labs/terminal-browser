@@ -1,6 +1,6 @@
 import { readClipboard } from "./web/client";
 import { browserHost } from "./web/provider";
-import type { Page as ViewHost } from "./web/page";
+import type { EngineStatus, Page as ViewHost } from "./web/page";
 import {
   forwardRef,
   useContext,
@@ -21,7 +21,7 @@ import type { Rect } from "./devtools-layout";
 import { useNodeRect } from "./layout";
 import { PopupCard } from "./popup";
 import type { PopupView } from "./popup";
-import { Box } from "./react";
+import { Box, Text } from "./react";
 import type {
   DragEvent,
   EngineKeyEvent,
@@ -161,6 +161,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const frameListeners = useRef(new Set<() => void>());
   const changeListeners = useRef(new Set<(state: WebViewState) => void>());
 
+  const [engine, setEngine] = useState<EngineStatus>("ready");
   const [popup, setPopup] = useState<PopupView | null>(null);
   const [pointerShapes, setPointerShapes] = useState<Record<"page" | "devtools" | "popup", PointerShape>>({
     page: "default",
@@ -275,6 +276,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       stateRef.current = state;
       for (const listener of changeListeners.current) listener(state);
     });
+    setEngine(host.engine ?? "ready");
+    host.onEngine = setEngine;
     host.show({ page: created.page, popup: created.popup });
     if (adopted) {
       if (initial.hidden) host.blurContent();
@@ -567,7 +570,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     <Box ref={boxRef} style={{ ...props.style, overflow: "hidden" }}>
       {page && (
         <Box
-          surface={surfaces.current?.page}
+          surface={engine === "ready" ? surfaces.current?.page : undefined}
           style={{
             position: "absolute",
             inset: { top: page.y, left: page.x },
@@ -595,7 +598,15 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
                   hostRef.current?.wheel(event);
                 }
           }
-        />
+        >
+          {engine !== "ready" && (
+            <Box style={{ width: "100%", height: "100%", padding: rem, alignItems: "center", justifyContent: "center" }}>
+              <Text style={{ maxWidth: "100%", wrap: true, fontSize: rem * 0.85, color: engine === "downloading" ? theme.muted : theme.fg }}>
+                {engine === "downloading" ? "Downloading browser engine..." : engine.message}
+              </Text>
+            </Box>
+          )}
+        </Box>
       )}
       {devtoolsRect && surfaces.current && (
         <DevtoolsDockPane

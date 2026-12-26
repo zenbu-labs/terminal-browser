@@ -54,7 +54,7 @@
   },
   "files": [
     "dist",
-    "scripts/postinstall.mjs",
+    "scripts/download-engine.mjs",
     "scripts/apparmor.sh",
     "electron/electron.d.ts"
   ],

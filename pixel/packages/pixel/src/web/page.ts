@@ -10,8 +10,12 @@ type Popup = Pick<PopupWindow, "cursorShape" | "state" | "close"> & { input: Inp
 
 type Callbacks = Extract<keyof PageHost, `on${string}`>;
 type Api = Pick<PageHost, typeof methods[number] | "show" | "closed" | "currentState" | "frameSize" | "stop" | "cursorShape" | "openDevtools" | "devtoolsFocused">;
+export type EngineStatus = "downloading" | "ready" | Error;
+
 export type Page = Api & Partial<Pick<PageHost, Callbacks>> & {
   setTheme?(theme: import("./session").TerminalTheme): void;
+  engine?: EngineStatus;
+  onEngine?: ((status: EngineStatus) => void) | null;
   popup: Popup | null;
   devtools: Tools | null;
 };

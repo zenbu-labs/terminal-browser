@@ -17,6 +17,7 @@ const USAGE = `usage: npm create @zenbu-labs/pixel@latest [dir] [-- options]
   Creates a pixel app in [dir]. Without [dir] it asks for a project name; "." uses
   the current directory.
 
+  --webview          include the browser engine in bundles, for apps that use WebViews
   --overwrite        remove existing files in [dir] (keeps .git)
   --no-install       only write the files
   --no-interactive   never prompt, use defaults
@@ -26,6 +27,7 @@ const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     help: { type: "boolean", short: "h" },
+    webview: { type: "boolean" },
     overwrite: { type: "boolean" },
     "no-install": { type: "boolean" },
     interactive: { type: "boolean" },
@@ -112,6 +114,7 @@ if (!targetDir) {
 }
 
 const root = path.resolve(targetDir);
+let overwrite = false;
 
 if (fs.existsSync(root) && !isEmpty(root)) {
   let action = flags.overwrite ? "yes" : interactive ? undefined : "no";
@@ -128,7 +131,14 @@ if (fs.existsSync(root) && !isEmpty(root)) {
     action = answer;
   }
   if (action === "no") cancel();
-  if (action === "yes") emptyDir(root);
+  overwrite = action === "yes";
+}
+
+let webview = flags.webview ?? false;
+if (interactive && !webview) {
+  const answer = await prompts.confirm({ message: "Will your app use WebViews?", initialValue: false });
+  if (prompts.isCancel(answer)) cancel();
+  webview = answer;
 }
 
 const folderName = path.basename(root);
@@ -139,6 +149,7 @@ const pm = packageManager();
 prompts.log.step(`Scaffolding project in ${root}${packageName === folderName ? "" : ` (package name "${packageName}")`}...`);
 
 const SKIP = new Set(["node_modules", "dist"]);
+if (overwrite) emptyDir(root);
 fs.mkdirSync(root, { recursive: true });
 fs.cpSync(templateDir, root, { recursive: true, filter: (source) => !SKIP.has(path.basename(source)) });
 fs.renameSync(path.join(root, "gitignore"), path.join(root, ".gitignore"));
@@ -147,10 +158,15 @@ const manifestPath = path.join(root, "package.json");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 manifest.name = packageName;
 manifest.dependencies["@zenbu-labs/pixel"] = `^${version}`;
-manifest.pnpm = { onlyBuiltDependencies: ["@zenbu-labs/pixel"] };
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
 
-const start = pm === "npm" ? ["run", "start"] : ["start"];
+if (!webview) {
+  const bundlePath = path.join(root, "bundle.sh");
+  const lines = fs.readFileSync(bundlePath, "utf8").split("\n");
+  fs.writeFileSync(bundlePath, lines.filter((line) => !line.includes("download-engine.mjs")).join("\n"));
+}
+
+const dev = pm === "npm" ? ["run", "dev"] : ["dev"];
 
 const install = !flags["no-install"];
 if (install) {
@@ -164,5 +180,5 @@ const relative = path.relative(process.cwd(), root);
 const steps = [];
 if (root !== process.cwd()) steps.push(`cd ${relative.includes(" ") ? `"${relative}"` : relative}`);
 if (!install) steps.push(`${pm} install`);
-steps.push(`${pm} ${start.join(" ")}`);
+steps.push(`${pm} ${dev.join(" ")}`);
 prompts.outro(`Done. Now run:\n\n${steps.map((step) => `  ${step}`).join("\n")}`);
