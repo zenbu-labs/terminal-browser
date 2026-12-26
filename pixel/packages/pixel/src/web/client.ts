@@ -64,7 +64,6 @@ function launch() {
   let stop = () => {};
   let extensions: ExtensionController | null = null;
   let engineChanges = 0;
-  let applyingEngineChange = false;
   let stopSharingRecords = () => {};
 
   const link = {
@@ -91,9 +90,7 @@ function launch() {
     });
     const call = (method: keyof EngineCalls, ...args: unknown[]) => link.request(0, { type: "extensions", method, args });
     const shareRecords = () => call("records", controller.records.list(), engineChanges);
-    stopSharingRecords = controller.records.onWrite(() => {
-      if (!applyingEngineChange) void shareRecords().catch(() => {});
-    });
+    stopSharingRecords = controller.records.onWrite(() => void shareRecords().catch(() => {}));
     controller.connect({
       ...Object.fromEntries(ENGINE_METHODS.map((method) => [method, (...args: unknown[]) => call(method, ...args)])),
       records: shareRecords,
@@ -101,14 +98,8 @@ function launch() {
   }
   function extensionEvent({ method, args }: ExtensionEvent) {
     if (!extensions || ![...APP_METHODS, ...APP_NOTICES].includes(method)) return;
-    if (method !== "updateRecord") return Reflect.apply(extensions[method], extensions, args);
-    engineChanges++;
-    applyingEngineChange = true;
-    try {
-      return Reflect.apply(extensions[method], extensions, args);
-    } finally {
-      applyingEngineChange = false;
-    }
+    if (method === "updateRecord") engineChanges++;
+    return Reflect.apply(extensions[method], extensions, args);
   }
   function close(id: number) {
     if (live) return live.send(id, { type: "stop" });
