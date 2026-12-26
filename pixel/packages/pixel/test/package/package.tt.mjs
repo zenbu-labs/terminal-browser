@@ -38,6 +38,7 @@ test("the packed packages install into a fresh create-pixel app", async () => {
   run("npm", ["exec", "--yes", `--package=${create}`, "--", "create-pixel", "app", "--no-install", "--no-interactive"], work);
   const manifestPath = path.join(app, "package.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.name = "sample-tool";
   manifest.dependencies["@zenbu-labs/pixel"] = `file:${pixel}`;
   manifest.dependencies[`@zenbu-labs/pixel-native-${PLATFORM}`] = `file:${native}`;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
@@ -99,8 +100,8 @@ test("the extracted app runs on its own Node without a browser", async ({ launch
   run("npm", ["run", "bundle"], app);
   const destination = path.join(work, "standalone app");
   fs.mkdirSync(destination);
-  run("tar", ["-xzf", path.join(app, `app-${PLATFORM}.tar.gz`)], destination);
-  const root = path.join(destination, "app");
+  run("tar", ["-xzf", path.join(app, `sample-tool-${PLATFORM}.tar.gz`)], destination);
+  const root = path.join(destination, "sample-tool");
   expect(fs.existsSync(path.join(root, "node_modules/@zenbu-labs/pixel/electron/dist"))).toBe(false);
   expect(fs.existsSync(path.join(root, "bin/node.LICENSE"))).toBe(true);
   const tools = path.join(work, "tools");

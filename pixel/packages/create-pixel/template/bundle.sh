@@ -8,11 +8,18 @@ case "$target" in
   darwin-x64|linux-x64|linux-arm64) runtime=node-$target ;;
   *) echo "Unsupported target $target" >&2; exit 1 ;;
 esac
-version=26.12.0
+version=22.24.0
+name=$(node -p 'require("./package.json").name.replace(/^@/, "").replace("/", "-")')
+case "$name" in
+  ""|.*|-*|*[!a-zA-Z0-9._~-]*)
+    # fixme: placeholder copy
+    echo "Choose a package name that can be used as an archive directory." >&2
+    exit 1 ;;
+esac
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-app=$stage/app
+app=$stage/out/$name
 mkdir -p "$app/bin"
 cp -R dist package.json package-lock.json "$app/"
 (cd "$app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
@@ -31,4 +38,4 @@ exec "$root/bin/node" "$root/node_modules/@zenbu-labs/pixel/dist/bin.js" "$root"
 LAUNCH
 chmod +x "$app/run"
 (cd "$app" && bin/node -e 'require("@zenbu-labs/pixel")')
-tar -czf "app-$target.tar.gz" -C "$stage" app
+tar -czf "$name-$target.tar.gz" -C "$stage/out" "$name"

@@ -47,11 +47,11 @@ npm run bundle
 
 The example uses npm and its `package-lock.json`. Commit the lockfile and run `npm ci` before `npm run bundle` in CI. Build once on each target machine or matching CI runner. The script supports macOS and Linux on x64 and arm64.
 
-For example, on an Apple silicon Mac, send the user `app-darwin-arm64.tar.gz`. They can extract it anywhere and run it with these commands.
+For example, on an Apple silicon Mac, send the user `my-app-darwin-arm64.tar.gz`. They can extract it anywhere and run it with these commands.
 
 ```sh
-tar -xzf app-darwin-arm64.tar.gz
-./app/run
+tar -xzf my-app-darwin-arm64.tar.gz
+./my-app/run
 ```
 
 The archive contains the compiled app, production dependencies including the matching native Pixel renderer, and a pinned Node executable with its license. The launcher uses the local Node binary to start Pixel and forwards arguments to the app. Users need neither Node nor npm installed. Chromium is absent. If the app reads assets from disk, copy those assets into the staging directory alongside `dist` in the bundle script.
