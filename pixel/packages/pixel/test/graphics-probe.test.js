@@ -1,77 +1,47 @@
 const assert = require("node:assert/strict");
+const { fork, spawn } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
 const { test } = require("node:test");
 
-const PROBE = `
-const { probeGraphics } = require(${JSON.stringify(path.join(__dirname, "../dist/terminal/graphics.js"))});
-const late = [];
-const started = Date.now();
-probeGraphics({ wrapper: process.env.WRAPPER || undefined }).then((graphics) => {
-  const ms = Date.now() - started;
-  process.stdin.setRawMode(true);
-  process.stdin.on("data", (chunk) => late.push(chunk.toString("latin1")));
-  process.stdin.resume();
-  setTimeout(() => {
-    process.stdout.write("RESULT" + JSON.stringify({ graphics, ms, late: late.join("") }) + "\\n");
-    process.exit(0);
-  }, 700);
-});
-`;
+const QUESTION = /Gi=4207,a=q/g;
+const ANSWER = "\x1b_Gi=4207;OK\x1b\\\x1b[?62;4c";
 
-const PTY = `
-import json, os, pty, re, select, sys, time
-answer_after = json.loads(sys.argv[1])
-typing = os.environ.get("TYPING")
-typed_at = 0
-pid, fd = pty.fork()
-if pid == 0:
-    os.execvp(sys.argv[2], sys.argv[2:])
-out = b""
-asked = 0
-due = []
-while True:
-    ready, _, _ = select.select([fd], [], [], 0.01)
-    if ready:
-        try:
-            data = os.read(fd, 65536)
-        except OSError:
-            break
-        if not data:
-            break
-        out += data
-        while len(re.findall(rb"Gi=4207,a=q", out)) > asked:
-            after = answer_after[asked] if asked < len(answer_after) else None
-            asked += 1
-            if after is not None:
-                due.append((time.time() + after / 1000, b"\\x1b_Gi=4207;OK\\x1b\\\\\\x1b[?62;4c"))
-    while due and due[0][0] <= time.time():
-        os.write(fd, due.pop(0)[1])
-    if typing and b"RESULT" not in out and time.time() - typed_at > 0.1:
-        typed_at = time.time()
-        os.write(fd, b"x")
-os.waitpid(pid, 0)
-result = json.loads(re.search(rb"RESULT(.*)", out).group(1))
-print(json.dumps({**result, "asked": asked}))
-`;
+async function openTerminal() {
+  const holder = spawn("python3", [path.join(__dirname, "pty-holder.py")], { stdio: ["pipe", "pipe", "inherit"] });
+  const [device] = await once(holder.stdout, "data");
+  return {
+    device: device.toString().trim(),
+    type: (text) => holder.stdin.write(text),
+    onOutput: (listener) => holder.stdout.on("data", listener),
+    close: () => holder.stdin.end(),
+  };
+}
 
-function probe(answerAfter, { wrapper = "tmux", typing = "" } = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn("python3", ["-c", PTY, JSON.stringify(answerAfter), process.execPath, "-e", PROBE], {
-      env: { ...process.env, WRAPPER: wrapper, TYPING: typing },
-      stdio: ["ignore", "pipe", "inherit"],
-    });
-    let out = "";
-    child.stdout.on("data", (chunk) => (out += chunk));
-    child.on("error", reject);
-    child.on("close", () => {
-      try {
-        resolve(JSON.parse(out));
-      } catch (error) {
-        reject(error);
-      }
-    });
+async function probe(answerAfter, { wrapper = "tmux", typing = false } = {}) {
+  const terminal = await openTerminal();
+  let output = "";
+  let asked = 0;
+  terminal.onOutput((chunk) => {
+    output += chunk;
+    for (const seen = output.match(QUESTION)?.length ?? 0; asked < seen; asked++) {
+      const after = answerAfter[asked] ?? null;
+      if (after !== null) setTimeout(() => terminal.type(ANSWER), after);
+    }
   });
+
+  const tty = fs.openSync(terminal.device, fs.constants.O_RDWR | fs.constants.O_NOCTTY);
+  const app = fork(path.join(__dirname, "graphics-probe-app.js"), [wrapper], { stdio: [tty, tty, "inherit", "ipc"] });
+  const keys = typing ? setInterval(() => terminal.type("x"), 100) : null;
+  try {
+    const [result] = await once(app, "message");
+    return { ...result, asked };
+  } finally {
+    clearInterval(keys);
+    fs.closeSync(tty);
+    terminal.close();
+  }
 }
 
 const answers = (after) => Array(20).fill(after);
@@ -95,7 +65,7 @@ for (const after of [700, 2700]) {
 }
 
 test("typing does not keep a graphics probe waiting for an answer that was dropped", async () => {
-  const { graphics, ms } = await probe([null, ...answers(0)], { typing: "1" });
+  const { graphics, ms } = await probe([null, ...answers(0)], { typing: true });
   assert.equal(graphics, "supported");
   assert.ok(ms < 2500, `took ${ms}ms`);
 });
