@@ -44,9 +44,9 @@ const CHANGE_TIMEOUT_MS = 1_000;
 const FIRST_LOAD_LIMIT_MS = 10_000;
 
 export function preloadPath(name: string): string {
-  const file = path.join(__dirname, "..", "..", name);
+  const file = [path.join(__dirname, "..", "..", name), path.join(__dirname, name)].find((candidate) => fs.existsSync(candidate));
   // fixme: placeholder copy
-  if (!fs.existsSync(file)) throw new Error(`${name} is missing from pixel's build`);
+  if (!file) throw new Error(`${name} is missing from pixel's build`);
   return file;
 }
 

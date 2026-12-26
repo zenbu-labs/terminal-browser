@@ -63,8 +63,9 @@ export class AppRecords implements Records {
 
   constructor(private readonly state: ExtensionState) {}
 
-  onWrite(listener: () => void) {
+  onWrite(listener: () => void): () => void {
     this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
   private wrote() {
@@ -104,6 +105,8 @@ export class AppRecords implements Records {
 
 export class ReplicaRecords implements Records {
   private records: Map<string, StoredExtension>;
+  private readonly unseen: { id: string; change: ExtensionChange }[] = [];
+  private received = 0;
 
   constructor(
     records: StoredExtension[],
@@ -112,8 +115,14 @@ export class ReplicaRecords implements Records {
     this.records = new Map(records.map((record) => [record.id, record]));
   }
 
-  replace(records: StoredExtension[]) {
+  replace(records: StoredExtension[], received: number) {
     this.records = new Map(records.map((record) => [record.id, record]));
+    this.unseen.splice(0, received - this.received);
+    this.received = received;
+    for (const { id, change } of this.unseen) {
+      const current = this.records.get(id);
+      if (current) this.records.set(id, { ...current, ...change });
+    }
   }
 
   list(): StoredExtension[] {
@@ -129,6 +138,7 @@ export class ReplicaRecords implements Records {
     if (!current) return null;
     const next = { ...current, ...change, id };
     this.records.set(id, next);
+    this.unseen.push({ id, change });
     this.send(id, change);
     return next;
   }

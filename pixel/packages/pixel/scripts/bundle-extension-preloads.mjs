@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const outDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "dist");
 
 await Promise.all(
   [
@@ -12,7 +13,7 @@ await Promise.all(
   ].map(([entry, output]) =>
     build({
       entryPoints: [path.join(root, "src/extensions/engine", entry)],
-      outfile: path.join(root, "dist", output),
+      outfile: path.join(outDir, output),
       bundle: true,
       platform: "node",
       format: "cjs",

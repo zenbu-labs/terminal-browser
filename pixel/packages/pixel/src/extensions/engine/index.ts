@@ -38,8 +38,8 @@ export const startEngine: StartEngine = (app, records, options): EngineCalls => 
 
   return {
     ready: () => service.ready,
-    records(list) {
-      if (records instanceof ReplicaRecords) records.replace(list);
+    records(list, received = 0) {
+      if (records instanceof ReplicaRecords) records.replace(list, received);
       service.refreshRecords();
     },
     load: start,

@@ -50,3 +50,25 @@ for (const [where, app] of [["without the browser sandbox", APP], ["with the bro
     }
   });
 }
+
+test("an extension that is loaded while the web view is open runs at once", async ({ launch }) => {
+  const socket = screenSocketPath();
+  const term = launch(["node", PIXEL, APP], { cols: 110, rows: 32, isolate: true, timeout: 20000, env: { PIXEL_SCREEN_SOCKET: socket, LOAD_LATER: "1" } });
+  const screen = new Screen(socket);
+  const click = async (text) => {
+    const node = await screen.settledNode(text);
+    await term.click({ x: node.x + node.w / 2, y: node.y + node.h / 2 });
+  };
+  try {
+    await expect(term).toHaveTitle(/^plain page \| popup:closed/, { timeout: 30000 });
+    await pause();
+    await click("Load extension");
+    await click("Lone 3");
+    await waitForColor(term, { x: 0.0205, y: 0.15 }, POPUP);
+    await pause();
+    await term.press("ctrl+c");
+    await expect(term).toHaveExited({ code: 0 });
+  } finally {
+    screen.close();
+  }
+});

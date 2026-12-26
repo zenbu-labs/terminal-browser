@@ -8,6 +8,8 @@ const PAGE = pathToFileURL(path.join(__dirname, "page.html")).href;
 const EXTENSION = path.join(__dirname, "extension");
 const BAR = 48;
 
+const LOAD_LATER = process.env.LOAD_LATER === "1";
+
 const records = new Map();
 let setPopup = () => {};
 let setPanel = () => {};
@@ -59,6 +61,7 @@ function App() {
       Box,
       { style: { width: "100%", height: BAR, flexDirection: "row", gap: 12, alignItems: "center", padding: { left: 12 } } },
       action && h(Button, { label: action.badge ? `${action.title} ${action.badge.text}` : action.title, onClick: () => (popup ? setPopup(null) : action.click()) }),
+      !action && LOAD_LATER && h(Button, { label: "Load extension", onClick: () => void extensions.loadUnpacked(EXTENSION) }),
       action?.sidePanel && h(Button, { label: action.sidePanel === "open" ? "Close panel" : "Open panel", onClick: action.toggleSidePanel }),
     ),
     h(
@@ -76,4 +79,5 @@ function App() {
   );
 }
 
-void extensions.loadUnpacked(EXTENSION).then(() => root.render(h(App)));
+if (LOAD_LATER) root.render(h(App));
+else void extensions.loadUnpacked(EXTENSION).then(() => root.render(h(App)));

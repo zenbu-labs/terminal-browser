@@ -86,7 +86,7 @@ type Later<T> = T | Promise<T>;
 
 export interface EngineCalls {
   ready(): Later<void>;
-  records(records: StoredExtension[]): Later<void>;
+  records(records: StoredExtension[], received?: number): Later<void>;
   load(id: string, reason: "install" | "update" | null, previousVersion: string | null): Later<void>;
   unload(id: string): Later<void>;
   setEnabled(id: string, enabled: boolean): Later<void>;

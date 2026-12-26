@@ -272,6 +272,7 @@ export class ExtensionController implements Extensions, AppCalls {
       await this.engine?.load(id, existing ? "update" : "install", existing?.version ?? null);
     } catch (error) {
       if (!existing) await this.remove(id);
+      else await this.installer.putBack(existing);
       throw error;
     }
     this.notifyChanged();
@@ -280,7 +281,7 @@ export class ExtensionController implements Extensions, AppCalls {
 
   async setEnabled(id: string, enabled: boolean, options: { windowId?: WindowId | null } = {}): Promise<boolean> {
     const record = this.require(id);
-    if (enabled && record.disabledReason === "permissions") return this.installer.approve(id, options.windowId ?? null);
+    if (record.disabledReason === "permissions") return enabled ? this.installer.approve(id, options.windowId ?? null) : true;
     this.records.update(id, { enabled, disabledReason: enabled ? null : "user", updatedAt: Date.now() });
     this.notifyChanged();
     await this.engine?.setEnabled(id, enabled);

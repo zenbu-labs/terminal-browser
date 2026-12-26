@@ -189,10 +189,15 @@ export class Installer {
   }
 
   private async restore(id: string, previous: StoredExtension | null, failedDir: string) {
-    if (previous) this.host.records.save(previous);
-    else this.host.records.remove(id);
     if (failedDir !== previous?.path) fs.rmSync(failedDir, { recursive: true, force: true });
-    if (previous?.enabled) await Promise.resolve(this.host.engine()?.load(id, null, null)).catch(() => {});
+    if (previous) return this.putBack(previous);
+    this.host.records.remove(id);
+    this.host.changed();
+  }
+
+  async putBack(previous: StoredExtension) {
+    this.host.records.save(previous);
+    if (previous.enabled) await Promise.resolve(this.host.engine()?.load(previous.id, null, null)).catch(() => {});
     this.host.changed();
   }
 
@@ -215,7 +220,9 @@ export class Installer {
       icon: manifest ? iconFile(record.path, manifest) : null,
       warnings: manifest ? newPermissionWarnings(record.acceptedPermissions, manifest) : [],
     });
-    if (!accepted || records.get(id)?.disabledReason !== "permissions") return false;
+    const current = records.get(id);
+    if (!accepted || current?.disabledReason !== "permissions") return false;
+    if (current.version !== record.version || current.path !== record.path) return this.approve(id, windowId);
     records.update(id, {
       enabled: true,
       disabledReason: null,

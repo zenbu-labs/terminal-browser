@@ -85,3 +85,53 @@ test("an install that fails to load leaves nothing behind", async () => {
   assert.deepEqual(state.list(), []);
   assert.deepEqual(fs.readdirSync(state.root).flatMap((id) => fs.readdirSync(path.join(state.root, id))), []);
 });
+
+test("turning off an extension that waits for approval keeps the approval", async () => {
+  const pkg = readCrxFile(CRX);
+  const { controller, prompts } = setup();
+  await controller.install(CRX, { acceptedPermissions: { api: ["storage"], hosts: [], scriptableHosts: [] } });
+  await controller.setEnabled(pkg.id, false);
+  assert.equal(controller.get(pkg.id).disabledReason, "permissions");
+  await controller.setEnabled(pkg.id, true);
+  assert.equal(prompts.length, 1);
+});
+
+test("a version that arrives while the user reads the prompt is asked about again", async () => {
+  const id = "a".repeat(32);
+  const older = extensionDir({ version: "1.0", permissions: ["bookmarks"] });
+  const newer = extensionDir({ version: "2.0", permissions: ["bookmarks"], host_permissions: ["<all_urls>"] });
+  const prompts = [];
+  const controller = new ExtensionController({
+    state: memoryState(),
+    async prompt(request) {
+      prompts.push(request.version);
+      if (prompts.length === 1) controller.records.update(id, { version: "2.0", path: newer });
+      return prompts.length === 1;
+    },
+  });
+  controller.records.save({ ...newRecord(id, older, 0), version: "1.0", source: "store", enabled: false, disabledReason: "permissions" });
+  assert.equal(await controller.setEnabled(id, true), false);
+  assert.deepEqual(prompts, ["1.0", "2.0"]);
+  assert.equal(controller.get(id).enabled, false);
+});
+
+test("an unpacked folder that fails to load leaves the working one in place", async () => {
+  const key = Buffer.from("same key").toString("base64");
+  const working = extensionDir({ key });
+  const broken = extensionDir({ key, version: "2.0" });
+  const loads = [];
+  const controller = new ExtensionController({ state: memoryState() });
+  const { engine } = fakeEngine({
+    async load(id) {
+      const { path: dir } = controller.records.get(id);
+      loads.push(dir);
+      if (dir === broken) throw new Error("bad content script");
+    },
+  });
+  controller.connect(engine);
+  const { id } = await controller.loadUnpacked(working);
+  await assert.rejects(controller.loadUnpacked(broken), /bad content script/);
+  assert.deepEqual(loads, [working, broken, working]);
+  assert.equal(controller.get(id).path, working);
+  assert.equal(controller.get(id).version, "1.0");
+});

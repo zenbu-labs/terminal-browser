@@ -63,6 +63,9 @@ function launch() {
   let idle: NodeJS.Timeout | undefined;
   let stop = () => {};
   let extensions: ExtensionController | null = null;
+  let engineChanges = 0;
+  let applyingEngineChange = false;
+  let stopSharingRecords = () => {};
 
   const link = {
     send(id: number, command: Command) {
@@ -86,13 +89,26 @@ function launch() {
     void link.request(0, { type: "startExtensions", records: controller.records.list(), options: controller.engineOptions }).catch((error) => {
       controller.error("", String(error));
     });
-    controller.connect(Object.fromEntries(
-      ENGINE_METHODS.map((method) => [method, (...args: unknown[]) => link.request(0, { type: "extensions", method, args })]),
-    ) as unknown as EngineCalls);
+    const call = (method: keyof EngineCalls, ...args: unknown[]) => link.request(0, { type: "extensions", method, args });
+    const shareRecords = () => call("records", controller.records.list(), engineChanges);
+    stopSharingRecords = controller.records.onWrite(() => {
+      if (!applyingEngineChange) void shareRecords().catch(() => {});
+    });
+    controller.connect({
+      ...Object.fromEntries(ENGINE_METHODS.map((method) => [method, (...args: unknown[]) => call(method, ...args)])),
+      records: shareRecords,
+    } as unknown as EngineCalls);
   }
   function extensionEvent({ method, args }: ExtensionEvent) {
     if (!extensions || ![...APP_METHODS, ...APP_NOTICES].includes(method)) return;
-    return Reflect.apply(extensions[method], extensions, args);
+    if (method !== "updateRecord") return Reflect.apply(extensions[method], extensions, args);
+    engineChanges++;
+    applyingEngineChange = true;
+    try {
+      return Reflect.apply(extensions[method], extensions, args);
+    } finally {
+      applyingEngineChange = false;
+    }
   }
   function close(id: number) {
     if (live) return live.send(id, { type: "stop" });
@@ -109,6 +125,7 @@ function launch() {
     for (const entry of waiting.splice(0)) entry.cancel(error);
     for (const view of views.values()) view.error(error);
     views.clear();
+    stopSharingRecords();
     extensions?.connect(null);
   }
   function open(executable: string) {
