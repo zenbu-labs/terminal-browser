@@ -570,7 +570,25 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     options.onLayout?.(snapshot);
   };
 
+  let firstRender: "none" | "pending" | "done" = "none";
+  let typedEarly: EngineEventJson[] = [];
+
+  const finishFirstRender = () => {
+    if (firstRender === "done") return;
+    firstRender = "done";
+    queueMicrotask(() => {
+      const events = typedEarly;
+      typedEarly = [];
+      for (const event of events) dispatch(event);
+    });
+  };
+
   const dispatch = (event: EngineEventJson) => {
+    // Before the first render commits, nothing is focused, so typed input would be lost.
+    if (firstRender === "pending" && (event.type === "key" || event.type === "paste")) {
+      typedEarly.push(event);
+      return;
+    }
     const view = event.view ?? APP_VIEW;
     switch (event.type) {
       case "click": {
@@ -985,7 +1003,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       const wrapped = devtoolsEnabled
         ? createElement(ReactProfiler, { id: "pixel-app", onRender: onAppRender }, element)
         : element;
-      reconciler.updateContainer(wrapped, root, null, null);
+      if (firstRender === "none") firstRender = "pending";
+      reconciler.updateContainer(wrapped, root, null, finishFirstRender);
     },
     flushSync(fn) {
       return reconciler.flushSyncFromReconciler(fn);
