@@ -19,6 +19,14 @@ function startOf(full, length = 3) {
   return (drawn) => drawn.nodes.find((node) => node.text.length >= length && full.startsWith(node.text.replace(/…$/, "")));
 }
 
+function showsRows(titles) {
+  return (drawn) => {
+    const ages = drawn.nodes.filter((node) => node.text === "now");
+    const rows = ages.map((age) => drawn.nodes.filter((node) => node.y < age.y + age.h && age.y < node.y + node.h).map((node) => node.text));
+    return rows.length === titles.length && titles.every((title, i) => rows[i].includes(title));
+  };
+}
+
 test("browser chrome shows the address, tabs, new tab card, palette, page menu and settings", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
@@ -64,6 +72,41 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
 
     await term.press("ctrl+q");
     await expect(term).toHaveExited({ code: 0 });
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("a new tab with nothing typed lists the pages visited last, and picking one opens it", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  // fixme: placeholder copy
+  const recentRows = () => screen.until(showsRows(["second", "first"]), "both visited pages, newest first");
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+
+    await term.press("ctrl+t");
+    await recentRows();
+
+    await term.type("zzzz");
+    await screen.nodeGone("now");
+    for (let i = 0; i < 4; i++) await term.press("Backspace");
+    await recentRows();
+
+    await term.press("Down");
+    await term.press("Down");
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^first$/);
+    await screen.nodeGone("now");
   } finally {
     screen.close();
     await box.cleanup();
