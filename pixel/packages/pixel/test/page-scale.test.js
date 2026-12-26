@@ -130,14 +130,23 @@ test("Linux display rates use the current mode, preferring the primary X11 outpu
   assert.equal(waylandHz(""), undefined);
 });
 
-test("Linux without a display leaves the frame rate unlimited", (t) => {
-  const { linuxDisplayHz } = require("../dist/linux-display.js");
-  const { DISPLAY, WAYLAND_DISPLAY } = process.env;
+test("Linux leaves the frame rate unlimited only without a display", (t) => {
+  const { DISPLAY, WAYLAND_DISPLAY, PATH } = process.env;
   t.after(() => {
-    if (DISPLAY !== undefined) process.env.DISPLAY = DISPLAY;
-    if (WAYLAND_DISPLAY !== undefined) process.env.WAYLAND_DISPLAY = WAYLAND_DISPLAY;
+    for (const [name, value] of Object.entries({ DISPLAY, WAYLAND_DISPLAY, PATH })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
-  delete process.env.DISPLAY;
-  delete process.env.WAYLAND_DISPLAY;
-  assert.equal(linuxDisplayHz(), 0);
+  const hz = (display) => {
+    delete process.env.DISPLAY;
+    delete process.env.WAYLAND_DISPLAY;
+    Object.assign(process.env, display, { PATH: "" });
+    const file = require.resolve("../dist/linux-display.js");
+    delete require.cache[file];
+    return require(file).linuxDisplayHz();
+  };
+  assert.equal(hz({}), 0);
+  assert.equal(hz({ DISPLAY: ":0" }), 60);
+  assert.equal(hz({ WAYLAND_DISPLAY: "wayland-0" }), 60);
 });
