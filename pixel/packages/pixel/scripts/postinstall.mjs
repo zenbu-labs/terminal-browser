@@ -138,7 +138,8 @@ try {
   const cached = path.join(cacheDir, zipName);
   let bytes = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
   if (!bytes || sha256(bytes) !== expected) {
-    process.stderr.write(`pixel: downloading patched electron v${version} (${platform})\n`);
+    // fixme: placeholder copy
+    process.stderr.write("Downloading browser engine...\n");
     bytes = await fetchBytes(`${mirror}/${zipName}`);
     const actual = sha256(bytes);
     if (actual !== expected) {
@@ -159,7 +160,6 @@ try {
   fs.writeFileSync(path.join(unpacked, path.basename(marker)), expected);
   if (fs.existsSync(dest)) fs.renameSync(dest, path.join(tmp, "previous"));
   fs.renameSync(unpacked, dest);
-  process.stderr.write(`pixel: installed patched electron v${version} into ${dest}\n`);
 } catch (error) {
   process.stderr.write(`pixel: ${error.message}\n`);
   process.exit(1);
