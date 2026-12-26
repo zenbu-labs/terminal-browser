@@ -1,10 +1,13 @@
 /// <reference path="../electron/electron.d.ts" preserve="true" />
+export { displayHz } from "./scale";
 export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
 export type { RelaunchRequest } from "./relaunch";
 export type { ResumeLauncher, ResumeResult } from "./resume";
 export { WebView } from "./webview";
+export { createPage, zoomPages } from "./page";
+export type { Page, PageHandle, PageHandlers, PageOptions } from "./page";
 export { initialWebViewState } from "./web/types";
 export type {
   DialogAnswer,
@@ -33,8 +36,9 @@ export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
 export type { ZoomDirection } from "./web/zoom";
 export type { TerminalTheme } from "./web/session";
-export { QUIT_URL, defaultOpenWindow } from "./web/host";
-export { clearFavicons } from "./web/favicon";
+export { QUIT_URL, defaultOpenWindow } from "./web/policy";
+export { clearFavicons } from "./web/client";
+export { browserSupport, installBrowser, installBrowserLibraries, installBrowserSandbox, libraryInstallCommand, type BrowserSupport } from "./browser";
 
 export {
   Box,
@@ -45,6 +49,7 @@ export {
   Path,
   PasteEvent,
   Markdown,
+  MARKDOWN_LAYOUT,
   Link,
   appLog,
   useTerminalColors,
@@ -52,6 +57,8 @@ export {
   requestClipboardImage,
   requestIdle,
   highlight,
+  shader,
+  ShaderError,
   diff,
   parseMarkdown,
   prepareFonts,
@@ -73,6 +80,10 @@ export type {
   BoxProps,
   TextProps,
   TextSpan,
+  Shader,
+  ShaderParam,
+  ShaderParamType,
+  ShaderUse,
   InputProps,
   InputGutter,
   ImageProps,
@@ -101,6 +112,8 @@ export type {
   InputLine,
   ChangeSource,
   ContainerSelection,
+  CopyEvent,
+  CopyPart,
   SelectionPart,
   NodeHandle,
   Color,
@@ -121,6 +134,8 @@ export type {
   ProgramStatus,
   DeviceInfo,
   EngineInfo,
+  DefaultMenu,
+  DefaultMenuEntry,
   EngineKeyEvent,
   KeyMods,
   Rgba,
@@ -135,7 +150,10 @@ export type {
   CaptureStats,
   CaptureFrameMeta,
   CaptureIndex,
+  MarkdownLabels,
+  MarkdownLayout,
   MarkdownProps,
+  MarkdownShader,
   MarkdownTheme,
   LinkProps,
   MarkdownBlock,

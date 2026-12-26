@@ -24,7 +24,7 @@ test("a person pastes, finds, scrolls, zooms, opens devtools and reloads a page"
   const screen = new Screen(screenSocket);
   try {
     const term = box.open(launch, [LONG], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
-    await expect(term).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(term).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     // fixme: placeholder copy
     const start = await viewport(term, () => true, "the page to report its size");
     const same = (size) => size.width === start.width && size.height === start.height;

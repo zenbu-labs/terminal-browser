@@ -4,6 +4,7 @@ mod effects;
 mod glyphs;
 mod layer;
 mod opaque;
+mod shader;
 #[cfg(test)]
 mod tree_tests;
 mod verify;
@@ -37,6 +38,7 @@ struct ViewPixels {
     layer_canvases: Option<LayerCanvases>,
     drawn_from: Option<std::sync::Arc<Item>>,
     rendered_for: Vec<layer::ReuseKey>,
+    shaders: shader::Shaders,
 }
 
 struct Painted {
@@ -78,9 +80,6 @@ impl Raster {
                 Damage::Whole => (vec![Rect::sized(view.size.0, view.size.1)], true),
                 Damage::Parts(parts) => (parts.to_vec(), false),
             };
-            if view.size.0 == 0 || view.size.1 == 0 {
-                continue;
-            }
             pixel_core::profiler::set_view(view.view as u32);
             let pixels = &mut self.views[view.view];
             let resized = (pixels.canvas.width, pixels.canvas.height) != view.size;
@@ -88,7 +87,13 @@ impl Raster {
                 pixels.canvas = Canvas::new(view.size.0, view.size.1);
             }
             let (mut parts, whole) = if resized { (vec![Rect::sized(view.size.0, view.size.1)], true) } else { (parts, whole) };
+            let effects = pixels.shaders.prepare(&shader::Pass { root: &view.scene.root, fonts: frame.fonts, host_surfaces: options.host_surfaces, size: view.size, clear: view.clear, changed: (!whole).then_some(&parts[..]) });
             let shift = view.shift.filter(|_| !whole);
+            if !whole {
+                let moved = shift.map_or(0, |s| s.dy);
+                parts.extend(effects.iter().flat_map(|r| [*r, Rect { y: (i64::from(r.y) + moved as i64).max(0) as u32, ..*r }]).map(|r| r.clamped(view.size.0, view.size.1)).filter(|r| !r.is_empty()));
+                drop_covered(&mut parts);
+            }
             if let Some(shift) = shift {
                 pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shift.rect, shift.dy));
                 parts.extend(shift.over.iter().copied());
@@ -98,9 +103,9 @@ impl Raster {
                 parts = effects::widen_to_backdrops(root, parts, view.size);
             }
             pixel_core::profiler::count("paint.px", || parts.iter().map(|p| p.area()).sum());
-            draw::paint_scene(&mut pixels.canvas, root, frame.fonts, options.host_surfaces, &parts, Some(view.clear), None);
+            draw::paint_scene(&mut pixels.canvas, root, frame.fonts, options.host_surfaces, &parts, Some(view.clear), None, Some(&pixels.shaders));
             if verify::enabled() {
-                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift);
+                verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift, &pixels.shaders);
             }
             let changed: Vec<Rect> = parts.iter().copied().chain(shift.map(|s| s.rect)).collect();
             let opaque = opaque_areas(root);
@@ -139,9 +144,10 @@ impl Raster {
                         }
                     };
                     layer.serial = serial;
-                    layer.moved = shift.filter(|s| s.rect == layer.area).map(|s| Moved {
+                    let area = layer.area;
+                    layer.moved = shift.filter(|s| intersect(s.rect, area) == area).map(|s| Moved {
                         dy: s.dy,
-                        changed: parts.iter().copied().chain(layer.under.iter().map(|u| u.rect)).map(|p| intersect(p, s.rect)).filter(|p| !p.is_empty()).collect(),
+                        changed: parts.iter().copied().chain(layer.under.iter().map(|u| u.rect)).chain(entered(s.rect, area, s.dy)).map(|p| intersect(p, area)).filter(|p| !p.is_empty()).collect(),
                     });
                     layer
                 })
@@ -160,7 +166,7 @@ impl Raster {
             self.compose(frame, &painted, overlays || overlaid || frame.relayout, options.direct);
             debug_assert_eq!(self.direct.is_some(), shown_alone.is_some());
             if overlays {
-                let mut painter = draw::Painter { canvas: &mut self.frame, fonts: frame.fonts, host_surfaces: options.host_surfaces, occluders: Vec::new(), only: None };
+                let mut painter = draw::Painter { canvas: &mut self.frame, fonts: frame.fonts, host_surfaces: options.host_surfaces, occluders: Vec::new(), only: None, shaders: None, halt: None, halted: false };
                 for op in frame.overlay {
                     painter.op(op);
                 }
@@ -322,6 +328,15 @@ fn surface_items(item: &Item, clip: Option<pixel_core::PxRect>, out: &mut Vec<(u
     }
 }
 
+fn entered(moved: Rect, area: Rect, dy: i32) -> Option<Rect> {
+    let rows = dy.unsigned_abs().min(area.h);
+    if moved == area || rows == 0 {
+        return None;
+    }
+    let y = if dy > 0 { area.y } else { area.y + area.h - rows };
+    Some(Rect { y, h: rows, ..area })
+}
+
 fn intersect(a: Rect, b: Rect) -> Rect {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);
@@ -370,6 +385,59 @@ fn blit(dst: &mut Canvas, src: &Canvas, origin_x: u32, region: Rect, straighten:
         },
         |(), ()| (),
     );
+}
+
+fn drop_covered(parts: &mut Vec<Rect>) {
+    let covers = |a: Rect, b: Rect| a.x <= b.x && a.y <= b.y && a.x + a.w >= b.x + b.w && a.y + a.h >= b.y + b.h;
+    let mut i = 0;
+    while i < parts.len() {
+        let part = parts[i];
+        if parts.iter().enumerate().any(|(j, &other)| j != i && covers(other, part) && (other != part || j < i)) {
+            parts.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub const MAX_RENDER_SIDE: u32 = 8192;
+const MAX_SHADED_PIXELS: u64 = 3840 * 2160;
+
+fn has_shaders(item: &Item) -> bool {
+    let spans = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Shader(_)));
+    item.shader.is_some() || spans(&item.ops) || spans(&item.inner) || spans(&item.after) || item.children.iter().any(|child| has_shaders(child))
+}
+
+pub fn has_pending_images(item: &Item) -> bool {
+    let pending = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Image(image) if image.status == pixel_core::image_cache::ImageStatus::Pending));
+    pending(&item.ops) || pending(&item.inner) || pending(&item.after) || item.children.iter().any(|child| has_pending_images(child))
+}
+
+pub fn render_item(item: &Item, fonts: &[Font], area: pixel_core::PxRect) -> Option<image::RgbaImage> {
+    let (x, y) = (area.x.floor(), area.y.floor());
+    let width = (area.x + area.w - x).ceil() as u32;
+    let height = (area.y + area.h - y).ceil() as u32;
+    if width == 0 || height == 0 || width > MAX_RENDER_SIDE || height > MAX_RENDER_SIDE {
+        return None;
+    }
+    if u64::from(width) * u64::from(height) > MAX_SHADED_PIXELS && has_shaders(item) {
+        return None;
+    }
+    let placed = shader::shifted_item(item, -x, -y, true);
+    let mut canvas = Canvas::new(width, height);
+    let mut shaders = shader::Shaders::default();
+    shaders.prepare(&shader::Pass { root: &placed, fonts, host_surfaces: false, size: (width, height), clear: [0, 0, 0, 0], changed: None });
+    draw::paint_scene(&mut canvas, &placed, fonts, false, &[Rect::sized(width, height)], None, None, Some(&shaders));
+    let mut pixels = canvas.pixels;
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width, height, pixels)
 }
 
 #[cfg(test)]

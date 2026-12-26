@@ -1035,6 +1035,7 @@ dependencies = [
  "image",
  "libc",
  "miniz_oxide",
+ "pixel-shader",
  "rayon",
  "rustix",
  "serde_json",
@@ -1062,6 +1063,7 @@ dependencies = [
 name = "pixel-node"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "image",
  "libc",
  "lz4_flex",
@@ -1094,6 +1096,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixel-shader"
+version = "0.1.0"
+
+[[package]]
 name = "pixel-terminal"
 version = "0.1.0"
 dependencies = [
@@ -1112,6 +1118,7 @@ dependencies = [
 name = "pixel-video"
 version = "0.1.0"
 dependencies = [
+ "gif",
  "mp4parse",
  "objc2",
  "objc2-av-foundation",

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { test, expect } from "testingterm";
 import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
@@ -19,6 +20,14 @@ function startOf(full, length = 3) {
   return (drawn) => drawn.nodes.find((node) => node.text.length >= length && full.startsWith(node.text.replace(/…$/, "")));
 }
 
+function showsRows(titles) {
+  return (drawn) => {
+    const ages = drawn.nodes.filter((node) => node.text === "now");
+    const rows = ages.map((age) => drawn.nodes.filter((node) => node.y < age.y + age.h && age.y < node.y + node.h).map((node) => node.text).filter(Boolean));
+    return rows.length === titles.length && titles.every((title, i) => rows[i].join(" ") === `${title} now`);
+  };
+}
+
 test("browser chrome shows the address, tabs, new tab card, palette, page menu and settings", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
@@ -31,7 +40,7 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await waitForColor(term, PAGE, MAGENTA);
     // fixme: placeholder copy
-    await screen.until(startOf("first"), "the page's title in the tab strip");
+    await screen.until(startOf(FIRST), "the page's address in the tab strip");
 
     await term.press("ctrl+t");
     await waitForColorGone(term, NEW_TAB_CARD, MAGENTA);
@@ -66,6 +75,74 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
     await expect(term).toHaveExited({ code: 0 });
   } finally {
     screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("a new tab with nothing typed lists the pages visited last, and picking one opens it", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  // fixme: placeholder copy
+  const recentRows = () => screen.until(showsRows(["second", "first"]), "only the titles and ages of both visited pages, newest first");
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+
+    await term.press("ctrl+t");
+    await recentRows();
+
+    await term.type("zzzz");
+    await screen.nodeGone("now");
+    for (let i = 0; i < 4; i++) await term.press("Backspace");
+    await recentRows();
+
+    await term.press("Down");
+    await term.press("Down");
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^first$/);
+    await screen.nodeGone("now");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("localhost pages show their url in an inactive tab and in the pages visited last", async ({ launch }) => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end("<title>local app</title>");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const local = `localhost:${server.address().port}/app`;
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [local], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+
+  try {
+    await expect(term).toHaveTitle(/^local app$/, { timeout: 60000 });
+    await screen.node(local);
+
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+    await screen.node(local);
+    await screen.nodeGone("local app");
+
+    await term.press("ctrl+t");
+    // fixme: placeholder copy
+    await screen.until(showsRows(["second", local]), "the other page's title and the localhost page's url");
+  } finally {
+    screen.close();
+    server.close();
     await box.cleanup();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }

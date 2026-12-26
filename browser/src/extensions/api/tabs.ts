@@ -1,4 +1,5 @@
 import { canonicalUrl } from "../../canonical-url";
+import { tabHandle } from "../../session/tabs";
 import { DOC_SCHEME } from "../../url";
 import type { LoadedExtension } from "../loaded";
 import { PatternSet, matchesGlob, matchesUrlPatternPath } from "../manifest";
@@ -206,7 +207,7 @@ export function installTabs(service: ExtensionService) {
       ref.window.host.tabs.activate(ref.tab.id);
       ref.window.host.activate();
     }
-    if (props.muted !== undefined) ref.tab.ref.current?.setAudioMuted(props.muted);
+    if (props.muted !== undefined) tabHandle(ref.tab)?.setAudioMuted(props.muted);
     if (props.openerTabId !== undefined) {
       const opener = service.tabRef(props.openerTabId);
       // fixme: placeholder copy
@@ -279,7 +280,7 @@ export function installTabs(service: ExtensionService) {
     const active = ref.window.host.tabs.active === ref.tab;
     if (!extras.discarded) {
       // The active tab is reloaded right away, and a page that is still shown can't be frozen.
-      if (!active) await ref.tab.ref.current?.cdp("Page.setWebLifecycleState", { state: "frozen" }).catch(() => {});
+      if (!active) await tabHandle(ref.tab)?.cdp("Page.setWebLifecycleState", { state: "frozen" }).catch(() => {});
       extras.discarded = true;
       service.tabChanged(ref, { discarded: true });
     }

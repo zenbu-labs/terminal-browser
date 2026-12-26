@@ -11,7 +11,7 @@ import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
 import { claimLaunch } from "./session/pane-launch";
 import { pruneSessions } from "./session/resume";
-import type { SessionHandle } from "./session/session";
+import type { HeadlessOptions, SessionHandle, ViewContext } from "./session/session";
 import { servePages } from "./pages/scheme";
 import { installPages } from "./pages/install";
 import { startExtensions } from "./extensions";
@@ -24,7 +24,8 @@ const IDLE_EXIT_MS = 15_000;
 
 interface OpenRequest {
   cmd: "open";
-  tty: string;
+  tty: string | null;
+  headless?: HeadlessOptions;
   argv?: string[];
   env?: Record<string, string | undefined>;
   cwd?: string;
@@ -81,7 +82,12 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
 
   const exitAfterAgents = (code: number, delay: number) => {
     if (sessions.size === 0) pruneSessions();
-    void stopAllAgentBrowsers().finally(() => setTimeout(() => app.exit(code), delay));
+    void stopAllAgentBrowsers().finally(() =>
+      setTimeout(() => {
+        for (const open of sessions.values()) open.appWillExit();
+        app.exit(code);
+      }, delay),
+    );
   };
 
   const stopEverything = (code: number) => {
@@ -99,6 +105,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const server = net.createServer((connection) => {
     let key: string | null = null;
     let session: SessionHandle | null = null;
+    let viewed: SessionHandle | null = null;
     const reply = (value: unknown) => {
       try {
         connection.write(`${JSON.stringify(value)}\n`);
@@ -113,7 +120,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         newline = buffer.indexOf("\n");
-        let message: Omit<OpenRequest, "cmd"> & { cmd: string; terminalClosed?: boolean };
+        let message: Omit<OpenRequest, "cmd"> & { cmd: string; key?: string; terminalClosed?: boolean };
         try {
           message = JSON.parse(line);
         } catch {
@@ -126,7 +133,8 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             if (sessions.size === 0) app.exit(0);
             return;
           }
-          if (!message.tty) {
+          const headless = message.headless ?? null;
+          if (!message.tty && !headless) {
             reply({ ok: false, error: "no tty" });
             connection.end();
             return;
@@ -137,7 +145,8 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
           try {
             session = createSession({
-              tty: message.tty,
+              tty: message.tty ?? undefined,
+              headless,
               key: sessionKey,
               argv: message.argv ?? [],
               env,
@@ -159,10 +168,48 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             return;
           }
           sessions.set(sessionKey, session);
-          reply({ ok: true, session: sessionKey, pid: process.pid });
+          const reported = () => reply({ ok: true, session: sessionKey, pid: process.pid });
+          if (headless) {
+            key = null;
+            void session.ready.then(reported);
+          } else reported();
+        } else if (message.cmd === "attach" && !session && !viewed) {
+          const target = sessions.get(message.key ?? "");
+          let refusal = target ? null : `no browser ${message.key}`;
+          if (target && !target.headless) refusal = `${message.key} is already opened`;
+          else if (target?.attached) refusal = `${message.key} is already attached in another pane`;
+          if (!message.tty) refusal ??= "attach needs a terminal";
+          if (!target || refusal) {
+            reply({ ok: false, error: refusal });
+            connection.end();
+            return;
+          }
+          const { OSC7577_TOKEN: _token, ...env } = message.env ?? {};
+          const view: ViewContext = {
+            tty: message.tty ?? undefined,
+            env,
+            cwd: message.cwd ?? process.cwd(),
+            launcher: null,
+            resumeToken: undefined,
+            onClose: (code) => {
+              viewed = null;
+              reply({ event: "closed", code });
+              connection.end();
+            },
+          };
+          try {
+            target.attach(view);
+          } catch (error) {
+            reply({ ok: false, error: String(error) });
+            connection.end();
+            return;
+          }
+          viewed = target;
+          reply({ ok: true, session: message.key, pid: process.pid });
         } else if (message.cmd === "resize") {
-          session?.nudgeResize();
+          (session ?? viewed)?.nudgeResize();
         } else if (message.cmd === "close") {
+          viewed?.detach();
           session?.close(0, { terminalClosed: message.terminalClosed === true });
         } else if (message.cmd === "extensions") {
           void extensionCommand(message as unknown as ExtensionCommand).then(
@@ -183,6 +230,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     });
     connection.on("error", () => {});
     connection.on("close", () => {
+      viewed?.detach();
       if (key && sessions.has(key)) {
         const orphan = sessions.get(key)!;
         forget(key);

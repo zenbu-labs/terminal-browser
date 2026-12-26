@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use super::{DragPhase, Engine, EngineEvent, FOCUS_CLICK_POINTER_WINDOW};
 use crate::backend::Event;
-use crate::menu::MenuClick;
+use crate::menu::{MenuClick, MenuMode};
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
 use crate::tree::{HitTarget, NodeId};
@@ -36,6 +36,15 @@ impl Engine {
         if matches!(mouse.kind, MouseKind::Down | MouseKind::Up) {
             self.focus_click = None;
             self.last_pointer_click = Some(now);
+        }
+        self.route_mouse(mouse, out)
+    }
+
+    pub(super) fn route_mouse(&mut self, mouse: Mouse, out: &mut Vec<EngineEvent>) -> io::Result<()> {
+        let point = (mouse.x as f32, mouse.y as f32);
+        if mouse.kind == MouseKind::Move && self.hover_ignored() {
+            self.clear_hover(out);
+            return Ok(());
         }
         if matches!(
             mouse.kind,
@@ -112,7 +121,20 @@ impl Engine {
                     return Ok(());
                 }
                 let tree = &self.comp.views[view].tree;
-                let drag_path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.drag_events);
+                let mut drag_path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.drag_events);
+                let mut drag_offset = None;
+                drag_path.retain(|&id| {
+                    let Some(node) = tree.get(id) else { return false };
+                    if !node.link_drag_only {
+                        return true;
+                    }
+                    let hit = tree.character_at_point(id, local, &self.fonts);
+                    let on_link = hit.is_some_and(|at| node.links.iter().any(|link| link.start <= at && at < link.end));
+                    if on_link {
+                        drag_offset = drag_offset.or(hit);
+                    }
+                    on_link
+                });
                 let covered = drag_path.first().is_some_and(|&id| match tree.hit_target(local.0, local.1) {
                     Some(HitTarget::Input(t)) | Some(HitTarget::Click(t)) => tree.drawn_after(t, id),
                     _ => false,
@@ -126,6 +148,7 @@ impl Engine {
                         x: local.0,
                         y: local.1,
                         mods: mouse.mods,
+                        offset: drag_offset,
                     });
                     return Ok(());
                 }
@@ -178,8 +201,12 @@ impl Engine {
                     offset = offset.or(hit);
                     true
                 });
-                if path.is_empty() && self.default_menu && !tree.surface_at(local.0, local.1) {
-                    self.open_menu(view, local);
+                if path.is_empty() && !tree.surface_at(local.0, local.1) {
+                    match self.menu_mode {
+                        MenuMode::Off => {}
+                        MenuMode::Draw => self.open_menu(view, local),
+                        MenuMode::Delegate => self.delegate_menu(view, local, out),
+                    }
                 }
                 out.push(EngineEvent::RightClick {
                     offset,
@@ -216,11 +243,14 @@ impl Engine {
                 self.track_bar_hover(view, local);
                 self.update_hover(view, local, out);
                 let tree = &self.comp.views[view].tree;
-                let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.move_events);
+                let hit = tree.hit_path(local.0, local.1);
+                let path = tree.path_where(&hit, |n| n.move_events);
                 if !path.is_empty() {
+                    let offset = hit.iter().find_map(|&id| tree.character_at_point(id, local, &self.fonts));
                     out.push(EngineEvent::MouseMove {
                         view,
                         path,
+                        offset,
                         x: local.0,
                         y: local.1,
                     });
@@ -250,6 +280,7 @@ impl Engine {
                                 x: local.0,
                                 y: local.1,
                                 mods: mouse.mods,
+                                offset: None,
                             });
                         }
                     }
@@ -273,6 +304,7 @@ impl Engine {
                     let path = tree.path_where(&tree.hit_path(local.0, local.1), |n| n.clickable);
                     if view == click_view && released_over && !path.is_empty() {
                         let offset = tree.offset_at_point(click_node, local, &self.fonts);
+                        let character = tree.character_at_point(click_node, local, &self.fonts);
                         let token = self.await_ack();
                         out.push(EngineEvent::Click {
                             view,
@@ -280,6 +312,7 @@ impl Engine {
                             x: local.0,
                             y: local.1,
                             offset,
+                            character,
                             token,
                         });
                     }
@@ -295,8 +328,19 @@ impl Engine {
                                 ..mouse
                             };
                             self.forward_mouse(view, id, &translated, out)?;
+                            if self.copy_on_select
+                                && let Some(input) = self.comp.views[view].tree.input_mut(id).filter(|input| input.selection().is_some())
+                            {
+                                let reply = input.apply(crate::text_input::InputAction::Copy);
+                                self.finish_reply(view, id, reply, super::ChangeSource::Edit, out)?;
+                            }
                         }
-                        DragTarget::Text { .. } => self.comp.views[view].tree.doc_select_up(),
+                        DragTarget::Text { .. } => {
+                            self.comp.views[view].tree.doc_select_up();
+                            if self.copy_on_select && self.comp.views[view].tree.doc_selection().is_some_and(|sel| !sel.is_collapsed()) {
+                                self.copy_doc_selection(view)?;
+                            }
+                        }
                         DragTarget::Node(path) => {
                             let local = self.comp.to_local(view, point);
                             out.push(EngineEvent::Drag {
@@ -306,6 +350,7 @@ impl Engine {
                                 x: local.0,
                                 y: local.1,
                                 mods: mouse.mods,
+                                offset: None,
                             });
                         }
                     }
@@ -338,23 +383,49 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) fn hover_ignored(&self) -> bool {
+        !self.host_focused
+            && !self.unfocused_hover.unwrap_or(self.focus_click_enabled)
+            && !self.pointer_held()
+    }
+
+    fn pointer_held(&self) -> bool {
+        self.drag.is_some()
+            || self.pointer_capture.is_some()
+            || self.bar_drag.is_some()
+            || self.comp.divider_drag
+    }
+
+    pub(super) fn clear_hover(&mut self, out: &mut Vec<EngineEvent>) {
+        if let Some((view, hovered)) = self.hover.take() {
+            self.leave_hover(view, &hovered, out);
+            self.sync_hover();
+        }
+        if let Some((view, bar, _)) = self.bar_hover.take() {
+            self.comp.views[view].tree.invalidate(bar, crate::tree::Invalidation::Paint);
+        }
+        self.comp.set_divider_hover(false);
+        if self.inspect_hover.take().is_some() {
+            self.comp.dirty = true;
+        }
+    }
+
     pub(super) fn sync_pointer_shape(&mut self) {
         let Some(point) = self.cursor else {
             return;
         };
-        if self.drag.is_some()
-            || self.pointer_capture.is_some()
-            || self.bar_drag.is_some()
-            || self.comp.divider_drag
-        {
+        if self.pointer_held() {
             return;
         }
-        let shape = if self.comp.on_divider(point.0) {
+        let shape = if self.hover_ignored() {
+            "default"
+        } else if self.comp.on_divider(point.0) {
             "ew-resize"
         } else {
             let view = self.comp.view_at(point.0);
             let local = self.comp.to_local(view, point);
-            self.comp.views[view].tree.pointer_shape_at(local.0, local.1)
+            let tree = &self.comp.views[view].tree;
+            if tree.over_link(local.0, local.1, &self.fonts) { "pointer" } else { tree.pointer_shape_at(local.0, local.1) }
         };
         if self.pointer_shape.as_deref() == Some(shape) {
             return;
@@ -453,6 +524,72 @@ impl Engine {
         if let Some(id) = focus {
             self.set_focus(view, Some(id));
         }
+    }
+
+    fn delegate_menu(&mut self, view: usize, at: (f32, f32), out: &mut Vec<EngineEvent>) {
+        let include_inspect = view == self.inspect_view;
+        let contents = self.menu.delegate(&self.comp.views[view].tree, view, at, include_inspect);
+        if let Some(id) = contents.input {
+            self.set_focus(view, Some(id));
+        }
+        if !contents.entries.is_empty() {
+            out.push(EngineEvent::Menu {
+                view,
+                entries: contents.entries,
+                x: at.0,
+                y: at.1,
+            });
+        }
+    }
+
+    pub fn choose_menu_item(&mut self, key: Option<&str>) -> io::Result<()> {
+        let Some(key) = key else {
+            self.menu.dismiss_delegated();
+            return Ok(());
+        };
+        let Some((menu, click)) = self.menu.take_delegated(key) else {
+            return Ok(());
+        };
+        let mut out = Vec::new();
+        match click {
+            MenuClick::KeepOpen | MenuClick::Dismissed => {}
+            MenuClick::Action(action) => match menu.input {
+                Some(input) if self.comp.views[menu.view].tree.input(input).is_some() => {
+                    self.set_focus(menu.view, Some(input));
+                    let tree = &mut self.comp.views[menu.view].tree;
+                    if let Some(saved) = menu.input_selection
+                        && let Some(field) = tree.input_mut(input)
+                        && field.text() == saved.text
+                    {
+                        field.set_cursor(saved.anchor, false);
+                        field.set_cursor(saved.caret, true);
+                        tree.invalidate(input, crate::tree::Invalidation::Paint);
+                    }
+                    self.apply_input_action(action, &mut out)?;
+                }
+                Some(_) => {}
+                None => {
+                    self.active_view = menu.view;
+                    if let Some((saved, scope)) = menu.doc_selection {
+                        self.comp.views[menu.view].tree.doc_restore(saved, scope);
+                    }
+                    self.apply_doc_action(action)?;
+                }
+            },
+            MenuClick::Devtools { target, at } => {
+                if let Some(node) = target {
+                    out.push(EngineEvent::Inspect {
+                        view: menu.view,
+                        node,
+                        key: self.comp.views[menu.view].tree.key_of(node).map(str::to_string),
+                        x: at.0,
+                        y: at.1,
+                    });
+                }
+            }
+        }
+        self.pending.append(&mut out);
+        Ok(())
     }
 
     pub(super) fn close_menu(&mut self) {

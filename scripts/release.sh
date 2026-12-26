@@ -106,6 +106,15 @@ NO_COLOR=1 "$FUSES" read --app "$FUSE_TARGET" | sed $'s/\x1b\[[0-9;]*m//g' | tee
 grep -q "EnableCookieEncryption is Enabled" "$OUT/fuses.txt"
 grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
 
+CLI_RUNTIME="export ELECTRON_RUN_AS_NODE=1"
+if [[ "$TARGET" == linux-* ]]; then
+  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "node-$TARGET@26.12.0")
+  cp "$TOOLS/node_modules/node-$TARGET/bin/node" "$STAGE/bin/node"
+  cp "$TOOLS/node_modules/node-$TARGET/LICENSE" "$STAGE/bin/node.LICENSE"
+  ELECTRON_EXE="bin/node"
+  CLI_RUNTIME=""
+fi
+
 cat > "$STAGE/bin/terminal-browser" <<EOF
 #!/bin/sh
 case "\$0" in
@@ -122,7 +131,7 @@ while [ -L "\$SELF" ]; do
 done
 ROOT="\$(CDPATH= cd -- "\$(dirname -- "\$SELF")/.." && pwd -P)"
 export TERMINAL_BROWSER_DIST_ROOT="\$ROOT"
-export ELECTRON_RUN_AS_NODE=1
+$CLI_RUNTIME
 $NATIVE_SCROLL
 exec "\$ROOT/$ELECTRON_EXE" "\$ROOT/cli/dist/main.js" "\$@"
 EOF

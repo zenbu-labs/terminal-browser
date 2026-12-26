@@ -55,6 +55,10 @@ export class TabDialogs {
     this.drop((candidate) => candidate === dialog, { accepted, text: dialog.text });
   }
 
+  dismissWhatOnlyAPersonCanAnswer() {
+    this.drop(({ request }) => request.type === "prompt" || request.type === "beforeunload");
+  }
+
   closed(tabId: number) {
     this.drop((dialog) => dialog.tabId === tabId);
   }

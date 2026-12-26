@@ -19,6 +19,7 @@ import {
 import type { ExtensionRecord } from "shared";
 
 import { canonicalUrl } from "../canonical-url";
+import { tabHandle } from "../session/tabs";
 import type { Tab, TabObserver } from "../session/tabs";
 import { ActionStore } from "./action";
 import { OmniboxStore } from "./api/omnibox";
@@ -482,7 +483,7 @@ export class ExtensionService {
 
   contentsOf(tab: Tab): WebContents | null {
     try {
-      const contents = tab.ref.current?.webContents ?? null;
+      const contents = tabHandle(tab)?.webContents ?? null;
       return contents && !contents.isDestroyed() ? contents : null;
     } catch {
       return null;

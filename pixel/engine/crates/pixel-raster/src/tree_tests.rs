@@ -27,7 +27,7 @@ fn painted(tree: &mut Tree, window: (u32, u32), cursor: Option<(f32, f32)>) -> C
     let hovered = cursor.map_or_else(Vec::new, |(x, y)| tree.hit_path(x, y));
     tree.set_hovered(hovered);
     let scene = record_scene(tree, &[font()]);
-    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None);
+    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None, None);
     canvas
 }
 
@@ -716,7 +716,7 @@ fn static_text_marks_place_widgets_like_inputs() {
 fn paint_now(tree: &Tree, window: (u32, u32)) -> Canvas {
     let mut canvas = Canvas::new(window.0, window.1);
     let scene = record_scene(tree, &[font()]);
-    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None);
+    crate::draw::paint_scene(&mut canvas, &scene.root, &[font()], false, &[Rect::sized(window.0, window.1)], None, None, None);
     canvas
 }
 
@@ -912,7 +912,22 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
 }
 
 #[test]
-fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
+fn an_opaque_box_is_an_opaque_area_only_when_its_copy_fill_is_solid() {
+    let areas = |color: [u8; 4]| {
+        let filled = Desc {
+            style: Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(color)), background_blend: BlendMode::Source, opaque: true, ..Style::default() },
+            ..Desc::default()
+        };
+        let tree = tree_of((40.0, 40.0), vec![filled]);
+        crate::opaque_areas(&record_scene(&tree, &[font()]).root).areas
+    };
+    assert!(areas([0, 0, 0, 0]).is_empty(), "a see-through fill shows the terminal, so nothing can be patched over it");
+    assert!(areas([255, 255, 255, 128]).is_empty());
+    assert_eq!(areas([20, 20, 20, 255]).iter().map(|area| area.rect).collect::<Vec<_>>(), vec![pixel_core::surfaces::Rect { x: 0, y: 0, w: 40, h: 40 }]);
+}
+
+#[test]
+fn a_list_under_a_stuck_header_with_a_blended_background_is_a_layer_that_starts_below_the_header() {
     let mut list = sections(10);
     list[0].style.height = Dimension::Px(100.0);
     for section in &mut list[0].children {
@@ -922,9 +937,74 @@ fn a_stuck_header_with_a_blended_background_is_not_drawn_as_a_separate_layer() {
     let mut tree = tree_of((40.0, 100.0), list);
     scroll_list(&mut tree, 230.0);
     let scene = record_scene(&tree, &[font()]);
-    assert!(crate::scroll_layers(&scene.root).is_empty(), "the terminal can only stack the header over the content, which would show through");
+    let layers = crate::scroll_layers(&scene.root);
+    let layer = layers.first().expect("the rows below the header still move as a layer");
+    assert_eq!((layer.area.y, layer.area.h), (10, 90), "the terminal can only stack the header over the content, which would show through, so the rows its fill replaces stay out of the layer");
+    assert_eq!(layer.overlay_rects(), vec![pixel_core::surfaces::Rect { x: 0, y: 10, w: 40, h: 2 }], "only the edge pixels below the fill are drawn over the content");
     let canvas = painted(&mut tree, (40, 100), None);
     assert_eq!(pixel(&canvas, 20, 5), [94, 0, 0, 120], "the header shows no content through its translucent fill");
+}
+
+#[test]
+fn a_blended_box_over_the_middle_of_a_list_leaves_no_layer() {
+    let mut list = list_of(300, |_| 20.0, Style::default());
+    list[0].style.height = Dimension::Px(200.0);
+    let cover = |top: f32, height: f32| Desc {
+        style: Style {
+            position: Position::Absolute,
+            inset: Inset { top: Some(InsetValue::Px(top)), left: Some(InsetValue::Px(0.0)), ..Inset::default() },
+            width: Dimension::Px(40.0),
+            height: Dimension::Px(height),
+            background: Some(Paint::Solid([0, 0, 0, 0])),
+            background_blend: BlendMode::Source,
+            ..Style::default()
+        },
+        ..Desc::default()
+    };
+    let layers_under = |top: f32, height: f32| {
+        let mut nodes = list.clone();
+        nodes.push(cover(top, height));
+        let tree = tree_of((40.0, 200.0), nodes);
+        let scene = record_scene(&tree, &[font()]);
+        crate::scroll_layers(&scene.root).iter().map(|layer| (layer.area.y, layer.area.h)).collect::<Vec<_>>()
+    };
+    assert_eq!(layers_under(90.0, 20.0), vec![], "rows above and below the box would have to move as two images");
+    assert_eq!(layers_under(180.0, 20.0), vec![(0, 180)], "a box along the bottom edge only shortens the layer");
+    assert_eq!(layers_under(0.0, 20.0), vec![(20, 180)]);
+    assert_eq!(layers_under(0.0, 200.0), vec![], "a box over every row leaves nothing to move");
+}
+
+#[test]
+fn a_list_partly_under_a_list_with_a_blended_header_is_drawn_again_when_the_header_rows_change() {
+    let at_left = |left: f32| Inset { top: Some(InsetValue::Px(0.0)), left: Some(InsetValue::Px(left)), ..Inset::default() };
+    let over = |blend: BlendMode| {
+        let mut list = sections(10).remove(0);
+        list.key = Some("over".into());
+        list.style = Style { position: Position::Absolute, inset: at_left(0.0), width: Dimension::Px(150.0), height: Dimension::Px(200.0), ..list.style };
+        for section in &mut list.children {
+            section.children[0].style.width = Dimension::Px(90.0);
+            section.children[0].style.background_blend = blend;
+            section.children[1].style.background = Some(Paint::Solid([0, 0, 100, 200]));
+        }
+        list
+    };
+    let scrolled = |blend: BlendMode| {
+        let under = keyed_list("under", 100, (50.0, 200.0), Style { position: Position::Absolute, inset: at_left(100.0), ..Style::default() });
+        let mut tree = tree_of((200.0, 200.0), vec![under, over(blend)]);
+        scroll_key(&mut tree, "over", 230.0);
+        let before = record_scene(&tree, &[font()]);
+        scroll_key(&mut tree, "over", 260.0);
+        (before, record_scene(&tree, &[font()]))
+    };
+    let (before, after) = scrolled(BlendMode::SourceOver);
+    let plans = crate::scroll_layers(&after.root);
+    assert_eq!(plans.iter().map(|plan| plan.area).collect::<Vec<_>>(), vec![px(100, 0, 50, 200), px(0, 0, 150, 200)]);
+    assert!(plans[0].drawn_the_same(&before.root, &after.root), "the list on top shows everything that scrolled in its own layer");
+
+    let (before, after) = scrolled(BlendMode::Source);
+    let plans = crate::scroll_layers(&after.root);
+    assert_eq!(plans.iter().map(|plan| plan.area).collect::<Vec<_>>(), vec![px(100, 0, 50, 200), px(0, 10, 150, 190)], "the header's rows are left out of the top list's layer");
+    assert!(!plans[0].drawn_the_same(&before.root, &after.root), "the list underneath draws the top list's header rows over itself, so it is drawn again when they scroll");
 }
 
 #[test]
@@ -1273,4 +1353,266 @@ fn every_list_on_screen_gets_a_layer_however_many_there_are() {
     let tree = tree_of((240.0, 100.0), vec![row]);
     let layers = rendered_layers(&tree, (240, 100));
     assert_eq!(layers.iter().map(|l| l.area).collect::<Vec<_>>(), (0..6).map(|i| px(i * 40, 0, 40, 100)).collect::<Vec<_>>());
+}
+
+fn line_of(text: &str, spans: Vec<TextSpan>) -> Desc {
+    Desc {
+        style: Style {
+            padding: Edges { left: 3.4, right: 0.0, top: 1.6, bottom: 0.0 },
+            color: Some([255, 255, 255, 255]),
+            ..Style::default()
+        },
+        text: Some(text.into()),
+        spans,
+        ..Desc::default()
+    }
+}
+
+#[test]
+fn spans_draw_every_glyph_where_the_same_text_without_spans_draws_it() {
+    let text = "git add --all and the rest";
+    let span = |start: usize, end: usize| TextSpan { start, end, color: [255, 255, 255, 255], ..TextSpan::default() };
+    let plain = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, Vec::new())]), (400, 40), None);
+    for spans in [vec![span(0, 26)], vec![span(4, 7)], (0..26).map(|i| span(i, i + 1)).collect()] {
+        let spanned = painted(&mut tree_of((400.0, 40.0), vec![line_of(text, spans)]), (400, 40), None);
+        assert!(plain.pixels == spanned.pixels, "a span moved or changed the glyphs");
+    }
+}
+
+#[test]
+fn a_list_keeps_no_scroll_layer_while_a_shader_runs_in_it() {
+    let program = pixel_core::shader::ShaderProgram(std::sync::Arc::new(pixel_core::shader::Program::compile("pxs 1\nblocks { tint = #ff0000 }").unwrap()));
+    let rows = |shader: Option<f32>| {
+        let mut tree = tree_of((200.0, 200.0), vec![Desc {
+            style: Style { width: Dimension::Px(200.0), height: Dimension::Px(200.0), overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+            children: (0..20)
+                .map(|i| Desc {
+                    style: Style { height: Dimension::Px(20.0), ..Style::default() },
+                    text: Some(format!("row {i}")),
+                    spans: vec![TextSpan { start: 0, end: 3, color: [255, 255, 255, 255], ..TextSpan::default() }],
+                    shaders: shader.filter(|_| i == 2).map(|t| pixel_core::shader::SpanShader { start: 0, end: 3, shader: pixel_core::shader::ShaderProps::new("s", program.clone()).at(t) }).into_iter().collect(),
+                    ..Desc::default()
+                })
+                .collect(),
+            ..Desc::default()
+        }]);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+        let scene = record_scene(&tree, &[font()]);
+        crate::scroll_layers(&scene.root).len()
+    };
+    assert_eq!(rows(None), 1);
+    assert_eq!(rows(Some(0.0)), 0);
+}
+
+fn path_tree(d: &str, fill: Option<Color>, stroke: Option<ShapeStroke>) -> Tree {
+    let style = Style { width: Dimension::Px(40.0), height: Dimension::Px(40.0), ..Style::default() };
+    let mut tree = tree_of((40.0, 40.0), vec![Desc { style: style.clone(), key: Some("path".into()), ..Desc::default() }]);
+    let id = tree.find("path").unwrap();
+    let shape = ShapeProps { cmds: parse_path_data(d), stroke, fill, view_box: None, glyph: None };
+    tree.update(id, Props { style, key: Some("path".into()), shape: Some(shape), ..Props::default() });
+    tree
+}
+
+#[test]
+fn a_filled_path_paints_its_inside() {
+    let mut tree = path_tree("M20 2 L38 20 L20 38 L2 20 Z", Some([200, 0, 0, 255]), None);
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 20, 20), [200, 0, 0, 255]);
+    assert_eq!(pixel(&canvas, 3, 3), [0, 0, 0, 0], "the corner sits outside the diamond");
+}
+
+#[test]
+fn a_dashed_stroke_leaves_gaps() {
+    let stroke = ShapeStroke { width: 2.0, color: [0, 200, 0, 255], cap: LineCap::Butt, join: LineJoin::Miter, dash: vec![4.0, 4.0] };
+    let mut tree = path_tree("M0 20 H40", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 2, 20), [0, 200, 0, 255]);
+    assert_eq!(pixel(&canvas, 6, 20), [0, 0, 0, 0], "the first gap runs from 4 to 8");
+}
+
+#[test]
+fn a_dashed_stroke_still_draws_its_dots() {
+    let stroke = ShapeStroke { width: 4.0, color: [0, 0, 200, 255], cap: LineCap::Round, join: LineJoin::Round, dash: vec![4.0, 4.0] };
+    let mut tree = path_tree("M10 10 H10 M20 20 H36", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 10, 10), [0, 0, 200, 255], "the zero-length subpath draws a round dot");
+    assert_eq!(pixel(&canvas, 21, 20), [0, 0, 200, 255]);
+}
+
+#[test]
+fn a_dot_over_a_dash_is_painted_once() {
+    let stroke = ShapeStroke { width: 4.0, color: [0, 0, 200, 128], cap: LineCap::Round, join: LineJoin::Round, dash: vec![8.0, 4.0] };
+    let mut tree = path_tree("M10 10 H10 M8 10 H28", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    let alpha = pixel(&canvas, 10, 10)[3];
+    assert!((120..=136).contains(&alpha), "the overlap keeps the stroke's own alpha, found {alpha}");
+}
+
+#[test]
+fn a_dashed_miter_tip_is_not_clipped() {
+    let stroke = ShapeStroke { width: 8.0, color: [200, 0, 0, 255], cap: LineCap::Butt, join: LineJoin::Miter, dash: vec![20.0, 40.0] };
+    let mut tree = path_tree("M20 30 L25 20 L30 30 L30 5", None, Some(stroke));
+    let canvas = painted(&mut tree, (40, 40), None);
+    assert_eq!(pixel(&canvas, 24, 14), [200, 0, 0, 255], "the miter tip above the dash's own bounds still paints");
+}
+
+#[test]
+fn a_node_renders_to_an_image_of_its_own_size_from_its_own_corner() {
+    let block = |key: &str, width: f32, color: [u8; 4]| Desc {
+        style: Style { width: Dimension::Px(width), height: Dimension::Px(10.0), background: Some(Paint::Solid(color)), ..Style::default() },
+        key: Some(key.into()),
+        ..Desc::default()
+    };
+    let half_red = Desc {
+        style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("second".into()),
+        children: vec![block("inner", 10.0, [200, 0, 0, 128])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 40.0), vec![block("first", 15.0, [0, 0, 200, 255]), half_red]);
+    let id = tree.find("second").unwrap();
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.dimensions(), (20, 10));
+    let inner = image.get_pixel(2, 2).0;
+    assert!(inner.iter().zip([200, 0, 0, 128]).all(|(got, want)| got.abs_diff(want) <= 1), "the inner box is drawn from the node's corner, unpremultiplied, found {inner:?}");
+    assert_eq!(image.get_pixel(15, 2).0, [0, 0, 0, 0], "space the node leaves empty stays transparent");
+}
+
+fn rendered(tree: &mut Tree, id: NodeId) -> image::RgbaImage {
+    let area = tree.place_for_capture(id, &[font()]).unwrap();
+    let item = record_node(tree, &[font()], id).unwrap();
+    tree.place_after_capture(id, &[font()]);
+    crate::render_item(&item, &[font()], area).unwrap()
+}
+
+fn far_away(children: Vec<Desc>) -> Tree {
+    let holder = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(500.0, 500.0), width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("holder".into()),
+        children,
+        ..Desc::default()
+    };
+    tree_of((40.0, 40.0), vec![holder])
+}
+
+fn solid(key: &str, width: f32, color: [u8; 4]) -> Desc {
+    Desc { style: Style { width: Dimension::Px(width), height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid(color)), ..Style::default() }, key: Some(key.into()), ..Desc::default() }
+}
+
+#[test]
+fn a_node_placed_outside_the_window_still_renders_everything_inside_it() {
+    let pinned = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(14.0, 0.0), width: Dimension::Px(4.0), height: Dimension::Px(4.0), background: Some(Paint::Solid([0, 0, 180, 255])), ..Style::default() },
+        ..Desc::default()
+    };
+    let wrapper = Desc { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, children: vec![solid("inner", 10.0, [0, 180, 0, 255]), pinned], ..Desc::default() };
+    let mut tree = far_away(vec![wrapper]);
+    let id = tree.find("holder").unwrap();
+    assert!(tree.placement(tree.find("inner").unwrap()).unwrap().offscreen, "the inner box is off screen");
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.dimensions(), (20, 10));
+    assert_eq!(image.get_pixel(2, 2).0, [0, 180, 0, 255]);
+    assert_eq!(image.get_pixel(15, 1).0, [0, 0, 180, 255], "an absolutely placed box inside the node is drawn too");
+    let inner = tree.find("inner").unwrap();
+    let shape = ShapeProps { cmds: parse_path_data("M0 0 H6 V6 H0 Z"), stroke: None, fill: Some([180, 0, 0, 255]), view_box: None, glyph: None };
+    tree.update(inner, Props { style: Style { width: Dimension::Px(10.0), height: Dimension::Px(10.0), ..Style::default() }, key: Some("inner".into()), shape: Some(shape), ..Props::default() });
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    assert_eq!(rendered(&mut tree, id).get_pixel(3, 3).0, [180, 0, 0, 255], "a path inside an off-screen node is drawn");
+}
+
+#[test]
+fn relaying_out_one_child_of_an_off_screen_node_keeps_its_siblings_in_the_image() {
+    let row = Desc { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, children: vec![solid("left", 10.0, [180, 0, 0, 255]), solid("right", 10.0, [0, 0, 180, 255])], ..Desc::default() };
+    let mut tree = far_away(vec![row]);
+    let id = tree.find("holder").unwrap();
+    assert_eq!(rendered(&mut tree, id).get_pixel(15, 5).0, [0, 0, 180, 255]);
+    let left = tree.find("left").unwrap();
+    tree.invalidate(left, Invalidation::Layout);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let image = rendered(&mut tree, id);
+    assert_eq!(image.get_pixel(5, 5).0, [180, 0, 0, 255]);
+    assert_eq!(image.get_pixel(15, 5).0, [0, 0, 180, 255], "the untouched sibling is still drawn");
+}
+
+#[test]
+fn a_rendered_box_keeps_its_shader_away_from_the_origin() {
+    let program = pixel_core::shader::ShaderProgram(std::sync::Arc::new(pixel_core::shader::Program::compile("pxs 1\nblocks { tint = #ff0000 }").unwrap()));
+    let shaded = |shader: bool| {
+        let mut tree = tree_of((60.0, 40.0), vec![solid("spacer", 25.0, [0, 0, 0, 0]), Desc {
+            style: Style { width: Dimension::Px(20.0), height: Dimension::Px(20.0), flex_shrink: 0.0, background: Some(Paint::Solid([0, 200, 0, 255])), ..Style::default() },
+            text: Some("ab".into()),
+            spans: vec![TextSpan { start: 0, end: 2, color: [255, 255, 255, 255], ..TextSpan::default() }],
+            shader: shader.then(|| pixel_core::shader::ShaderProps::new("s", program.clone()).at(0.0)),
+            key: Some("box".into()),
+            ..Desc::default()
+        }]);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+        let id = tree.find("box").unwrap();
+        assert_eq!(tree.rect(id).unwrap().x, 25.0);
+        rendered(&mut tree, id)
+    };
+    let with = shaded(true);
+    assert_ne!(with.as_raw(), shaded(false).as_raw(), "the shader changes the rendered box");
+    assert!(with.pixels().filter(|pixel| pixel.0[3] > 0).count() > 200, "the shaded box is not blank");
+}
+
+#[test]
+fn a_scroll_box_renders_what_it_shows_after_scrolling_away_and_back() {
+    let mut tree = tree_of((40.0, 60.0), scroller(false));
+    let id = tree.find("scroller").unwrap();
+    for position in [40.0, 0.0] {
+        tree.scroll_state_mut(id, Axis::Y).unwrap().position = position;
+        tree.invalidate(id, Invalidation::Place);
+        tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    }
+    let canvas = painted(&mut tree, (40, 60), None);
+    let image = rendered(&mut tree, id);
+    for (x, y) in [(5, 5), (20, 20), (35, 35)] {
+        assert_eq!(image.get_pixel(x, y).0, pixel(&canvas, x, y), "the image matches the screen at {x},{y}");
+    }
+}
+
+#[test]
+fn rendering_an_off_screen_node_leaves_it_off_screen() {
+    let mut tree = far_away(vec![solid("inner", 10.0, [0, 180, 0, 255])]);
+    let id = tree.find("holder").unwrap();
+    let before = tree.placement(id).unwrap();
+    assert!(before.offscreen);
+    assert_eq!(rendered(&mut tree, id).get_pixel(2, 2).0, [0, 180, 0, 255]);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let after = tree.placement(id).unwrap();
+    assert_eq!(after, before, "capturing changed nothing the screen sees");
+    let inner = tree.placement(tree.find("inner").unwrap()).unwrap();
+    assert!(inner.visible.w == 0.0 || inner.visible.h == 0.0, "the inner box is not reported as visible");
+}
+
+#[test]
+fn rendering_a_node_leaves_a_scrolled_list_next_to_it_as_it_was() {
+    let header = Desc {
+        style: Style { position: Position::Sticky, inset: pixel_core::Inset { top: Some(pixel_core::InsetValue::Px(0.0)), ..Default::default() }, height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid([200, 200, 0, 255])), ..Style::default() },
+        ..Desc::default()
+    };
+    let rows = (0..20).map(|i| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, background: Some(Paint::Solid([0, 0, (i * 10) as u8, 255])), ..Style::default() }, ..Desc::default() });
+    let list = Desc {
+        style: Style { width: Dimension::Px(40.0), height: Dimension::Px(50.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+        key: Some("list".into()),
+        children: std::iter::once(header).chain(rows).collect(),
+        ..Desc::default()
+    };
+    let holder = Desc {
+        style: Style { position: Position::Absolute, inset: pixel_core::Inset::top_left(500.0, 500.0), width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() },
+        key: Some("holder".into()),
+        children: vec![solid("inner", 10.0, [0, 180, 0, 255])],
+        ..Desc::default()
+    };
+    let mut tree = tree_of((40.0, 60.0), vec![list, holder]);
+    let list = tree.find("list").unwrap();
+    tree.scroll_state_mut(list, Axis::Y).unwrap().position = 200.0;
+    tree.invalidate(list, Invalidation::Place);
+    tree.flush_layout(&mut crate::tests::fonts(), 16.0);
+    let before = painted(&mut tree, (40, 60), None).pixels.clone();
+    let id = tree.find("holder").unwrap();
+    assert_eq!(rendered(&mut tree, id).get_pixel(2, 2).0, [0, 180, 0, 255]);
+    let after = painted(&mut tree, (40, 60), None).pixels.clone();
+    assert!(before == after, "the screen paints the same list after the capture");
 }

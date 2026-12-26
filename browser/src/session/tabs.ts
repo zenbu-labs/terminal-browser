@@ -1,16 +1,17 @@
 import { createRef } from "react";
 import type { RefObject } from "react";
 import { initialWebViewState } from "@zenbu-labs/pixel";
-import type { OpenWindowDecision, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
+import type { OpenWindowDecision, Page, PageHandle, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 
 import type { TabRow } from "../ui/types";
-import { DOC_SCHEME, displayUrl, isMarkdownDocument } from "../url";
+import { DOC_SCHEME, displayUrl, isLocalhost, isMarkdownDocument } from "../url";
 
 export interface Tab {
   readonly id: number;
   readonly url: string;
   readonly ref: RefObject<WebViewHandle | null>;
   readonly transparent: boolean;
+  page: Page | null;
   state: WebViewState;
   customTitle: string | null;
   targetId: string | null;
@@ -41,6 +42,7 @@ export interface TabTarget {
 }
 
 export interface TabHost {
+  createPage(tab: Tab): Page | null;
   onActivated(): void;
   onActiveState(state: WebViewState, urlChanged: boolean): void;
   onPageMenu(params: Electron.ContextMenuParams): void;
@@ -54,6 +56,10 @@ export interface TabHost {
 const parsedTtl = Number(process.env.TERMINAL_BROWSER_AGENT_CONTROL_MS);
 const AGENT_CONTROL_TTL_MS = Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : 10_000;
 const AGENT_CONTROL_SWEEP_MS = 500;
+
+export function tabHandle(tab: Tab | null | undefined): PageHandle | null {
+  return tab?.ref.current ?? tab?.page ?? null;
+}
 
 export class TabManager {
   private tabs: Tab[] = [];
@@ -104,10 +110,12 @@ export class TabManager {
       targetId: null,
       agentControlAt: null,
       devtools: false,
+      page: null,
       contentsId: null,
       openerId,
       lastAccessed: Date.now(),
     };
+    tab.page = this.host.createPage(tab);
     const at = after ? this.tabs.indexOf(after) : -1;
     if (at >= 0) this.tabs.splice(at + 1, 0, tab);
     else this.tabs.push(tab);
@@ -125,7 +133,7 @@ export class TabManager {
     if (tab.contentsId !== null) return;
     let contents: Electron.WebContents | undefined;
     try {
-      contents = tab.ref.current?.webContents;
+      contents = tabHandle(tab)?.webContents;
     } catch {
       return;
     }
@@ -201,7 +209,7 @@ export class TabManager {
   }
 
   private async resolveTargetId(tab: Tab) {
-    const handle = tab.ref.current;
+    const handle = tabHandle(tab);
     if (!handle) return;
     try {
       const info = (await handle.cdp("Target.getTargetInfo")) as {
@@ -215,7 +223,7 @@ export class TabManager {
   }
 
   private async fingerprint(tab: Tab): Promise<number | null> {
-    const handle = tab.ref.current;
+    const handle = tabHandle(tab);
     if (!handle) return null;
     try {
       const result = (await handle.cdp("Runtime.evaluate", {
@@ -234,7 +242,7 @@ export class TabManager {
     const changed = id !== this.activeId;
     this.activeId = id;
     tab.lastAccessed = Date.now();
-    tab.ref.current?.focus();
+    tabHandle(tab)?.focus();
     if (changed) this.observer?.activated(tab);
     this.host.onActivated();
     this.host.requestRender();
@@ -246,6 +254,7 @@ export class TabManager {
     const [closed] = this.tabs.splice(at, 1);
     this.waiting.delete(closed);
     this.observer?.removed(closed);
+    closed.page?.close();
     if (this.activeId === id) {
       const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
       if (fallback) this.activate(fallback.id);
@@ -330,7 +339,7 @@ export class TabManager {
     return (
       this.tabs.find((tab) => {
         try {
-          return tab.ref.current?.webContents.id === contentsId;
+          return tabHandle(tab)?.webContents.id === contentsId;
         } catch {
           return false;
         }
@@ -347,12 +356,18 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
+  private showsUrl(tab: Tab, fullUrlWhenActive: boolean, url: string): boolean {
+    if (!url) return false;
+    if (fullUrlWhenActive && tab.id === this.activeId) return true;
+    return tab.customTitle === null && isLocalhost(tab.state.url);
+  }
+
+  view(renamingId: number | null, fullUrlWhenActive: boolean, shownUrl: (tab: Tab) => string): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        fullUrlWhenActive && tab.id === this.activeId && tab.id !== renamingId
-          ? displayUrl(tab.state.url)
+        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive, shownUrl(tab))
+          ? displayUrl(shownUrl(tab))
           : this.label(tab),
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
@@ -395,6 +410,7 @@ export class TabManager {
   stopAll() {
     this.stopAgentSweep();
     this.waiting.clear();
+    for (const tab of this.tabs) tab.page?.close();
     this.tabs = [];
     this.activeId = 0;
   }

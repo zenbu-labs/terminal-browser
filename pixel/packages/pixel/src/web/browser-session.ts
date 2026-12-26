@@ -197,14 +197,7 @@ export function configureBrowserSession(target: Session): void {
   });
 }
 
-export function persistentPartition(partition: string): string {
-  return partition.startsWith("persist:") ? partition : `persist:${partition}`;
-}
-
-export function memoryPartition(partition: string): string {
-  return partition.replace(/^persist:/, "");
-}
-
+export { persistentPartition, memoryPartition } from "./policy";
 function rangeResponse(url: string, range: string): Response | null {
   const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
   if (!match || (!match[1] && !match[2])) return null;

@@ -123,7 +123,7 @@ export const SETTINGS = {
     group: "appearance",
     label: "Show full url when tab is active",
     schema: z.enum(["on", "off"]),
-    default: "off",
+    default: "on",
     choices: onOff,
   }),
   "agent.glow": setting({

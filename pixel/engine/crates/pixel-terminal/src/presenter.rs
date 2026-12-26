@@ -14,6 +14,9 @@ const INLINE_BYTES_PER_SEC: f32 = 3_000_000.0;
 
 pub(crate) trait Presenter: Send {
     fn name(&self) -> &'static str;
+    fn terminal(&self) -> Option<&'static str> {
+        None
+    }
     fn device(&self, cell: (u32, u32)) -> Device;
     fn whole_cells(&self) -> bool;
     fn close(&mut self, term: &mut Terminal);
@@ -115,6 +118,10 @@ impl KittyPresenter {
 impl Presenter for KittyPresenter {
     fn name(&self) -> &'static str {
         "kitty"
+    }
+
+    fn terminal(&self) -> Option<&'static str> {
+        Some(self.kitty.terminal())
     }
 
     fn device(&self, _cell: (u32, u32)) -> Device {

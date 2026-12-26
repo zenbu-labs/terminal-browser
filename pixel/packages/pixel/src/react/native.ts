@@ -19,6 +19,7 @@ export interface NativeEngine {
   info(): string;
   applyOps(ops: string): void;
   measure?(ops: string, view: number, ids: number[]): { layout: string; moved: boolean } | null;
+  renderNode?(view: number, id: number): Buffer | null;
   updateSurface(
     id: number,
     bgra: Buffer,
@@ -53,6 +54,7 @@ export interface NativeEngine {
   releaseCapture(captureId: number): void;
   setKeyEventTypes(enabled: boolean): void;
   setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean): void;
   start(callback: (err: unknown, event: string) => void): void;
   stop(): void;
 }
@@ -76,6 +78,7 @@ export interface EngineInfo {
   basePx: number;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";
+  terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";
   kittyKeyboard: boolean;
   hosted: boolean;
   colors: TerminalColors;

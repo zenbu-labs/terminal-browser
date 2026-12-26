@@ -72,6 +72,7 @@ pub enum Event {
         magnification: f32,
     },
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     Resize(Metrics),
     Colors(HostColors),
@@ -82,6 +83,11 @@ pub enum Event {
     ClipboardData {
         items: Vec<(String, Vec<u8>)>,
         ok: bool,
+    },
+    ClipboardPaste {
+        mimes: Vec<String>,
+        password: Option<String>,
+        primary: bool,
     },
     Message(serde_json::Value),
 }
@@ -102,7 +108,11 @@ pub trait SystemClipboard: Send + Sync {
 pub enum ClipboardRead<'a> {
     Text,
     Types,
-    Item(&'a str),
+    Item {
+        mime: &'a str,
+        password: Option<&'a str>,
+        primary: bool,
+    },
 }
 
 pub trait Backend: Any + Send {
@@ -210,5 +220,9 @@ impl dyn Backend {
 
 pub fn sleep_until(deadline: Instant) {
     crate::throttle::sleep_until(deadline)
+}
+
+pub fn wait_readable<const N: usize>(fds: [std::os::fd::BorrowedFd<'_>; N], timeout: Option<Duration>) -> io::Result<[bool; N]> {
+    crate::throttle::wait_readable(fds, timeout)
 }
 

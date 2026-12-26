@@ -1,6 +1,7 @@
 {
   "name": "ssh",
   "private": true,
+  "pixel": { "webview": "required", "sandbox": true },
   "main": "dist/main.js",
   "bin": {
     "ssh-example": "dist/cli.js"

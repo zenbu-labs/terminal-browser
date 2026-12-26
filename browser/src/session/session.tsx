@@ -2,20 +2,24 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { app, clipboard, screen, shell, systemPreferences } from "electron";
+import { app, clipboard, nativeTheme, screen, shell, systemPreferences } from "electron";
 import { useLayoutEffect } from "react";
-import { cancelable, createRoot, initialWebViewState, type KeyEvent } from "@zenbu-labs/pixel";
+import { cancelable, createPage, createRoot, initialWebViewState, zoomPages, type KeyEvent } from "@zenbu-labs/pixel";
 import type {
   DevtoolsDock,
+  DialogAnswer,
+  DialogRequest,
   DownloadProgress,
   EngineKeyEvent,
+  Page,
   ResumeLauncher,
   Root,
   WebViewHandle,
   WebViewState,
 } from "@zenbu-labs/pixel";
-import { detect } from "@zenbu-labs/pixel/terminal";
+import { callerTty, detect } from "@zenbu-labs/pixel/terminal";
 import type { Pane, Terminal } from "@zenbu-labs/pixel/terminal";
+import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 import {
   commandLabel,
@@ -70,7 +74,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { addressBarUrl, overriddenNewTab } from "../pages/navigation";
 import { HOME_URL, START_URL } from "../pages/scheme";
@@ -91,8 +95,9 @@ import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
-import type { RecentMatch, RecentUrls } from "./recent-urls";
-import { TabManager } from "./tabs";
+import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
+import { TabManager, tabHandle } from "./tabs";
+import { holdTunnel } from "./tunnels";
 import { EXTENSIONS_PAGE, PaneExtensions } from "./extensions";
 import { AddressKeyword } from "./address-keyword";
 import { launchPane } from "./pane-launch";
@@ -129,22 +134,43 @@ function displayHz(): number {
 }
 import type { Tab } from "./tabs";
 
-export interface SessionContext {
+export interface ViewContext {
   tty?: string;
-  key: string;
-  argv: string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
-  cdpPort: number | null;
   launcher: ResumeLauncher | null;
   resumeToken: string | undefined;
   onClose(code: number): void;
 }
 
+export interface SessionContext extends ViewContext {
+  key: string;
+  argv: string[];
+  cdpPort: number | null;
+  headless: HeadlessOptions | null;
+}
+
+export interface HeadlessOptions {
+  viewport: { width: number; height: number };
+  tunnel: SshTunnelRef | null;
+}
+
+const HEADLESS_SCREEN = { width: 1920, height: 1080 };
+const DARK_BACKGROUND = "#1e2026";
+const LIGHT_BACKGROUND = "#ffffff";
+
+const parsedIdle = Number(process.env.TERMINAL_BROWSER_HEADLESS_IDLE_MS);
+const HEADLESS_IDLE_MS = Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : 30 * 60_000;
+
 export interface SessionHandle {
   ready: Promise<void>;
   close(code?: number, options?: { terminalClosed?: boolean }): void;
   nudgeResize(): void;
+  appWillExit(): void;
+  readonly headless: boolean;
+  readonly attached: boolean;
+  attach(view: ViewContext): void;
+  detach(): void;
   pageContext(): PageContext;
   showsStartPage(): boolean;
 }
@@ -159,6 +185,13 @@ export function createSession(ctx: SessionContext): SessionHandle {
     ready,
     close: (code = 0, options = {}) => session.shutdown(code, options.terminalClosed ?? false),
     nudgeResize: () => session.nudgeResize(),
+    appWillExit: () => session.appWillExit(),
+    headless: ctx.headless !== null,
+    get attached() {
+      return session.attached;
+    },
+    attach: (view) => session.attach(view),
+    detach: () => session.detach(),
     pageContext: () => session.pageContext(),
     showsStartPage: () => session.showsStartPage(),
   };
@@ -195,6 +228,7 @@ interface NewTabItem extends NewTabResult {
 const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
 const BROWSE_ROWS = 10;
 const NOTIFICATION_TOAST_MS = 6000;
+const BLANK_QUERY_ROWS = 6;
 
 function ago(ms: number): string {
   const minutes = Math.round(ms / 60000);
@@ -203,6 +237,20 @@ function ago(ms: number): string {
   const hours = Math.round(minutes / 60);
   if (hours < 48) return `${hours}h`;
   return `${Math.round(hours / 24)}d`;
+}
+
+function visitedItem(entry: RecentEntry, now: number): NewTabItem {
+  return {
+    text: isLocalhost(entry.url) || !entry.title ? displayUrl(entry.url) : entry.title,
+    meta: ago(now - entry.lastVisit),
+    favicon: entry.favicon,
+    icon: /^https?:/.test(entry.url) ? "globe" : "file",
+    open: { url: entry.url },
+  };
+}
+
+function withSavedFavicon(item: NewTabItem): NewTabItem {
+  return { ...item, favicon: item.favicon && fs.existsSync(item.favicon) ? item.favicon : null };
 }
 
 interface ClearDataState {
@@ -256,7 +304,11 @@ function extensionMenu(items: PageMenuItem[]): PageMenuItem[] {
 
 class Session {
   private readonly ctx: SessionContext;
-  private readonly terminal: Terminal | null;
+  private view: ViewContext;
+  private terminal: Terminal | null;
+  private readonly pageScale: number;
+  private releaseTunnel: (() => void) | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly marker: string;
   private ownPane: Pane | null = null;
   private finding: Promise<Pane | null> | null = null;
@@ -307,6 +359,7 @@ class Session {
   private surfaceLayout: SurfaceLayout | null = null;
 
   private shuttingDown = false;
+  private appExiting = false;
   private resumeId = "";
   private resumeSave: ReturnType<typeof setTimeout> | null = null;
   private resumeSaved = "";
@@ -361,6 +414,7 @@ class Session {
   private profiling = false;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly permissions = new PermissionPrompts({
+    canAsk: () => this.root !== null,
     requestRender: () => this.render(),
     deviceAccess: (device) => this.deviceAccess(device),
   });
@@ -383,7 +437,7 @@ class Session {
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
   private readonly copyOnSelect: boolean;
-  private readonly agentPanes: AgentPaneFinder;
+  private agentPanes: AgentPaneFinder;
   private shownRecord: RecordSession | null = null;
   private recordStarting = false;
   private readonly defaultUrl: string;
@@ -391,18 +445,13 @@ class Session {
 
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
+    this.view = ctx;
+    this.pageScale = displayScaleAtCursor();
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
-    const socket = terminalSocket(ctx.env);
-    this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
+    this.terminal = ctx.headless ? null : terminalOf(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
-    this.agentPanes = new AgentPaneFinder({
-      terminal: this.terminal,
-      parentTty: flagValue(this.argv, "--parent-tty"),
-      cwd: ctx.cwd,
-      self: () => this.findOwnPane(),
-      embedded: embeddedAgent(ctx.env.TERMINAL_BROWSER_AGENT_BRIDGE, ctx.env.TERMINAL_BROWSER_AGENT_TOKEN),
-    });
+    this.agentPanes = this.findAgentPanes();
     this.sessionFlags = {
       clipboardRead: this.argv.includes("--allow-clipboard-read"),
       transparent: this.argv.includes("--transparent"),
@@ -411,6 +460,7 @@ class Session {
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
     this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
     watchVisits();
@@ -419,6 +469,7 @@ class Session {
     this.browserPreload = reactGrabPreloadPath(this.copyOnSelect);
     this.tabs = new TabManager(
       {
+        createPage: (tab) => this.createHeadlessPage(tab),
         onActivated: () => {
           this.pageMenu = null;
           this.extensions?.tabActivated();
@@ -474,18 +525,42 @@ class Session {
     this.checkForUpdate();
     this.telemetry.launched();
     await this.loadDevtoolsSettings();
-    if (!this.ctx.tty) process.stdout.write(`\x1b]2;${this.marker}\x07`);
+    this.settings.watch();
+    if (!this.ctx.headless) this.openRoot();
+    if (!this.partition) this.extensions = this.paneExtensions();
+    const restoreId = flagValue(this.argv, "--restore");
+    const saved = restoreId ? loadSession(restoreId) : null;
+    if (saved) this.restoreTabs(saved);
+    else {
+      const url = this.initialUrl() ?? (this.ctx.headless ? this.defaultUrl : null);
+      if (url) this.tabs.create(url);
+    }
+    this.resumeId = restoreId ?? newResumeId();
+    if (this.root?.resumeSupported) {
+      this.saveResume();
+      this.root.setResume(this.resumeArgs());
+    }
+    this.register();
+    void this.findOwnPane();
+    this.used();
+    this.render();
+  }
+
+  private openRoot() {
+    const { tty, env, cwd, launcher, resumeToken } = this.view;
+    if (!tty) process.stdout.write(`\x1b]2;${this.marker}\x07`);
     this.root = createRoot({
       name: "terminal-browser",
-      tty: this.ctx.tty,
+      tty,
+      pageScale: this.ctx.headless ? this.pageScale : undefined,
       sessionEnv: {
-        ...this.ctx.env,
+        ...env,
         ...renderEnv((key) => this.settings.get(key)),
-        OSC7577_TOKEN: this.ctx.resumeToken,
+        OSC7577_TOKEN: resumeToken,
       },
       focusClick: this.focusClickEnabled(),
-      cwd: this.ctx.cwd,
-      launcher: this.ctx.launcher ?? undefined,
+      cwd,
+      launcher: launcher ?? undefined,
       trackpadHelper: this.settings.trackpadHelper ?? undefined,
       onKey: (event) => this.handleKey(event),
       onResize: () => {
@@ -500,35 +575,166 @@ class Session {
         this.extensions?.focusChanged(focused);
         if (focused) this.telemetry.used();
       },
-      onQuit: () => this.shutdown(),
-      onExit: (code) => this.ctx.onClose(code),
+      onQuit: () => this.leave(),
+      onExit: (code) => this.rootExited(code),
     });
     this.settings.setNoSuper(!this.root.info.kittyKeyboard);
     this.applyRenderSettings();
-    this.settings.watch();
     this.recalculateLayout();
-    if (!this.partition) this.extensions = this.paneExtensions();
-    const restoreId = flagValue(this.argv, "--restore");
-    const saved = restoreId ? loadSession(restoreId) : null;
-    if (saved) this.restoreTabs(saved);
-    else {
-      const url = this.initialUrl();
-      if (url) this.tabs.create(url);
+  }
+
+  get attached(): boolean {
+    return this.root !== null;
+  }
+
+  attach(view: ViewContext) {
+    this.view = view;
+    this.terminal = terminalOf(view.env);
+    this.agentPanes = this.findAgentPanes();
+    try {
+      this.openRoot();
+    } catch (error) {
+      this.root = null;
+      this.forgetView();
+      this.view = this.ctx;
+      throw error;
     }
-    this.resumeId = restoreId ?? newResumeId();
-    if (this.root.resumeSupported) {
-      this.saveResume();
-      this.root.setResume(this.resumeArgs());
+    this.used();
+    this.terminalFocused = true;
+    this.extensions?.focusChanged(true);
+    zoomPages(this.pages(), this.root!.pageZoom);
+    this.registry?.update();
+    void this.findOwnPane();
+    this.render();
+  }
+
+  detach() {
+    if (!this.root || this.shuttingDown) return;
+    this.root.stop();
+  }
+
+  private leave() {
+    if (this.ctx.headless) this.detach();
+    else this.shutdown();
+  }
+
+  private rootExited(code: number) {
+    if (this.shuttingDown || !this.ctx.headless) {
+      this.view.onClose(code);
+      if (this.view !== this.ctx) this.ctx.onClose(code);
+      return;
     }
+    const zoom = this.root?.pageZoom ?? 1;
+    this.root = null;
+    zoomPages(this.pages(), 1 / zoom);
+    this.forgetView();
+    const { onClose } = this.view;
+    this.view = this.ctx;
+    this.registry?.update();
+    this.used();
+    onClose(code);
+  }
+
+  private forgetView() {
+    this.terminal = null;
+    this.ownPane = null;
+    this.finding = null;
+    this.layout = null;
+    this.surfaceLayout = null;
+    for (const record of this.records.values()) record.dispose();
+    this.records.clear();
+    this.shownRecord = null;
+    for (const grab of this.grabs.values()) grab.dispose();
+    this.grabs.clear();
+    for (const watcher of this.copyWatchers.values()) watcher.dispose();
+    this.copyWatchers.clear();
+    for (const tab of this.tabs.all()) tab.devtools = false;
+    this.permissions.dismissAll();
+    this.dialogs.dismissWhatOnlyAPersonCanAnswer();
+    this.extensions?.viewClosed();
+    this.settings.close();
+    this.captureKeys = [];
+    this.pageMenu = null;
+    this.renamingTab = null;
+    this.clearData = null;
+    this.browserImport = null;
+    this.findOpen = false;
+    this.urlEditOpen = false;
+    this.palette = null;
+    this.newTab = null;
+    this.zoomHud = null;
+    this.download = null;
+    this.toast = null;
+    this.profiling = false;
+  }
+
+  private findAgentPanes(): AgentPaneFinder {
+    const { env, cwd } = this.view;
+    return new AgentPaneFinder({
+      terminal: this.terminal,
+      parentTty: flagValue(this.argv, "--parent-tty"),
+      cwd,
+      self: () => this.findOwnPane(),
+      embedded: embeddedAgent(env.TERMINAL_BROWSER_AGENT_BRIDGE, env.TERMINAL_BROWSER_AGENT_TOKEN),
+    });
+  }
+
+  private pages(): Page[] {
+    return this.tabs.all().flatMap((tab) => tab.page ?? []);
+  }
+
+  private createHeadlessPage(tab: Tab): Page | null {
+    if (!this.ctx.headless) return null;
+    const { partition, proxy, preload, clipboardRead } = this.pageOptions();
+    return createPage({
+      src: tab.url,
+      partition: partition ?? undefined,
+      proxy: proxy ?? undefined,
+      preload,
+      clipboardRead,
+      size: this.ctx.headless.viewport,
+      screen: {
+        width: Math.max(HEADLESS_SCREEN.width, this.ctx.headless.viewport.width),
+        height: Math.max(HEADLESS_SCREEN.height, this.ctx.headless.viewport.height),
+      },
+      scale: this.pageScale,
+      zoomFactor: this.root?.pageZoom ?? 1,
+      background: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
+      onChange: (state) => this.tabActions.state(tab.id, state),
+      onOpenWindow: (details) => this.tabActions.openWindow(tab.id, details),
+      onPermissionRequest: (request) => this.tabActions.permissionRequest(tab.id, request),
+      onPermissionCheck: (check) => this.tabActions.permissionCheck(check),
+      onDialog: (request) => this.answerWithoutView(tab.id, request),
+      onClose: () => this.tabActions.closed(tab.id),
+    });
+  }
+
+  // CDP can answer alert and confirm, but it never sees prompt or beforeunload here, so
+  // without a view those two would block the page for good
+  private answerWithoutView(id: number, request: DialogRequest): Promise<DialogAnswer> {
+    if (request.type === "beforeunload") return Promise.resolve({ accepted: true });
+    if (request.type === "prompt") return Promise.resolve({ accepted: false });
+    return this.dialogs.request(id, request);
+  }
+
+  private used() {
+    if (!this.ctx.headless) return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = this.root ? null : setTimeout(() => this.shutdown(), HEADLESS_IDLE_MS);
+  }
+
+  private register() {
     this.registry = new Registry({
       key: this.ctx.key,
-      tty: this.ctx.tty ?? null,
+      tty: () => this.view.tty ?? (this.ctx.headless ? null : callerTty().path),
       where: async () => {
         const pane = await this.findOwnPane();
         return {
           terminal: this.terminal?.name ?? null,
           tab: pane?.tab ?? null,
           pane: pane?.id ?? null,
+          headless: this.ctx.headless !== null,
+          attached: this.root !== null,
         };
       },
       splitDir: splitDirection(flagValue(this.argv, "--split-dir")),
@@ -549,20 +755,20 @@ class Session {
       agentTouch: (id) => this.tabs.touchAgentControl(id),
       agentRelease: () => this.tabs.releaseAgentControl(),
       viewport: () =>
-        this.root ? { width: this.root.info.width, height: this.root.info.height } : null,
+        this.root ? { width: this.root.info.width, height: this.root.info.height } : (this.ctx.headless?.viewport ?? null),
       tabs: () => this.tabs.registryView(),
       targets: () => this.tabs.targets(),
       clearBrowsingData: (kinds) => this.clearBrowsingData(kinds),
+      used: () => this.used(),
+      close: () => this.shutdown(),
     });
     this.registry.setCdpPort(this.ctx.cdpPort);
-    void this.findOwnPane();
-    this.render();
   }
 
   private findOwnPane(): Promise<Pane | null> {
     if (this.ownPane) return Promise.resolve(this.ownPane);
     this.finding ??= (
-      this.terminal?.getCurrentPane?.({ tty: this.ctx.tty ?? null, cwd: this.ctx.cwd }) ?? Promise.resolve(null)
+      this.terminal?.getCurrentPane?.({ tty: this.view.tty ?? null, cwd: this.view.cwd }) ?? Promise.resolve(null)
     )
       .catch(() => null)
       .then((pane) => {
@@ -582,7 +788,7 @@ class Session {
   }
 
   private async closeOrShutdown(id: number) {
-    const handle = this.tabs.get(id)?.ref.current;
+    const handle = tabHandle(this.tabs.get(id));
     if (handle) {
       this.closing.add(id);
       const closed = await handle.requestClose();
@@ -642,8 +848,12 @@ class Session {
   private paneExtensions(): PaneExtensions {
     return new PaneExtensions({
       tabs: this.tabs,
-      focused: () => this.terminalFocused,
-      size: () => ({ width: this.layout?.page.width ?? 0, height: this.layout?.page.height ?? 0 }),
+      attached: () => this.attached,
+      focused: () => this.attached && this.terminalFocused,
+      size: () => {
+        const { width, height } = this.layout?.page ?? this.ctx.headless?.viewport ?? { width: 0, height: 0 };
+        return { width, height };
+      },
       resolveUrl: (url) => (url ? normalizeUrl(url, this.ctx.cwd, this.searchUrl()) : this.defaultUrl),
       closeTab: (id) => void this.closeOrShutdown(id),
       activate: () => {
@@ -676,8 +886,8 @@ class Session {
     const from = this.terminal?.split ? await this.findOwnPane() : null;
     if (!this.terminal?.split || !from) return false;
     const argv = [...(request.url ? [request.url] : []), "--split-dir=right"];
-    if (this.ctx.tty) argv.push(`--parent-tty=${this.ctx.tty}`);
-    const opened = await launchPane({ terminal: this.terminal, from, env: this.ctx.env, argv, token: request.token, tty: this.ctx.tty ?? null });
+    if (this.view.tty) argv.push(`--parent-tty=${this.view.tty}`);
+    const opened = await launchPane({ terminal: this.terminal, from, env: this.view.env, argv, token: request.token, tty: this.view.tty ?? null });
     if (!opened) return false;
     if (!request.focused) await this.terminal.focusPane?.(from.id).catch(() => {});
     return true;
@@ -699,7 +909,7 @@ class Session {
       return;
     }
     this.tabs.activate(existing.id);
-    if (existing.state.url !== url) existing.ref.current?.loadURL(url);
+    if (existing.state.url !== url) tabHandle(existing)?.loadURL(url);
   }
 
   shutdown(code = 0, terminalClosed = false) {
@@ -711,6 +921,8 @@ class Session {
       else removeSession(this.resumeId);
     }
     this.shuttingDown = true;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.releaseTunnel?.();
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;
@@ -727,8 +939,21 @@ class Session {
     else this.ctx.onClose(code);
   }
 
+  appWillExit() {
+    this.appExiting = true;
+  }
+
   nudgeResize() {
     this.root?.nudgeResize();
+  }
+
+  private pageOptions() {
+    return {
+      partition: this.partition,
+      proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
+      preload: this.browserPreload,
+      clipboardRead: this.sessionFlags.clipboardRead,
+    };
   }
 
   private tabViews(): TabView[] {
@@ -737,12 +962,12 @@ class Session {
       id: tab.id,
       url: tab.url,
       ref: tab.ref,
+      page: tab.page,
       active: tab.id === active?.id,
-      partition: this.partition,
-      proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
-      preload: this.browserPreload,
-      clipboardRead: this.sessionFlags.clipboardRead,
-      transparent: tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on",
+      ...this.pageOptions(),
+      transparent:
+        tab.page === null &&
+        (tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on"),
     }));
   }
 
@@ -767,7 +992,7 @@ class Session {
     permissionCheck: (check) => this.permissions.check(check),
     // the page closed itself (window.close()); a pane never closes with it, so its last tab shows the start page
     closed: (id) => {
-      if (!this.tabs.has(id) || this.closing.has(id)) return;
+      if (this.appExiting || !this.tabs.has(id) || this.closing.has(id)) return;
       if (this.tabs.count <= 1) this.tabs.create(START_URL);
       this.closeTab(id);
     },
@@ -815,7 +1040,7 @@ class Session {
     if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
     const root = this.root;
     const tab = this.tabs.active;
-    const tabRows = this.tabs.view(this.renamingTab, this.settings.get("tabs.fullUrl") === "on");
+    const tabRows = this.tabs.view(this.renamingTab, this.settings.get("tabs.fullUrl") === "on", (shown) => this.shownUrl(shown));
     root.render(
       <>
         <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
@@ -828,7 +1053,7 @@ class Session {
           agentGlow={this.settings.get("agent.glow") === "on"}
           tabScroll={this.settings.get("tabs.scroll") === "on"}
           tabs={
-            this.ctx.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
+            this.view.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
               ? tabRows.map((tab) => ({ ...tab, agentControlled: false }))
               : tabRows
           }
@@ -877,7 +1102,7 @@ class Session {
           devtools={this.devtoolsView()}
           profiling={this.profiling}
           grabActive={this.activeGrab()?.active ?? false}
-          env={this.ctx.env}
+          env={this.view.env}
           displayScale={this.root.displayScale}
           onKeyCapture={this.captureKeys.length > 0 ? this.captureKey : undefined}
         />
@@ -895,7 +1120,7 @@ class Session {
     urlEdit: () => this.openUrlEdit(),
     tabMute: (id) => {
       const tab = this.tabs.get(id);
-      tab?.ref.current?.setAudioMuted(!tab.state.muted);
+      tabHandle(tab)?.setAudioMuted(!tab!.state.muted);
     },
     permissionDecide: (decision) => {
       const tab = this.tabs.active;
@@ -1209,13 +1434,13 @@ class Session {
       return true;
     }
     const command = this.keymap.match(event);
-    const devSocket = this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET;
+    const devSocket = this.view.env.TERMINAL_BROWSER_DEV_SOCKET;
     if (devSocket && !command && event.mods.ctrl && event.mods.shift && event.key === "e") {
       this.requestDevReload(devSocket);
       return true;
     }
     if (command === "quit") {
-      this.shutdown();
+      this.leave();
       return true;
     }
     const { ctrl, alt, shift, super: sup } = event.mods;
@@ -1338,7 +1563,7 @@ class Session {
     const handle = this.tabs.activeHandle;
     switch (id) {
       case "quit":
-        this.shutdown();
+        this.leave();
         return;
       case "palette":
         this.openPalette();
@@ -1603,7 +1828,7 @@ class Session {
   private refocusPage() {
     const tab = this.tabs.active;
     if (tab && this.dialogs.has(tab.id)) return;
-    tab?.ref.current?.focus();
+    tabHandle(tab)?.focus();
   }
 
   private toggleDevtools() {
@@ -1863,13 +2088,13 @@ class Session {
   }
 
   private newTabResults(session: NewTabState): NewTabItem[] {
+    if (!session.query.trim()) return this.lastVisited();
     const history: NewTabItem[] = session.history
-      ? [{ text: TAB_HISTORY_COPY.label, detail: null, meta: null, favicon: null, icon: "history", open: "browse" }]
+      ? [{ text: TAB_HISTORY_COPY.label, meta: null, favicon: null, icon: "history", open: "browse" }]
       : [];
     const recent = session.recent.map(
       (match): NewTabItem => ({
         text: displayUrl(match.url),
-        detail: null,
         meta: null,
         favicon: match.favicon,
         icon: /^https?:/.test(match.url) ? "globe" : "file",
@@ -1879,7 +2104,7 @@ class Session {
     const shown = new Set(recent.map((result) => result.text.toLowerCase()));
     const searches = session.suggestions
       .filter((text) => !shown.has(text.toLowerCase()))
-      .map((text): NewTabItem => ({ text, detail: null, meta: null, favicon: null, icon: "search", open: { search: text } }));
+      .map((text): NewTabItem => ({ text, meta: null, favicon: null, icon: "search", open: { search: text } }));
     return [...history, ...recent, ...searches];
   }
 
@@ -2261,11 +2486,15 @@ class Session {
     this.render();
   }
 
+  private shownUrl(tab: Tab): string {
+    const replaced = this.extensions?.service.replacedPage(tab.contentsId, tab.state.url) ?? null;
+    return addressBarUrl(tab.state.url, replaced);
+  }
+
   private shownState(): WebViewState {
     const tab = this.tabs.active;
     if (!tab) return this.fallbackState;
-    const replaced = this.extensions?.service.replacedPage(tab.contentsId, tab.state.url) ?? null;
-    const url = addressBarUrl(tab.state.url, replaced);
+    const url = this.shownUrl(tab);
     return url === tab.state.url ? tab.state : { ...tab.state, url };
   }
 
@@ -2318,6 +2547,16 @@ class Session {
     this.newTabQuery(session.query);
   }
 
+  private lastVisited(): NewTabItem[] {
+    if (!this.recentUrlsOn()) return [];
+    const now = Date.now();
+    const fits = this.layout ? newTabRowsFit(this.layout, BLANK_QUERY_ROWS) : BLANK_QUERY_ROWS;
+    return this.recentUrls
+      .newestFirst()
+      .slice(0, fits)
+      .map((entry) => withSavedFavicon(visitedItem(entry, now)));
+  }
+
   private browseRows(filter: string): NewTabItem[] {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
     const now = Date.now();
@@ -2325,14 +2564,7 @@ class Session {
       .newestFirst()
       .map((entry) => ({ entry, shown: displayUrl(entry.url) }))
       .filter(({ entry, shown }) => words.every((word) => `${entry.title} ${shown}`.toLowerCase().includes(word)))
-      .map(({ entry, shown }) => ({
-        text: entry.title || shown,
-        detail: entry.title ? shown : null,
-        meta: ago(now - entry.lastVisit),
-        favicon: entry.favicon,
-        icon: /^https?:/.test(entry.url) ? "globe" : "file",
-        open: { url: entry.url },
-      }));
+      .map(({ entry }) => visitedItem(entry, now));
   }
 
   private newTabView(session: NewTabState): NewTabView {
@@ -2348,10 +2580,7 @@ class Session {
     const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;
     return {
       ...base,
-      results: rows.slice(browsing.offset, browsing.offset + fits).map((row) => ({
-        ...row,
-        favicon: row.favicon && fs.existsSync(row.favicon) ? row.favicon : null,
-      })),
+      results: rows.slice(browsing.offset, browsing.offset + fits).map(withSavedFavicon),
       index: browsing.index - browsing.offset,
       browsing: true,
       query: browsing.filter,
@@ -2517,13 +2746,13 @@ class Session {
             },
           ]
         : []),
-      ...(this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET
+      ...(this.view.env.TERMINAL_BROWSER_DEV_SOCKET
         ? [
           {
             id: "dev-reload",
             label: "Reload instance",
             shortcut: "ctrl+shift+e",
-            run: () => this.requestDevReload(this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET!),
+            run: () => this.requestDevReload(this.view.env.TERMINAL_BROWSER_DEV_SOCKET!),
           },
         ]
         : []),
@@ -2586,7 +2815,7 @@ class Session {
       reviewing ? null : placement,
       reviewing ? recordBarHeight(info) : 0,
       {
-        bare: this.ctx.env.TERMINAL_BROWSER_NO_CHROME === "1",
+        bare: this.view.env.TERMINAL_BROWSER_NO_CHROME === "1",
         padded: this.settings.get("window.padding") === "on",
         bordered: this.settings.get("window.border") === "on",
         rounded: this.settings.get("window.rounded") === "on",
@@ -2629,6 +2858,15 @@ interface PaletteAction {
   label: string;
   shortcut: string;
   run(): void;
+}
+
+function terminalOf(env: NodeJS.ProcessEnv): Terminal | null {
+  const socket = terminalSocket(env);
+  return socket ? socketTerminal(socket) : detect(env);
+}
+
+function displayScaleAtCursor(): number {
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor;
 }
 
 function splitDirection(value: string | null): InstanceRow["splitDir"] {

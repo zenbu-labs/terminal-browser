@@ -80,7 +80,7 @@ jobs:
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - run: pnpm --filter './pixel/**' typecheck
-      - run: node --test test/video.test.js
+      - run: node --test test/video.test.js test/browser.test.js
         working-directory: pixel/packages/pixel
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo check --workspace --all-targets
@@ -88,6 +88,23 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - run: cargo test -p pixel-video
         working-directory: pixel/engine
+
+  browser-dependencies:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/postinstall.mjs && node scripts/check-browser-dependencies.mjs
+        working-directory: pixel/packages/pixel
 
   native:
     needs: prepare
@@ -124,6 +141,8 @@ jobs:
         run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos-target }}" >> "$GITHUB_ENV"
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
+      - run: cargo test -p pixel-shader --release
+        working-directory: pixel/engine
       - if: matrix.macos-target
         run: vtool -show-build pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -qE "minos ${{ matrix.macos-target }}$"
       - if: matrix.container
@@ -135,6 +154,7 @@ jobs:
             pixel/packages/native/${{ matrix.platform }}/pixel.node
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
           if-no-files-found: error
+          retention-days: 3
 
   node-tests:
     needs: prepare
@@ -153,7 +173,7 @@ jobs:
 
   publish:
     if: needs.prepare.outputs.release == 'true'
-    needs: [prepare, check, node-tests, native]
+    needs: [prepare, check, browser-dependencies, node-tests, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -180,6 +200,19 @@ jobs:
             cp "$dir"/* "pixel/packages/native/$platform/"
           done
           chmod +x pixel/packages/native/darwin-*/native-scroll-helper
+      - name: Check every platform was built
+        run: |
+          for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            files="pixel.node"
+            case "$platform" in darwin-*) files="$files native-scroll-helper" ;; esac
+            for file in $files; do
+              if [ ! -f "pixel/packages/native/$platform/$file" ]; then
+                # fixme: placeholder copy
+                echo "::error::$platform/$file is missing. Its build artifact may have expired, so re-run all jobs instead of only the failed ones."
+                exit 1
+              fi
+            done
+          done
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - name: Stamp versions from the tag

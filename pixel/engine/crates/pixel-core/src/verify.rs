@@ -45,7 +45,7 @@ pub fn report(line: &str, ok: bool) {
 }
 
 pub fn drifted(fresh: &Item, kept: &Item) -> Option<String> {
-    if fresh == kept {
+    if fresh == kept || without_clocks(fresh) == without_clocks(kept) {
         return None;
     }
     if fresh.children.len() == kept.children.len()
@@ -66,6 +66,16 @@ pub fn drifted(fresh: &Item, kept: &Item) -> Option<String> {
     ];
     let differ: Vec<&str> = parts.iter().filter(|(_, d)| *d).map(|(name, _)| *name).collect();
     Some(format!("node {} ({}): fresh {:?} kept {:?}", fresh.node, differ.join(", "), short(fresh), short(kept)))
+}
+
+// A running shader reads its clock when it is recorded, so two recordings of it differ only in time.
+fn without_clocks(item: &Item) -> Item {
+    let mut item = item.clone();
+    item.shader_runs_mut(&mut |run| {
+        run.t = 0.0;
+        run.start = None;
+    });
+    item
 }
 
 fn short(item: &Item) -> String {

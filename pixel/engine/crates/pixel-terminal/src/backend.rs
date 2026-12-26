@@ -302,6 +302,7 @@ impl TerminalBackend {
                 Some(Event::Mouse(mouse))
             }
             terminal::Event::Paste(text) => Some(Event::Paste(text)),
+            terminal::Event::ClipboardText(text) => Some(Event::ClipboardText(text)),
             terminal::Event::Focus(focused) => {
                 if focused {
                     self.presenter.focused(&mut self.term)?;
@@ -335,6 +336,7 @@ impl TerminalBackend {
                 self.resized.take().map(Event::Resize)
             }
             terminal::Event::ClipboardData { items, ok } => Some(Event::ClipboardData { items, ok }),
+            terminal::Event::ClipboardPaste { mimes, password, primary } => Some(Event::ClipboardPaste { mimes, password, primary }),
             terminal::Event::ColorSchemeChanged => {
                 self.schedule_color_request(COLOR_SETTLE_DELAY);
                 None
@@ -502,7 +504,7 @@ impl Backend for TerminalBackend {
         match read {
             ClipboardRead::Text => self.term.request_clipboard(),
             ClipboardRead::Types => self.term.request_clipboard_types(),
-            ClipboardRead::Item(mime) => self.term.request_clipboard_data(mime),
+            ClipboardRead::Item { mime, password, primary } => self.term.request_clipboard_data(mime, password, primary),
         }
     }
 
@@ -511,6 +513,9 @@ impl Backend for TerminalBackend {
     }
 
     fn system_clipboard(&self) -> Option<Arc<dyn SystemClipboard>> {
+        if crate::system_clipboard::on_another_machine() {
+            return None;
+        }
         Some(Arc::new(crate::system_clipboard::Arboard))
     }
 
@@ -519,6 +524,9 @@ impl Backend for TerminalBackend {
         info.insert("kittyKeyboard".into(), self.term.kitty_keyboard().into());
         info.insert("hosted".into(), self.term.is_hosted().into());
         info.insert("renderer".into(), self.presenter.name().into());
+        if let Some(terminal) = self.presenter.terminal() {
+            info.insert("terminal".into(), terminal.into());
+        }
         info
     }
 }

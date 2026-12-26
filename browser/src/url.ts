@@ -93,6 +93,15 @@ export function isMarkdownDocument(url: string): boolean {
   return url.startsWith(`${DOC_SCHEME}://`) && MARKDOWN.test(url.split(/[?#]/)[0]);
 }
 
+export function isLocalhost(url: string): boolean {
+  if (!/^https?:/i.test(url)) return false;
+  try {
+    return /^(?:(?:.+\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\])$/.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function urlHost(url: string): string {
   try {
     return new URL(url).host;

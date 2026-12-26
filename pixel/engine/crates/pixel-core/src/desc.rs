@@ -6,6 +6,8 @@ pub struct Desc {
     pub style: Style,
     pub text: Option<String>,
     pub spans: Vec<TextSpan>,
+    pub shaders: Vec<crate::shader::SpanShader>,
+    pub shader: Option<crate::shader::ShaderProps>,
     pub key: Option<String>,
     pub clickable: bool,
     pub input: Option<InputProps>,
@@ -43,6 +45,7 @@ impl Desc {
             outside_click_events: false,
             context_menu_events: false,
             link_menu_only: false,
+            link_drag_only: false,
             modal: false,
             drag_events: false,
             selection_events: false,
@@ -55,6 +58,8 @@ impl Desc {
             mouse_down_cancel: false,
             spans: self.spans.clone(),
             links: Vec::new(),
+            shaders: self.shaders.clone(),
+            shader: self.shader.clone(),
         }
     }
 

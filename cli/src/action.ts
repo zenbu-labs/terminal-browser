@@ -175,7 +175,7 @@ async function select(terminal: Terminal | null, options: ActionOptions): Promis
     const here = all.filter((browser) => browser.inCurrentTab);
     if (here.length === 0) {
       throw new Error(
-        `no terminal browser in this terminal tab — pass --browser <key>\n\nrunning:\n  ${all
+        `no terminal browser in this terminal tab — pass --browser <id>\n\nrunning:\n  ${all
           .map(describe)
           .join("\n  ")}`,
       );
@@ -184,7 +184,7 @@ async function select(terminal: Terminal | null, options: ActionOptions): Promis
   }
   if (candidates.length > 1) {
     throw new Error(
-      `several browsers match — pass --browser <key>\n\nmatching:\n  ${candidates
+      `several browsers match — pass --browser <id>\n\nmatching:\n  ${candidates
         .map(describe)
         .join("\n  ")}`,
     );

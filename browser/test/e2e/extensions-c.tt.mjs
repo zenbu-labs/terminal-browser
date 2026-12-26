@@ -217,8 +217,9 @@ test("the side panel opens from the action, follows tabs, has tab-specific panel
     const grab = { x: panel.x0 - 6, y: panel.cy };
     await term.drag(grab, { x: grab.x - 250, y: grab.y }, { steps: 12 });
     panel = await waitForColorBox(term, PANEL, "a wider panel", (box) => box.w > before + 150);
-    const wide = panel.w;
     await pause(PAUSE_MS * 2);
+    panel = await waitForColorBox(term, PANEL, "the resized panel");
+    const wide = panel.w;
 
     await browser.clickNode("dock");
     await waitForNoColor(term, PANEL, "the action to close the panel");
@@ -309,7 +310,7 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     await pause();
 
     await browser.clickInPage(cardUrl, "window.open", { x: card.x0, y: card.y0 });
-    await screen.node("web page");
+    await screen.node(/^localhost:\d+\/opened$/);
     await waitForColorBox(term, WEB_PAGE, "the page window.open opened in a new tab");
     await waitForColorBox(term, CARD, "the card still open");
     await pause(PAUSE_MS * 2);

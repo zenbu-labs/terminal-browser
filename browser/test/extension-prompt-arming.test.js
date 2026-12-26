@@ -17,7 +17,7 @@ Module._load = function (request, ...rest) {
 const { PaneExtensions } = require("../dist/session/extensions.js");
 
 function pane() {
-  const hooks = new Proxy({}, { get: (target, key) => (key in target ? target[key] : () => {}) });
+  const hooks = new Proxy({ attached: () => true }, { get: (target, key) => (key in target ? target[key] : () => {}) });
   return new PaneExtensions(hooks);
 }
 

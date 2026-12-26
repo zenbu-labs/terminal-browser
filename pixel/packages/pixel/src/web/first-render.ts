@@ -19,8 +19,9 @@ export function untilFirstDocument(contents: WebContents): Promise<void> {
 }
 
 export function untilRendered(contents: WebContents): Promise<void> {
-  const rendered = contents
-    .executeJavaScriptInIsolatedWorld(RENDER_PROBE_WORLD, [{ code: NEXT_RENDER }])
+  if (contents.isDestroyed()) return Promise.resolve();
+  const rendered = Promise.resolve()
+    .then(() => contents.executeJavaScriptInIsolatedWorld(RENDER_PROBE_WORLD, [{ code: NEXT_RENDER }]))
     .then(
       () => {},
       () => {},

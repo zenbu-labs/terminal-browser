@@ -89,6 +89,7 @@ export interface PromptState extends ExtensionPrompt {
 
 export interface PaneHooks {
   tabs: TabManager;
+  attached(): boolean;
   focused(): boolean;
   size(): { width: number; height: number };
   resolveUrl(url: string): string;
@@ -308,6 +309,7 @@ export class PaneExtensions implements WindowHost {
   }
 
   openActionPopup(extensionId: string, url: string) {
+    if (!this.hooks.attached()) return;
     this.menuOpen = false;
     this.popup = { extensionId, url, key: this.seq++ };
     this.hooks.blurPage();
@@ -327,6 +329,8 @@ export class PaneExtensions implements WindowHost {
   }
 
   openPopupWindow(request: PopupWindowRequest): Promise<WebContents> {
+    // fixme: placeholder copy
+    if (!this.hooks.attached()) return Promise.reject(new Error("Popup windows need a terminal attached to this browser."));
     return new Promise((resolve) => {
       this.popupWindows.push({ ...request, key: this.seq++, resolve });
       this.focusedPopupWindow = request.windowId;
@@ -428,6 +432,7 @@ export class PaneExtensions implements WindowHost {
   }
 
   prompt(request: ExtensionPrompt): Promise<boolean> {
+    if (!this.hooks.attached()) return Promise.resolve(false);
     return new Promise((resolve) => {
       if (this.prompts.length === 0) this.promptShownAt = Date.now();
       this.prompts.push({ ...request, key: this.seq++, resolve });
@@ -617,6 +622,17 @@ export class PaneExtensions implements WindowHost {
 
   focusChanged(focused: boolean) {
     this.service.windowFocused(this.window, focused);
+  }
+
+  viewClosed() {
+    for (const prompt of this.prompts.splice(0)) prompt.resolve(false);
+    this.menuOpen = false;
+    this.popup = null;
+    for (const popup of [...this.popupWindows]) this.closePopupWindow(popup.windowId);
+    this.closeSidePanel();
+    this.sidePanelViews.clear();
+    this.pendingFocus = null;
+    this.focusChanged(false);
   }
 
   dispose() {
