@@ -4,7 +4,7 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { sandbox } from "./harness.mjs";
+import { sandbox, until } from "./harness.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SECOND = path.resolve(import.meta.dirname, "pages/second.html");
@@ -143,6 +143,48 @@ test("localhost pages show their url in an inactive tab and in the pages visited
   } finally {
     screen.close();
     server.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("clicking anywhere between a tab's left edge and its title closes the tab, and clicking the title switches to it", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+  const open = async (file, title) => {
+    await term.press("ctrl+t");
+    await term.type(file);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(title);
+  };
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await open(SECOND, /^second$/);
+    const first = await screen.settledNode("first");
+    const beside = { x: padding + first.x - 2, y: padding + first.y + 1 };
+    const icon = { x: Math.round(padding + first.x - first.h), y: Math.round(padding + first.y), w: Math.round(first.h * 0.7), h: Math.round(first.h) };
+    await term.move(beside);
+    await until(async () => {
+      const { rgba } = await term.pixels({ region: icon });
+      return rgba.some((value, i) => value !== rgba[i % 4]);
+      // fixme: placeholder copy
+    }, "the close icon on the first tab");
+    await term.click(beside);
+    // fixme: placeholder copy
+    await screen.until((drawn) => !startOf("first")(drawn) && !startOf("second")(drawn) && drawn, "only the second tab, showing its address");
+    await expect(term).toHaveTitle(/^second$/);
+
+    await open(FIRST, /^first$/);
+    const second = await screen.settledNode("second");
+    await term.click({ x: padding + second.x + second.w / 2, y: padding + second.y + second.h / 2 });
+    await expect(term).toHaveTitle(/^second$/);
+    await screen.node("first");
+  } finally {
+    screen.close();
     await box.cleanup();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
