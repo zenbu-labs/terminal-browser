@@ -13,7 +13,7 @@ export function x11Hz(output: string) {
 }
 
 export function waylandHz(output: string) {
-  return Number(output.match(/refresh:\s*([\d.]+)\s*Hz[^\n]*\bcurrent\b/)?.[1]) || undefined;
+  return Number(output.match(/refresh:\s*(\d+(?:\.\d+)?)\s*Hz,?\s*flags:[^\n]*\bcurrent\b/)?.[1]) || undefined;
 }
 
 let cached: number | undefined;
