@@ -81,6 +81,10 @@ test("examples require consent and a working sandbox before launching", async ()
   assert.equal(installs, 2);
   browser.checkMachineWebViewSupport = () => ({ available: false, reason: "sandbox", message: "root" });
   await assert.rejects(checkBrowser(browser, () => assert.fail("unexpected prompt")), /root/);
+  await assert.rejects(checkBrowser(browser, undefined, true), /root/);
+  browser.checkMachineWebViewSupport = () => ({ available: false, reason: "missing", message: "no engine" });
+  await assert.rejects(checkBrowser(browser), /no engine/);
+  await checkBrowser(browser, undefined, true);
 });
 
 test("Linux rechecks the AppArmor profile for the selected executable", { skip: process.platform !== "linux" }, t => {

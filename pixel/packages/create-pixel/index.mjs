@@ -115,6 +115,7 @@ if (!targetDir) {
 }
 
 const root = path.resolve(targetDir);
+let overwrite = false;
 
 if (fs.existsSync(root) && !isEmpty(root)) {
   let action = flags.overwrite ? "yes" : interactive ? undefined : "no";
@@ -131,7 +132,7 @@ if (fs.existsSync(root) && !isEmpty(root)) {
     action = answer;
   }
   if (action === "no") cancel();
-  if (action === "yes") emptyDir(root);
+  overwrite = action === "yes";
 }
 
 let webview = flags.webview ?? false;
@@ -150,6 +151,7 @@ const pm = packageManager();
 prompts.log.step(`Scaffolding project in ${root}${packageName === folderName ? "" : ` (package name "${packageName}")`}...`);
 
 const SKIP = new Set(["node_modules", "dist"]);
+if (overwrite) emptyDir(root);
 fs.mkdirSync(root, { recursive: true });
 fs.cpSync(templateDir, root, { recursive: true, filter: (source) => !SKIP.has(path.basename(source)) });
 fs.renameSync(path.join(root, "gitignore"), path.join(root, ".gitignore"));
