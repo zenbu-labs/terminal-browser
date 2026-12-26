@@ -71,7 +71,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
@@ -229,7 +229,7 @@ function ago(ms: number): string {
 
 function visitedItem(entry: RecentEntry, now: number): NewTabItem {
   return {
-    text: entry.title || displayUrl(entry.url),
+    text: isLocalhost(entry.url) || !entry.title ? displayUrl(entry.url) : entry.title,
     meta: ago(now - entry.lastVisit),
     favicon: entry.favicon,
     icon: /^https?:/.test(entry.url) ? "globe" : "file",

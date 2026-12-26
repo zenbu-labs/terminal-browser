@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { test, expect } from "testingterm";
 import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
@@ -109,6 +110,39 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
     await screen.nodeGone("now");
   } finally {
     screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("localhost pages show their url in an inactive tab and in the pages visited last", async ({ launch }) => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end("<title>local app</title>");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const local = `localhost:${server.address().port}/app`;
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [local], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+
+  try {
+    await expect(term).toHaveTitle(/^local app$/, { timeout: 60000 });
+    await screen.node(local);
+
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+    await screen.node(local);
+    await screen.nodeGone("local app");
+
+    await term.press("ctrl+t");
+    // fixme: placeholder copy
+    await screen.until(showsRows(["second", local]), "the other page's title and the localhost page's url");
+  } finally {
+    screen.close();
+    server.close();
     await box.cleanup();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
