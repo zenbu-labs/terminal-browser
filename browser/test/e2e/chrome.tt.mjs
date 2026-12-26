@@ -31,7 +31,7 @@ test("browser chrome shows the address, tabs, new tab card, palette, page menu a
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await waitForColor(term, PAGE, MAGENTA);
     // fixme: placeholder copy
-    await screen.until(startOf("first"), "the page's title in the tab strip");
+    await screen.until(startOf(FIRST), "the page's address in the tab strip");
 
     await term.press("ctrl+t");
     await waitForColorGone(term, NEW_TAB_CARD, MAGENTA);
