@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
@@ -480,4 +481,161 @@ test("iTerm2 trusts the tty over the id the shell inherited", async () => {
       tab: "23551:1",
     });
   }
+});
+
+function serveLines(socketPath, onConnection) {
+  return new Promise((resolve) => {
+    const server = net.createServer(onConnection);
+    server.listen(socketPath, () => resolve(server));
+  });
+}
+
+function herdrFrame(channel, kind, payload) {
+  const header = Buffer.alloc(9);
+  header.writeUInt32LE(channel, 0);
+  header.writeUInt8(kind, 4);
+  header.writeUInt32LE(payload.length, 5);
+  return Buffer.concat([header, Buffer.from(payload)]);
+}
+
+const herdrPane = (id, terminal, weight) => ({
+  id,
+  type: "block",
+  content: { terminal },
+  ...(weight === undefined ? {} : { size: { weight } }),
+});
+
+async function herdrApp(t, { root, terminals = [], windowOpen = true, TERM = "xterm-256color" }) {
+  const dir = fs.mkdtempSync(path.join("/tmp", "herdr-app-"));
+  const coreSocket = path.join(dir, "core.sock");
+  const commands = [];
+  const typed = [];
+  const attachments = [];
+
+  const answers = {
+    "doc.get": { version: 1, value: { spaces: [{ id: "s1", tabs: [{ id: "tab1", root }, { id: "tab2", root: { id: "tab2", type: "row", children: [herdrPane("p9", "t9")] } }] }] } },
+    "terminal.list": { terminals },
+  };
+  const core = await serveLines(coreSocket, (socket) => {
+    let buffer = Buffer.alloc(0);
+    let framed = false;
+    socket.on("data", (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+      if (!framed) {
+        const end = buffer.indexOf("\n");
+        if (end < 0) return;
+        const request = JSON.parse(buffer.subarray(0, end));
+        buffer = buffer.subarray(end + 1);
+        framed = request.method === "hello";
+        socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: answers[request.method] ?? {} })}\n`);
+      }
+      while (buffer.length >= 9 && buffer.length >= 9 + buffer.readUInt32LE(5)) {
+        const kind = buffer.readUInt8(4);
+        const payload = buffer.subarray(9, 9 + buffer.readUInt32LE(5));
+        buffer = buffer.subarray(9 + payload.length);
+        if (kind === 0) {
+          const { id, params } = JSON.parse(payload);
+          attachments.push(params);
+          const reply = params.terminal === "gone" ? { error: { message: 'no terminal "gone"' } } : { result: { channel: 7 } };
+          const answer = Buffer.concat([herdrFrame(0, 0, JSON.stringify({ id, ...reply })), herdrFrame(7, 0, "the current screen")]);
+          socket.write(answer.subarray(0, 12));
+          setTimeout(() => socket.write(answer.subarray(12)), 5);
+        }
+        if (kind === 6) typed.push(payload.toString());
+        if (kind === 2) socket.write(herdrFrame(7, 2, ""));
+      }
+    });
+  });
+  const app = windowOpen && await serveLines(path.join(dir, "herdr-app.sock"), (socket) => {
+    socket.on("data", (line) => {
+      const command = JSON.parse(line);
+      commands.push([command.do, command.args]);
+      socket.end(`${JSON.stringify(command.do === "pane.split" ? { pane: "new", terminal: "t8" } : { ok: true })}\n`);
+    });
+  });
+  t.after(() => {
+    core.close();
+    if (app) app.close();
+    fs.rmSync(dir, { recursive: true });
+  });
+
+  const env = { TERM, TERM_PROGRAM: "ghostty", HC_TERMINAL_ID: "t1", HC_TERMINAL_SOCKET: coreSocket, HERDR_APP_HOME: dir };
+  const run = async () => " 41 ttys004\n 42 ??\n";
+  return { terminal: detect(env, run), env, commands, typed, attachments };
+}
+
+const HERDR_ROW = {
+  id: "tab1",
+  type: "row",
+  children: [
+    herdrPane("p1", "t1", 0.4),
+    { id: "s2", type: "column", size: { weight: 0.6 }, children: [herdrPane("p2", "t2", 0.3), herdrPane("p3", "t3", 0.7)] },
+  ],
+};
+
+test("the herdr app knows its pane, and finds neighbors from the tab's split tree", async (t) => {
+  const { terminal } = await herdrApp(t, { root: HERDR_ROW });
+  const from = { id: "t1", tab: "tab1" };
+  assert.equal(terminal?.name, "herdr-app");
+  assert.deepEqual(await terminal.getCurrentPane({ tty: null, cwd: "/" }), from);
+  assert.deepEqual(await terminal.neighbor(from, "right"), { id: "t3", tab: "tab1" });
+  assert.deepEqual(await terminal.neighbor({ id: "t3", tab: "tab1" }, "up"), { id: "t2", tab: "tab1" });
+  assert.deepEqual(await terminal.neighbor({ id: "t2", tab: "tab1" }, "left"), from);
+  assert.equal(await terminal.neighbor(from, "left"), null);
+});
+
+test("the herdr app lists panes of every tab with their tty and command", async (t) => {
+  const terminals = [
+    { address: "t1", pid: 41, foreground: { argv: ["claude", "--resume"] } },
+    { address: "t9", pid: 42, foreground: null },
+    { address: "t50", pid: 43, foreground: { argv: ["hidden"] } },
+  ];
+  const { terminal } = await herdrApp(t, { root: { id: "tab1", type: "row", children: [herdrPane("p1", "t1")] }, terminals });
+  assert.deepEqual(await terminal.listPanes(), [
+    { id: "t1", tab: "tab1", tty: "/dev/ttys004", command: "claude --resume" },
+    { id: "t9", tab: "tab2", tty: null, command: null },
+  ]);
+});
+
+test("the herdr app splits to the left by swapping, and divides the share the pane already had", async (t) => {
+  const { terminal, commands } = await herdrApp(t, { root: HERDR_ROW });
+  await terminal.split({ from: { id: "t1", tab: "tab1" }, direction: "left", command: ["echo", "a b"], size: 0.75, tty: null });
+  assert.deepEqual(commands.map(([name]) => name), ["pane.split", "pane.swap", "layout.resize", "layout.resize"]);
+  assert.deepEqual(commands[0][1], { pane: "p1", direction: "right", argv: ["echo", "a b"] });
+  assert.deepEqual(commands[1][1], { pane: "new", target: "p1" });
+  assert.equal(commands[2][1].id, "new");
+  assert.ok(Math.abs(commands[2][1].weight - 0.3) < 1e-9);
+  assert.equal(commands[3][1].id, "p1");
+  assert.ok(Math.abs(commands[3][1].weight - 0.1) < 1e-9);
+});
+
+test("the herdr app gives a split across the row a container of its own to divide", async (t) => {
+  const { terminal, commands } = await herdrApp(t, { root: HERDR_ROW });
+  await terminal.split({ from: { id: "t1", tab: "tab1" }, direction: "down", command: ["cat"], size: 0.75, tty: null });
+  assert.deepEqual(commands, [
+    ["pane.split", { pane: "p1", direction: "down", argv: ["cat"] }],
+    ["layout.resize", { id: "new", weight: 0.75 }],
+    ["layout.resize", { id: "p1", weight: 0.25 }],
+  ]);
+});
+
+test("the herdr app types text without enter and without resizing the terminal", async (t) => {
+  const { terminal, typed, attachments } = await herdrApp(t, { root: HERDR_ROW });
+  await terminal.sendText("t2", "one line");
+  await terminal.sendText("t2", "two\nlines");
+  await terminal.pasteKey("t2");
+  assert.deepEqual(typed, ["one line", "\x1b[200~two\nlines\x1b[201~", "\x16"]);
+  assert.ok(attachments.every(({ terminal, resumed, cols }) => terminal === "t2" && resumed && cols === 1));
+  await assert.rejects(terminal.sendText("gone", "x"), /no terminal "gone"/);
+});
+
+test("the herdr app says so when its window is closed", async (t) => {
+  const { terminal } = await herdrApp(t, { root: HERDR_ROW, windowOpen: false });
+  await assert.rejects(terminal.focusPane("t2"), /the Herdr window is not open/);
+});
+
+test("tmux in a herdr app pane is tmux, and a Ghostty started from one is ghostty", async (t) => {
+  const { env } = await herdrApp(t, { root: HERDR_ROW });
+  assert.equal(detect({ ...env, TMUX: "/tmp/x,1,0" }, async () => "")?.name, "tmux");
+  assert.equal(detect({ ...env, ...GHOSTTY_LOOKALIKE }, async () => "")?.name, "ghostty");
 });
