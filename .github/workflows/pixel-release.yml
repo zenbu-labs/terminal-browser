@@ -83,6 +83,9 @@ jobs:
       - run: node --test test/video.test.js test/browser.test.js
         working-directory: pixel/packages/pixel
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pixel/engine
       - run: cargo check --workspace --all-targets
         working-directory: pixel/engine
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
