@@ -35,9 +35,9 @@ PixelGUI allows for GUIs in the terminal by using a terminal feature to display 
 
 Under the hood, the PixelGUI library is converting UI definitions into kitty graphics instructions.
 
-## Ship a standalone app without WebViews
+## Ship a standalone app
 
-The [starter app](packages/create-pixel/template/src/main.tsx) renders with Pixel and React. It leaves `pixel.webview` unset. Its [package.json](packages/create-pixel/template/package.json) runs TypeScript for `npm run build` and calls [bundle.sh](packages/create-pixel/template/bundle.sh) for distribution.
+The [starter app](packages/create-pixel/template/src/main.tsx) renders with Pixel and React. Its [package.json](packages/create-pixel/template/package.json) runs TypeScript for `npm run build` and calls [bundle.sh](packages/create-pixel/template/bundle.sh) for distribution.
 
 ```sh
 npm create @zenbu-labs/pixel@latest my-app
@@ -54,38 +54,56 @@ tar -xzf my-app-darwin-arm64.tar.gz
 ./my-app/run
 ```
 
-The archive contains the compiled app, production dependencies including the matching native Pixel renderer, and a pinned Node executable with its license. The launcher uses the local Node binary to start Pixel and forwards arguments to the app. Users need neither Node nor npm installed. Chromium is absent. If the app reads assets from disk, copy those assets into the staging directory alongside `dist` in the bundle script.
+The archive contains the compiled app, production dependencies including the matching native Pixel renderer, and a pinned Node executable with its license. The launcher uses the local Node binary to start Pixel and forwards arguments to the app. Users need neither Node nor npm installed. If the app reads assets from disk, copy those assets into the staging directory alongside `dist` in the bundle script.
 
-## Optional browser support
+## WebViews
 
-Pixel apps run on Node. Installing the library gives you the terminal renderer. Each app decides how to offer Chromium for WebViews. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.
+`<WebView>` renders pages with a browser engine, which is a separate download. Run your app with `pixel dev` during development and the first `<WebView>` downloads the engine into `node_modules/@zenbu-labs/pixel/electron/dist`. The rest of the app keeps running while the view shows the download. The first WebView starts a browser process that every view in the application shares. Pixel stops the process ten seconds after the last view closes.
 
-An app that embeds a preview can declare `"pixel": { "webview": "optional", "sandbox": true }` in package.json and check availability before mounting the view.
+```sh
+pixel dev .
+```
 
-```tsx
-import { browserSupport, Text, WebView } from "@zenbu-labs/pixel";
+`pixel .` never downloads anything. When the engine is missing, the `<WebView>` shows an error and calls `onBrowserError`.
 
-const browser = browserSupport();
+To ship the engine with your app, download it into the bundle at build time. `npm create @zenbu-labs/pixel@latest` adds this line to `bundle.sh` when you say your app will use WebViews.
 
-function Preview({ url }: { url: string }) {
-  if (!browser.available) return <Text>{browser.message}</Text>;
-  return <WebView src={url} style={{ width: "100%", height: "100%" }} />;
+```sh
+node "$app/node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs" "$target"
+```
+
+`$app` is the folder being bundled and `$target` is one of `darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`.
+
+Two environment variables change where the engine comes from:
+
+- `PIXEL_ELECTRON_MIRROR` is the URL of a folder with the engine zip and `SHASUMS256.txt`, for hosting the download yourself.
+- `PIXEL_ELECTRON_APP` is the path of an engine that is already on the machine.
+
+### Check a machine before opening a WebView
+
+Linux machines can lack system libraries the engine needs. The `<WebView>` shows what is missing. Apps with their own setup flow can use the helpers from `@zenbu-labs/pixel/browser`.
+
+```ts
+import { checkMachineWebViewSupport, installSystemLibraries } from "@zenbu-labs/pixel/browser";
+
+const support = checkMachineWebViewSupport();
+if (!support.available && support.packages) {
+  console.log("Missing packages: " + support.packages.join(", "));
+  installSystemLibraries();
 }
 ```
 
-An app that needs the browser to open can declare `"pixel": { "webview": "required", "sandbox": true }`. The `pixel` launcher checks the browser before taking over the terminal. Apps with a custom launcher can import `browserSupport` from `@zenbu-labs/pixel/browser` and pass `{ executable, installCommand }` to check a packaged binary and show their own setup command.
+- `checkMachineWebViewSupport()` returns whether a WebView can run. When it can't, `reason` is `missing`, `libraries`, `loader` or `sandbox`, and `message` explains the problem. It changes nothing on the machine.
+- `installSystemLibraries()` installs the missing packages with `sudo apt-get` on Debian and Ubuntu.
+- `installAppArmorProfile()` adds the AppArmor profile that Chromium's sandbox needs on some Ubuntu machines, using sudo.
 
-Use the helpers from `@zenbu-labs/pixel/browser` in your own setup flow. Check `browserSupport({ sandbox: true })` and use the reason to decide what to offer. Run the matching installer only after the user opts in.
+Ask the user before calling an installer. Each one returns a new check.
 
-- For `missing`, call `installBrowser()` to download Chromium to the user cache.
-- For `libraries`, show the missing libraries and the suggested command from `libraryInstallCommand(libraries)`. On Debian and Ubuntu, `installBrowserLibraries()` runs apt interactively.
-- For `sandbox`, `installBrowserSandbox()` can install a per-executable AppArmor profile on Linux. Other sandbox restrictions may need an administrator.
+Pixel ships package names for Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 on x64 and arm64. Other distributions get the list of missing libraries. Apt may upgrade the packages it installs and their dependencies. A library that is installed with an incompatible version is reported as `loader`.
 
-Recheck support after each step. Apps that declare WebViews required should run setup from their own launcher before starting Pixel.
+### Sandbox
 
-Pixel ships package mappings for Ubuntu 22.04, 24.04 and 26.04 and Debian 12 and 13 on x64 and arm64. Release checks test the pinned browser in clean containers for each distribution. Other distributions still receive the list of missing libraries.
-
-The library installer refreshes the apt package index and requests only packages that provide missing libraries. Apt may upgrade those packages and their dependencies. Pixel reports incompatible library versions as loader errors and leaves system upgrades to the administrator.
+The `pixel` command turns Chromium's sandbox off unless `package.json` has `"pixel": { "sandbox": true }`. Turn it on for apps that open pages you don't control. An app started directly with Node uses the sandbox unless `PIXEL_BROWSER_SANDBOX=0` is set.
 
 ## Rendering types
 PixelGUI has 2 ways to render UI:

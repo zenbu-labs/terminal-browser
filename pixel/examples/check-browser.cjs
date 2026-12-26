@@ -13,9 +13,9 @@ async function confirmProfile() {
 }
 
 async function checkBrowser(browser = require("../packages/pixel/dist/browser"), confirm = confirmProfile) {
-  let support = browser.browserSupport({ sandbox: true });
+  let support = browser.checkMachineWebViewSupport({ sandbox: true });
   if (!support.available && support.needsAppArmor && await confirm()) {
-    support = browser.installBrowserSandbox();
+    support = browser.installAppArmorProfile();
   }
   if (!support.available) throw new Error(support.message);
 }

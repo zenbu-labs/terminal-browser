@@ -103,7 +103,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node scripts/postinstall.mjs && node scripts/check-browser-dependencies.mjs
+      - run: node scripts/download-engine.mjs && node scripts/check-browser-dependencies.mjs
         working-directory: pixel/packages/pixel
 
   native:

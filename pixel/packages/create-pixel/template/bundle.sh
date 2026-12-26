@@ -23,6 +23,7 @@ app=$stage/out/$name
 mkdir -p "$app/bin"
 cp -R dist package.json package-lock.json "$app/"
 (cd "$app" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
+node "$app/node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs" "$target"
 rm "$app/package-lock.json"
 
 archive=$(cd "$stage" && npm pack --silent --ignore-scripts "$runtime@$version")

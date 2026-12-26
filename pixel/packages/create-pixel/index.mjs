@@ -12,11 +12,13 @@ const { version } = JSON.parse(fs.readFileSync(path.join(packageDir, "package.js
 
 const DEFAULT_TARGET_DIR = "pixel-app";
 
+// fixme: placeholder copy
 const USAGE = `usage: npm create @zenbu-labs/pixel@latest [dir] [-- options]
 
   Creates a pixel app in [dir]. Without [dir] it asks for a project name; "." uses
   the current directory.
 
+  --webview          include the browser engine in bundles, for apps that use WebViews
   --overwrite        remove existing files in [dir] (keeps .git)
   --no-install       only write the files
   --no-interactive   never prompt, use defaults
@@ -26,6 +28,7 @@ const { values: flags, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     help: { type: "boolean", short: "h" },
+    webview: { type: "boolean" },
     overwrite: { type: "boolean" },
     "no-install": { type: "boolean" },
     interactive: { type: "boolean" },
@@ -131,6 +134,14 @@ if (fs.existsSync(root) && !isEmpty(root)) {
   if (action === "yes") emptyDir(root);
 }
 
+let webview = flags.webview ?? false;
+if (interactive && !webview) {
+  // fixme: placeholder copy
+  const answer = await prompts.confirm({ message: "Will your app use WebViews?", initialValue: false });
+  if (prompts.isCancel(answer)) cancel();
+  webview = answer;
+}
+
 const folderName = path.basename(root);
 const packageName = isValidPackageName(folderName) ? folderName : toValidPackageName(folderName);
 
@@ -147,8 +158,13 @@ const manifestPath = path.join(root, "package.json");
 const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 manifest.name = packageName;
 manifest.dependencies["@zenbu-labs/pixel"] = `^${version}`;
-manifest.pnpm = { onlyBuiltDependencies: ["@zenbu-labs/pixel"] };
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+
+if (!webview) {
+  const bundlePath = path.join(root, "bundle.sh");
+  const lines = fs.readFileSync(bundlePath, "utf8").split("\n");
+  fs.writeFileSync(bundlePath, lines.filter((line) => !line.includes("download-engine.mjs")).join("\n"));
+}
 
 const start = pm === "npm" ? ["run", "start"] : ["start"];
 
