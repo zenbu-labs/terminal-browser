@@ -297,6 +297,23 @@ fn stepping_visits_every_frame_of_a_variable_rate_clip_once() {
     assert_eq!(back, (0..VFR_FRAMES).rev().collect::<Vec<_>>(), "stepping back");
 }
 
+fn a_seek_during_a_decode_shows_the_frame_it_asked_for() {
+    let Some(clip) = barcode_clip() else { return };
+    for delay in 0..60 {
+        let mut player = pixel_video::open(clip).unwrap();
+        player.set_frame_size(Some((320, 240)));
+        std::thread::sleep(Duration::from_micros(delay * 100));
+        player.seek(0.0, pixel_video::Tolerance::Exact);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut shown = None;
+        while shown.is_none() && Instant::now() < deadline {
+            player.take_frame(&mut |frame| shown = Some(frame_number(frame.bgra, frame.width, frame.height, frame.stride)));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(shown, Some(0), "seeking {} us after the decoder started", delay * 100);
+    }
+}
+
 fn a_fast_seek_lands_inside_the_trim() {
     let Some(clip) = barcode_clip() else { return };
     let mut hub = Hub::open(clip);
@@ -609,6 +626,7 @@ fn main() {
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),
+        ("a_seek_during_a_decode_shows_the_frame_it_asked_for", a_seek_during_a_decode_shows_the_frame_it_asked_for),
         ("a_fast_seek_lands_inside_the_trim", a_fast_seek_lands_inside_the_trim),
         ("edit_lists_choose_what_is_shown", edit_lists_choose_what_is_shown),
         #[cfg(target_os = "linux")]
