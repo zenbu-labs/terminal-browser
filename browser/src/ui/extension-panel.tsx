@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from "react";
-import { Box, Text, WebView } from "@zenbu-labs/pixel";
-import type { WebViewHandle } from "@zenbu-labs/pixel";
+import { useRef, useState } from "react";
+import { Box, ExtensionView, Text } from "@zenbu-labs/pixel";
+import type { ExtensionPage, Extensions } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
-import { HeadingText, ignoreContextMenu } from "./extension-popup";
+import { HeadingText } from "./extension-popup";
 import { sidePanelOrigin } from "./surface-origin";
 import type { SurfaceHeading } from "./surface-origin";
 import type { Theme } from "./theme";
-import type { ExtensionActions, ExtensionSidePanelView } from "./extension-types";
+import type { ExtensionActions } from "./extension-types";
 import type { ChromeLayout } from "./types";
 
 const DIVIDER_ACTIVE = [58, 96, 168, 255] as const;
@@ -14,57 +14,55 @@ const DIVIDER_GRIP = [118, 122, 132, 255] as const;
 
 type Rect = { x: number; y: number; width: number; height: number };
 
-export function SidePanels({
-  showing,
-  panels,
+export function SidePanel({
+  extensions,
+  panel,
   layout,
   theme,
   actions,
 }: {
-  showing: ExtensionSidePanelView | null;
-  panels: ExtensionSidePanelView[];
+  extensions: Extensions;
+  panel: ExtensionPage;
   layout: ChromeLayout;
   theme: Theme;
   actions: ExtensionActions;
 }) {
-  const visible = showing && layout.sidePanel ? layout.sidePanel : null;
-  const [pageUrls, setPageUrls] = useState<Record<string, string>>({});
-  const pageMoved = (key: string, url: string | null) =>
-    setPageUrls((urls) => {
-      if (urls[key] === (url ?? undefined)) return urls;
-      const { [key]: _previous, ...rest } = urls;
-      return url === null ? rest : { ...rest, [key]: url };
-    });
-  const lastRect = useRef<Rect | null>(null);
+  const [shown, setShown] = useState({ key: panel.key, url: panel.url });
+  const url = shown.key === panel.key ? shown.url : panel.url;
+  const visible = layout.sidePanel;
+  const lastRect = useRef<Rect>(layout.page);
   if (visible) lastRect.current = visible;
-  const rect = visible ?? lastRect.current ?? layout.page;
-  const rem = layout.rem;
-  const headerH = Math.round(rem * 1.9);
+  const rect = lastRect.current;
+  const { radius } = layout;
+  const headerH = Math.round(layout.rem * 1.9);
   return (
     <>
-      {visible && showing && (
+      {visible && (
         <PanelFrame
           rect={visible}
-          name={showing.name}
-          origin={sidePanelOrigin(pageUrls[showing.key] ?? showing.url, showing.extensionId)}
+          name={panel.name}
+          origin={sidePanelOrigin(url, panel.extensionId)}
           headerH={headerH}
           layout={layout}
           theme={theme}
           actions={actions}
         />
       )}
-      {panels.map((panel) => (
-        <PanelPage
-          key={panel.key}
-          panel={panel}
-          onUrl={(url) => pageMoved(panel.key, url)}
-          hidden={!visible || panel.key !== showing?.key}
-          rect={{ x: rect.x, y: rect.y + headerH, width: rect.width, height: Math.max(1, rect.height - headerH) }}
-          radius={layout.radius}
-          theme={theme}
-          actions={actions}
-        />
-      ))}
+      <ExtensionView
+        extensions={extensions}
+        page={panel}
+        hidden={!visible}
+        onOpenWindow={actions.openWindow}
+        onChange={(state) => setShown({ key: panel.key, url: state.url })}
+        style={{
+          position: "absolute",
+          inset: { top: rect.y + headerH, left: rect.x },
+          width: rect.width,
+          height: Math.max(1, rect.height - headerH),
+          background: theme.overlay,
+          cornerRadius: { topLeft: 0, topRight: 0, bottomLeft: radius, bottomRight: radius },
+        }}
+      />
       {visible && <PanelDivider rect={visible} layout={layout} actions={actions} />}
     </>
   );
@@ -169,55 +167,6 @@ function PanelFrame({
         </Box>
       </Box>
     </>
-  );
-}
-
-function PanelPage({
-  panel,
-  onUrl,
-  hidden,
-  rect,
-  radius,
-  theme,
-  actions,
-}: {
-  panel: ExtensionSidePanelView;
-  onUrl: (url: string | null) => void;
-  hidden: boolean;
-  rect: Rect;
-  radius: number;
-  theme: Theme;
-  actions: ExtensionActions;
-}) {
-  const view = useRef<WebViewHandle>(null);
-  useEffect(() => {
-    if (view.current) actions.sidePanelMounted(panel.key, view.current);
-    return () => onUrl(null);
-  }, [panel.key]);
-  useEffect(() => {
-    if (hidden) return;
-    const timer = setTimeout(() => view.current?.recording.invalidate(), 150);
-    return () => clearTimeout(timer);
-  }, [hidden, rect.width, rect.height]);
-  return (
-    <WebView
-      ref={view}
-      src={panel.url}
-      hidden={hidden}
-      autoFocus={false}
-      devtools={false}
-      onOpenWindow={actions.openWindow}
-      onContextMenu={ignoreContextMenu}
-      onChange={(state) => onUrl(state.url)}
-      style={{
-        position: "absolute",
-        inset: { top: rect.y, left: rect.x },
-        width: rect.width,
-        height: rect.height,
-        background: theme.overlay,
-        cornerRadius: { topLeft: 0, topRight: 0, bottomLeft: radius, bottomRight: radius },
-      }}
-    />
   );
 }
 

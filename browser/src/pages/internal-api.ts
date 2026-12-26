@@ -3,7 +3,7 @@ export const INTERNAL_API = {
     "list",
     "setEnabled",
     "remove",
-    "setPinned",
+    "setOnToolbar",
     "loadUnpacked",
     "reload",
     "clearErrors",

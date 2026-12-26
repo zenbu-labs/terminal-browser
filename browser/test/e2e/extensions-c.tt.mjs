@@ -318,10 +318,11 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     popup = await openPopup();
     await pause();
     await browser.clickInPage(popupUrl, "Web popup window", { x: popup.x0, y: popup.y0 });
-    card = await waitForColorBox(term, WEB_CARD, "the web page in a popup window");
+    await waitForColorBox(term, WEB_CARD, "the web page in a popup window");
     await screen.node(/^localhost/);
     await screen.node(":" + new URL(web.url("/")).port + "/card");
     await pause(PAUSE_MS * 2);
+    card = await colorBox(term, WEB_CARD);
     await term.click({ x: card.x1 - 18, y: card.y0 - 22 });
     await waitForNoColor(term, WEB_CARD, "the card's close button to close it");
     await pause();

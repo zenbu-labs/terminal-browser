@@ -13,11 +13,15 @@ import { nextZoom, zoomHosts } from "./zoom";
 import { browserHost } from "./provider";
 import { connect, methods, type Command, type Event, type Frame, type Layer, type PageArgs } from "./protocol";
 import type { TerminalTheme } from "./session";
+import type { ExtensionController } from "../extensions/create";
+import { APP_METHODS, APP_NOTICES, ENGINE_METHODS } from "../extensions/link";
+import type { EngineCalls } from "../extensions/link";
 
 export interface Options {
   theme: TerminalTheme | null;
   navigationPrefix?: string;
   openWindow?: OpenWindowPolicy;
+  extensions?: ExtensionController;
   onExternalNavigation?(url: string): void;
   onError?(error: Error): void;
 }
@@ -36,7 +40,7 @@ function launch() {
   const support = browserSupport({ sandbox });
   if (!support.available) throw new Error(support.message);
   const args: string[] = [];
-  if (!sandbox) args.push("--no-sandbox");
+  if (!sandbox) args.push("--no-sandbox", "--enable-sandbox");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
     args.push("--ozone-platform=headless", "--screen-info={8192x8192}");
   const binding = requireBinding();
@@ -89,7 +93,25 @@ function launch() {
     }
   }
 
+  let extensions: ExtensionController | null = null;
+  function startExtensions(controller: ExtensionController) {
+    if (extensions === controller) return;
+    // fixme: placeholder copy
+    if (extensions) throw new Error("Pages in one app have to share their createExtensions() object.");
+    extensions = controller;
+    void link.request(0, { type: "startExtensions", records: controller.records.list(), options: controller.engineOptions }).catch((error) => {
+      controller.error("", String(error));
+    });
+    controller.connect(Object.fromEntries(
+      ENGINE_METHODS.map((method) => [method, (...args: unknown[]) => link.request(0, { type: "extensions", method, args })]),
+    ) as unknown as EngineCalls);
+  }
+
   const link = connect<Event, Command>(stream, (id, event) => {
+    if (event.type === "extensions") {
+      if (!extensions || ![...APP_METHODS, ...APP_NOTICES].includes(event.method)) return;
+      return Reflect.apply(extensions[event.method], extensions, event.args);
+    }
     if (event.type === "frame") present(id, event.frame);
     return views.get(id)?.event(event);
   }, error => {
@@ -99,6 +121,7 @@ function launch() {
     if (shared?.views === views) shared = undefined;
     for (const view of views.values()) view.error(error);
     views.clear();
+    extensions?.connect(null);
   });
   let idle: NodeJS.Timeout | undefined;
   function retire() {
@@ -110,7 +133,7 @@ function launch() {
     }, 10000).unref();
   }
   retire();
-  return { views, link, retire };
+  return { views, link, retire, startExtensions };
 }
 
 function browser() {
@@ -140,7 +163,8 @@ export function zoomPagesByHost(hosts: Iterable<Page>, ratio: number) {
 export function createPage(...args: [...PageArgs, Options]): Page {
   const [layout, options, hooks] = args;
   if (browserHost) return new browserHost.PageHost(layout, options);
-  const { views, link, retire } = browser();
+  const { views, link, retire, startExtensions } = browser();
+  if (hooks.extensions) startExtensions(hooks.extensions);
   const id = ++nextView;
   const send = (command: Command) => link.send(id, command);
   const layers: View["layers"] = {};
@@ -224,6 +248,7 @@ export function createPage(...args: [...PageArgs, Options]): Page {
     setVisible: (...args) => call("setVisible", ...args),
     setTerminalVisible: (...args) => call("setTerminalVisible", ...args),
     resize: (...args) => call("resize", ...args),
+    place: (...args) => call("place", ...args),
     inspect: (...args) => call("inspect", ...args),
     find: (...args) => call("find", ...args),
     findNext: (...args) => call("findNext", ...args),

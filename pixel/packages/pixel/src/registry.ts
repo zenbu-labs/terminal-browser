@@ -8,10 +8,12 @@ import { browserHost } from "./web/provider";
 import type { PageHost } from "./web/host";
 import type { PageInput } from "./web/input";
 import type { TerminalTheme } from "./web/session";
+import type { WindowId } from "./extensions/types";
 
 export interface ViewEntry {
   host: Page | null;
   handle: object | null;
+  windowId: WindowId | null;
   devtoolsEnabled: boolean;
   externalDevtools: boolean;
   externalDevtoolsAction: ((action: "close" | "dock-bottom" | "dock-right") => void) | null;
@@ -40,6 +42,9 @@ export class ViewRegistry {
   });
   readonly colors: Store<TerminalColors>;
   pageZoom = 1;
+  readonly focusedWindow: Store<WindowId | null> = createStore<WindowId | null>(null);
+  private windowId: WindowId | null = null;
+  private terminalFocused = true;
 
   constructor(
     readonly root: PixelRoot,
@@ -52,11 +57,19 @@ export class ViewRegistry {
 
   register(entry: ViewEntry) {
     this.views.add(entry);
+    if (this.windowId === null) this.useWindow(entry.windowId);
+  }
+
+  private useWindow(id: WindowId | null) {
+    this.windowId = id;
+    this.focusedWindow.set(this.terminalFocused ? id : null);
   }
 
   unregister(entry: ViewEntry) {
     this.views.delete(entry);
     if (this.focused === entry) this.focused = null;
+    const windows = [...this.views].map((view) => view.windowId).filter((id) => id !== null);
+    if (this.windowId !== null && !windows.includes(this.windowId)) this.useWindow(windows.at(-1) ?? null);
   }
 
   *localHosts(): Iterable<PageHost> {
@@ -73,6 +86,7 @@ export class ViewRegistry {
       this.setActive(this.focused, false);
       this.focused = entry;
     }
+    if (entry.windowId !== null && entry.windowId !== this.windowId) this.useWindow(entry.windowId);
     const host = entry.host;
     if (!host) return;
     if (target === "devtools") host.focusDevtools();
@@ -165,6 +179,8 @@ export class ViewRegistry {
 
   handleTerminalFocus(focused: boolean) {
     this.setActive(this.focused, focused);
+    this.terminalFocused = focused;
+    this.useWindow(this.windowId);
   }
 
   private clipboardKeys(

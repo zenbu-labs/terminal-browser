@@ -9,6 +9,7 @@ import {
 } from "./browser-session";
 import type { DownloadProgress, PermissionCheck, PermissionGate, PermissionRequest, ProxySetting } from "./browser-session";
 import { cursorShapeFor } from "./cursor";
+import type { AttachedView, Placement } from "../extensions/link";
 import { PageDialogs } from "./dialogs";
 import type { DialogHandler } from "./dialogs";
 import { DevtoolsWindow } from "./devtools";
@@ -85,6 +86,17 @@ export interface HostOptions {
   clipboardRead: boolean;
   proxy: ProxySetting | null;
   browserWindowOptions: BrowserWindowOptions;
+  placement?: Placement | null;
+}
+
+interface ExtensionEngine {
+  attach(host: PageHost, placement: Placement): AttachedView;
+}
+
+let extensionEngine: ExtensionEngine | null = null;
+
+export function provideExtensionEngine(engine: ExtensionEngine) {
+  extensionEngine = engine;
 }
 
 export class PageHost {
@@ -133,6 +145,8 @@ export class PageHost {
   private closeRequest: Promise<boolean> | null = null;
   private resolveClose: ((closed: boolean) => void) | null = null;
   private readonly popups: PopupWindow[] = [];
+  private readonly extensionView: AttachedView | null;
+  private firstLoad: { url: string } | null = null;
   onPopupChange: (() => void) | null = null;
   get popup(): PopupWindow | null {
     return this.popups[this.popups.length - 1] ?? null;
@@ -270,12 +284,39 @@ export class PageHost {
     this.window.webContents.on("devtools-closed", () => {
       void this.emulateColorScheme().catch(() => {});
     });
-    if (proxied) {
-      void proxied.catch(() => {}).then(() => {
-        if (!this.window.isDestroyed()) void this.window.loadURL(options.url);
-      });
+    this.extensionView = this.attachExtensions(options);
+    const before = [proxied, this.extensionView?.ready].filter((wait) => wait != null);
+    if (before.length === 0) {
+      void this.window.loadURL(options.url);
+      return;
     }
-    else void this.window.loadURL(options.url);
+    this.firstLoad = { url: options.url };
+    void Promise.allSettled(before).then(() => {
+      const first = this.firstLoad;
+      this.firstLoad = null;
+      if (first && !this.window.isDestroyed()) void this.window.loadURL(this.rewrite(first.url)).catch(() => {});
+    });
+  }
+
+  private attachExtensions({ placement, browserWindowOptions }: HostOptions): AttachedView | null {
+    if (!placement) return null;
+    // fixme: placeholder copy
+    if (browserWindowOptions.webPreferences?.partition) throw new Error("A page with a partition cannot run extensions.");
+    // fixme: placeholder copy
+    if (!extensionEngine) throw new Error("extensions has to come from createExtensions() in this app.");
+    return extensionEngine.attach(this, placement);
+  }
+
+  private rewrite(url: string): string {
+    return this.extensionView?.rewrite(url) ?? url;
+  }
+
+  place(placement: Placement) {
+    this.extensionView?.place(placement);
+  }
+
+  cssSize(): { width: number; height: number } {
+    return cssSize(this.layout.width, this.layout.height, this.layout.scale);
   }
 
   get closed(): boolean {
@@ -374,9 +415,14 @@ export class PageHost {
     if (!options?.keepFrame) this.surfaces?.page.clear();
     const size = this.contentSize(layout);
     this.window.setContentSize(size.width, size.height, false);
+    this.extensionView?.resized();
   }
 
   navigate(url: string) {
+    if (this.firstLoad) {
+      this.firstLoad = { url };
+      return;
+    }
     this.unload({ kind: "navigate", url });
   }
 
@@ -412,7 +458,7 @@ export class PageHost {
     const contents = this.window.webContents;
     switch (action.kind) {
       case "navigate":
-        contents.loadURL(action.url).catch(() => {});
+        contents.loadURL(this.rewrite(action.url)).catch(() => {});
         return;
       case "back":
         contents.navigationHistory.goBack();
@@ -748,8 +794,10 @@ export class PageHost {
   }
 
   private updateState(update: Partial<WebViewState>) {
+    const previous = this.state;
     this.state = { ...this.state, ...update };
     this.onState?.(this.state);
+    this.extensionView?.stateChanged(previous);
   }
 
   private quitLink(url: string): boolean {

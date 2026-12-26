@@ -119,7 +119,7 @@ class Browser {
     this.box = sandbox({
       TERMINAL_BROWSER_NATIVE_MESSAGING_HOSTS: this.hostDir,
       TERMINAL_BROWSER_NOTIFICATIONS: process.env.E_NOTIFICATIONS ?? "toast",
-      TERMINAL_BROWSER_SILENT_SPEECH: "1",
+      PIXEL_SILENT_SPEECH: "1",
     });
     this.socket = screenSocketPath();
     this.term = this.box.open(launch, args, { env: { PIXEL_SCREEN_SOCKET: this.socket } });

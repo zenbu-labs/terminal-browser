@@ -5,9 +5,7 @@ import { build } from "esbuild";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const preloads = [
-  ["src/extensions/preload.ts", "extension-preload.js"],
   ["src/pages/internal-preload.ts", "internal-preload.js"],
-  ["src/extensions/webstore-preload.ts", "chrome-web-store-preload.js"],
 ];
 const pageScripts = ["extensions"];
 const outDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(root, "dist");

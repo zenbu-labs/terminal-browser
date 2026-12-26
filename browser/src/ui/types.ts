@@ -2,9 +2,11 @@ import type { RefObject } from "react";
 import type {
   DialogAnswer,
   DialogRequest,
+  DescriptionRun,
   DialogType,
   DownloadProgress,
   DragEvent,
+  Extensions,
   MediaCapture,
   OpenWindowDecision,
   PermissionCheck,
@@ -12,6 +14,7 @@ import type {
   PermissionRequest,
   PointerEvent,
   Page,
+  ViewTab,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
@@ -19,7 +22,6 @@ import type {
 } from "@zenbu-labs/pixel";
 import type { RecordActions } from "../record/types";
 import type { ImportFailure } from "../import";
-import type { DescriptionRun } from "../extensions/omnibox-xml";
 import type { BrowsingDataKind } from "../session/browsing-data";
 import type { IconName } from "./icons";
 import type { ExtensionActions } from "./extension-types";
@@ -279,6 +281,8 @@ export interface TabView {
   proxy: string | null;
   preload: string | null;
   clipboardRead: boolean;
+  extensions: Extensions | null;
+  tab: ViewTab | null;
   transparent: boolean;
 }
 

@@ -35,7 +35,7 @@ test("the side panel names where a web page comes from, and nothing for the exte
 });
 
 test("a popup window shows a web page's address instead of the title the page chose", () => {
-  const created = { extensionId: ID, extensionName: "Origin Check", showsLocation: false };
+  const created = { extensionId: ID, extensionName: "Origin Check", showsAddress: false };
   assert.deepEqual(popupWindowHeading("https://evil.example/fake-signin", "Sign in – Google Accounts", created), web("", "evil.example", "/fake-signin"));
   assert.deepEqual(popupWindowHeading(`chrome-extension://${ID}/window.html`, "Settings", created), text("Settings"));
   assert.deepEqual(popupWindowHeading("about:blank", "", created), text(""));
@@ -43,7 +43,7 @@ test("a popup window shows a web page's address instead of the title the page ch
 });
 
 test("an auth popup shows the address, or the extension's name on its own pages", () => {
-  const auth = { extensionId: ID, extensionName: "Origin Check", showsLocation: true };
+  const auth = { extensionId: ID, extensionName: "Origin Check", showsAddress: true };
   assert.deepEqual(popupWindowHeading("https://evil.example/fake-signin?x=1", "Sign in", auth), web("", "evil.example", "/fake-signin?x=1"));
   assert.deepEqual(popupWindowHeading("http://127.0.0.1:8931/fake-signin.html", "", auth), web("", "127.0.0.1", ":8931/fake-signin.html"));
   assert.deepEqual(popupWindowHeading(`chrome-extension://${ID}/done.html`, "Done", auth), text("Origin Check"));

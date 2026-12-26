@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Box, Image, Text, useRect } from "@zenbu-labs/pixel";
-import type { NodeHandle, PointerEvent, Rgba } from "@zenbu-labs/pixel";
+import type { ExtensionAction, NodeHandle, PointerEvent, Rgba } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import { withAlpha } from "./theme";
 import type { Theme } from "./theme";
-import type { ExtensionActions, ExtensionsView, ToolbarAction } from "./extension-types";
+import type { ExtensionActions, ExtensionsView } from "./extension-types";
 
 function setRef(ref: RefObject<NodeHandle | null>, node: NodeHandle | null) {
   (ref as { current: NodeHandle | null }).current = node;
@@ -14,15 +14,15 @@ function setRef(ref: RefObject<NodeHandle | null>, node: NodeHandle | null) {
 const slot = (rem: number) => rem * 1.5;
 const gap = (rem: number) => rem * 0.25;
 
-export function toolbarActions(view: ExtensionsView | null, rem: number, room: number): { shown: ToolbarAction[]; width: number } {
+export function toolbarActions(view: ExtensionsView | null, rem: number, room: number): { shown: ExtensionAction[]; width: number } {
   if (!view || !view.onToolbar || view.actions.length === 0) return { shown: [], width: 0 };
   const step = slot(rem) + gap(rem);
   const fits = Math.max(0, Math.floor((room - step) / step));
-  const wanted = view.actions.filter((action) => action.pinned || action.extensionId === view.popup?.extensionId);
+  const wanted = view.actions.filter((action) => action.onToolbar || action.id === view.popup?.extensionId);
   const shown = wanted.slice(0, fits);
   const popupId = view.popup?.extensionId;
-  if (popupId && fits > 0 && !shown.some((action) => action.extensionId === popupId)) {
-    shown[shown.length - 1] = wanted.find((action) => action.extensionId === popupId)!;
+  if (popupId && fits > 0 && !shown.some((action) => action.id === popupId)) {
+    shown[shown.length - 1] = wanted.find((action) => action.id === popupId)!;
   }
   return { shown, width: (shown.length + 1) * step };
 }
@@ -44,7 +44,7 @@ export function ExtensionToolbar({
   theme,
 }: {
   view: ExtensionsView;
-  shown: ToolbarAction[];
+  shown: ExtensionAction[];
   actions: ExtensionActions;
   anchor: RefObject<NodeHandle | null>;
   puzzle: RefObject<NodeHandle | null>;
@@ -53,15 +53,15 @@ export function ExtensionToolbar({
   theme: Theme;
 }) {
   const popupId = view.popup?.extensionId ?? null;
-  const anchoredToIcon = shown.some((action) => action.extensionId === popupId);
+  const anchoredToIcon = shown.some((action) => action.id === popupId);
   return (
     <Box style={{ alignItems: "center", gap: gap(rem), flexShrink: 0 }}>
       {shown.map((action) => (
         <ActionButton
-          key={action.extensionId}
+          key={action.id}
           action={action}
-          open={action.extensionId === popupId}
-          anchor={action.extensionId === popupId ? anchor : null}
+          open={action.id === popupId}
+          anchor={action.id === popupId ? anchor : null}
           actions={actions}
           onTooltip={onTooltip}
           rem={rem}
@@ -99,7 +99,7 @@ function ActionButton({
   rem,
   theme,
 }: {
-  action: ToolbarAction;
+  action: ExtensionAction;
   open: boolean;
   anchor: RefObject<NodeHandle | null> | null;
   actions: ExtensionActions;
@@ -126,13 +126,13 @@ function ActionButton({
   const onPointer = (event: PointerEvent) => {
     if (event.kind === "down" && event.button === "right" && rect) {
       tooltip.cancel();
-      actions.contextMenu(action.extensionId, rect.x, rect.y + rect.height + rem * 0.25);
+      actions.contextMenu(action.id, rect.x, rect.y + rect.height + rem * 0.25);
       return;
     }
     const inside = event.x >= 0 && event.y >= 0 && event.x <= size && event.y <= size;
     if (event.kind === "up" && event.button === "left" && inside && action.enabled) {
       tooltip.cancel();
-      actions.click(action.extensionId);
+      actions.click(action.id);
     }
   };
   return (
@@ -201,7 +201,7 @@ function Badge({
   size,
   rem,
 }: {
-  badge: NonNullable<ToolbarAction["badge"]>;
+  badge: NonNullable<ExtensionAction["badge"]>;
   size: number;
   rem: number;
 }) {

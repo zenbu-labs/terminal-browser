@@ -26,9 +26,6 @@ importers:
       pele:
         specifier: 1.12.0
         version: 1.12.0
-      re2js:
-        specifier: 2.9.1
-        version: 2.9.1
       react:
         specifier: ~19.2.0
         version: 19.2.9
@@ -437,10 +434,19 @@ importers:
 
   pixel/packages/pixel:
     dependencies:
+      re2js:
+        specifier: 2.9.1
+        version: 2.9.1
       react-reconciler:
         specifier: ~0.33.0
         version: 0.33.0(react@19.2.9)
+      tldts:
+        specifier: 7.4.19
+        version: 7.4.19
     devDependencies:
+      '@types/chrome':
+        specifier: 0.1.24
+        version: 0.1.24
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
@@ -450,6 +456,9 @@ importers:
       '@types/react-reconciler':
         specifier: ~0.33.0
         version: 0.33.1(@types/react@19.2.18)
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
       react:
         specifier: ~19.2.0
         version: 19.2.9
@@ -472,12 +481,12 @@ importers:
 
   shared:
     dependencies:
+      '@zenbu-labs/pixel':
+        specifier: workspace:*
+        version: link:../pixel/packages/pixel
       drizzle-orm:
         specifier: ^0.44.5
         version: 0.44.7(@opentelemetry/api@1.10.0)(@types/better-sqlite3@7.6.13)(better-sqlite3@12.11.1)
-      tldts:
-        specifier: ^7.4.19
-        version: 7.4.19
       zod:
         specifier: ^4.4.3
         version: 4.4.3
@@ -485,9 +494,6 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
-      '@zenbu-labs/pixel':
-        specifier: workspace:*
-        version: link:../pixel/packages/pixel
       drizzle-kit:
         specifier: 0.31.5
         version: 0.31.5

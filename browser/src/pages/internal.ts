@@ -5,7 +5,7 @@ import { app, ipcMain, session as electronSession, webContents as allWebContents
 import type { IpcMainInvokeEvent, WebContents } from "electron";
 
 import { canonicalUrl } from "../canonical-url";
-import { hadRecentInput } from "../extensions/user-activation";
+import { hadRecentInput } from "./user-activation";
 import { INTERNAL_API, INTERNAL_CHANGED_CHANNEL, internalChannel } from "./internal-api";
 import type { InternalHost } from "./internal-api";
 

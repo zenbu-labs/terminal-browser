@@ -10,7 +10,12 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "jsx": "react-jsx",
-    "types": ["node"]
+    "types": [
+      "node",
+      "chrome"
+    ]
   },
-  "include": ["src"]
+  "include": [
+    "src"
+  ]
 }

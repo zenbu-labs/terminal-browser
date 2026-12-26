@@ -157,18 +157,18 @@ class Browser {
 const STORE = "https://chromewebstore.google.com";
 const STORE_DETAIL = "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh";
 
-const shared = createRequire(import.meta.url)("../../../shared/dist/index.js");
+const require = createRequire(import.meta.url);
+const PIXEL = "../../../pixel/packages/pixel";
+const { readZipFile } = require(`${PIXEL}/dist/extensions/crx.js`);
+const { asManifest, grantedByInstall, pickIcon } = require(`${PIXEL}/dist/extensions/manifest.js`);
+const { fetchStorePackage } = require(`${PIXEL}/dist/extensions/package.js`);
 
 const DARK_READER = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
 const REACT_TOOLS = "fmkadmapgofadopljbjfkapdkoienihi";
 const TRANSLATE = "aapbdbdomjkkjkaonfhkkikfgjllcleb";
 const REMOVED_FROM_STORE = "bcjindcccaagfpapjjmafapmmgkkhgoa";
-const OLD_CRX = path.resolve(import.meta.dirname, "../../../shared/test/fixtures/json-formatter.crx");
+const OLD_CRX = path.resolve(import.meta.dirname, PIXEL, "test/extension-fixtures/json-formatter.crx");
 const EXTENSIONS_PAGE = "terminal-browser://extensions";
-
-async function storePackage(id) {
-  return shared.fetchStorePackage(id);
-}
 
 function databaseOf(home) {
   const data = path.join(home, ".local", "share");
@@ -182,7 +182,7 @@ function write(file, value) {
 }
 
 function grantsFor(pkg) {
-  const granted = shared.grantedByInstall(shared.asManifest(pkg.manifest));
+  const granted = grantedByInstall(asManifest(pkg.manifest));
   return { api: granted.api, explicit_host: granted.hosts, scriptable_host: granted.scriptableHosts };
 }
 
@@ -191,12 +191,12 @@ async function fakeChrome(home) {
   write(path.join(root, "Local State"), { profile: { info_cache: { Default: { name: "Personal" } }, profiles_order: ["Default"] } });
   const settings = {};
   const add = async (id, { enabled = true, granted = null, name = null } = {}) => {
-    const pkg = name ? null : await storePackage(id);
+    const pkg = name ? null : await fetchStorePackage(id);
     const manifest = pkg ? { name: pkg.name, version: pkg.version, manifest_version: 3, icons: pkg.manifest.icons } : { name, version: "1.0", manifest_version: 3 };
     const dir = path.join(root, "Default", "Extensions", id, `${manifest.version}_0`);
     write(path.join(dir, "manifest.json"), manifest);
-    const icon = pkg && shared.pickIcon(pkg.manifest.icons, 48);
-    if (icon) write(path.join(dir, icon.replace(/^\//, "")), shared.readZipFile(pkg.archive, icon.replace(/^\//, "")));
+    const icon = pkg && pickIcon(pkg.manifest.icons, 48);
+    if (icon) write(path.join(dir, icon.replace(/^\//, "")), readZipFile(pkg.archive, icon.replace(/^\//, "")));
     settings[id] = {
       location: 1,
       from_webstore: true,
@@ -304,7 +304,7 @@ test("the Chrome Web Store installs Dark Reader after the user accepts our promp
     await browser.clickNode("Add extension");
     await screen.nodeGone('Add "Dark Reader"?');
     await until(async () => (await browser.cli(["list", "--json"])).includes('"name": "Dark Reader"'), "Dark Reader installed", 30000);
-    expect(await browser.cli(["list"])).toMatch(/Dark Reader\s+4\.\d+\.\d+\s+enabled\s+yes\s+webstore/);
+    expect(await browser.cli(["list"])).toMatch(/Dark Reader\s+4\.\d+\.\d+\s+enabled\s+yes\s+store/);
     await pause(PAUSE_MS * 3);
 
     await term.press("ctrl+t");
@@ -331,7 +331,7 @@ test("an update that asks for more turns the extension off until the user approv
   const { term, screen } = browser;
   try {
     await browser.ready();
-    const pkg = await storePackage(DARK_READER);
+    const pkg = await fetchStorePackage(DARK_READER);
     const older = path.join(browser.box.dir, "dark-reader-4.9.0");
     write(path.join(older, "manifest.json"), {
       manifest_version: 3,
@@ -342,7 +342,7 @@ test("an update that asks for more turns the extension off until the user approv
     });
     await browser.cli(["load", older]);
     const db = new DatabaseSync(databaseOf(browser.term.home));
-    db.prepare("UPDATE extensions SET source = 'webstore' WHERE id = ?").run(DARK_READER);
+    db.prepare("UPDATE extensions SET record = json_set(record, '$.source', 'store') WHERE id = ?").run(DARK_READER);
     db.close();
 
     await openExtensionsPage(browser);
@@ -424,7 +424,7 @@ test("extensions import from another browser's profile with per-row outcomes", a
     const state = (id) => states.find((entry) => entry.id === id);
     expect(state(DARK_READER).enabled).toBe(true);
     expect(state(TRANSLATE).disabledReason).toBe("user");
-    expect(state(REACT_TOOLS).disabledReason).toBe("permissions_increase");
+    expect(state(REACT_TOOLS).disabledReason).toBe("permissions");
     expect(state(REMOVED_FROM_STORE)).toBe(undefined);
 
     await browser.clickInPage(page, "Needs approval");

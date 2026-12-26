@@ -45,11 +45,11 @@ export function sidePanelOrigin(url: string, extensionId: string): SurfaceHeadin
 export function popupWindowHeading(
   url: string,
   title: string,
-  popup: { extensionId: string; extensionName: string; showsLocation: boolean },
+  popup: { extensionId: string; extensionName: string; showsAddress: boolean },
 ): SurfaceHeading {
   const location = webLocation(url, true);
   if (location) return { kind: "web", location };
-  if (ownPage(url, popup.extensionId)) return { kind: "text", text: popup.showsLocation ? popup.extensionName : title };
-  if (blank(url) && !popup.showsLocation) return { kind: "text", text: title };
+  if (ownPage(url, popup.extensionId)) return { kind: "text", text: popup.showsAddress ? popup.extensionName : title };
+  if (blank(url) && !popup.showsAddress) return { kind: "text", text: title };
   return { kind: "text", text: displayUrl(url) };
 }

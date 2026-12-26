@@ -7,6 +7,10 @@ import { zoomHosts } from "./zoom";
 import { PageHost } from "./host";
 import { clearFavicons } from "./favicon";
 import { flushSessions, installEmbedderApi, uninstallEmbedderApi } from "./session";
+import { APP_METHODS, APP_NOTICES, ENGINE_METHODS } from "../extensions/link";
+import type { AppCalls, EngineCalls, EngineOptions } from "../extensions/link";
+import { ReplicaRecords } from "../extensions/records";
+import type { StoredExtension } from "../extensions/records";
 import { connect, methods, type Command, type Create, type Event, type Layer } from "./protocol";
 
 const binding = requireBinding();
@@ -60,7 +64,7 @@ function create(view: number, config: Create) {
   host.onDevtoolsChange = () => send({ type: "tools", open: !!host.devtools });
   host.onPopupChange = () => send({ type: "popup", state: host.popup?.state });
   host.onDevtoolsAction = action => send({ type: "callback", name: "onDevtoolsAction", args: [action] });
-  host.onContextMenu = params => send({ type: "callback", name: "onContextMenu", args: [params] });
+  host.onContextMenu = params => send({ type: "callback", name: "onContextMenu", args: [{ ...params, frame: undefined }] });
   host.onDownload = progress => send({ type: "callback", name: "onDownload", args: [progress] });
   host.onQuit = () => send({ type: "callback", name: "onQuit", args: [] });
   host.onDialog = request => link.request(view, { type: "callback", name: "onDialog", args: [request] });
@@ -78,6 +82,17 @@ function create(view: number, config: Create) {
   return layer;
 }
 
+let extensions: EngineCalls | null = null;
+
+function startExtensions(records: StoredExtension[], options: EngineOptions) {
+  const app = Object.fromEntries([
+    ...APP_METHODS.map((method) => [method, (...args: unknown[]) => link.request(0, { type: "extensions", method, args })]),
+    ...APP_NOTICES.map((method) => [method, (...args: unknown[]) => link.send(0, { type: "extensions", method, args })]),
+  ]) as unknown as AppCalls;
+  const { startEngine } = require("../extensions/engine") as typeof import("../extensions/engine");
+  extensions = startEngine(app, new ReplicaRecords(records, (id, change) => app.updateRecord(id, change)), options);
+}
+
 const layers = new Map<number, ReturnType<typeof create>>();
 function handle(view: number, command: Command): unknown {
   switch (command.type) {
@@ -85,6 +100,10 @@ function handle(view: number, command: Command): unknown {
       return zoomHosts(command.ids.flatMap(id => views.get(id)?.host ?? []), command.ratio);
     case "clipboard": return clipboard.readText();
     case "clearFavicons": return clearFavicons();
+    case "startExtensions": return startExtensions(command.records, command.options);
+    case "extensions":
+      if (extensions && ENGINE_METHODS.includes(command.method)) return Reflect.apply(extensions[command.method], extensions, command.args);
+      return;
     case "create": layers.set(view, create(view, command.config)); return;
     case "theme": {
       const page = views.get(view);

@@ -9,7 +9,7 @@ const electron = require("./fake-electron.js");
 const { CALLS_WITHOUT_USER_ACTIVATION, PAGE_NOTIFY_MS, allowedInternalCall, guardInternalNavigation, installInternalApi, internalHostOf, isInternalUrl, pageNotifier } = require("../dist/pages/internal.js");
 const { servePages } = require("../dist/pages/scheme.js");
 const { INTERNAL_API, internalChannel } = require("../dist/pages/internal-api.js");
-const { listenForUserActivation } = require("../dist/extensions/user-activation.js");
+const { listenForUserActivation } = require("../dist/pages/user-activation.js");
 
 const tabs = new Set();
 const isTab = (contents) => tabs.has(contents);
@@ -71,7 +71,7 @@ test("the API only answers internal pages in the browsing session", async () => 
 });
 
 const MUTATING = {
-  extensions: ["setEnabled", "remove", "setPinned", "loadUnpacked", "reload", "clearErrors", "setErrorCollection", "setUserScriptsAllowed", "openUrl", "setDeveloperMode", "setShortcut", "update", "importStart"],
+  extensions: ["setEnabled", "remove", "setOnToolbar", "loadUnpacked", "reload", "clearErrors", "setErrorCollection", "setUserScriptsAllowed", "openUrl", "setDeveloperMode", "setShortcut", "update", "importStart"],
 };
 
 test("every call that changes something needs the user's input in the page, reads don't", async () => {

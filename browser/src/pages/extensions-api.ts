@@ -3,15 +3,16 @@ import os from "node:os";
 import path from "node:path";
 
 import type { WebContents } from "electron";
-import { extensionsDeveloperMode, getExtension, listExtensions, readManifestFile, setExtensionsDeveloperMode } from "shared";
+import { isExtensionId } from "@zenbu-labs/pixel";
+import type { ExtensionInfo } from "@zenbu-labs/pixel";
+import { extensionsDeveloperMode, setExtensionsDeveloperMode } from "shared";
 
-import type { ExtensionSummary } from "../extensions/manage";
-import { asManifest, manifestAction, pickIcon, resolveExtensionPath } from "../extensions/manifest";
-import { extensionService } from "../extensions/service";
-import { WEBSTORE_ORIGIN } from "../extensions/webstore";
 import { canonicalUrl, extensionIdOfUrl } from "../canonical-url";
+import { browserExtensions, extensionImporter, tabOfContents } from "../extensions";
 import type { InternalHandlers } from "./internal";
+import { notifyPages } from "./internal";
 
+const WEBSTORE_ORIGIN = "https://chromewebstore.google.com";
 const ICON_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -35,20 +36,6 @@ function startImport(contents: WebContents, browser: string, profile: string, id
     });
   }
   importsStarted.set(contents, { browser, profile, ids: new Set(ids) });
-}
-
-function iconDataUrl(summary: ExtensionSummary): string | null {
-  let file = summary.icon;
-  if (!file) {
-    try {
-      const manifest = asManifest(readManifestFile(summary.path));
-      const relative = pickIcon(manifest.icons, 48) ?? pickIcon(manifestAction(manifest)?.default_icon, 48);
-      file = relative ? resolveExtensionPath(summary.path, relative) : null;
-    } catch {
-      file = null;
-    }
-  }
-  return file ? fileDataUrl(file) : null;
 }
 
 function fileDataUrl(file: string): string | null {
@@ -85,7 +72,7 @@ function directorySize(dir: string): number {
   return total;
 }
 
-function cachedSize(summary: ExtensionSummary): number {
+function cachedSize(summary: ExtensionInfo): number {
   const key = `${summary.path}@${summary.version}`;
   let size = sizes.get(key);
   if (size === undefined) {
@@ -124,48 +111,36 @@ function completePath(partial: string): string[] {
     .slice(0, MAX_COMPLETIONS);
 }
 
-function commandsOf(summary: ExtensionSummary) {
-  const service = extensionService();
-  const record = getExtension(summary.id);
-  if (!record) return [];
-  try {
-    const manifest = service.get(summary.id)?.manifest ?? asManifest(readManifestFile(summary.path));
-    return service.commands.list(manifest, record);
-  } catch {
-    return [];
-  }
+function visibleErrors({ loadError, errors }: ExtensionInfo): string[] {
+  return [...(loadError ? [loadError] : []), ...(extensionsDeveloperMode() ? errors : [])];
 }
 
 function asId(value: unknown): string {
   // fixme: placeholder copy
-  if (typeof value !== "string" || !/^[a-p]{32}$/.test(value)) throw new Error("Invalid extension id");
+  if (typeof value !== "string" || !isExtensionId(value)) throw new Error("Invalid extension id");
   return value;
 }
 
 export function extensionsHandlers(): InternalHandlers["extensions"] {
-  const service = extensionService();
-  const { manager, importer } = service;
+  const extensions = browserExtensions();
+  const importer = extensionImporter();
   return {
     list: () => ({
       developerMode: extensionsDeveloperMode(),
-      extensions: manager.summaries().map((summary) => ({
-        ...summary,
-        icon: iconDataUrl(summary),
-        size: cachedSize(summary),
-        path: contractHome(summary.path),
-        commands: commandsOf(summary),
+      extensions: extensions.list().map((extension) => ({
+        ...extension,
+        icon: extension.icon ? fileDataUrl(extension.icon) : null,
+        size: cachedSize(extension),
+        path: contractHome(extension.path),
+        errors: visibleErrors(extension),
+        collectErrors: extensionsDeveloperMode() && extension.collectErrors,
+        commands: extensions.commands(extension.id),
       })),
     }),
-    setEnabled: async (sender, id, enabled) => {
-      const target = asId(id);
-      if (enabled === true && getExtension(target)?.disabledReason === "permissions_increase") {
-        return service.installer.approveNewPermissions(target, service.windowForContents(sender.id));
-      }
-      await manager.setEnabled(target, enabled === true);
-      return true;
-    },
-    remove: (_sender, id) => manager.remove(asId(id)),
-    setPinned: (_sender, id, pinned) => manager.setPinned(asId(id), pinned === true),
+    setEnabled: (sender, id, enabled) =>
+      extensions.setEnabled(asId(id), enabled === true, { windowId: tabOfContents(sender.id)?.window.id ?? null }),
+    remove: (_sender, id) => extensions.remove(asId(id)),
+    setOnToolbar: (_sender, id, onToolbar) => extensions.setOnToolbar(asId(id), onToolbar === true),
     loadUnpacked: async (_sender, dir) => {
       // fixme: placeholder copy
       if (typeof dir !== "string" || !dir.trim()) throw new Error("Invalid path");
@@ -174,43 +149,34 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       if (!fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory()) throw new Error("Folder not found");
       // fixme: placeholder copy
       if (!fs.existsSync(path.join(folder, "manifest.json"))) throw new Error("No manifest.json in this folder");
-      const before = new Set(listExtensions().map((record) => record.id));
-      try {
-        const extension = await manager.loadUnpacked(folder);
-        return { id: extension.id, name: extension.name };
-      } catch (error) {
-        for (const record of listExtensions()) {
-          if (!before.has(record.id)) await manager.remove(record.id).catch(() => {});
-        }
-        throw error;
-      }
+      const { id, name } = await extensions.loadUnpacked(folder);
+      return { id, name };
     },
-    reload: (_sender, id) => manager.reload(asId(id)),
-    update: async () => (await service.installer.update()).filter((result) => result.status !== "failed").length,
-    clearErrors: (_sender, id) => service.clearErrors(asId(id)),
-    setErrorCollection: (_sender, id, on) => manager.setErrorCollection(asId(id), on === true),
-    setUserScriptsAllowed: (_sender, id, allowed) => manager.setUserScriptsAllowed(asId(id), allowed === true),
+    reload: (_sender, id) => extensions.reload(asId(id)),
+    update: async () => (await extensions.update()).filter((result) => result.status !== "failed").length,
+    clearErrors: (_sender, id) => extensions.clearErrors(asId(id)),
+    setErrorCollection: (_sender, id, on) => extensions.setCollectErrors(asId(id), on === true),
+    setUserScriptsAllowed: (_sender, id, allowed) => extensions.setAllowUserScripts(asId(id), allowed === true),
     openUrl: (sender, url) => {
       // fixme: placeholder copy
       if (typeof url !== "string") throw new Error("Invalid URL");
       const parsed = canonicalUrl(url);
       const extensionId = extensionIdOfUrl(url);
       // fixme: placeholder copy
-      if (!parsed || !((extensionId && service.get(extensionId)) || parsed.origin === WEBSTORE_ORIGIN)) throw new Error("Invalid URL");
-      const ref = service.tabRef(sender.id);
-      ref?.window.host.tabs.create(parsed.href, true, ref.tab, ref.tab.id);
+      if (!parsed || !((extensionId && extensions.get(extensionId)?.loaded) || parsed.origin === WEBSTORE_ORIGIN)) throw new Error("Invalid URL");
+      const ref = tabOfContents(sender.id);
+      ref?.window.openTabAfter(ref.tab, parsed.href);
     },
     developerMode: () => extensionsDeveloperMode(),
     setDeveloperMode: (_sender, on) => {
       setExtensionsDeveloperMode(on === true);
-      if (on !== true) service.errors.clear();
-      service.changed();
+      notifyPages("extensions");
     },
     completePath: (_sender, partial) => (typeof partial === "string" ? completePath(partial) : []),
     setShortcut: (_sender, id, command, shortcut) => {
       // fixme: placeholder copy
       if (typeof command !== "string" || typeof shortcut !== "string") throw new Error("Invalid shortcut");
-      service.commands.setShortcut(asId(id), command, shortcut);
+      extensions.setShortcut(asId(id), command, shortcut);
     },
     importFind: async () => {
       const browsers = await importer.find();

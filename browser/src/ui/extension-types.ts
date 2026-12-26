@@ -1,43 +1,33 @@
-import type { WebContents } from "electron";
-import type { DragEvent, OpenWindowDecision, WebViewHandle } from "@zenbu-labs/pixel";
-import type { ToolbarAction } from "../extensions/action";
-import type { ExtensionPrompt } from "../extensions/window";
+import type {
+  DragEvent,
+  ExtensionAction,
+  ExtensionPage,
+  Extensions,
+  OpenWindowDecision,
+  PromptRequest,
+  WindowId,
+} from "@zenbu-labs/pixel";
 
-export type { ToolbarAction };
-
-export interface ExtensionPopupView {
-  extensionId: string;
-  url: string;
-  key: number;
-}
-
-export interface ExtensionPopupWindowView {
-  windowId: number;
-  key: number;
+export interface PopupWindowView {
+  id: WindowId;
   url: string;
   width: number | null;
   height: number | null;
+  focused: boolean;
   extensionId: string;
   extensionName: string;
-  showsLocation: boolean;
-}
-
-export interface ExtensionSidePanelView {
-  key: string;
-  extensionId: string;
-  name: string;
-  url: string;
+  showsAddress: boolean;
 }
 
 export interface ExtensionsView {
-  actions: ToolbarAction[];
+  extensions: Extensions;
+  actions: ExtensionAction[];
   menuOpen: boolean;
   menuIndex: number;
-  popup: ExtensionPopupView | null;
-  popupWindows: ExtensionPopupWindowView[];
-  sidePanel: ExtensionSidePanelView | null;
-  sidePanels: ExtensionSidePanelView[];
-  prompt: (Omit<ExtensionPrompt, "extensionId"> & { key: number }) | null;
+  popup: ExtensionPage | null;
+  popupWindows: PopupWindowView[];
+  sidePanel: ExtensionPage | null;
+  prompt: (Pick<PromptRequest, "kind" | "name" | "icon" | "warnings"> & { key: number }) | null;
   scale: number;
   onToolbar: boolean;
 }
@@ -45,16 +35,13 @@ export interface ExtensionsView {
 export interface ExtensionActions {
   click(extensionId: string): void;
   contextMenu(extensionId: string, x: number, y: number): void;
-  setPinned(extensionId: string, pinned: boolean): void;
+  setOnToolbar(extensionId: string, onToolbar: boolean): void;
   toggleMenu(): void;
   menuHover(index: number): void;
   openManager(): void;
-  popupMounted(contents: WebContents): void;
   popupClose(): void;
-  popupWindowMounted(windowId: number, contents: WebContents): void;
-  popupWindowClose(windowId: number): void;
-  popupWindowFocus(windowId: number): void;
-  sidePanelMounted(key: string, view: WebViewHandle): void;
+  popupWindowClose(id: WindowId): void;
+  popupWindowFocus(id: WindowId): void;
   sidePanelClose(): void;
   sidePanelDividerDrag(event: DragEvent): void;
   openWindow(details: Electron.HandlerDetails): OpenWindowDecision;

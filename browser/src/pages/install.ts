@@ -1,11 +1,13 @@
-import type { ExtensionService } from "../extensions/service";
+import type { Extensions } from "@zenbu-labs/pixel";
+
+import { tabOfContents } from "../extensions";
 import { extensionsHandlers } from "./extensions-api";
 import { guardInternalNavigation, installInternalApi, pageNotifier } from "./internal";
-import { followUrlOverrides } from "./navigation";
+import { listenForUserActivation } from "./user-activation";
 
-export function installPages(service: ExtensionService) {
-  installInternalApi({ extensions: extensionsHandlers() }, (contents) => service.tabRef(contents.id) !== null);
-  service.onChange(pageNotifier("extensions"));
+export function installPages(extensions: Extensions) {
+  listenForUserActivation();
+  installInternalApi({ extensions: extensionsHandlers() }, (contents) => tabOfContents(contents.id) !== null);
+  extensions.onChange(pageNotifier("extensions"));
   guardInternalNavigation();
-  followUrlOverrides(service);
 }

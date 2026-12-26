@@ -9,7 +9,7 @@ import { ClearDataDialog } from "./clear-data-dialog";
 import { ImportDialog } from "./import-dialog";
 import { PageContextMenu } from "./context-menu";
 import { ExtensionsMenu } from "./extension-menu";
-import { SidePanels } from "./extension-panel";
+import { SidePanel } from "./extension-panel";
 import { ActionPopups, PopupWindows } from "./extension-popup";
 import { ExtensionPrompt } from "./extension-prompt";
 import { ExtensionToolbar, ToolbarTooltip, toolbarActions } from "./extension-toolbar";
@@ -185,8 +185,8 @@ export function Chrome({
           dividerEngaged={dividerEngaged}
         />
       )}
-      {extensions && extensions.sidePanels.length > 0 && (
-        <SidePanels showing={extensions.sidePanel} panels={extensions.sidePanels} layout={layout} theme={theme} actions={actions.extensions} />
+      {extensions?.sidePanel && (
+        <SidePanel extensions={extensions.extensions} panel={extensions.sidePanel} layout={layout} theme={theme} actions={actions.extensions} />
       )}
       {record?.canvas && recordSurface && (
         <MarkupCanvas
@@ -204,10 +204,11 @@ export function Chrome({
         <RecordCornerButton view={record} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />
       )}
       {extensions && extensions.popupWindows.length > 0 && (
-        <PopupWindows windows={extensions.popupWindows} scale={extensions.scale} layout={layout} theme={theme} actions={actions.extensions} />
+        <PopupWindows extensions={extensions.extensions} windows={extensions.popupWindows} scale={extensions.scale} layout={layout} theme={theme} actions={actions.extensions} />
       )}
       {extensions && (
         <ActionPopups
+          extensions={extensions.extensions}
           popup={extensions.popup}
           anchor={popupAnchor}
           chrome={root}
@@ -674,6 +675,8 @@ function BrowserTabContents({
           proxy={tab.proxy ?? undefined}
           preload={tab.preload ?? undefined}
           clipboardRead={tab.clipboardRead}
+          extensions={tab.extensions ?? undefined}
+          tab={tab.tab ?? undefined}
           browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
           style={{
             position: "absolute",

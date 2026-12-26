@@ -1,11 +1,12 @@
-import { CrxError, fetchStorePackage, findImportSource, findImports, getExtension, importDisabledReason, isExtensionId, setExtensionAcceptedPermissions } from "shared";
+import { CrxError, ExtensionError, isExtensionId } from "@zenbu-labs/pixel";
+import type { Extensions } from "@zenbu-labs/pixel";
+import { findImportSource, findImports } from "shared";
 import type { ImportBrowser } from "shared";
 
-import { AlreadyInstalledError } from "./install";
-import type { InstallResult } from "./install";
-import type { ExtensionService } from "./service";
-
-export interface ImportResult extends InstallResult {
+export interface ImportResult {
+  id: string;
+  name: string;
+  version: string;
   enabled: boolean;
   needsApproval: boolean;
 }
@@ -14,7 +15,7 @@ const BACKGROUND_TABS_MS = 15_000;
 
 // fixme: placeholder copy
 function importFailure(error: unknown): string {
-  if (error instanceof AlreadyInstalledError) return "Already installed";
+  if (error instanceof ExtensionError && error.code === "already_installed") return "Already installed";
   if (error instanceof CrxError) {
     if (error.code === "not_found" || error.code === "wrong_id") return "Not on the Chrome Web Store";
     if (error.code === "download_failed") return error.message;
@@ -26,10 +27,10 @@ function importFailure(error: unknown): string {
 export class Importer {
   private readonly importedAt = new Map<string, number>();
 
-  constructor(private readonly service: ExtensionService) {}
+  constructor(private readonly extensions: Extensions) {}
 
   find(): Promise<ImportBrowser[]> {
-    return findImports({ prodversion: process.versions.chrome });
+    return findImports({ installed: (id) => this.extensions.get(id) !== null, chromeVersion: process.versions.chrome });
   }
 
   async install(browser: string, profile: string, id: string): Promise<ImportResult> {
@@ -39,13 +40,11 @@ export class Importer {
     // fixme: placeholder copy
     if (!source || source.item.status !== "ready") throw new Error("Not in this profile");
     try {
-      if (getExtension(id)) throw new AlreadyInstalledError(id);
-      const pkg = await fetchStorePackage(id, process.versions.chrome);
-      const disabledReason = importDisabledReason(source, pkg.manifest);
       this.importedAt.set(id, Date.now());
-      setExtensionAcceptedPermissions(id, disabledReason === "permissions_increase" ? source.accepted : null);
-      const result = await this.service.installer.installPrepared(pkg, disabledReason);
-      return { ...result, enabled: disabledReason === null, needsApproval: disabledReason === "permissions_increase" && source.item.enabled };
+      const installed = await this.extensions.install(id, { acceptedPermissions: source.accepted, enabled: source.item.enabled });
+      // fixme: placeholder copy
+      if (!installed) throw new Error("The install was cancelled");
+      return { ...installed, needsApproval: !installed.enabled && source.item.enabled };
     } catch (error) {
       throw new Error(importFailure(error));
     }

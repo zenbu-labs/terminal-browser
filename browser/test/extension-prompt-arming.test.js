@@ -2,23 +2,21 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const { test } = require("node:test");
 
-const fakeService = {
-  addWindow: () => ({ id: 1 }),
-  removeWindow() {},
-  actions: { toolbar: () => [] },
-};
 const load = Module._load;
 Module._load = function (request, ...rest) {
   if (request === "electron") return {};
-  if (request.endsWith("/extensions/service")) return { extensionService: () => fakeService };
+  if (request === "../extensions") {
+    return { browserExtensions: () => ({ onChange: () => () => {}, actions: () => [] }), addWindow() {}, removeWindow() {}, windowFocused() {} };
+  }
   return load.call(this, request, ...rest);
 };
 
-const { PaneExtensions } = require("../dist/session/extensions.js");
+const { SessionExtensions } = require("../dist/session/extensions.js");
 
 function pane() {
-  const hooks = new Proxy({ attached: () => true }, { get: (target, key) => (key in target ? target[key] : () => {}) });
-  return new PaneExtensions(hooks);
+  const tabs = { active: null, all: () => [] };
+  const hooks = new Proxy({ attached: () => true, tabs, windowToken: null }, { get: (target, key) => (key in target ? target[key] : () => {}) });
+  return new SessionExtensions("main", hooks);
 }
 
 function ask(extensions, { shown = true } = {}) {

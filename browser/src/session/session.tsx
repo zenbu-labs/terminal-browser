@@ -76,7 +76,8 @@ import type {
 } from "../ui/types";
 import { displayUrl, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
-import { addressBarUrl, overriddenNewTab } from "../pages/navigation";
+import { internalHostOf } from "../pages/internal";
+import { addressBarUrl } from "../pages/navigation";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
@@ -98,7 +99,7 @@ import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager, tabHandle } from "./tabs";
 import { holdTunnel } from "./tunnels";
-import { EXTENSIONS_PAGE, PaneExtensions } from "./extensions";
+import { EXTENSIONS_PAGE, SessionExtensions } from "./extensions";
 import { AddressKeyword } from "./address-keyword";
 import { launchPane } from "./pane-launch";
 import { extensionWindowOpenUrl } from "../extensions/window-open";
@@ -379,17 +380,17 @@ class Session {
         pageY: number;
         linkURL: string;
         selectionText: string;
-        params: Electron.ContextMenuParams;
+        extensionItems: PageMenuItem[];
       }
     | { kind: "toolbar" }
     | { kind: "tab"; tabId: number; x: number; y: number }
-    | { kind: "action"; extensionId: string; x: number; y: number }
+    | { kind: "action"; extensionId: string; items: PageMenuItem[]; x: number; y: number }
     | null = null;
-  private extensions: PaneExtensions | null = null;
+  private extensions: SessionExtensions | null = null;
   private pageMenuKeys: { menu: object | null; path: number[] } = { menu: null, path: [] };
   private urlText = "";
   private readonly keyword = new AddressKeyword(
-    () => this.extensions?.service.omnibox ?? null,
+    () => this.extensions?.extensions ?? null,
     () => {
       this.refreshAddressCapture();
       this.render();
@@ -471,6 +472,7 @@ class Session {
         onActivated: () => {
           this.pageMenu = null;
           this.extensions?.tabActivated();
+          this.placePages();
           if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
           if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
           this.reconcileRecord();
@@ -478,11 +480,12 @@ class Session {
           this.render();
           this.registry?.update();
         },
-        onPageMenu: (params) => this.openPageMenu(params),
+        onPageMenu: (params) => void this.openPageMenu(params),
         onTabOpened: (opener, url) => this.records.get(opener.id)?.linkOpened(url),
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
         dialogOpen: (id) => this.dialogs.has(id),
         onTabsChanged: () => {
+          this.placePages();
           this.registry?.update();
           if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
           for (const record of [...this.records.values()]) {
@@ -525,7 +528,7 @@ class Session {
     await this.loadDevtoolsSettings();
     this.settings.watch();
     if (!this.ctx.headless) this.openRoot();
-    if (!this.partition) this.extensions = this.paneExtensions();
+    if (!this.partition) this.extensions = this.sessionExtensions();
     const restoreId = flagValue(this.argv, "--restore");
     const saved = restoreId ? loadSession(restoreId) : null;
     if (saved) this.restoreTabs(saved);
@@ -565,13 +568,13 @@ class Session {
         // really?
         this.recalculateLayout();
         this.render();
-        this.extensions?.boundsChanged();
       },
       onColors: () => this.render(),
       onFocus: (focused) => {
         this.terminalFocused = focused;
-        this.extensions?.focusChanged(focused);
-        if (focused) this.telemetry.used();
+        if (!focused) return;
+        this.extensions?.terminalFocused();
+        this.telemetry.used();
       },
       onQuit: () => this.leave(),
       onExit: (code) => this.rootExited(code),
@@ -599,7 +602,7 @@ class Session {
     }
     this.used();
     this.terminalFocused = true;
-    this.extensions?.focusChanged(true);
+    this.extensions?.terminalFocused();
     zoomPages(this.pages(), this.root!.pageZoom);
     this.registry?.update();
     void this.findOwnPane();
@@ -681,6 +684,11 @@ class Session {
     return this.tabs.all().flatMap((tab) => tab.page ?? []);
   }
 
+  private placePages() {
+    if (!this.extensions) return;
+    for (const tab of this.tabs.all()) tab.page?.setTab(this.extensions.viewTab(tab));
+  }
+
   private createHeadlessPage(tab: Tab): Page | null {
     if (!this.ctx.headless) return null;
     const { partition, proxy, preload, clipboardRead } = this.pageOptions();
@@ -690,6 +698,7 @@ class Session {
       proxy: proxy ?? undefined,
       preload,
       clipboardRead,
+      ...(this.extensions ? { extensions: this.extensions.extensions, tab: this.extensions.viewTab(tab) } : {}),
       size: this.ctx.headless.viewport,
       screen: {
         width: Math.max(HEADLESS_SCREEN.width, this.ctx.headless.viewport.width),
@@ -843,29 +852,23 @@ class Session {
     }
   }
 
-  private paneExtensions(): PaneExtensions {
-    return new PaneExtensions({
+  private sessionExtensions(): SessionExtensions {
+    return new SessionExtensions(this.ctx.key, {
       tabs: this.tabs,
       attached: () => this.attached,
-      focused: () => this.attached && this.terminalFocused,
-      size: () => {
-        const { width, height } = this.layout?.page ?? this.ctx.headless?.viewport ?? { width: 0, height: 0 };
-        return { width, height };
-      },
-      resolveUrl: (url) => (url ? normalizeUrl(url, this.ctx.cwd, this.searchUrl()) : this.defaultUrl),
+      openTab: (url, { active, openerId }) => this.tabs.create(this.newTabAddress(url), active, undefined, openerId),
       closeTab: (id) => void this.closeOrShutdown(id),
       activate: () => {
         if (!this.overlayOpen()) this.refocusPage();
       },
       blurPage: () => this.blurToOverlay(),
       openPage: (url) => this.openExtensionPage(url),
-      toast: (message) => this.showToast(message, "done"),
       notify: (notification) =>
         this.showToast(
           notification.title,
           "done",
           notification.message || undefined,
-          notification.button ?? undefined,
+          notification.button ? { label: notification.button.label, run: notification.button.click } : undefined,
           notification.sticky ? null : NOTIFICATION_TOAST_MS,
         ),
       requestRender: () => {
@@ -874,10 +877,19 @@ class Session {
       },
       layoutChanged: () => this.recalculateLayout(),
       windowToken: this.ctx.env[LAUNCH_ENV] ?? null,
-      openPane: (request) => this.openExtensionPane(request),
-      focusPane: () => this.focusOwnPane(),
-      closePane: () => this.shutdown(),
+      splitWindow: (request) => this.openExtensionPane(request),
+      focusTerminalPane: () => this.focusOwnPane(),
+      closeWindow: () => this.shutdown(),
     });
+  }
+
+  private newTabAddress(url: string | null): string {
+    return url === null ? (this.extensions?.extensions.newTabUrl() ?? this.defaultUrl) : this.resolveUrl(url);
+  }
+
+  private resolveUrl(input: string): string {
+    const url = normalizeUrl(input, this.ctx.cwd, this.searchUrl());
+    return internalHostOf(url) === "newtab" ? (this.extensions?.extensions.newTabUrl() ?? url) : url;
   }
 
   private async openExtensionPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean> {
@@ -896,7 +908,7 @@ class Session {
     if (!pane || !this.terminal?.focusPane) return;
     await this.terminal.focusPane(pane.id).catch(() => {});
     this.terminalFocused = true;
-    this.extensions?.focusChanged(true);
+    this.extensions?.terminalFocused();
   }
 
   private openExtensionPage(url: string) {
@@ -962,6 +974,8 @@ class Session {
       ref: tab.ref,
       page: tab.page,
       active: tab.id === active?.id,
+      extensions: this.extensions?.extensions ?? null,
+      tab: this.extensions?.viewTab(tab) ?? null,
       ...this.pageOptions(),
       transparent:
         tab.page === null &&
@@ -1250,27 +1264,19 @@ class Session {
   };
 
   private extensionActions(): ExtensionActions {
-    const pane = () => this.extensions;
     return {
-      click: (id) => pane()?.clickAction(id),
+      click: (id) => this.extensions?.clickAction(id),
       contextMenu: (id, x, y) => {
-        if (this.modalOpen()) return;
-        pane()?.toggleMenu(false);
-        pane()?.closeActionPopup();
-        this.pageMenu = { kind: "action", x, y, extensionId: id };
-        this.render();
+        void this.openActionMenu(id, x, y);
       },
-      setPinned: (id, pinned) => pane()?.setPinned(id, pinned),
-      toggleMenu: () => pane()?.toggleMenu(),
-      menuHover: (index) => pane()?.hoverMenu(index),
-      openManager: () => pane()?.openManager(),
-      popupMounted: (contents) => pane()?.popupMounted(contents),
-      popupClose: () => pane()?.closeActionPopup(),
-      popupWindowMounted: (windowId, contents) => pane()?.popupWindowMounted(windowId, contents),
-      popupWindowClose: (windowId) => pane()?.closePopupWindow(windowId),
-      popupWindowFocus: (windowId) => pane()?.focusPopupWindow(windowId),
-      sidePanelMounted: (key, view) => pane()?.sidePanelMounted(key, view),
-      sidePanelClose: () => pane()?.closeSidePanel(),
+      setOnToolbar: (id, onToolbar) => this.extensions?.setOnToolbar(id, onToolbar),
+      toggleMenu: () => this.extensions?.toggleMenu(),
+      menuHover: (index) => this.extensions?.hoverMenu(index),
+      openManager: () => this.extensions?.openManager(),
+      popupClose: () => this.extensions?.closeActionPopup(),
+      popupWindowClose: (id) => void this.extensions?.closePopupWindow(id),
+      popupWindowFocus: (id) => this.extensions?.focusPopupWindow(id),
+      sidePanelClose: () => this.extensions?.closeSidePanel(),
       sidePanelDividerDrag: (event) => {
         const panel = this.layout?.sidePanel;
         const scale = this.root?.displayScale;
@@ -1288,16 +1294,25 @@ class Session {
         }
         this.render();
       },
-      answerPrompt: (accepted) => pane()?.answerPrompt(accepted),
-      promptFullyShown: (key, shown) => pane()?.promptFullyShown(key, shown),
+      answerPrompt: (accepted) => this.extensions?.answerPrompt(accepted),
+      promptFullyShown: (key, shown) => this.extensions?.promptFullyShown(key, shown),
       openWindow: (details) => {
         const url = extensionWindowOpenUrl(details.url);
         if (!url) return "deny";
-        pane()?.closeActionPopup();
+        this.extensions?.closeActionPopup();
         this.tabs.create(url, details.disposition !== "background-tab");
         return "deny";
       },
     };
+  }
+
+  private async openActionMenu(extensionId: string, x: number, y: number) {
+    const items = (await this.extensions?.actionMenuItems(extensionId)) ?? [];
+    if (this.modalOpen()) return;
+    this.extensions?.toggleMenu(false);
+    this.extensions?.closeActionPopup();
+    this.pageMenu = { kind: "action", x, y, extensionId, items };
+    this.render();
   }
 
   private openSettings() {
@@ -1550,7 +1565,7 @@ class Session {
     }
     const extensions = this.extensions;
     const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
-    if (extensions && !this.findOpen && !recordingShortcuts && extensions.service.commands.handleKey(extensions.window, event)) return true;
+    if (extensions && !this.findOpen && !recordingShortcuts && extensions.handleShortcut(event)) return true;
     return false;
   }
 
@@ -1892,7 +1907,8 @@ class Session {
       .catch(() => { });
   }
 
-  private openPageMenu(params: Electron.ContextMenuParams) {
+  private async openPageMenu(params: Electron.ContextMenuParams) {
+    const extensionItems = (await this.extensions?.pageMenuItems(params)) ?? [];
     if (!this.surfaceLayout) return;
     if (this.modalOpen()) return;
     const scale = this.surfaceLayout.scale;
@@ -1904,7 +1920,7 @@ class Session {
       pageY: params.y,
       linkURL: params.linkURL,
       selectionText: params.selectionText.trim(),
-      params,
+      extensionItems,
     };
     this.render();
   }
@@ -2177,7 +2193,7 @@ class Session {
       this.runTabMenu(menu.tabId, id);
       return;
     }
-    if (this.extensions?.runMenuItem(id, menu?.kind === "action" ? menu.extensionId : undefined, menu?.kind === "page" ? menu.params : null)) return;
+    if (this.extensions?.runMenuItem(id, menu?.kind === "action" ? menu.extensionId : undefined)) return;
     if (id === "settings") return this.openSettings();
     if (id === "clear-data") return this.openClearData();
     if (id === "import") return this.openImport();
@@ -2416,7 +2432,7 @@ class Session {
       return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], items: this.tabMenuItems() };
     }
     if (this.pageMenu.kind === "action") {
-      return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], items: this.extensions?.actionMenuItems(this.pageMenu.extensionId) ?? [] };
+      return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], items: this.pageMenu.items };
     }
     const items: PageMenuItem[] = [
       ...(this.pageMenu.selectionText
@@ -2436,7 +2452,7 @@ class Session {
           ]
         : []),
       this.grabMenuItem(),
-      ...extensionMenu(this.extensions?.pageMenuItems(this.pageMenu.params) ?? []),
+      ...extensionMenu(this.pageMenu.extensionItems),
       ...this.toolMenuItems(),
     ];
     return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], items };
@@ -2482,7 +2498,7 @@ class Session {
   }
 
   private shownUrl(tab: Tab): string {
-    const replaced = this.extensions?.service.replacedPage(tab.contentsId, tab.state.url) ?? null;
+    const replaced = this.extensions?.addressOf(tab) ?? null;
     return addressBarUrl(tab.state.url, replaced);
   }
 
@@ -2495,7 +2511,7 @@ class Session {
 
   private openNewTabModal() {
     if (this.newTab) return;
-    const override = this.extensions ? overriddenNewTab(this.extensions.service) : null;
+    const override = this.extensions?.extensions.newTabUrl() ?? null;
     if (override) {
       this.tabs.create(override);
       return;
@@ -2829,8 +2845,7 @@ class Session {
   }
 
   private resolveInput(text: string): string {
-    const search = this.searchUrl();
-    return normalizeUrl(searchOrUrl(text, this.ctx.cwd, search), this.ctx.cwd, search);
+    return this.resolveUrl(searchOrUrl(text, this.ctx.cwd, this.searchUrl()));
   }
 
   pageContext(): PageContext {

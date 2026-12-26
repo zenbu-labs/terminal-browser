@@ -1,27 +1,24 @@
-import type { WebContents } from "electron";
-import type { EngineKeyEvent, WebViewHandle } from "@zenbu-labs/pixel";
+import type {
+  EngineKeyEvent,
+  ExtensionAction,
+  ExtensionMenuItem,
+  ExtensionNotification,
+  ExtensionPage,
+  Extensions,
+  PromptRequest,
+  TabId,
+  ViewTab,
+  WindowId,
+  WindowRequest,
+} from "@zenbu-labs/pixel";
 
 import { listStep } from "shared";
 
-import { extensionService } from "../extensions/service";
-import type { ExtensionService } from "../extensions/service";
-import type { ToolbarAction } from "../extensions/action";
-import { extensionIcon } from "../extensions/action";
-import { optionsPage } from "../extensions/manifest";
-import type { ExtensionMenuItem, MenuContext } from "../extensions/menus";
-import { SIDE_PANEL_PERMISSION } from "../extensions/side-panel";
-import { DEFAULT_POPUP_WINDOW_SIZE } from "../extensions/window";
-import type {
-  ExtensionPrompt,
-  ExtensionWindow,
-  NotificationToast,
-  PopupWindowChange,
-  PopupWindowRequest,
-  WindowHost,
-} from "../extensions/window";
-import type { ExtensionSidePanelView, ExtensionsView } from "../ui/extension-types";
+import { addWindow, browserExtensions, removeWindow, windowFocused } from "../extensions";
+import type { ExtensionsView, PopupWindowView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
-import type { TabManager } from "./tabs";
+import { tabHandle } from "./tabs";
+import type { Tab, TabManager } from "./tabs";
 
 export const EXTENSIONS_PAGE = "terminal-browser://extensions";
 
@@ -54,56 +51,28 @@ function separator(id: string): PageMenuItem {
   return { id, label: "", enabled: false, shortcut: "", separator: true };
 }
 
-function toPageMenu(items: ExtensionMenuItem[]): PageMenuItem[] {
-  return items.map((item) =>
-    item.type === "separator"
-      ? separator(`${MENU_ITEM}${item.key}`)
-      : {
-          id: `${MENU_ITEM}${item.key}`,
-          label: item.title,
-          enabled: item.enabled,
-          shortcut: "",
-          checked: item.type === "checkbox" || item.type === "radio" ? item.checked : undefined,
-          icon: item.icon ? { src: item.icon, name: item.title } : undefined,
-          children: item.children.length > 0 ? toPageMenu(item.children) : undefined,
-        },
-  );
-}
+type ExtensionPrompt = Pick<PromptRequest, "kind" | "extensionId" | "name" | "icon" | "warnings">;
 
-export interface ActionPopupState {
-  extensionId: string;
-  url: string;
-  key: number;
-}
-
-export interface PopupWindowState extends PopupWindowRequest {
-  key: number;
-  resolve(contents: WebContents): void;
-}
-
-export interface PromptState extends ExtensionPrompt {
+interface PromptState extends ExtensionPrompt {
   key: number;
   resolve(accepted: boolean): void;
 }
 
-export interface PaneHooks {
+export interface SessionHooks {
   tabs: TabManager;
   attached(): boolean;
-  focused(): boolean;
-  size(): { width: number; height: number };
-  resolveUrl(url: string): string;
+  openTab(url: string | null, options: { active: boolean; openerId: number | null }): Tab;
   closeTab(id: number): void;
   activate(): void;
   blurPage(): void;
   openPage(url: string): void;
-  toast(message: string): void;
-  notify(notification: NotificationToast): void;
+  notify(notification: ExtensionNotification): void;
   requestRender(): void;
   layoutChanged(): void;
   windowToken: string | null;
-  openPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean>;
-  focusPane(): Promise<void>;
-  closePane(): void;
+  splitWindow(request: { url: string | null; token: string; focused: boolean }): Promise<boolean>;
+  focusTerminalPane(): Promise<void>;
+  closeWindow(): void;
 }
 
 export interface ExtensionMenuAction {
@@ -112,11 +81,11 @@ export interface ExtensionMenuAction {
   run(): void;
 }
 
-export class PaneExtensions implements WindowHost {
-  readonly window: ExtensionWindow;
-  readonly service: ExtensionService;
-  popup: ActionPopupState | null = null;
-  popupWindows: PopupWindowState[] = [];
+export class SessionExtensions {
+  readonly extensions: Extensions = browserExtensions();
+  popup: ExtensionPage | null = null;
+  popupWindows: PopupWindowView[] = [];
+  sidePanel: ExtensionPage | null = null;
   prompts: PromptState[] = [];
   menuOpen = false;
   menuIndex = -1;
@@ -124,113 +93,137 @@ export class PaneExtensions implements WindowHost {
     { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, run: () => this.openManager() },
     { id: IMPORT_ITEM, label: ACTION_MENU.importAll, run: () => this.openImporter() },
   ];
-  private focusedPopupWindow: number | null = null;
-  private readonly sidePanelViews = new Map<string, WebViewHandle>();
-  private showingSidePanel: string | null = null;
-  private pendingFocus: string | null = null;
+  private readonly stopListening: () => void;
+  private readonly menuClicks = new Map<string, () => void>();
+  private focusedPopupWindow: WindowId | null = null;
   private seq = 1;
   private promptShownAt = 0;
   private lastPromptInputAt = 0;
   private fullyShownPrompt: number | null = null;
 
-  constructor(private readonly hooks: PaneHooks) {
-    this.service = extensionService();
-    this.window = this.service.addWindow(this, hooks.windowToken);
+  constructor(
+    readonly id: string,
+    private readonly hooks: SessionHooks,
+  ) {
+    this.stopListening = this.extensions.onChange(() => this.extensionsChanged());
+    addWindow(this, hooks.windowToken);
   }
 
-  openPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean> {
+  private tabId(id: number): TabId {
+    return `${this.id}:${id}`;
+  }
+
+  private tabOf(id: TabId | undefined): Tab | null {
+    return this.hooks.tabs.all().find((tab) => this.tabId(tab.id) === id) ?? null;
+  }
+
+  private get activeTabId(): TabId | null {
+    const { active } = this.hooks.tabs;
+    return active ? this.tabId(active.id) : null;
+  }
+
+  viewTab(tab: Tab): ViewTab {
+    const { tabs } = this.hooks;
+    const index = tabs.all().indexOf(tab);
+    return {
+      id: this.tabId(tab.id),
+      windowId: this.id,
+      index: index < 0 ? tabs.count : index,
+      active: tabs.active === tab,
+      ...(tab.openerId === null ? {} : { openerTabId: this.tabId(tab.openerId) }),
+    };
+  }
+
+  hasTab(id: TabId): boolean {
+    return this.tabOf(id) !== null || this.hasPopupWindow(id);
+  }
+
+  tabOfContents(contentsId: number): Tab | null {
+    return this.hooks.tabs.findByContents(contentsId);
+  }
+
+  openTab(url: string | null, options: { active: boolean; index?: number; openerTabId?: TabId }): TabId {
+    const tab = this.hooks.openTab(url, { active: options.active, openerId: this.tabOf(options.openerTabId)?.id ?? null });
+    if (options.index !== undefined) this.hooks.tabs.move(tab.id, options.index);
+    if (options.active) this.activate();
+    return this.tabId(tab.id);
+  }
+
+  openTabAfter(tab: Tab, url: string) {
+    this.hooks.tabs.create(url, true, tab, tab.id);
+  }
+
+  load(id: TabId | null, url: string) {
+    const tab = id === null ? this.hooks.tabs.active : this.tabOf(id);
+    if (tab) tabHandle(tab)?.loadURL(url);
+    else this.openTab(url, { active: true });
+  }
+
+  closeTab(id: TabId) {
+    const tab = this.tabOf(id);
+    if (tab) this.hooks.closeTab(tab.id);
+    else this.closePopupWindow(id);
+  }
+
+  activateTab(id: TabId) {
+    const tab = this.tabOf(id);
+    if (tab) this.hooks.tabs.activate(tab.id);
+  }
+
+  moveTab(id: TabId, index: number) {
+    const tab = this.tabOf(id);
+    if (tab) this.hooks.tabs.move(tab.id, index);
+  }
+
+  splitWindow(request: { url: string | null; token: string; focused: boolean }): Promise<boolean> {
     if (request.focused) this.closeActionPopup();
-    return this.hooks.openPane(request);
+    return this.hooks.splitWindow(request);
   }
 
-  focusPane(): Promise<void> {
-    return this.hooks.focusPane();
+  closeWindow() {
+    this.hooks.closeWindow();
   }
 
-  closePane() {
-    this.hooks.closePane();
+  async focusWindow(id: WindowId) {
+    if (this.hasPopupWindow(id)) this.focusPopupWindow(id);
+    else this.activate();
+    await this.hooks.focusTerminalPane();
   }
 
-  get tabs(): TabManager {
-    return this.hooks.tabs;
-  }
-
-  focused(): boolean {
-    return this.hooks.focused();
-  }
-
-  size() {
-    return this.hooks.size();
-  }
-
-  resolveUrl(url: string): string {
-    return this.hooks.resolveUrl(url);
-  }
-
-  closeTab(id: number) {
-    this.hooks.closeTab(id);
-  }
-
-  activate() {
-    this.focusPopupWindow(null);
+  private activate() {
+    this.focusedPopupWindow = null;
     this.hooks.activate();
   }
 
-  toast(message: string) {
-    this.hooks.toast(message);
-  }
-
-  notify(notification: NotificationToast) {
+  notify(notification: ExtensionNotification) {
     this.hooks.notify(notification);
   }
 
-  toolbar(): ToolbarAction[] {
-    return this.service.actions.toolbar(this.window).sort((a, b) => a.name.localeCompare(b.name));
-  }
-
-  private sidePanelList(): ExtensionSidePanelView[] {
-    return this.service.sidePanels.view(this.window).panels.map((panel) => {
-      const extension = this.service.get(panel.extensionId);
-      return { ...panel, name: extension?.manifest.short_name || extension?.name || "" };
-    });
-  }
-
-  get sidePanel(): ExtensionSidePanelView | null {
-    const { showing } = this.service.sidePanels.view(this.window);
-    return this.sidePanelList().find((panel) => panel.key === showing) ?? null;
+  toolbar(): ExtensionAction[] {
+    return this.extensions.actions(this.activeTabId).sort((a, b) => a.name.localeCompare(b.name));
   }
 
   view(scale: number, onToolbar: boolean): ExtensionsView | null {
     const actions = this.toolbar();
     const prompt = this.prompts[0];
-    const sidePanels = this.sidePanelList();
-    if (actions.length === 0 && !prompt && !this.popup && this.popupWindows.length === 0 && sidePanels.length === 0) return null;
+    const { popup, popupWindows, sidePanel } = this;
+    if (actions.length === 0 && !prompt && !popup && popupWindows.length === 0 && !sidePanel) return null;
     return {
+      extensions: this.extensions,
       actions,
       menuOpen: this.menuOpen,
       menuIndex: this.menuIndex,
-      popup: this.popup,
-      popupWindows: this.popupWindows.map(({ windowId, key, url, width, height, showsLocation, extensionId }) => ({
-        windowId,
-        key,
-        url,
-        width,
-        height,
-        extensionId,
-        extensionName: this.service.get(extensionId)?.name ?? "",
-        showsLocation,
-      })),
-      sidePanel: this.sidePanel,
-      sidePanels,
+      popup,
+      popupWindows,
+      sidePanel,
       prompt: prompt ? { key: prompt.key, kind: prompt.kind, name: prompt.name, icon: prompt.icon, warnings: prompt.warnings } : null,
       scale,
       onToolbar,
     };
   }
 
-  extensionsChanged() {
+  private extensionsChanged() {
     if (this.menuOpen && this.toolbar().length === 0) this.menuOpen = false;
-    if (this.popup && !this.service.get(this.popup.extensionId)) this.closeActionPopup();
     this.hooks.requestRender();
   }
 
@@ -240,16 +233,16 @@ export class PaneExtensions implements WindowHost {
       return;
     }
     this.menuOpen = false;
-    this.runAction(extensionId);
+    this.action(extensionId)?.click();
     this.hooks.requestRender();
   }
 
-  runAction(extensionId: string) {
-    this.service.actions.activate(this.window, extensionId);
+  private action(extensionId: string): ExtensionAction | null {
+    return this.toolbar().find((action) => action.id === extensionId) ?? null;
   }
 
-  setPinned(extensionId: string, pinned: boolean) {
-    this.service.actions.setPinned(extensionId, pinned);
+  setOnToolbar(extensionId: string, onToolbar: boolean) {
+    this.extensions.setOnToolbar(extensionId, onToolbar);
   }
 
   toggleMenu(open = !this.menuOpen) {
@@ -278,149 +271,104 @@ export class PaneExtensions implements WindowHost {
     this.hooks.requestRender();
   }
 
-  optionsUrl(extensionId: string): string | null {
-    const extension = this.service.get(extensionId);
-    const page = extension ? optionsPage(extension.manifest) : null;
-    return extension && page ? extension.url(page) : null;
-  }
-
-  openOptions(extensionId: string) {
-    const url = this.optionsUrl(extensionId);
+  private openOptions(extensionId: string) {
+    const url = this.extensions.get(extensionId)?.optionsUrl;
     if (url) this.hooks.openPage(url);
   }
 
-  async remove(extensionId: string) {
-    const extension = this.service.get(extensionId);
+  private async remove(extensionId: string) {
+    const extension = this.extensions.get(extensionId);
     if (!extension) return;
-    const confirmed = await this.prompt({
-      kind: "remove",
-      extensionId,
-      name: extension.name,
-      icon: extensionIcon(extension, 48),
-      warnings: [],
-    });
-    if (confirmed) await this.service.manager.remove(extensionId).catch((error: unknown) => this.toast(String(error)));
+    const { name, icon } = extension;
+    if (await this.prompt({ kind: "remove", extensionId, name, icon, warnings: [] })) await this.extensions.remove(extensionId);
   }
 
-  openActionPopup(extensionId: string, url: string) {
-    if (!this.hooks.attached()) return;
+  private requireTerminal(what: string) {
+    // fixme: placeholder copy
+    if (!this.hooks.attached()) throw new Error(`${what} need a terminal attached to this browser.`);
+  }
+
+  openPopup(popup: ExtensionPage) {
+    // fixme: placeholder copy
+    this.requireTerminal("Popups");
     this.menuOpen = false;
-    this.popup = { extensionId, url, key: this.seq++ };
+    this.popup = popup;
     this.hooks.blurPage();
     this.hooks.requestRender();
   }
 
-  closeActionPopup(extensionId?: string) {
-    if (!this.popup || (extensionId && this.popup.extensionId !== extensionId)) return;
+  closePopup(key: string) {
+    if (this.popup?.key === key) this.closeActionPopup();
+  }
+
+  closeActionPopup() {
+    if (!this.popup) return;
     this.popup = null;
     this.hooks.activate();
     this.hooks.requestRender();
   }
 
-  popupMounted(contents: WebContents) {
-    if (!this.popup) return;
-    this.service.registerSurface(contents, this.window, "action-popup", this.popup.extensionId);
-  }
-
-  openPopupWindow(request: PopupWindowRequest): Promise<WebContents> {
+  openPopupWindow({ url, width, height, focused, extensionId, extensionName, showsAddress }: WindowRequest): WindowId {
     // fixme: placeholder copy
-    if (!this.hooks.attached()) return Promise.reject(new Error("Popup windows need a terminal attached to this browser."));
-    return new Promise((resolve) => {
-      this.popupWindows.push({ ...request, key: this.seq++, resolve });
-      this.focusedPopupWindow = request.windowId;
-      this.closeActionPopup();
-      this.hooks.blurPage();
-      this.hooks.requestRender();
-    });
-  }
-
-  popupWindowMounted(windowId: number, contents: WebContents) {
-    this.popupWindows.find((popup) => popup.windowId === windowId)?.resolve(contents);
-  }
-
-  focusPopupWindow(windowId: number | null) {
-    this.focusedPopupWindow = windowId;
-    this.service.popupWindowFocused(this.window, windowId);
-  }
-
-  popupWindowBounds(windowId: number) {
-    const entry = this.popupWindows.find((popup) => popup.windowId === windowId);
-    if (!entry) return null;
-    return { width: entry.width ?? DEFAULT_POPUP_WINDOW_SIZE.width, height: entry.height ?? DEFAULT_POPUP_WINDOW_SIZE.height };
-  }
-
-  updatePopupWindow(windowId: number, change: PopupWindowChange) {
-    const entry = this.popupWindows.find((popup) => popup.windowId === windowId);
-    if (!entry) return;
-    const before = this.popupWindowBounds(windowId);
-    if (change.width !== undefined) entry.width = change.width;
-    if (change.height !== undefined) entry.height = change.height;
-    const after = this.popupWindowBounds(windowId);
-    if (change.focused) this.focusPopupWindow(windowId);
-    if (before?.width !== after?.width || before?.height !== after?.height) this.service.popupWindows.boundsChanged(windowId);
-    this.hooks.requestRender();
-  }
-
-  closePopupWindow(windowId: number) {
-    const before = this.popupWindows.length;
-    this.popupWindows = this.popupWindows.filter((popup) => popup.windowId !== windowId);
-    if (this.popupWindows.length === before) return;
-    this.service.popupWindows.remove(windowId);
-    if (this.focusedPopupWindow === windowId) {
-      this.focusedPopupWindow = null;
-      this.hooks.activate();
-    }
-    this.hooks.requestRender();
-  }
-
-  sidePanelsChanged(focus: boolean) {
-    const live = new Set(this.service.sidePanels.view(this.window).panels.map((panel) => panel.key));
-    for (const key of [...this.sidePanelViews.keys()]) if (!live.has(key)) this.sidePanelViews.delete(key);
-    const showing = this.sidePanel;
-    const wasShowing = this.showingSidePanel;
-    this.showingSidePanel = showing?.key ?? null;
-    this.hooks.layoutChanged();
-    if (focus && showing) this.focusSidePanel(showing.key);
-    else if (wasShowing && !showing) this.hooks.activate();
-    this.hooks.requestRender();
-  }
-
-  private focusSidePanel(key: string) {
-    const view = this.sidePanelViews.get(key);
-    this.menuOpen = false;
+    this.requireTerminal("Popup windows");
+    const id = `${this.id}:popup:${this.seq++}`;
+    this.popupWindows = [
+      ...this.popupWindows,
+      { id, url: url ?? "about:blank", width: width ?? null, height: height ?? null, focused, extensionId, extensionName, showsAddress },
+    ];
     this.closeActionPopup();
-    if (view) view.focus();
-    else this.pendingFocus = key;
-  }
-
-  sidePanelMounted(key: string, view: WebViewHandle) {
-    this.sidePanelViews.set(key, view);
-    this.service.sidePanels.mounted(this.window, key, view.webContents);
-    if (this.pendingFocus === key) {
-      this.pendingFocus = null;
-      view.focus();
+    if (focused) {
+      this.focusedPopupWindow = id;
+      this.hooks.blurPage();
     }
+    this.hooks.requestRender();
+    return id;
   }
 
-  closeSidePanel() {
-    this.service.sidePanels.close(this.window);
+  hasPopupWindow(id: WindowId): boolean {
+    return this.popupWindows.some((popup) => popup.id === id);
   }
 
-  toggleSidePanel(extensionId: string) {
-    const extension = this.service.get(extensionId);
-    if (!extension || !this.tabs.active) return;
-    extension.noteUserGesture();
-    this.service.sidePanels.toggle(this.window, extension);
+  focusPopupWindow(id: WindowId | null) {
+    if (this.focusedPopupWindow === id) return;
+    this.focusedPopupWindow = id;
+    this.popupWindows = this.popupWindows.map((popup) => ({ ...popup, focused: popup.id === id }));
+    this.hooks.requestRender();
   }
 
-  hasSidePanel(extensionId: string): boolean {
-    const extension = this.service.get(extensionId);
-    if (!extension?.hasApiPermission(SIDE_PANEL_PERMISSION)) return false;
-    return this.service.sidePanels.hasPanelForTab(extension, this.tabs.active?.contentsId ?? null);
+  resizePopupWindow(id: WindowId, size: { width?: number; height?: number }) {
+    this.popupWindows = this.popupWindows.map((popup) =>
+      popup.id === id ? { ...popup, width: size.width ?? popup.width, height: size.height ?? popup.height } : popup,
+    );
+    this.hooks.requestRender();
   }
 
-  boundsChanged() {
-    this.service.windowBoundsChanged(this.window);
+  closePopupWindow(id: WindowId): boolean {
+    if (!this.hasPopupWindow(id)) return false;
+    this.popupWindows = this.popupWindows.filter((popup) => popup.id !== id);
+    if (this.focusedPopupWindow === id) this.activate();
+    this.hooks.requestRender();
+    return true;
+  }
+
+  openSidePanel(panel: ExtensionPage) {
+    // fixme: placeholder copy
+    this.requireTerminal("Side panels");
+    this.menuOpen = false;
+    this.popup = null;
+    this.showSidePanel(panel);
+  }
+
+  closeSidePanel(key = this.sidePanel?.key) {
+    if (!this.sidePanel || this.sidePanel.key !== key) return;
+    this.showSidePanel(null);
+    this.hooks.activate();
+  }
+
+  private showSidePanel(panel: ExtensionPage | null) {
+    this.sidePanel = panel;
+    this.hooks.layoutChanged();
+    this.hooks.requestRender();
   }
 
   prompt(request: ExtensionPrompt): Promise<boolean> {
@@ -488,38 +436,45 @@ export class PaneExtensions implements WindowHost {
 
   pickMenu(index: number) {
     const action = this.toolbar()[index];
-    if (action) this.clickAction(action.extensionId);
+    if (action) this.clickAction(action.id);
     else this.openManager();
   }
 
-  pageMenuItems(params: Electron.ContextMenuParams): PageMenuItem[] {
-    return this.menuItems(params, "page");
+  private pageMenu(items: ExtensionMenuItem[]): PageMenuItem[] {
+    return items.map((item) => {
+      const id = `${MENU_ITEM}${item.key}`;
+      if (item.type === "separator") return separator(id);
+      this.menuClicks.set(id, item.click);
+      return {
+        id,
+        label: item.title,
+        enabled: item.enabled,
+        shortcut: "",
+        checked: item.type === "checkbox" || item.type === "radio" ? item.checked : undefined,
+        icon: item.icon ? { src: item.icon, name: item.title } : undefined,
+        children: item.children.length > 0 ? this.pageMenu(item.children) : undefined,
+      };
+    });
   }
 
-  private menuItems(params: Electron.ContextMenuParams | null, context: MenuContext, extensionId?: string): PageMenuItem[] {
-    try {
-      return toPageMenu(this.service.menus.items(this.window, params, context, extensionId));
-    } catch {
-      return [];
-    }
+  async pageMenuItems(params: Electron.ContextMenuParams): Promise<PageMenuItem[]> {
+    this.menuClicks.clear();
+    const tab = this.activeTabId;
+    return tab === null ? [] : this.pageMenu(await this.extensions.menuItems(tab, params));
   }
 
-  actionMenuItems(extensionId: string): PageMenuItem[] {
-    const action = this.toolbar().find((entry) => entry.extensionId === extensionId);
+  async actionMenuItems(extensionId: string): Promise<PageMenuItem[]> {
+    this.menuClicks.clear();
+    const tab = this.activeTabId;
+    const own = tab === null ? [] : this.pageMenu(await this.extensions.actionMenuItems(tab, extensionId));
+    const action = this.action(extensionId);
     if (!action) return [];
-    const own = this.menuItems(null, "action", extensionId);
     const item = (id: string, label: string): PageMenuItem => ({ id: `${ACTION_ITEM}${id}`, label, enabled: true, shortcut: "" });
     return [
       ...(own.length > 0 ? [...own, separator("action-separator")] : []),
-      ...(this.hasSidePanel(extensionId)
-        ? [
-            this.service.sidePanels.showingExtension(this.window) === extensionId
-              ? item("close-side-panel", ACTION_MENU.closeSidePanel)
-              : item("open-side-panel", ACTION_MENU.openSidePanel),
-          ]
-        : []),
-      item(action.pinned ? "unpin" : "pin", action.pinned ? ACTION_MENU.unpin : ACTION_MENU.pin),
-      ...(this.optionsUrl(extensionId) ? [item("options", ACTION_MENU.options)] : []),
+      ...(action.sidePanel ? [item("side-panel", action.sidePanel === "open" ? ACTION_MENU.closeSidePanel : ACTION_MENU.openSidePanel)] : []),
+      item(action.onToolbar ? "unpin" : "pin", action.onToolbar ? ACTION_MENU.unpin : ACTION_MENU.pin),
+      ...(this.extensions.get(extensionId)?.optionsUrl ? [item("options", ACTION_MENU.options)] : []),
       item("manage", ACTION_MENU.manage),
       item("remove", ACTION_MENU.remove),
     ];
@@ -528,7 +483,7 @@ export class PaneExtensions implements WindowHost {
   toolbarMenuItems(): PageMenuItem[] {
     const listed = this.toolbar().map(
       (action): PageMenuItem => ({
-        id: `${RUN_ITEM}${action.extensionId}`,
+        id: `${RUN_ITEM}${action.id}`,
         label: action.name,
         enabled: action.enabled,
         shortcut: "",
@@ -536,24 +491,27 @@ export class PaneExtensions implements WindowHost {
         badge: action.badge ? { text: action.badge.text.slice(0, 4), color: action.badge.background } : undefined,
       }),
     );
-    const awaiting = this.service.installer.awaitingApproval().map(
-      ({ id, name, icon }): PageMenuItem => ({
-        id: `${APPROVE_ITEM}${id}`,
-        label: name,
-        enabled: true,
-        shortcut: NEEDS_APPROVAL,
-        icon: { src: icon, name },
-      }),
-    );
+    const awaiting = this.extensions
+      .list()
+      .filter((extension) => extension.disabledReason === "permissions")
+      .map(
+        ({ id, name, icon }): PageMenuItem => ({
+          id: `${APPROVE_ITEM}${id}`,
+          label: name,
+          enabled: true,
+          shortcut: NEEDS_APPROVAL,
+          icon: { src: icon, name },
+        }),
+      );
     listed.push(...awaiting);
     listed.sort((a, b) => a.label.localeCompare(b.label));
     const actions = this.menuActions.map(({ id, label }): PageMenuItem => ({ id, label, enabled: true, shortcut: "" }));
     return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), ...actions];
   }
 
-  runMenuItem(id: string, extensionId?: string, params: Electron.ContextMenuParams | null = null): boolean {
+  runMenuItem(id: string, extensionId?: string): boolean {
     if (id.startsWith(MENU_ITEM)) {
-      this.service.menus.click(this.window, id.slice(MENU_ITEM.length), params);
+      this.menuClicks.get(id)?.();
       return true;
     }
     if (id.startsWith(RUN_ITEM)) {
@@ -561,7 +519,7 @@ export class PaneExtensions implements WindowHost {
       return true;
     }
     if (id.startsWith(APPROVE_ITEM)) {
-      void this.service.installer.approveNewPermissions(id.slice(APPROVE_ITEM.length), this.window);
+      void this.extensions.setEnabled(id.slice(APPROVE_ITEM.length), true, { windowId: this.id });
       return true;
     }
     const action = this.menuActions.find((entry) => entry.id === id);
@@ -572,14 +530,13 @@ export class PaneExtensions implements WindowHost {
     if (!id.startsWith(ACTION_ITEM) || !extensionId) return false;
     switch (id.slice(ACTION_ITEM.length)) {
       case "pin":
-        this.setPinned(extensionId, true);
+        this.setOnToolbar(extensionId, true);
         break;
       case "unpin":
-        this.setPinned(extensionId, false);
+        this.setOnToolbar(extensionId, false);
         break;
-      case "open-side-panel":
-      case "close-side-panel":
-        this.toggleSidePanel(extensionId);
+      case "side-panel":
+        this.action(extensionId)?.toggleSidePanel();
         break;
       case "options":
         this.openOptions(extensionId);
@@ -594,33 +551,44 @@ export class PaneExtensions implements WindowHost {
     return true;
   }
 
+  handleShortcut(event: EngineKeyEvent): boolean {
+    return this.extensions.handleKey(event, this.activeTabId);
+  }
+
+  addressOf(tab: Tab): string | null {
+    return this.extensions.addressOf(this.tabId(tab.id));
+  }
+
   pagePointer() {
     this.focusPopupWindow(null);
-    if (this.popup) this.closeActionPopup();
+    this.closeActionPopup();
   }
 
   tabActivated() {
     this.closeActionPopup();
   }
 
-  focusChanged(focused: boolean) {
-    this.service.windowFocused(this.window, focused);
+  terminalFocused() {
+    windowFocused(this);
   }
 
   viewClosed() {
-    for (const prompt of this.prompts.splice(0)) prompt.resolve(false);
-    this.menuOpen = false;
-    this.popup = null;
-    for (const popup of [...this.popupWindows]) this.closePopupWindow(popup.windowId);
+    this.dismissAll();
     this.closeSidePanel();
-    this.sidePanelViews.clear();
-    this.pendingFocus = null;
-    this.focusChanged(false);
+    this.hooks.requestRender();
   }
 
   dispose() {
+    this.dismissAll();
+    this.stopListening();
+    removeWindow(this);
+  }
+
+  private dismissAll() {
     for (const prompt of this.prompts.splice(0)) prompt.resolve(false);
-    for (const popup of this.popupWindows.splice(0)) this.service.popupWindows.remove(popup.windowId);
-    this.service.removeWindow(this.window);
+    this.menuOpen = false;
+    this.popup = null;
+    this.popupWindows = [];
+    this.focusedPopupWindow = null;
   }
 }

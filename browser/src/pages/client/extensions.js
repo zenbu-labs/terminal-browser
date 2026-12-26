@@ -261,7 +261,7 @@ function extensionRow(extension) {
       " ",
       h("span", { class: "muted" }, extension.version),
       errors ? [" ", h("a", { class: "badge", href: `terminal-browser://extensions/?id=${extension.id}` }, COPY.errors(errors))] : null,
-      extension.disabledReason === "permissions_increase"
+      extension.disabledReason === "permissions"
         ? [" ", h("button", { class: "link", onclick: () => run(() => api.setEnabled(extension.id, true)) }, COPY.needsApproval)]
         : null,
     ),
@@ -328,7 +328,7 @@ function detailsView() {
       toggle(extension.userScripts.allowed, (on) => run(() => api.setUserScriptsAllowed(extension.id, on)), COPY.userScripts),
     ]);
   }
-  rows.push([COPY.pin, toggle(extension.pinned, (on) => run(() => api.setPinned(extension.id, on)), COPY.pin)]);
+  rows.push([COPY.pin, toggle(extension.onToolbar, (on) => run(() => api.setOnToolbar(extension.id, on)), COPY.pin)]);
   if (extension.optionsUrl) {
     const open = linkButton(COPY.openOptions, () => run(() => api.openUrl(extension.optionsUrl)));
     open.disabled = !extension.enabled;
@@ -336,7 +336,7 @@ function detailsView() {
   }
   rows.push([
     COPY.source,
-    extension.source === "webstore"
+    extension.source === "store"
       ? linkButton(COPY.webStore, () => run(() => api.openUrl(`https://chromewebstore.google.com/detail/${extension.id}`)))
       : h("span", null, COPY.unpacked, h("br"), h("span", { class: "muted" }, extension.path)),
   ]);

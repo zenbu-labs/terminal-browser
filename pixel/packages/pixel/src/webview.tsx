@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { ContextMenu } from "./context-menu";
@@ -45,11 +46,13 @@ import type {
 import type { DialogAnswer, DialogRequest, DialogType } from "./web/dialogs";
 import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from "./web/host";
 import type { ProxySetting } from "./web/browser-session";
-import { connectHandlers, createPageHost } from "./page";
+import { PlacedTab, connectHandlers, createPageHost, tabPlace } from "./page";
 import type { Page, PageHandlers } from "./page";
 import { initialWebViewState, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
+import type { Extensions } from "./extensions/create";
+import type { ViewTab } from "./extensions/types";
 
 export type {
   BrowserWindowOptions,
@@ -80,6 +83,8 @@ export interface WebViewProps extends PageHandlers {
   onBrowserError?(error: Error): void;
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
+  extensions?: Extensions;
+  tab?: ViewTab;
   autoFocus?: boolean;
   passWheel?: boolean;
   devtools?: boolean | DevtoolsDock;
@@ -184,6 +189,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     () => ({
       host: null,
       handle: null,
+      windowId: null,
       devtoolsEnabled: false,
       externalDevtools: false,
       externalDevtoolsAction: null,
@@ -195,6 +201,10 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     [],
   );
   entry.devtoolsEnabled = devtoolsEnabled;
+  const ownPlace = useMemo(() => (props.page ? null : tabPlace(props)), []);
+  const placed = useRef<PlacedTab | null>(null);
+  entry.windowId = props.tab?.windowId ?? props.page?.placed.windowId ?? ownPlace?.windowId ?? null;
+  const focusedWindow = useSyncExternalStore(registry.focusedWindow.subscribe, registry.focusedWindow.get, registry.focusedWindow.get);
   entry.toggleDevtools = () => {
     if (hostRef.current?.devtools) hostRef.current.closeDevtools();
     else setDevtoolsOpen(true);
@@ -260,6 +270,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       createPageHost(
         { x: 0, y: 0, width: info.width, height: info.height, scale },
         { ...initial, background: registry.background(), zoomFactor: registry.pageZoom },
+        ownPlace && { kind: "tab", tab: ownPlace },
         {
           theme: registry.theme(),
           navigationPrefix: initial.navigationPrefix,
@@ -269,6 +280,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       );
     hostRef.current = host;
     entry.host = host;
+    placed.current = adopted?.placed ?? new PlacedTab(host, ownPlace);
     debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
     connectHandlers(host, () => propsRef.current, (state) => {
       debug("state", state);
@@ -325,6 +337,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     return () => {
       entry.release();
       registry.unregister(entry);
+      if (!host.closed) placed.current?.update({ focused: false });
+      placed.current = null;
       hostRef.current = null;
       entry.host = null;
       created.popup.close();
@@ -373,6 +387,11 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   useEffect(() => {
     hostRef.current?.devtools?.setDock(dock);
   }, [dock]);
+
+  const { tab } = props;
+  useEffect(() => {
+    placed.current?.update({ ...tab, focused: focusedWindow !== null && focusedWindow === entry.windowId });
+  }, [tab?.id, tab?.windowId, tab?.index, tab?.active, focusedWindow]);
 
   const firstSrc = useRef(true);
   useEffect(() => {

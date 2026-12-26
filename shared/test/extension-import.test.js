@@ -6,7 +6,7 @@ const { test } = require("node:test");
 
 process.env.XDG_DATA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "tb-import-data-"));
 
-const { findImportSource, findImports, importDisabledReason, importableItems, newPermissionWarnings, setExtensionAcceptedPermissions } = require("../dist/index.js");
+const { findImportSource, findImports, importableItems } = require("../dist/index.js");
 
 function write(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -60,7 +60,7 @@ function fakeHome() {
 }
 
 test("reads every Chrome profile and skips built-in, default, theme and broken entries", async () => {
-  const found = await findImports({ home: fakeHome() });
+  const found = await findImports({ installed: () => false, home: fakeHome() });
   const chrome = found.find((browser) => browser.key === "chrome");
   assert.ok(chrome);
   assert.deepEqual(chrome.profiles.map((profile) => profile.name), ["Personal", "Work"]);
@@ -83,9 +83,9 @@ test("lists only browsers with a readable Local State and profile", async () => 
   const brave = path.join(support, process.platform === "darwin" ? "BraveSoftware/Brave-Browser" : ".config/BraveSoftware/Brave-Browser");
   write(path.join(brave, "Local State"), "{ not json");
   chromeProfile(brave, "Default", {});
-  const found = await findImports({ home });
+  const found = await findImports({ installed: () => false, home });
   assert.deepEqual(found.map((browser) => browser.key), ["chrome"]);
-  assert.deepEqual(await findImports({ home: fs.mkdtempSync(path.join(os.tmpdir(), "tb-import-empty-")) }), []);
+  assert.deepEqual(await findImports({ installed: () => false, home: fs.mkdtempSync(path.join(os.tmpdir(), "tb-import-empty-")) }), []);
 });
 
 test("only asks the Web Store about other browsers' extensions when told to", async () => {
@@ -97,9 +97,9 @@ test("only asks the Web Store about other browsers' extensions when told to", as
   };
   try {
     const home = fakeHome();
-    await findImports({ home, checkStore: false });
+    await findImports({ installed: () => false, home, checkStore: false });
     assert.deepEqual(asked, []);
-    await findImports({ home });
+    await findImports({ installed: () => false, home });
     assert.ok(asked.some((url) => url.startsWith("https://clients2.google.com/")));
   } finally {
     globalThis.fetch = realFetch;
@@ -116,45 +116,6 @@ test("an import source is re-read from that one profile, with what the user gran
   assert.equal(findImportSource("chrome", "Default", "9".repeat(32), home), null);
   assert.equal(findImportSource("chrome", "Nope", a, home), null);
   assert.equal(findImportSource("brave", "Default", a, home), null);
-});
-
-const base = { manifest_version: 3, name: "x", version: "2" };
-
-test("an import turns on in one step when it asks for nothing beyond what the source profile granted", () => {
-  const home = fakeHome();
-  const on = findImportSource("chrome", "Default", "a".repeat(32), home);
-  assert.equal(importDisabledReason(on, base), null);
-  assert.equal(importDisabledReason(on, { ...base, permissions: ["storage", "tabs"], host_permissions: ["https://a.test/*"] }), null);
-  assert.equal(importDisabledReason(on, { ...base, content_scripts: [{ matches: ["https://b.test/*"], js: ["a.js"] }] }), null);
-});
-
-test("an import waits for approval when it asks for more than the source profile granted", () => {
-  const home = fakeHome();
-  const on = findImportSource("chrome", "Default", "a".repeat(32), home);
-  assert.equal(importDisabledReason(on, { ...base, permissions: ["storage", "tabs", "history"] }), "permissions_increase");
-  assert.equal(importDisabledReason(on, { ...base, host_permissions: ["https://c.test/*"] }), "permissions_increase");
-  assert.equal(importDisabledReason(on, { ...base, content_scripts: [{ matches: ["<all_urls>"], js: ["a.js"] }] }), "permissions_increase");
-  assert.equal(importDisabledReason(on, { ...base, devtools_page: "devtools.html" }), "permissions_increase");
-});
-
-test("an extension that is off in the source profile installs off", () => {
-  const home = fakeHome();
-  const off = findImportSource("chrome", "Default", "b".repeat(32), home);
-  assert.equal(importDisabledReason(off, base), "user");
-  assert.equal(importDisabledReason(off, { ...base, permissions: ["history"] }), "permissions_increase");
-});
-
-test("an approval prompt after an import shows only what the source profile did not grant", () => {
-  const home = fakeHome();
-  const a = "a".repeat(32);
-  const source = findImportSource("chrome", "Default", a, home);
-  const manifest = { ...base, permissions: ["storage", "tabs", "history"], host_permissions: ["https://a.test/*"] };
-  setExtensionAcceptedPermissions(a, source.accepted);
-  try {
-    assert.deepEqual(newPermissionWarnings(a, manifest), ["Read and change your browsing history"]);
-  } finally {
-    setExtensionAcceptedPermissions(a, null);
-  }
 });
 
 test("grants written into the source profile are trusted as they are", () => {
@@ -178,7 +139,5 @@ test("grants written into the source profile are trusted as they are", () => {
     },
   });
   const source = findImportSource("chrome", "Default", id, home);
-  assert.ok(source);
-  const manifest = { ...base, permissions: ["history", "tabs", "cookies"], host_permissions: ["<all_urls>"], content_scripts: [{ matches: ["<all_urls>"], js: ["a.js"] }] };
-  assert.equal(importDisabledReason(source, manifest), null);
+  assert.deepEqual(source.accepted, { api: ["history", "tabs", "cookies"], hosts: ["<all_urls>"], scriptableHosts: ["<all_urls>"] });
 });

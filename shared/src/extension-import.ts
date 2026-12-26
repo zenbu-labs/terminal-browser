@@ -2,12 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { DEFAULT_PRODVERSION, storeAvailability } from "./crx";
-import { permissionsIncreased } from "./extension-install";
-import { directoryDisplayName, getExtension, isExtensionId } from "./extensions";
-import type { DisabledReason } from "./extensions";
-import type { ManifestIcons, RequestedPermissions } from "./manifest";
-import { pickIcon } from "./manifest";
+import { directoryDisplayName, isExtensionId, pickIcon, storeAvailability } from "@zenbu-labs/pixel/extensions";
+import type { Permissions } from "@zenbu-labs/pixel/extensions";
 
 export type ImportStatus = "ready" | "installed" | "unavailable";
 export type ImportUnavailable = "unpacked" | "not_on_store";
@@ -23,7 +19,7 @@ export interface ImportItem {
 
 export interface ImportSource {
   item: ImportItem;
-  accepted: RequestedPermissions;
+  accepted: Permissions;
 }
 
 export interface ImportProfile {
@@ -120,7 +116,7 @@ function chromiumProfiles(root: string): { key: string; name: string; dir: strin
 }
 
 function iconIn(dir: string, icons: unknown): string | null {
-  const relative = pickIcon(icons as ManifestIcons | undefined, 48);
+  const relative = pickIcon(icons as Record<string, string> | undefined, 48);
   if (!relative) return null;
   const file = path.resolve(dir, relative.replace(/^\//, ""));
   return file.startsWith(`${dir}${path.sep}`) && fs.existsSync(file) ? file : null;
@@ -136,7 +132,7 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-function acceptedIn(entry: Json): RequestedPermissions {
+function acceptedIn(entry: Json): Permissions {
   const sets = [object(entry.granted_permissions), object(entry.active_permissions)];
   const api = sets.flatMap((set) =>
     Array.isArray(set.api) ? set.api.flatMap((item) => (typeof item === "string" ? [item] : Object.keys(object(item)))) : [],
@@ -189,7 +185,8 @@ function sortItems(items: ImportItem[]): ImportItem[] {
 }
 
 export interface FindImportsOptions {
-  prodversion?: string;
+  installed(id: string): boolean;
+  chromeVersion?: string;
   home?: string;
   checkStore?: boolean;
 }
@@ -207,7 +204,7 @@ export function findImportSource(browserKey: string, profileKey: string, id: str
   return profile ? (chromiumEntries(profile.dir).find((entry) => entry.item.id === id) ?? null) : null;
 }
 
-export async function findImports(options: FindImportsOptions = {}): Promise<ImportBrowser[]> {
+export async function findImports(options: FindImportsOptions): Promise<ImportBrowser[]> {
   const home = options.home ?? os.homedir();
   const browsers: ImportBrowser[] = [];
   for (const location of BROWSERS) {
@@ -221,11 +218,11 @@ export async function findImports(options: FindImportsOptions = {}): Promise<Imp
   }
 
   const candidates = browsers.flatMap((browser) => browser.profiles.flatMap((profile) => profile.items));
-  const lookup = candidates.filter((item) => item.status === "ready" && !getExtension(item.id)).map((item) => item.id);
-  const available = lookup.length > 0 && options.checkStore !== false ? await storeAvailability(lookup, options.prodversion ?? DEFAULT_PRODVERSION).catch(() => null) : new Set<string>();
+  const lookup = candidates.filter((item) => item.status === "ready" && !options.installed(item.id)).map((item) => item.id);
+  const available = lookup.length > 0 && options.checkStore !== false ? await storeAvailability(lookup, options.chromeVersion).catch(() => null) : new Set<string>();
   for (const item of candidates) {
     if (item.status !== "ready") continue;
-    if (getExtension(item.id)) item.status = "installed";
+    if (options.installed(item.id)) item.status = "installed";
     else if (available && !available.has(item.id)) {
       item.status = "unavailable";
       item.reason = "not_on_store";
@@ -237,9 +234,4 @@ export async function findImports(options: FindImportsOptions = {}): Promise<Imp
 
 export function importableItems(items: ImportItem[]): ImportItem[] {
   return items.filter((item) => item.status === "ready");
-}
-
-export function importDisabledReason(source: ImportSource, manifest: Record<string, unknown>): DisabledReason | null {
-  if (permissionsIncreased(source.accepted, manifest)) return "permissions_increase";
-  return source.item.enabled ? null : "user";
 }

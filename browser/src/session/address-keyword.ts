@@ -1,8 +1,7 @@
-import type { EngineKeyEvent } from "@zenbu-labs/pixel";
+import type { EngineKeyEvent, Extensions, OmniboxDisposition, OmniboxInput, OmniboxKeyword } from "@zenbu-labs/pixel";
 
 import { listStep } from "shared";
 
-import type { OmniboxDisposition, OmniboxInput, OmniboxKeyword, OmniboxStore } from "../extensions/api/omnibox";
 import type { KeywordView } from "../ui/types";
 
 export class AddressKeyword {
@@ -12,12 +11,16 @@ export class AddressKeyword {
   private candidate: OmniboxKeyword | null = null;
 
   constructor(
-    private readonly store: () => OmniboxStore | null,
+    private readonly extensions: () => Extensions | null,
     private readonly changed: () => void,
   ) {}
 
   get active(): boolean {
     return this.input !== null;
+  }
+
+  private keywordFor(word: string): OmniboxKeyword | null {
+    return this.extensions()?.keywords().find(({ keyword }) => keyword.toLowerCase() === word.toLowerCase()) ?? null;
   }
 
   type(text: string): string {
@@ -27,11 +30,10 @@ export class AddressKeyword {
       this.input.change(text);
       return text;
     }
-    const store = this.store();
     const word = /^(\S+)\s([^]*)$/.exec(text);
-    const keyword = word ? store?.keywordFor(word[1]) : null;
-    if (word && keyword && store) return this.start(store, keyword, word[2]);
-    this.candidate = store?.keywordFor(text) ?? null;
+    const keyword = word ? this.keywordFor(word[1]) : null;
+    if (word && keyword) return this.start(keyword, word[2]);
+    this.candidate = this.keywordFor(text);
     return text;
   }
 
@@ -39,9 +41,9 @@ export class AddressKeyword {
     return this.typed;
   }
 
-  private start(store: OmniboxStore, keyword: OmniboxKeyword, rest: string): string {
+  private start(keyword: OmniboxKeyword, rest: string): string {
     this.candidate = null;
-    this.input = store.start(keyword, this.changed);
+    this.input = this.extensions()?.startKeyword(keyword, this.changed) ?? null;
     this.typed = "";
     this.index = 0;
     return this.type(rest);
@@ -60,10 +62,9 @@ export class AddressKeyword {
   }
 
   key(event: EngineKeyEvent, disposition: OmniboxDisposition): { text: string; done: boolean } | null {
-    const store = this.store();
     if (!this.input) {
-      if (event.key !== "tab" || !this.candidate || !store) return null;
-      return { text: this.start(store, this.candidate, ""), done: false };
+      if (event.key !== "tab" || !this.candidate) return null;
+      return { text: this.start(this.candidate, ""), done: false };
     }
     const step = listStep(event);
     const count = this.input.rows().length;
@@ -79,7 +80,7 @@ export class AddressKeyword {
     if (event.key === "backspace" && !this.typed) {
       const word = this.input.keyword.keyword;
       this.cancel();
-      this.candidate = this.store()?.keywordFor(word) ?? null;
+      this.candidate = this.keywordFor(word);
       return { text: word, done: false };
     }
     return null;

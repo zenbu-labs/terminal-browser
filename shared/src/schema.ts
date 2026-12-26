@@ -1,3 +1,4 @@
+import type { ExtensionRecord } from "@zenbu-labs/pixel/extensions";
 import { integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const instances = sqliteTable("instances", {
@@ -60,29 +61,5 @@ export type DevtoolsDock = SettingsRow["devtoolsDock"];
 
 export const extensions = sqliteTable("extensions", {
   id: text("id").primaryKey(),
-  path: text("path").notNull(),
-  version: text("version").notNull(),
-  name: text("name").notNull(),
-  source: text("source", { enum: ["webstore", "unpacked", "crx"] }).notNull(),
-  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
-  disabledReason: text("disabled_reason", { enum: ["user", "permissions_increase", "load_error"] }),
-  pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
-  grantedPermissions: text("granted_permissions", { mode: "json" }).$type<string[]>().notNull().default([]),
-  grantedOrigins: text("granted_origins", { mode: "json" }).$type<string[]>().notNull().default([]),
-  shortcuts: text("shortcuts", { mode: "json" }).$type<Record<string, string>>().notNull().default({}),
-  installedAt: integer("installed_at").notNull(),
-  updatedAt: integer("updated_at").notNull(),
-  lastUpdateCheck: integer("last_update_check"),
-  openPanelOnActionClick: integer("open_panel_on_action_click", { mode: "boolean" }).notNull().default(false),
+  record: text("record", { mode: "json" }).$type<ExtensionRecord>().notNull(),
 });
-
-export const extensionEvents = sqliteTable(
-  "extension_events",
-  {
-    extensionId: text("extension_id").notNull(),
-    event: text("event").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.extensionId, table.event] })],
-);
-
-export type ExtensionRow = typeof extensions.$inferSelect;

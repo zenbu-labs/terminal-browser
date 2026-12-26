@@ -3,53 +3,19 @@ import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
 
+import { CrxError, ManifestError, createExtensions, storeIdOf } from "@zenbu-labs/pixel/extensions";
+import type { ExtensionInfo, InstallResult, PromptRequest, UpdateResult } from "@zenbu-labs/pixel/extensions";
 import {
-  CrxError,
   DAEMON_SOCKET,
-  EXTENSIONS_DIR,
-  ManifestError,
-  checkManifest,
-  deleteExtension,
-  directoryDisplayName,
-  downloadStoreUpdates,
   ensureSocketsDir,
-  extensionIdForDirectory,
-  fetchStorePackage,
+  extensionState,
   findImportSource,
   findImports,
-  getExtension,
-  importDisabledReason,
   importableItems,
-  installWarnings,
-  isExtensionId,
-  listExtensions,
-  newPermissionWarnings,
-  readCrxFile,
-  readInstalledManifest,
-  readManifestFile,
-  recordForPackage,
-  removeOtherVersions,
-  restoreExtension,
-  saveExtension,
-  setExtensionAcceptedPermissions,
-  unpackPackage,
-  updateExtension,
 } from "shared";
-import type { DisabledReason, ExtensionPackage, ExtensionRecord, ImportBrowser, ImportItem, ImportProfile, UpdateResult } from "shared";
+import type { ImportBrowser, ImportItem, ImportProfile } from "shared";
 
 import { err, oneLine, out as write, outJson } from "./output";
-
-interface Listed {
-  id: string;
-  name: string;
-  version: string;
-  source: ExtensionRecord["source"];
-  path: string;
-  enabled: boolean;
-  disabledReason: ExtensionRecord["disabledReason"];
-  pinned: boolean;
-  errors: string[];
-}
 
 class UsageError extends Error {}
 
@@ -136,13 +102,59 @@ async function confirm(question: string, yes: boolean): Promise<boolean> {
   return /^(y|yes)$/i.test(answer.trim());
 }
 
-function requireRecord(id: string | undefined): ExtensionRecord {
+type Accepted = NonNullable<ReturnType<typeof findImportSource>>["accepted"];
+
+let promptYes = false;
+
+const extensions = createExtensions({ state: extensionState, prompt });
+
+async function prompt(request: PromptRequest): Promise<boolean> {
+  if (request.kind === "update") {
+    // fixme: placeholder copy
+    out(`${request.name} ${request.version} asks for new permissions`);
+    describePermissions(request.warnings);
+    // fixme: placeholder copy
+    return confirm(`Enable ${request.name}?`, promptYes);
+  }
+  // fixme: placeholder copy
+  const origin = request.source === "store" ? "" : " (not from the Chrome Web Store)";
+  out(`${request.name} ${request.version}${origin}`);
+  describePermissions(request.warnings);
+  // fixme: placeholder copy
+  return confirm(`Install ${request.name}?`, promptYes);
+}
+
+function describePermissions(warnings: string[]) {
+  if (warnings.length === 0) return;
+  // fixme: placeholder copy
+  out("It can:");
+  for (const warning of warnings) out(`  ${warning}`);
+}
+
+async function tellBrowser(id: string) {
+  await inBrowser({ action: "refresh", id });
+}
+
+async function install(target: string, options: { accepted?: Accepted; enabled?: boolean } = {}): Promise<InstallResult | null> {
+  try {
+    return await extensions.install(target, {
+      ...(options.accepted ? { acceptedPermissions: options.accepted } : {}),
+      enabled: options.enabled ?? true,
+      verify: tellBrowser,
+    });
+  } catch (error) {
+    await inBrowser({ action: "refresh" }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function requireExtension(id: string | undefined): ExtensionInfo {
   // fixme: placeholder copy
   if (!id) throw new UsageError("missing extension id (see terminal-browser extensions list)");
-  const record = getExtension(id);
+  const extension = extensions.get(id);
   // fixme: placeholder copy
-  if (!record) throw new UsageError(`no extension with id ${id} (see terminal-browser extensions list)`);
-  return record;
+  if (!extension) throw new UsageError(`no extension with id ${id} (see terminal-browser extensions list)`);
+  return extension;
 }
 
 function rejectExtra(args: string[]) {
@@ -150,39 +162,29 @@ function rejectExtra(args: string[]) {
   if (args.length > 0) throw new UsageError(`unexpected ${args[0]} (see terminal-browser extensions --help)`);
 }
 
-function statusLabel(entry: Pick<Listed, "enabled" | "disabledReason">): string {
+function statusLabel(entry: Pick<ExtensionInfo, "enabled" | "disabledReason">): string {
   // fixme: placeholder copy
   if (entry.enabled) return "enabled";
   // fixme: placeholder copy
-  if (entry.disabledReason === "permissions_increase") return "disabled (needs new permissions)";
+  if (entry.disabledReason === "permissions") return "disabled (needs new permissions)";
   // fixme: placeholder copy
-  if (entry.disabledReason === "load_error") return "disabled (failed to load)";
+  if (entry.disabledReason === "error") return "disabled (failed to load)";
   // fixme: placeholder copy
   return "disabled";
 }
 
-function localListing(): Listed[] {
-  return listExtensions().map((record) => ({
-    id: record.id,
-    name: record.name,
-    version: record.version,
-    source: record.source,
-    path: record.path,
-    enabled: record.enabled,
-    disabledReason: record.disabledReason,
-    pinned: record.pinned,
-    errors: [],
-  }));
+function errorsOf({ loadError, errors }: ExtensionInfo): string[] {
+  return loadError ? [loadError, ...errors] : errors;
 }
 
 async function listCommand(args: string[]): Promise<number> {
   const json = takeBool(args, "--json");
   rejectExtra(args);
-  const fromBrowser = (await inBrowser({ action: "list" }).catch(() => undefined)) as Listed[] | undefined;
-  const entries = fromBrowser ?? localListing();
+  const fromBrowser = (await inBrowser({ action: "list" }).catch(() => undefined)) as ExtensionInfo[] | undefined;
+  const entries = fromBrowser ?? extensions.list();
   if (json) {
     outJson(
-      entries.map(({ id, name, version, source, path: dir, enabled, disabledReason, pinned, errors }) => ({
+      entries.map(({ id, name, version, source, path: dir, enabled, disabledReason, onToolbar, ...rest }) => ({
         id,
         name,
         version,
@@ -190,8 +192,8 @@ async function listCommand(args: string[]): Promise<number> {
         path: dir,
         enabled,
         disabledReason,
-        pinned,
-        errors,
+        pinned: onToolbar,
+        errors: errorsOf({ id, name, version, source, path: dir, enabled, disabledReason, onToolbar, ...rest }),
       })),
     );
     return 0;
@@ -204,87 +206,39 @@ async function listCommand(args: string[]): Promise<number> {
   // fixme: placeholder copy
   const header = ["id", "name", "version", "status", "pinned", "source"];
   const rows = entries.map((entry) =>
-    [entry.id, entry.name, entry.version, statusLabel(entry), entry.pinned ? "yes" : "no", entry.source].map(oneLine),
+    [entry.id, entry.name, entry.version, statusLabel(entry), entry.onToolbar ? "yes" : "no", entry.source].map(oneLine),
   );
   const widths = header.map((label, col) => Math.max(label.length, ...rows.map((row) => row[col].length)));
   for (const row of [header, ...rows]) out(row.map((cell, col) => cell.padEnd(widths[col])).join("  ").trimEnd());
   for (const entry of entries) {
-    if (entry.errors.length === 0) continue;
+    const errors = errorsOf(entry);
+    if (errors.length === 0) continue;
     out();
     // fixme: placeholder copy
     out(`${entry.name} errors:`);
-    for (const error of entry.errors.slice(-10)) out(`  ${error}`);
+    for (const error of errors.slice(-10)) out(`  ${error}`);
   }
   return 0;
 }
 
-function storeId(target: string): string | null {
-  if (isExtensionId(target)) return target;
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    return null;
-  }
-  if (url.hostname !== "chromewebstore.google.com" && url.hostname !== "chrome.google.com") return null;
-  const id = url.pathname.split("/").find((part) => isExtensionId(part));
-  return id ?? null;
-}
-
-function describePackage(pkg: ExtensionPackage) {
-  // fixme: placeholder copy
-  const origin = pkg.fromWebStore ? "" : " (not from the Chrome Web Store)";
-  out(`${pkg.name} ${pkg.version}${origin}`);
-  const warnings = installWarnings(pkg.manifest);
-  if (warnings.length > 0) {
-    // fixme: placeholder copy
-    out("It can:");
-    for (const warning of warnings) out(`  ${warning}`);
-  }
-}
-
 async function installCommand(args: string[]): Promise<number> {
-  const yes = takeBool(args, "--yes", "-y");
+  promptYes = takeBool(args, "--yes", "-y");
   const [target, ...rest] = args;
   rejectExtra(rest);
   // fixme: placeholder copy
   if (!target) throw new UsageError("install needs an extension id, a Chrome Web Store url or a .crx file");
-  let pkg: ExtensionPackage;
-  const id = storeId(target);
-  if (id) {
-    const existing = getExtension(id);
-    if (existing) {
-      // fixme: placeholder copy
-      out(`${existing.name} is already installed`);
-      return 0;
-    }
-    pkg = await fetchStorePackage(id);
-  } else if (fs.existsSync(target)) {
-    pkg = readCrxFile(path.resolve(target));
-  } else {
+  const id = storeIdOf(target);
+  const existing = id ? extensions.get(id) : null;
+  if (existing) {
     // fixme: placeholder copy
-    throw new UsageError(`${target} is not an extension id, a Chrome Web Store url or a file`);
-  }
-  describePackage(pkg);
-  // fixme: placeholder copy
-  if (!(await confirm(`Install ${pkg.name}?`, yes))) {
-    // fixme: placeholder copy
-    out("cancelled");
+    out(`${existing.name} is already installed`);
     return 0;
   }
-  const previous = getExtension(pkg.id);
-  const dir = unpackPackage(pkg);
-  saveExtension(recordForPackage(pkg, dir));
-  try {
-    await inBrowser({ action: "installed", id: pkg.id, previousVersion: previous?.version });
-  } catch (error) {
-    restoreExtension(pkg.id, previous, dir);
-    await inBrowser({ action: "reconcile" }).catch(() => undefined);
-    throw error;
-  }
-  removeOtherVersions(pkg.id, dir);
   // fixme: placeholder copy
-  out(`installed ${pkg.name} ${pkg.version} (${pkg.id})`);
+  if (!id && !fs.existsSync(target)) throw new UsageError(`${target} is not an extension id, a Chrome Web Store url or a file`);
+  const installed = await install(target);
+  // fixme: placeholder copy
+  out(installed ? `installed ${installed.name} ${installed.version} (${installed.id})` : "cancelled");
   return 0;
 }
 
@@ -296,37 +250,9 @@ async function loadCommand(args: string[]): Promise<number> {
   const dir = path.resolve(target);
   // fixme: placeholder copy
   if (!fs.existsSync(path.join(dir, "manifest.json"))) throw new UsageError(`no manifest.json in ${dir}`);
-  const manifest = readManifestFile(dir);
-  checkManifest(manifest, path.join(dir, "manifest.json"), true);
-  const loaded = (await inBrowser({ action: "load", dir })) as { id: string; name: string; version: string } | undefined;
-  if (loaded) {
-    // fixme: placeholder copy
-    out(`loaded ${loaded.name} ${loaded.version} (${loaded.id})`);
-    return 0;
-  }
-  const resolved = fs.realpathSync(dir);
-  const id = extensionIdForDirectory(resolved, manifest);
-  const existing = getExtension(id);
-  const now = Date.now();
-  const name = directoryDisplayName(resolved, manifest);
-  saveExtension({
-    id,
-    path: resolved,
-    version: String(manifest.version),
-    name,
-    source: "unpacked",
-    enabled: true,
-    disabledReason: null,
-    pinned: existing?.pinned ?? true,
-    grantedPermissions: existing?.grantedPermissions ?? [],
-    grantedOrigins: existing?.grantedOrigins ?? [],
-    shortcuts: existing?.shortcuts ?? {},
-    installedAt: existing?.installedAt ?? now,
-    updatedAt: now,
-    lastUpdateCheck: null,
-  });
+  const loaded = ((await inBrowser({ action: "load", dir })) as InstallResult | undefined) ?? (await extensions.loadUnpacked(dir));
   // fixme: placeholder copy
-  out(`loaded ${name} ${String(manifest.version)} (${id})`);
+  out(`loaded ${loaded.name} ${loaded.version} (${loaded.id})`);
   return 0;
 }
 
@@ -334,66 +260,44 @@ async function removeCommand(args: string[]): Promise<number> {
   const yes = takeBool(args, "--yes", "-y");
   const [id, ...rest] = args;
   rejectExtra(rest);
-  const record = requireRecord(id);
+  const extension = requireExtension(id);
   // fixme: placeholder copy
-  if (!(await confirm(`Remove ${record.name}?`, yes))) {
+  if (!(await confirm(`Remove ${extension.name}?`, yes))) {
     // fixme: placeholder copy
     out("cancelled");
     return 0;
   }
-  const done = await inBrowser({ action: "remove", id: record.id });
-  if (done === undefined) {
-    deleteExtension(record.id);
-    const managed = path.resolve(EXTENSIONS_DIR, record.id);
-    if (record.path.startsWith(`${managed}${path.sep}`)) fs.rmSync(managed, { recursive: true, force: true });
-  }
+  const done = await inBrowser({ action: "remove", id: extension.id });
+  if (done === undefined) await extensions.remove(extension.id);
   // fixme: placeholder copy
-  out(`removed ${record.name}`);
+  out(`removed ${extension.name}`);
   return 0;
 }
 
 async function setEnabledCommand(args: string[], enabled: boolean): Promise<number> {
-  const yes = takeBool(args, "--yes", "-y");
+  promptYes = takeBool(args, "--yes", "-y");
   const [id, ...rest] = args;
   rejectExtra(rest);
-  const record = requireRecord(id);
-  const needsPermission = enabled && record.disabledReason === "permissions_increase";
-  if (needsPermission) {
-    const manifest = readInstalledManifest(record);
+  const { name, id: found } = requireExtension(id);
+  if (!(await extensions.setEnabled(found, enabled))) {
     // fixme: placeholder copy
-    out(`${record.name} ${record.version} asks for new permissions`);
-    const warnings = manifest ? newPermissionWarnings(record.id, manifest) : [];
-    if (warnings.length > 0) {
-      // fixme: placeholder copy
-      out("It can:");
-      for (const warning of warnings) out(`  ${warning}`);
-    }
-    // fixme: placeholder copy
-    if (!(await confirm(`Enable ${record.name}?`, yes))) {
-      // fixme: placeholder copy
-      out("cancelled");
-      return 0;
-    }
+    out("cancelled");
+    return 0;
   }
-  const done = await inBrowser({ action: enabled ? "enable" : "disable", id: record.id });
-  if (done === undefined) {
-    updateExtension(record.id, { enabled, disabledReason: enabled ? null : "user" });
-    if (enabled) setExtensionAcceptedPermissions(record.id, null);
-    if (needsPermission) removeOtherVersions(record.id, record.path);
-  }
+  await tellBrowser(found);
   // fixme: placeholder copy
-  out(`${enabled ? "enabled" : "disabled"} ${record.name}`);
+  out(`${enabled ? "enabled" : "disabled"} ${name}`);
   return 0;
 }
 
 async function pinCommand(args: string[], pinned: boolean): Promise<number> {
   const [id, ...rest] = args;
   rejectExtra(rest);
-  const record = requireRecord(id);
-  const done = await inBrowser({ action: pinned ? "pin" : "unpin", id: record.id });
-  if (done === undefined) updateExtension(record.id, { pinned });
+  const extension = requireExtension(id);
+  extensions.setOnToolbar(extension.id, pinned);
+  await inBrowser({ action: "refresh" });
   // fixme: placeholder copy
-  out(`${pinned ? "pinned" : "unpinned"} ${record.name}`);
+  out(`${pinned ? "pinned" : "unpinned"} ${extension.name}`);
   return 0;
 }
 
@@ -401,17 +305,11 @@ async function updateCommand(args: string[]): Promise<number> {
   const [id, ...rest] = args;
   rejectExtra(rest);
   if (id) {
-    const record = requireRecord(id);
+    const extension = requireExtension(id);
     // fixme: placeholder copy
-    if (record.source !== "webstore") throw new UsageError(`${record.name} is not from the Chrome Web Store, so it has no updates`);
+    if (extension.source !== "store") throw new UsageError(`${extension.name} is not from the Chrome Web Store, so it has no updates`);
   }
-  let results = (await inBrowser({ action: "update", id }, 300_000)) as UpdateResult[] | undefined;
-  if (results === undefined) {
-    results = await downloadStoreUpdates(listExtensions().filter((record) => !id || record.id === id));
-    for (const result of results) {
-      if (result.status === "updated" && result.record) removeOtherVersions(result.id, result.record.path);
-    }
-  }
+  const results = ((await inBrowser({ action: "update", id }, 300_000)) as UpdateResult[] | undefined) ?? (await extensions.update(id));
   if (results.length === 0) {
     // fixme: placeholder copy
     out("everything is up to date");
@@ -436,7 +334,7 @@ async function updateCommand(args: string[]): Promise<number> {
 async function reloadCommand(args: string[]): Promise<number> {
   const [id, ...rest] = args;
   rejectExtra(rest);
-  if (id) requireRecord(id);
+  if (id) requireExtension(id);
   const result = (await inBrowser({ action: "reload", id })) as { reloaded: string[]; failed: Record<string, string[]> } | undefined;
   if (result === undefined) {
     // fixme: placeholder copy
@@ -444,14 +342,14 @@ async function reloadCommand(args: string[]): Promise<number> {
     return 0;
   }
   for (const reloaded of result.reloaded) {
-    const record = getExtension(reloaded);
+    const extension = extensions.get(reloaded);
     const errors = result.failed[reloaded];
     if (errors) {
       // fixme: placeholder copy
-      out(`${record?.name ?? reloaded} failed to load:`);
+      out(`${extension?.name ?? reloaded} failed to load:`);
       for (const error of errors) out(`  ${error}`);
       // fixme: placeholder copy
-    } else out(`reloaded ${record?.name ?? reloaded}`);
+    } else out(`reloaded ${extension?.name ?? reloaded}`);
   }
   // fixme: placeholder copy
   if (result.reloaded.length === 0) out("no unpacked extensions to reload");
@@ -472,11 +370,12 @@ interface ImportSource {
   profile: ImportProfile;
 }
 
-function importNote(id: string, disabledReason: DisabledReason | null, enabledInSource: boolean): string {
+function importNote({ id, enabled }: InstallResult, enabledInSource: boolean): string {
+  if (enabled) return "";
   // fixme: placeholder copy
-  if (disabledReason === "permissions_increase" && enabledInSource) return ` (needs approval, run: terminal-browser extensions enable ${id})`;
+  if (enabledInSource) return ` (needs approval, run: terminal-browser extensions enable ${id})`;
   // fixme: placeholder copy
-  return disabledReason ? " (off)" : "";
+  return " (off)";
 }
 
 function importSourceLabel(source: ImportSource): string {
@@ -522,7 +421,7 @@ async function importCommand(args: string[]): Promise<number> {
   const from = takeValue(args, "--from");
   const profile = takeValue(args, "--profile");
   rejectExtra(args);
-  const browsers = await findImports();
+  const browsers = await findImports({ installed: (id) => extensions.get(id) !== null });
   if (browsers.length === 0) {
     // fixme: placeholder copy
     out("no browsers found");
@@ -563,7 +462,7 @@ async function importCommand(args: string[]): Promise<number> {
   let failed = false;
   for (const { item, source } of plan) {
     try {
-      if (getExtension(item.id)) {
+      if (extensions.get(item.id)) {
         // fixme: placeholder copy
         out(`${item.name} is already installed`);
         continue;
@@ -571,20 +470,12 @@ async function importCommand(args: string[]): Promise<number> {
       const found = findImportSource(source.browser.key, source.profile.key, item.id);
       // fixme: placeholder copy
       if (!found || found.item.status !== "ready") throw new Error(`it is no longer in ${importSourceLabel(source)}`);
-      const pkg = await fetchStorePackage(item.id);
-      const disabledReason = importDisabledReason(found, pkg.manifest);
-      const dir = unpackPackage(pkg);
-      setExtensionAcceptedPermissions(pkg.id, disabledReason === "permissions_increase" ? found.accepted : null);
-      saveExtension(recordForPackage(pkg, dir, disabledReason ? { enabled: false, disabledReason } : {}));
-      try {
-        await inBrowser({ action: "installed", id: pkg.id });
-      } catch (error) {
-        restoreExtension(pkg.id, null, dir);
-        throw error;
-      }
-      removeOtherVersions(pkg.id, dir);
+      const installed = await install(item.id, { accepted: found.accepted, enabled: found.item.enabled });
       // fixme: placeholder copy
-      out(`installed ${pkg.name} ${pkg.version}${importNote(pkg.id, disabledReason, found.item.enabled)}`);
+      if (!installed) throw new Error("the install was cancelled");
+      if (!installed.enabled) await inBrowser({ action: "refresh" });
+      // fixme: placeholder copy
+      out(`installed ${installed.name} ${installed.version}${importNote(installed, found.item.enabled)}`);
     } catch (error) {
       failed = true;
       // fixme: placeholder copy

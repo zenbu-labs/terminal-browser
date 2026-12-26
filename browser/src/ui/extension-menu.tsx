@@ -65,7 +65,7 @@ export function ExtensionsMenu({
             const iconSize = Math.round(rem * 1.05);
             return (
               <Box
-                key={action.extensionId}
+                key={action.id}
                 style={{
                   height: rowH,
                   flexShrink: 0,
@@ -76,7 +76,7 @@ export function ExtensionsMenu({
                   hoverBackground: theme.hover,
                 }}
                 onMouseEnter={() => actions.menuHover(index)}
-                onClick={() => actions.click(action.extensionId)}
+                onClick={() => actions.click(action.id)}
               >
                 {action.icon ? (
                   <Image
@@ -109,13 +109,13 @@ export function ExtensionsMenu({
                     hoverBackground: theme.hoverStrong,
                     flexShrink: 0,
                   }}
-                  onClick={() => actions.setPinned(action.extensionId, !action.pinned)}
+                  onClick={() => actions.setOnToolbar(action.id, !action.onToolbar)}
                 >
                   <Icon
                     icon="pushpin"
                     size={rem * 0.9}
-                    color={action.pinned ? theme.accent : theme.disabled}
-                    weight={action.pinned ? 2.6 : 2}
+                    color={action.onToolbar ? theme.accent : theme.disabled}
+                    weight={action.onToolbar ? 2.6 : 2}
                   />
                 </Box>
               </Box>

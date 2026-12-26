@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Lone",
+  "version": "1.0.0",
+  "permissions": ["tabs", "scripting", "sidePanel"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Lone" },
+  "side_panel": { "default_path": "panel.html" },
+  "content_scripts": [{ "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_end" }]
+}

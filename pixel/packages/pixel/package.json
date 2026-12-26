@@ -50,6 +50,10 @@
     "./browser": {
       "types": "./dist/browser.d.ts",
       "default": "./dist/browser.js"
+    },
+    "./extensions": {
+      "types": "./dist/extensions/index.d.ts",
+      "default": "./dist/extensions/index.js"
     }
   },
   "files": [
@@ -62,14 +66,16 @@
     "electron": "45.5.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-extension-preloads.mjs",
     "build:native": "node scripts/build-native.mjs",
     "typecheck": "tsc --noEmit",
     "test:browser": "npm run build && node --test test/webview-process.js",
     "test": "npm run build && node --test \"test/*.test.js\""
   },
   "dependencies": {
-    "react-reconciler": "~0.33.0"
+    "re2js": "2.9.1",
+    "react-reconciler": "~0.33.0",
+    "tldts": "7.4.19"
   },
   "peerDependencies": {
     "react": "~19.2.0"
@@ -81,9 +87,11 @@
     "@zenbu-labs/pixel-native-linux-x64": "0.0.20"
   },
   "devDependencies": {
+    "@types/chrome": "0.1.24",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
     "@types/react-reconciler": "~0.33.0",
+    "esbuild": "^0.25.12",
     "react": "~19.2.0",
     "typescript": "^5.5.0"
   }

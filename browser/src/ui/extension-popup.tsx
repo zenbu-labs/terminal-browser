@@ -1,50 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Box, Text, WebView } from "@zenbu-labs/pixel";
-import type { DragEvent, NodeHandle, Rgba, WebViewHandle } from "@zenbu-labs/pixel";
-import { DEFAULT_POPUP_WINDOW_SIZE } from "../extensions/window";
+import { Box, ExtensionView, Text, WebView } from "@zenbu-labs/pixel";
+import type { DragEvent, ExtensionPage, Extensions, NodeHandle, PopupLayout, Rgba, WebViewHandle } from "@zenbu-labs/pixel";
 import { alignToAnchor, useAnchor } from "./anchor";
 import { Icon } from "./icons";
 import { popupWindowHeading } from "./surface-origin";
 import type { SurfaceHeading } from "./surface-origin";
 import { mix } from "./theme";
 import type { Theme } from "./theme";
-import type { ExtensionActions, ExtensionPopupView, ExtensionPopupWindowView } from "./extension-types";
+import type { ExtensionActions, PopupWindowView } from "./extension-types";
 import type { ChromeLayout } from "./types";
 
-const POPUP_MIN = { width: 25, height: 25 };
-const POPUP_MAX = { width: 800, height: 600 };
-const FIRST_SIZE_TIMEOUT_MS = 1500;
-const NEVER_PAINTED_MS = 2000;
-const CONTENT_POLL_MS = 50;
-const CONTENT_TIMEOUT_MS = 1500;
-const HAS_CONTENT = `(() => {
-  const body = document.body;
-  if (document.readyState === "loading" || !body) return false;
-  const box = body.getBoundingClientRect();
-  if (box.width < 1 || box.height < 1) return false;
-  const shown = (element) => element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-  const media = [...body.querySelectorAll("img, svg, canvas, video, input, button, select, textarea, iframe")];
-  const text = [...body.querySelectorAll("*")].filter((element) =>
-    [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()),
-  );
-  if (!media.some(shown) && !text.some(shown)) return false;
-  return !document.getAnimations().some(
-    (animation) => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity,
-  );
-})()`;
-const OVERFLOW_POLL_MS = 100;
-const MEASURE_WORLD = 1999;
-const MEASURE = `(() => {
-  const root = document.documentElement;
-  const body = document.body;
-  const right = body ? body.getBoundingClientRect().right + parseFloat(getComputedStyle(body).marginRight) : innerWidth;
-  return [innerWidth, innerHeight, root.clientWidth, root.clientHeight, root.scrollWidth, root.scrollHeight, right, root.getBoundingClientRect().height];
-})()`;
-const SHRINK_SLACK = 2;
-
+const DEFAULT_WINDOW = { width: 420, height: 560 };
 const WHITE_PAGE = { transparent: true, backgroundColor: "#ffffff" };
-const POPUP_WINDOW = { ...WHITE_PAGE, webPreferences: { enablePreferredSizeMode: true } };
 
 function pageInset(radius: number, scale: number): number {
   const cornerCss = Math.ceil((radius / scale) * (1 - Math.SQRT1_2)) + 1;
@@ -59,137 +27,6 @@ export function hairline(theme: Theme): Rgba {
 export const ignoreContextMenu = () => {};
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
-
-type Size = { width: number; height: number };
-
-function usePreferredSize(view: RefObject<WebViewHandle | null>, mounted: (contents: Electron.WebContents) => void): Size | null {
-  const [size, setSize] = useState<Size | null>(null);
-  useEffect(() => {
-    const contents = view.current?.webContents;
-    if (!contents) return;
-    mounted(contents);
-    const apply = (width: number, height: number) =>
-      setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
-    const measure = async () => {
-      if (contents.isDestroyed()) return null;
-      const measured = (await contents
-        .executeJavaScriptInIsolatedWorld(MEASURE_WORLD, [{ code: MEASURE }])
-        .catch(() => null)) as number[] | null;
-      if (!measured) return null;
-      const [innerWidth, innerHeight, clientWidth, clientHeight, scrollWidth, scrollHeight, contentWidth, contentHeight] = measured;
-      return { innerWidth, innerHeight, clientWidth, clientHeight, scrollWidth, scrollHeight, contentWidth, contentHeight };
-    };
-    const changed = async (_event: unknown, next: Size) => {
-      const now = await measure();
-      if (now && now.scrollHeight > now.innerHeight) {
-        apply(next.width - (now.innerWidth - now.clientWidth), Math.max(next.height, now.scrollHeight));
-      } else {
-        apply(next.width, next.height);
-      }
-    };
-    const overflow = async () => {
-      const now = await measure();
-      if (!now) return;
-      if (now.scrollWidth <= now.clientWidth && now.scrollHeight <= now.clientHeight) {
-        const width = Math.ceil(now.contentWidth);
-        const height = Math.ceil(now.contentHeight);
-        const narrower = now.innerWidth - width > SHRINK_SLACK;
-        const shorter = now.innerHeight - height > SHRINK_SLACK;
-        if (narrower || shorter) {
-          setSize((prev) =>
-            prev ? { width: narrower ? width : prev.width, height: shorter ? height : prev.height } : prev,
-          );
-        }
-        return;
-      }
-      const needed = (content: number, viewport: number) => (content >= viewport ? content + (content === viewport ? 1 : 0) : 0);
-      setSize((prev) => {
-        const width = Math.max(prev?.width ?? 0, needed(now.scrollWidth, now.innerWidth));
-        const height = Math.max(prev?.height ?? 0, needed(now.scrollHeight, now.innerHeight));
-        return prev && prev.width === width && prev.height === height ? prev : { width, height };
-      });
-    };
-    const onPreferred = (event: unknown, next: Size) => void changed(event, next);
-    contents.on("preferred-size-changed", onPreferred);
-    const poll = setInterval(() => void overflow(), OVERFLOW_POLL_MS);
-    const fallback = setTimeout(() => setSize((prev) => prev ?? POPUP_MIN), FIRST_SIZE_TIMEOUT_MS);
-    return () => {
-      clearTimeout(fallback);
-      clearInterval(poll);
-      if (!contents.isDestroyed()) contents.off("preferred-size-changed", onPreferred);
-    };
-  }, []);
-  return size;
-}
-
-function useContentShown(view: RefObject<WebViewHandle | null>, ready: boolean, size: Size): boolean {
-  const [hasContent, setHasContent] = useState(false);
-  const [painted, setPainted] = useState(false);
-  useEffect(() => {
-    const contents = view.current?.webContents;
-    if (!ready || hasContent || !contents) return;
-    const check = async () => {
-      if (contents.isDestroyed()) return;
-      const found = await contents.executeJavaScriptInIsolatedWorld(MEASURE_WORLD, [{ code: HAS_CONTENT }]).catch(() => false);
-      if (found) setHasContent(true);
-    };
-    void check();
-    const poll = setInterval(() => void check(), CONTENT_POLL_MS);
-    const fallback = setTimeout(() => setHasContent(true), CONTENT_TIMEOUT_MS);
-    return () => {
-      clearInterval(poll);
-      clearTimeout(fallback);
-    };
-  }, [ready, hasContent]);
-  useEffect(() => {
-    const handle = view.current;
-    if (!hasContent || painted || !handle) return;
-    const sized = () => {
-      const frame = handle.recording.frameSize();
-      return !!frame && Math.abs(frame.width - size.width) <= 1 && Math.abs(frame.height - size.height) <= 1;
-    };
-    if (sized()) {
-      setPainted(true);
-      return;
-    }
-    const stop = handle.recording.onFrame(() => {
-      if (sized()) setPainted(true);
-    });
-    handle.recording.invalidate();
-    const fallback = setTimeout(() => setPainted(true), NEVER_PAINTED_MS);
-    return () => {
-      stop();
-      clearTimeout(fallback);
-    };
-  }, [hasContent, painted, size.width, size.height]);
-  return painted;
-}
-
-function useShownSize(view: RefObject<WebViewHandle | null>, painted: boolean, size: Size): Size {
-  const [shown, setShown] = useState<Size | null>(null);
-  const settled = shown !== null && shown.width === size.width && shown.height === size.height;
-  useEffect(() => {
-    const handle = view.current;
-    if (!painted || settled || !handle) return;
-    const sized = () => {
-      const frame = handle.recording.frameSize();
-      return !!frame && Math.abs(frame.width - size.width) <= 1 && Math.abs(frame.height - size.height) <= 1;
-    };
-    if (sized() || shown === null) {
-      setShown(size);
-      return;
-    }
-    const stop = handle.recording.onFrame(() => {
-      if (sized()) setShown(size);
-    });
-    const fallback = setTimeout(() => setShown(size), NEVER_PAINTED_MS);
-    return () => {
-      stop();
-      clearTimeout(fallback);
-    };
-  }, [painted, settled, size.width, size.height]);
-  return shown ? { width: Math.min(shown.width, size.width), height: Math.min(shown.height, size.height) } : size;
-}
 
 export function Shadow({
   x,
@@ -234,6 +71,7 @@ export function Shadow({
 const CLOSE_LINGER_MS = 80;
 
 type PopupProps = {
+  extensions: Extensions;
   anchor: RefObject<NodeHandle | null>;
   chrome: RefObject<NodeHandle | null>;
   scale: number;
@@ -242,8 +80,8 @@ type PopupProps = {
   actions: ExtensionActions;
 };
 
-export function ActionPopups({ popup, ...props }: PopupProps & { popup: ExtensionPopupView | null }) {
-  const [leaving, setLeaving] = useState<ExtensionPopupView | null>(null);
+export function ActionPopups({ popup, ...props }: PopupProps & { popup: ExtensionPage | null }) {
+  const [leaving, setLeaving] = useState<ExtensionPage | null>(null);
   const previous = useRef(popup);
   if (previous.current && previous.current.key !== popup?.key && leaving?.key !== previous.current.key) {
     setLeaving(previous.current);
@@ -265,35 +103,24 @@ export function ActionPopups({ popup, ...props }: PopupProps & { popup: Extensio
 function ActionPopup({
   popup,
   closing,
+  extensions,
   anchor,
   chrome,
   scale,
   layout,
   theme,
   actions,
-}: PopupProps & { popup: ExtensionPopupView; closing: boolean }) {
+}: PopupProps & { popup: ExtensionPage; closing: boolean }) {
   const rem = layout.rem;
-  const view = useRef<WebViewHandle>(null);
   const button = useAnchor(anchor, chrome);
-  const size = usePreferredSize(view, actions.popupMounted);
-  const ready = size !== null && button !== null;
+  const [page, setPage] = useState<PopupLayout>({ width: 0, height: 0, visible: false });
   const margin = Math.round(rem * 0.4);
   const radius = Math.round(rem * 0.6);
   const inset = pageInset(radius, scale);
   const top = Math.round((button ? button.bottom : layout.toolbarHeight) + rem * 0.2);
-  const css = size ?? POPUP_MIN;
-  const cssWidth = Math.min(clamp(css.width, POPUP_MIN.width, POPUP_MAX.width), Math.floor((layout.width - margin * 2 - inset * 2) / scale));
-  const cssHeight = Math.min(clamp(css.height, POPUP_MIN.height, POPUP_MAX.height), Math.floor((layout.height - top - margin - inset * 2) / scale));
-  const width = Math.ceil(cssWidth * scale);
-  const height = Math.ceil(cssHeight * scale);
-  const painted = useContentShown(view, ready, { width, height });
-  const shown = useShownSize(view, painted, { width, height });
-  const visible = painted && !closing;
-  useEffect(() => {
-    if (visible) view.current?.focus();
-  }, [visible]);
-  const cardWidth = shown.width + inset * 2;
-  const cardHeight = shown.height + inset * 2;
+  const visible = page.visible && !closing;
+  const cardWidth = page.width + inset * 2;
+  const cardHeight = page.height + inset * 2;
   const left = button ? alignToAnchor(button, cardWidth, layout.width, margin) : margin;
   return (
     <>
@@ -310,17 +137,14 @@ function ActionPopup({
         }}
         onClickOutside={closing ? undefined : actions.popupClose}
       >
-        <WebView
-          key={popup.key}
-          ref={view}
-          src={popup.url}
-          hidden={!ready}
-          autoFocus={false}
-          devtools={false}
-          browserWindowOptions={POPUP_WINDOW}
+        <ExtensionView
+          extensions={extensions}
+          page={popup}
+          hidden={!button}
+          maxSize={{ width: layout.width - margin * 2 - inset * 2, height: layout.height - top - margin - inset * 2 }}
+          onLayout={setPage}
           onOpenWindow={actions.openWindow}
-          onContextMenu={ignoreContextMenu}
-          style={{ position: "absolute", inset: { top: inset, left: inset }, width, height }}
+          style={{ position: "absolute", inset: { top: inset, left: inset } }}
         />
       </Box>
       {visible && <Outline x={left} y={top} width={cardWidth} height={cardHeight} radius={radius} theme={theme} />}
@@ -358,16 +182,16 @@ function Outline({
   );
 }
 
-const DEFAULT_WINDOW = DEFAULT_POPUP_WINDOW_SIZE;
-
 export function PopupWindows({
+  extensions,
   windows,
   scale,
   layout,
   theme,
   actions,
 }: {
-  windows: ExtensionPopupWindowView[];
+  extensions: Extensions;
+  windows: PopupWindowView[];
   scale: number;
   layout: ChromeLayout;
   theme: Theme;
@@ -377,7 +201,8 @@ export function PopupWindows({
     <>
       {windows.map((entry, index) => (
         <PopupWindow
-          key={entry.key}
+          key={entry.id}
+          extensions={extensions}
           entry={entry}
           cascade={index}
           scale={scale}
@@ -406,6 +231,7 @@ export function HeadingText({ heading, fontSize, theme }: { heading: SurfaceHead
 }
 
 function PopupWindow({
+  extensions,
   entry,
   cascade,
   scale,
@@ -413,7 +239,8 @@ function PopupWindow({
   theme,
   actions,
 }: {
-  entry: ExtensionPopupWindowView;
+  extensions: Extensions;
+  entry: PopupWindowView;
   cascade: number;
   scale: number;
   layout: ChromeLayout;
@@ -427,9 +254,8 @@ function PopupWindow({
   const [moved, setMoved] = useState<{ x: number; y: number } | null>(null);
   const grab = useRef({ dx: 0, dy: 0 });
   useEffect(() => {
-    const contents = view.current?.webContents;
-    if (contents) actions.popupWindowMounted(entry.windowId, contents);
-  }, []);
+    if (entry.focused) view.current?.focus();
+  }, [entry.focused]);
   const page = layout.page;
   const headerH = Math.round(rem * 1.7);
   const radius = Math.round(rem * 0.5);
@@ -489,7 +315,7 @@ function PopupWindow({
               hoverBackground: theme.hover,
               flexShrink: 0,
             }}
-            onClick={() => actions.popupWindowClose(entry.windowId)}
+            onClick={() => actions.popupWindowClose(entry.id)}
           >
             <Icon icon="close" size={rem * 0.8} color={theme.muted} />
           </Box>
@@ -497,7 +323,9 @@ function PopupWindow({
         <WebView
           ref={view}
           src={entry.url}
-          autoFocus
+          extensions={extensions}
+          tab={{ id: entry.id, windowId: entry.id, index: 0, active: true }}
+          autoFocus={entry.focused}
           devtools={false}
           browserWindowOptions={WHITE_PAGE}
           style={{ width: pageWidth, height: bodyH, margin: { left: inset }, flexShrink: 0 }}
@@ -508,9 +336,9 @@ function PopupWindow({
             setUrl(state.url);
           }}
           onPointer={(event) => {
-            if (event.kind === "down") actions.popupWindowFocus(entry.windowId);
+            if (event.kind === "down") actions.popupWindowFocus(entry.id);
           }}
-          onClose={() => actions.popupWindowClose(entry.windowId)}
+          onClose={() => actions.popupWindowClose(entry.id)}
         />
       </Box>
       <Outline x={left} y={top} width={width} height={cardH} radius={radius} theme={theme} />
