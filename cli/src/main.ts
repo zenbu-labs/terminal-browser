@@ -640,7 +640,7 @@ async function clearBrowsingDataCommand(args: string[]): Promise<number> {
   return 0;
 }
 
-function unsupportedGraphicsMessage(color: boolean): string {
+function unsupportedGraphicsMessage(color: boolean, suggestHeadless: boolean): string {
   const sgr = (code: string, text: string) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
   return [
     "",
@@ -651,22 +651,21 @@ function unsupportedGraphicsMessage(color: boolean): string {
     "",
     `  ${sgr("2", "Note: any terminal that supports the kitty graphics protocol is supported")}`,
     "",
-    `  ${sgr("2", "To use the browser headlessly, pass --headless to the CLI")}`,
-    "",
+    ...(suggestHeadless ? [`  ${sgr("2", "To use the browser headlessly, pass --headless to the CLI")}`, ""] : []),
   ].join("\n");
 }
 
-async function requireGraphics(check: TerminalCheck) {
+async function requireGraphics(check: TerminalCheck, suggestHeadless = true) {
   if (!check.passthrough && check.terminal) {
     if (interactiveTty() && (await askToAllowPassthrough(check.terminal))) {
       asked = checkTerminal(check.terminal);
-      return requireGraphics(await asked);
+      return requireGraphics(await asked, suggestHeadless);
     }
     process.stderr.write(`terminal-browser: ${passthroughHint(check.terminal)}`);
     process.exit(1);
   }
   if (check.graphics !== "unsupported") return;
-  process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true));
+  process.stderr.write(unsupportedGraphicsMessage(process.stderr.isTTY === true, suggestHeadless));
   process.exit(1);
 }
 
@@ -702,7 +701,7 @@ function takeViewportFlag(args: string[]): HeadlessOptions["viewport"] | null {
 async function openHeadless(args: string[]): Promise<void> {
   const viewport = takeViewportFlag(args) ?? DEFAULT_VIEWPORT;
   for (const flag of ["--split", "--size", "--transparent"]) {
-    if (args.includes(flag)) fail(`${flag} needs a visible browser, so it can't be used with --headless`);
+    if (args.includes(flag)) fail(`${flag} cannot be used with --headless`);
   }
   takeSshFlags(args);
   rejectUnknownFlags(args);
@@ -719,11 +718,13 @@ async function openHeadless(args: string[]): Promise<void> {
 }
 
 async function headlessBrowser(key: string | undefined): Promise<Browser> {
-  const headless = (await browsers((await currentTerminal()).terminal)).filter((browser) => browser.headless);
-  const target = chooseBrowser(headless, key);
+  const found = await browsers((await currentTerminal()).terminal);
+  const headless = found.filter((browser) => browser.headless);
+  const target = chooseBrowser(key ? found : headless, key);
+  if (target && !target.headless) fail(`could not attach ${key}: ${key} is already opened`);
   if (target) return target;
-  if (headless.length === 0) fail("no headless browser is running (start one with terminal-browser --headless <url>)");
-  return fail(`no headless browser was opened from this terminal, so say which to attach:\n${listBrowsers(headless)}`);
+  if (headless.length === 0) fail("no headless browsers running");
+  return fail(`browser id required. Running:\n${listBrowsers(headless)}`);
 }
 
 const ATTACH_LIMIT_MS = 20_000;
@@ -738,21 +739,21 @@ async function attachCommand(args: string[]): Promise<number> {
   if (browser.attached) fail(`${key} is already attached in another pane`);
   if (process.env.PIXEL_EMBED) return attachHere(key);
   const check = await currentTerminal();
-  await requireGraphics(check);
+  await requireGraphics(check, false);
   if (!split && interactiveTty()) return attachHere(key);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
   await splitWith(check.terminal!, split ?? "right", clientLaunchCommand("attach", [key]), size);
   const deadline = Date.now() + ATTACH_LIMIT_MS;
   while (Date.now() < deadline) {
     const shown = (await browsers(check.terminal)).find((browser) => recordKey(browser) === key);
-    if (!shown) fail(`${key} closed before it could be shown`);
+    if (!shown) fail(`${key} closed before attaching`);
     if (shown.attached) {
       process.stdout.write(`attached ${key}\n`);
       return 0;
     }
     await sleep(50);
   }
-  return fail(`${key} was not shown within ${ATTACH_LIMIT_MS / 1000}s (is the split open?)`);
+  return fail(`timed out attaching ${key}`);
 }
 
 function attachHere(key: string): Promise<never> {
@@ -763,7 +764,7 @@ function attachHere(key: string): Promise<never> {
 
 async function closeCommand(args: string[]): Promise<number> {
   const [key] = args;
-  if (!key || args.length > 1) fail("say which browser to close: terminal-browser close <key> (keys are in terminal-browser ls --all)");
+  if (!key || args.length > 1) fail("browser id required (see terminal-browser ls --all)");
   const target = chooseBrowser(await browsers((await currentTerminal()).terminal), key)!;
   await control(target.socket, { cmd: "close" });
   process.stdout.write(`closed ${key}\n`);
@@ -844,7 +845,7 @@ function withLocalFiles(args: string[]): string[] {
 async function openCommand(args: string[]) {
   requirePaneAccess();
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
-  if (args.includes("--viewport")) fail("--viewport only applies with --headless");
+  if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {
     rejectUnknownFlags(args);
     return openHere(withLocalFiles(args));

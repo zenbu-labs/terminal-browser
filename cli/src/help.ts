@@ -23,9 +23,8 @@ Options:
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
-  --headless            Run the browser without showing it anywhere, in any terminal or none.
-                        It keeps running until you close it, or for 30 minutes after the
-                        last command that used it
+  --headless            Run the browser without displaying its content to the terminal.
+                        Automatically closes after 30 minutes of inactivity
   --viewport <w>x<h>    The page size of a --headless browser, in CSS pixels (default 1440x900)
 
 Examples:
@@ -38,11 +37,10 @@ Examples:
   },
   attach: {
     summary: "Show a headless browser in a terminal pane",
-    usage: "terminal-browser attach [key] [options]",
+    usage: "terminal-browser attach [id] [options]",
     body: `
-Shows a browser that was started with --headless, with its tabs as they are.
-Quitting it or closing the pane hides it again; the browser keeps running.
-Without a key it shows the one opened from this terminal.
+Start displaying a headless browser instance in this terminal pane. If closed,
+the browser instance will continue running in the background headlessly
 
 Options:
   --split <direction>   Show it in a new pane: right, left, down, up
@@ -54,10 +52,10 @@ Examples:
 `,
   },
   close: {
-    summary: "Close one browser and all its tabs",
-    usage: "terminal-browser close <key>",
+    summary: "Close a browser instance",
+    usage: "terminal-browser close <id>",
     body: `
-Closes a browser, headless or in a pane. Keys are in terminal-browser ls --all.
+Close a browser instance
 
 Examples:
   terminal-browser close 90107-1
@@ -101,11 +99,11 @@ browser open in the current terminal tab, it will open a tab in that browser.
 If there are no browsers, a new browser will be opened with the specified tab
 as the initial (if ran from a shell without a TTY, it will open in a split to
 the right). If there are multiple browsers, new-tab will error and a
---browser <key> is a required argument (<key> can be found by running
+--browser <id> is a required argument (<id> can be found by running
 terminal-browser ls)
 
 Options:
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
 
 Examples:
   terminal-browser new-tab github.com
@@ -125,7 +123,7 @@ Options:
   --history           Only clear recently visited sites
   --cookies           Only clear cookies and site data
   --cache             Only clear cached images and files
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
 
 Examples:
   terminal-browser clear-browsing-data
@@ -178,7 +176,7 @@ Everything after -- is an agent-browser command. With no selectors it targets
 the browser in this terminal tab and that browser's active tab.
 
 Selectors:
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
   --tab <id>          A tab id from terminal-browser ls
   --target <id>       A CDP target id
   --follow            Bring the tab to the front before running the command

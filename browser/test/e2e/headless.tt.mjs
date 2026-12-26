@@ -133,6 +133,25 @@ agentTest("attach shows the running page, and leaving it goes back to headless",
   }
 });
 
+test("attach refuses a browser that is already in a pane, and does not suggest --headless", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const shown = box.open(launch, [PAGE]);
+    await expect(shown).toHaveTitle(/^headless$/, { timeout: 60000 });
+    const { key } = await only(box);
+    const refused = await box.cli(["attach", key]).then(() => null, (failure) => failure);
+    expect(refused?.message ?? "it succeeded").toContain(`could not attach ${key}: ${key} is already opened`);
+
+    const headless = await openHeadless(launch, box, [PAGE]);
+    const term = box.run(launch, ["node", CLI, "attach", headless.key], { capabilities: "xterm" });
+    await expect(term).toHaveExited({ code: 1 });
+    await expect(term).toHaveText("Unsupported terminal");
+    expect((await term.screen()).text).not.toContain("--headless");
+  } finally {
+    await box.cleanup();
+  }
+});
+
 test("a headless browser nobody uses closes itself", async ({ launch }) => {
   const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: "1500" });
   try {
@@ -178,12 +197,12 @@ test("flags that need a visible browser, or a headless one, are refused", async 
   try {
     await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
     for (const [args, message] of [
-      [["--headless", "--split", "right", PAGE], "--split"],
+      [["--headless", "--split", "right", PAGE], "--split cannot be used with --headless"],
       [["--headless", "--viewport", "10x10", PAGE], "invalid --viewport 10x10"],
       [["--headless", PAGE, SECOND], "unexpected"],
-      [["open", "--viewport", "800x600", PAGE], "--viewport only applies with --headless"],
-      [["attach"], "no headless browser is running"],
-      [["close"], "say which browser to close"],
+      [["open", "--viewport", "800x600", PAGE], "must pass --headless when using --viewport"],
+      [["attach"], "no headless browsers running"],
+      [["close"], "browser id required"],
       [["close", "1-1"], "1-1"],
     ]) {
       const error = await box.cli(args).then(() => null, (failure) => failure);

@@ -165,7 +165,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         } else if (message.cmd === "attach" && !session && !viewed) {
           const target = sessions.get(message.key ?? "");
           let refusal = target ? null : `no browser ${message.key}`;
-          if (target && !target.headless) refusal = `${message.key} is already in a terminal pane`;
+          if (target && !target.headless) refusal = `${message.key} is already opened`;
           else if (target?.attached) refusal = `${message.key} is already attached in another pane`;
           if (!message.tty) refusal ??= "attach needs a terminal";
           if (!target || refusal) {

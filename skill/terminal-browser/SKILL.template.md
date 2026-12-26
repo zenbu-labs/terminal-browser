@@ -19,15 +19,15 @@ the page:
 
 The human cannot see a headless browser. Never tell them to look at one. If
 they need to see it, or to do something only they can, like signing in or
-solving a captcha, run `terminal-browser attach <key> --split right` first.
+solving a captcha, run `terminal-browser attach <id> --split right` first.
 When they close that pane the browser goes back to headless with its tabs, and
 you can carry on. If plain `open` says the terminal is unsupported, use
 `--headless` only for work the human does not need to see, and tell them it is
 not visible.
 
-`--headless` prints the browser's key. Pass it to every later command
-(`terminal-browser action --browser <key> -- snapshot`), so you never act on a
-browser the human has open. Run `terminal-browser close <key>` when you are done.
+`--headless` prints the browser's id. Pass it to every later command
+(`terminal-browser action --browser <id> -- snapshot`), so you never act on a
+browser the human has open. Run `terminal-browser close <id>` when you are done.
 `terminal-browser action close` does not close it, it only disconnects.
 Permission prompts are denied while nobody can see the browser.
 
