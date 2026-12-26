@@ -105,7 +105,6 @@ export type ActionClickHandler = (window: ExtensionWindow, extension: LoadedExte
 export class ActionStore {
   private readonly states = new Map<string, ActionState>();
   private readonly declarative = new Map<string, Map<number, DeclarativeState>>();
-  // Get first say over an icon click; returning true means the click was handled.
   readonly clickHandlers: ActionClickHandler[] = [];
 
   constructor(private readonly service: ExtensionService) {}
@@ -169,8 +168,6 @@ export class ActionStore {
     return fields;
   }
 
-  // What chrome.declarativeContent rules currently say for one tab; like Chrome,
-  // an icon set for the tab with setIcon still wins.
   setDeclarative(id: string, tabId: number, state: DeclarativeState | null) {
     const perTab = this.declarative.get(id) ?? new Map<number, DeclarativeState>();
     const before = perTab.get(tabId);
@@ -233,7 +230,6 @@ export class ActionStore {
     if (was !== pinned) this.service.dispatch(id, "action.onUserSettingsChanged", [{ isOnToolbar: pinned }]);
   }
 
-  // The user clicked the toolbar icon (or pressed the action's shortcut).
   activate(window: ExtensionWindow, id: string) {
     const extension = this.service.get(id);
     const tab = window.host.tabs.active;

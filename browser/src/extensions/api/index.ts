@@ -19,7 +19,6 @@ import { installTts } from "./tts";
 import { installWebNavigation } from "./web-navigation";
 import { installWindows } from "./windows";
 
-// One install function per chrome.* namespace; each registers its handlers on the router.
 export function installApis(service: ExtensionService) {
   service.actions.install(service);
   installTabs(service);

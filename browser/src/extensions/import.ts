@@ -10,8 +10,6 @@ export interface ImportResult extends InstallResult {
   needsApproval: boolean;
 }
 
-// Welcome pages an extension opens right after it's imported stay in the
-// background so the import page keeps focus.
 const BACKGROUND_TABS_MS = 15_000;
 
 // fixme: placeholder copy
@@ -25,9 +23,6 @@ function importFailure(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Imports install without a permission prompt, since the user already accepted
-// these extensions in the browser they come from. The Web Store package is
-// still verified like any other install.
 export class Importer {
   private readonly importedAt = new Map<string, number>();
 
@@ -37,8 +32,6 @@ export class Importer {
     return findImports({ prodversion: process.versions.chrome });
   }
 
-  // The id must be a Web Store extension in the chosen profile right now;
-  // whether it ends up on comes from that profile too, never from the page.
   async install(browser: string, profile: string, id: string): Promise<ImportResult> {
     // fixme: placeholder copy
     if (!isExtensionId(id)) throw new Error(`${id} is not an extension id`);

@@ -25,7 +25,6 @@ import type { TabManager } from "./tabs";
 
 export const EXTENSIONS_PAGE = "terminal-browser://extensions";
 
-// Enter and clicks on a prompt are ignored until it has been on screen this long.
 export const PROMPT_ARMING_MS = 500;
 
 // fixme: placeholder copy
@@ -101,22 +100,18 @@ export interface PaneHooks {
   notify(notification: NotificationToast): void;
   requestRender(): void;
   layoutChanged(): void;
-  // Set when windows.create opened this pane; the token says which request it answers.
   windowToken: string | null;
   openPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean>;
   focusPane(): Promise<void>;
   closePane(): void;
 }
 
-// A row under the extensions in the … menu's Extensions submenu. Later features add rows here.
 export interface ExtensionMenuAction {
   id: string;
   label: string;
   run(): void;
 }
 
-// The extension UI owned by one pane: which popup, side panel, popup windows
-// and prompts are open. Chrome draws them from this state.
 export class PaneExtensions implements WindowHost {
   readonly window: ExtensionWindow;
   readonly service: ExtensionService;
@@ -200,7 +195,6 @@ export class PaneExtensions implements WindowHost {
     });
   }
 
-  // The side panel on screen right now, if any.
   get sidePanel(): ExtensionSidePanelView | null {
     const { showing } = this.service.sidePanels.view(this.window);
     return this.sidePanelList().find((panel) => panel.key === showing) ?? null;
@@ -412,8 +406,6 @@ export class PaneExtensions implements WindowHost {
     this.service.sidePanels.close(this.window);
   }
 
-  // Opens or closes an extension's side panel for the active tab, like its "Open side panel" menu item.
-  // Keyboard shortcuts for the extension can call this too.
   toggleSidePanel(extensionId: string) {
     const extension = this.service.get(extensionId);
     if (!extension || !this.tabs.active) return;
@@ -443,8 +435,6 @@ export class PaneExtensions implements WindowHost {
     });
   }
 
-  // Accepting only counts once the prompt has been up for a moment and the
-  // input isn't part of a quick run of keys or clicks that began before it.
   private promptArmed(): boolean {
     const now = Date.now();
     const armed = now - this.promptShownAt >= PROMPT_ARMING_MS && now - this.lastPromptInputAt >= PROMPT_ARMING_MS;
@@ -452,7 +442,6 @@ export class PaneExtensions implements WindowHost {
     return armed;
   }
 
-  // Enter only accepts a prompt whose text and buttons are all on screen.
   promptFullyShown(key: number, shown: boolean) {
     this.fullyShownPrompt = shown ? key : this.fullyShownPrompt === key ? null : this.fullyShownPrompt;
   }
@@ -466,7 +455,6 @@ export class PaneExtensions implements WindowHost {
     this.hooks.requestRender();
   }
 
-  // Keys the extension UI takes before the page sees them; true means handled.
   handleKey(event: EngineKeyEvent): boolean {
     if (this.prompts.length > 0) {
       if (event.key === "escape") this.answerPrompt(false);
@@ -485,7 +473,6 @@ export class PaneExtensions implements WindowHost {
     return false;
   }
 
-  // Escape closes the action popup or the focused popup window; true means handled.
   closeOnEscape(event: EngineKeyEvent): boolean {
     if (event.key !== "escape") return false;
     if (this.popup) {
@@ -505,7 +492,6 @@ export class PaneExtensions implements WindowHost {
     else this.openManager();
   }
 
-  // chrome.contextMenus items for a right-click on the page.
   pageMenuItems(params: Electron.ContextMenuParams): PageMenuItem[] {
     return this.menuItems(params, "page");
   }
@@ -518,7 +504,6 @@ export class PaneExtensions implements WindowHost {
     }
   }
 
-  // The menu for a right-click on an extension's toolbar icon.
   actionMenuItems(extensionId: string): PageMenuItem[] {
     const action = this.toolbar().find((entry) => entry.extensionId === extensionId);
     if (!action) return [];
@@ -540,7 +525,6 @@ export class PaneExtensions implements WindowHost {
     ];
   }
 
-  // The Extensions submenu of the … menu: what the toolbar icons do when they're hidden.
   toolbarMenuItems(): PageMenuItem[] {
     const listed = this.toolbar().map(
       (action): PageMenuItem => ({
@@ -567,7 +551,6 @@ export class PaneExtensions implements WindowHost {
     return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), ...actions];
   }
 
-  // Runs an item from pageMenuItems, actionMenuItems or toolbarMenuItems; false when the id isn't ours.
   runMenuItem(id: string, extensionId?: string, params: Electron.ContextMenuParams | null = null): boolean {
     if (id.startsWith(MENU_ITEM)) {
       this.service.menus.click(this.window, id.slice(MENU_ITEM.length), params);

@@ -1,5 +1,3 @@
-// The privileged calls each terminal-browser:// page may make. A page only
-// gets the methods listed under its own host.
 export const INTERNAL_API = {
   extensions: [
     "list",

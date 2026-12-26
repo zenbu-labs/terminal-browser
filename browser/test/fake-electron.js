@@ -1,7 +1,6 @@
 const { EventEmitter } = require("node:events");
 const Module = require("node:module");
 
-// A stand-in for the parts of Electron the main-process modules under test touch.
 class FakeSession extends EventEmitter {
   constructor(name) {
     super();

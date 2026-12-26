@@ -3,7 +3,6 @@ import type { ExtensionService } from "../service";
 
 const TOP_SITES = 10;
 
-// The most visited pages from the address bar's own visit counts.
 export function installTopSites(service: ExtensionService) {
   service.router.handle(
     "topSites.get",

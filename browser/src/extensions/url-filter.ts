@@ -1,7 +1,5 @@
 import { RE2JS } from "re2js";
 
-// Chrome's events.UrlFilter (components/url_matcher), used by filtered events
-// such as chrome.webNavigation.*.addListener(listener, { url: [...] }).
 export interface UrlFilter {
   hostContains?: string;
   hostEquals?: string;
@@ -86,8 +84,6 @@ function compileRegex(source: string): RE2JS | null {
   return regex;
 }
 
-// Chrome matches these with RE2, which never backtracks, so an extension's
-// pattern can't freeze the browser.
 function regexMatches(source: string, text: string): boolean {
   return compileRegex(source)?.test(text) ?? false;
 }
@@ -147,7 +143,6 @@ export function urlFilterMatches(filter: UrlFilter, raw: string): boolean {
   return checks.every((check) => check());
 }
 
-// An event filter like {url: [UrlFilter, ...]} matches when any UrlFilter does.
 export function eventUrlFilterMatches(filter: unknown, url: string): boolean {
   const filters = (filter as { url?: UrlFilter[] } | null)?.url;
   if (!Array.isArray(filters) || filters.length === 0) return true;

@@ -24,7 +24,6 @@ function near(a, b, slack = 6) {
   return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
 }
 
-// The box covering every pixel of `color` on screen, or null.
 async function colorBox(term, color) {
   const shot = readPng((await term.screenshot({ name: "find" })).path);
   let box = null;
@@ -65,7 +64,6 @@ async function evaluate(port, urlPrefix, expression) {
   }
 }
 
-// The CSS rect of the smallest element whose text is `text`, or whose aria-label is, for "aria:<label>".
 function rectByText(text) {
   const aria = text.startsWith("aria:");
   return `(() => {
@@ -82,7 +80,6 @@ function rectByText(text) {
   })()`;
 }
 
-// How a request from the page at `urlPrefix` ended: "ok" or Chromium's net error.
 async function requestError(port, urlPrefix, url) {
   const target = (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix));
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -103,7 +100,6 @@ async function requestError(port, urlPrefix, url) {
   }
 }
 
-// A native messaging host registered in a folder of its own, for the extension `id`.
 function registerEchoHost(dir, id) {
   const launcher = path.join(dir, "echo-host.sh");
   fs.writeFileSync(launcher, `#!/bin/sh\nexec "${process.execPath}" "${ECHO_HOST}" "$@"\n`, { mode: 0o755 });
@@ -149,7 +145,6 @@ class Browser {
     registerEchoHost(this.hostDir, this.kitId);
   }
 
-  // Clicks an element of the page at `urlPrefix`, whose background is `color`.
   async clickInPage(urlPrefix, text, color) {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     const page = await until(() => colorBox(this.term, color), `the page coloured ${color}`);
@@ -420,7 +415,6 @@ test("a page that calls window.close() closes its tab, and the last tab shows th
   }
 });
 
-// A real-world extension, downloaded separately: UBOL_DIR=<unzipped uBOLite chromium build>.
 test("uBlock Origin Lite loads unpacked and its service worker keeps running", async ({ launch }) => {
   const dir = process.env.UBOL_DIR;
   if (!dir) return;

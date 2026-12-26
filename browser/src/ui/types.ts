@@ -99,7 +99,6 @@ export interface PageMenuItem {
   separator?: boolean;
   children?: PageMenuItem[];
   badge?: { text: string; color: Rgba };
-  // An extension's own icon; its name feeds the letter tile when it has none.
   icon?: { src: string | null; name: string };
 }
 
@@ -117,7 +116,6 @@ export interface ImportView {
   failure: { kind: ImportFailure | "unknown"; detail: string } | null;
 }
 
-// An extension's omnibox keyword mode in the address bar: its chip and suggestion rows.
 export interface KeywordView {
   name: string;
   icon: string | null;
@@ -129,7 +127,6 @@ export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
-  // The highlighted row at each open submenu level.
   cursor: number[];
   items: PageMenuItem[];
 }

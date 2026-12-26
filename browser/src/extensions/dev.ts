@@ -20,13 +20,9 @@ interface Watch {
 
 function ignored(file: string | null): boolean {
   if (!file) return false;
-  // Chromium itself writes indexed rulesets into _metadata on every load
   return file.split(/[\\/]/).some((part) => part.startsWith(".") || part === "node_modules" || part === "_metadata");
 }
 
-// Makes working on an unpacked extension quick: it reloads when its files
-// change, and errors from its pages and service worker are kept for
-// terminal-browser://extensions and `terminal-browser extensions list`.
 export class DevReloader {
   private readonly watches = new Map<string, Watch>();
   private changeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -34,7 +30,6 @@ export class DevReloader {
   constructor(private readonly service: ExtensionService) {
     service.onChange(() => this.sync());
     this.sync();
-    // Like Chrome, a worker only reports errors while pages also report warnings.
     service.session.serviceWorkers.on("console-message", (_event, details) => {
       if (details.level < 3) return;
       const id = extensionIdFromUrl(details.sourceUrl) ?? this.workerExtension(details.versionId);

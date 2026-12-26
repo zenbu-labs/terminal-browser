@@ -84,8 +84,6 @@ export interface MatchPattern {
 const ALL_URLS_SCHEMES = ["http", "https", "file", "ftp", "ws", "wss", "urn"];
 const DEFAULT_PORTS: Record<string, string> = { http: "80", https: "443", ws: "80", wss: "443", ftp: "21" };
 
-// Chromium canonicalizes pattern and page hosts the same way before comparing
-// them, and ignores a trailing dot.
 function canonicalHost(host: string): string | null {
   try {
     return new URL(`http://${host}/`).hostname.replace(/\.+$/, "");
@@ -98,7 +96,6 @@ function isIpAddress(host: string): boolean {
   return host.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(host);
 }
 
-// Chromium's URLPattern::Parse.
 export function parseMatchPattern(source: string): MatchPattern | null {
   if (source === "<all_urls>") {
     return { all: true, schemes: ALL_URLS_SCHEMES, host: "*", subdomains: true, port: "*", path: "/*", source };
@@ -127,7 +124,6 @@ export function parseMatchPattern(source: string): MatchPattern | null {
   return { all: false, schemes, host, subdomains, port: port === "*" ? "*" : String(Number(port)), path: rawPath, source };
 }
 
-// Chromium's URLPattern::MatchesURL.
 export function patternMatches(pattern: MatchPattern, url: string): boolean {
   let parsed: URL;
   try {
@@ -148,8 +144,6 @@ export function patternMatches(pattern: MatchPattern, url: string): boolean {
   return matchesUrlPatternPath(`${parsed.pathname}${parsed.search}`, pattern.path);
 }
 
-// What a host permission grants (Chromium's PermissionsParser): the extension
-// scheme isn't allowed, and the path is ignored.
 export function hostPermissionPattern(source: string): MatchPattern | null {
   const pattern = parseMatchPattern(source);
   if (!pattern || pattern.schemes.includes("chrome-extension")) return null;
@@ -179,13 +173,9 @@ export class PatternSet {
 export interface RequestedPermissions {
   api: string[];
   hosts: string[];
-  // Content script matches: Chrome warns about them like hosts, but they
-  // don't give API access to those sites.
   scriptableHosts?: string[];
 }
 
-// Permissions Chrome on macOS drops from a user-installed extension
-// (_permission_features.json: ChromeOS only, or only for policy installs).
 const UNAVAILABLE_PERMISSIONS = new Set([
   "audio",
   "certificateProvider",
@@ -215,8 +205,6 @@ function availableApi(manifest: Manifest, permission: string): boolean {
   return manifest.manifest_version < 3 || !MV2_ONLY_PERMISSIONS.has(permission);
 }
 
-// Everything an install grants, like Chrome's PermissionsParser: some
-// manifest keys add API permissions on top of the required ones.
 export function grantedByInstall(manifest: Manifest): RequestedPermissions {
   const required = requiredPermissions(manifest);
   const implied = [
@@ -251,7 +239,6 @@ export function optionalPermissions(manifest: Manifest): RequestedPermissions {
   return { api: raw.filter((p) => availableApi(manifest, p)), hosts };
 }
 
-// Chrome's own wording for install prompts (chrome/app/generated_resources.grd).
 // fixme: placeholder copy
 const API_WARNINGS: Record<string, string> = {
   bookmarks: "Read and change your bookmarks",
@@ -286,7 +273,6 @@ const API_WARNINGS: Record<string, string> = {
 };
 
 const FULL_URL_ACCESS_APIS = new Set(["debugger", "devtools", "pageCapture", "proxy", "tabCapture"]);
-// chrome_permission_message_rules.cc: the all-sites warning already covers these.
 const ALL_HOSTS_ABSORBS = new Set([
   "declarativeNetRequest",
   "declarativeNetRequestFeedback",
@@ -304,7 +290,6 @@ function effectivePatterns(requested: RequestedPermissions): MatchPattern[] {
     .filter((pattern): pattern is MatchPattern => pattern !== null);
 }
 
-// Chrome's PermissiveGetHostRegistryLength, ignoring unknown and private registries.
 function registryLength(host: string): number {
   const parsed = parseDomain(host, { allowPrivateDomains: false });
   return parsed.isIcann && parsed.domain && parsed.publicSuffix ? parsed.publicSuffix.length : 0;
@@ -314,7 +299,6 @@ function matchesAllUrls(pattern: MatchPattern): boolean {
   return pattern.all || (pattern.subdomains && pattern.host === "*");
 }
 
-// Chrome's URLPattern::MatchesEffectiveTld: <all_urls>, http://*/* or *.com.
 function matchesEffectiveTld(pattern: MatchPattern): boolean {
   if (matchesAllUrls(pattern)) return true;
   if (!pattern.subdomains) return false;
@@ -349,8 +333,6 @@ function betterRegistry(a: string, b: string): boolean {
   return a !== b && rank !== -1 && (other === -1 || rank < other);
 }
 
-// Chrome's permission_message_util::GetDistinctHosts: example.com and
-// example.de count as one site, shown with the best of their registries.
 function distinctHosts(patterns: MatchPattern[], includeRegistry: boolean, excludeFiles: boolean): string[] {
   const seen: [string, string][] = [];
   for (const pattern of patterns) {
@@ -399,8 +381,6 @@ export function permissionWarnings(requested: RequestedPermissions): string[] {
 
 const HOSTS_ALL = "<hosts-all>";
 
-// Chrome's IsAPIOrManifestPrivilegeIncrease: new API ids only count when they
-// bring a warning the user hasn't seen.
 function apiIncrease(granted: RequestedPermissions, requested: RequestedPermissions): boolean {
   const grantedIds = new Set([...granted.api, ...(warnsAllHosts(granted) ? [HOSTS_ALL] : [])]);
   const totalIds = new Set([...grantedIds, ...requested.api, ...(warnsAllHosts(requested) ? [HOSTS_ALL] : [])]);
@@ -422,8 +402,6 @@ function coveredHost(grantedHosts: string[], host: string): boolean {
   );
 }
 
-// Chrome's IsHostPrivilegeIncrease: moving from *.example.com to
-// a.example.com is not an increase.
 function hostIncrease(granted: RequestedPermissions, requested: RequestedPermissions): boolean {
   if (hasAccessToAllHosts(granted)) return false;
   if (hasAccessToAllHosts(requested)) return true;
@@ -431,12 +409,10 @@ function hostIncrease(granted: RequestedPermissions, requested: RequestedPermiss
   return distinctHosts(effectivePatterns(requested), false, false).some((host) => !coveredHost(grantedHosts, host));
 }
 
-// Chrome's ChromePermissionMessageProvider::IsPrivilegeIncrease.
 export function isPrivilegeIncrease(granted: RequestedPermissions, requested: RequestedPermissions): boolean {
   return hostIncrease(granted, requested) || apiIncrease(granted, requested);
 }
 
-// The warnings for only what `requested` adds on top of `granted`.
 export function addedPermissionWarnings(granted: RequestedPermissions, requested: RequestedPermissions): string[] {
   const allHosts = warnsAllHosts(granted);
   const grantedHosts = distinctHosts(effectivePatterns(granted), false, false);

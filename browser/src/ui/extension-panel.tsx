@@ -14,8 +14,6 @@ const DIVIDER_GRIP = [118, 122, 132, 255] as const;
 
 type Rect = { x: number; y: number; width: number; height: number };
 
-// Every live side panel page stays mounted so a hidden tab-specific panel
-// keeps its state; only the showing one is visible, docked right of the page.
 export function SidePanels({
   showing,
   panels,
@@ -196,8 +194,6 @@ function PanelPage({
     if (view.current) actions.sidePanelMounted(panel.key, view.current);
     return () => onUrl(null);
   }, [panel.key]);
-  // A static panel page may never repaint after its first resize, leaving the
-  // pre-resize frame stretched across the panel.
   useEffect(() => {
     if (hidden) return;
     const timer = setTimeout(() => view.current?.recording.invalidate(), 150);

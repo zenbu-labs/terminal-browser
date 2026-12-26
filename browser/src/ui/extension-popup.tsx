@@ -12,16 +12,12 @@ import type { Theme } from "./theme";
 import type { ExtensionActions, ExtensionPopupView, ExtensionPopupWindowView } from "./extension-types";
 import type { ChromeLayout } from "./types";
 
-// Chrome's bounds for an action popup, in CSS pixels.
 const POPUP_MIN = { width: 25, height: 25 };
 const POPUP_MAX = { width: 800, height: 600 };
 const FIRST_SIZE_TIMEOUT_MS = 1500;
-// Only for a page that never paints: it's resized once its view is measured, which can be
-// slow, and a frame from before that would show the page shrunken.
 const NEVER_PAINTED_MS = 2000;
 const CONTENT_POLL_MS = 50;
 const CONTENT_TIMEOUT_MS = 1500;
-// Loaded, laid out, and visibly showing text, an image, a control or a frame.
 const HAS_CONTENT = `(() => {
   const body = document.body;
   if (document.readyState === "loading" || !body) return false;
@@ -33,32 +29,23 @@ const HAS_CONTENT = `(() => {
     [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()),
   );
   if (!media.some(shown) && !text.some(shown)) return false;
-  // Let a one-off entrance animation (a fade-in) finish; endless spinners don't count.
   return !document.getAnimations().some(
     (animation) => animation.playState === "running" && animation.effect?.getComputedTiming().iterations !== Infinity,
   );
 })()`;
 const OVERFLOW_POLL_MS = 100;
-// A private script world, so the page can't see or tamper with the measurement.
 const MEASURE_WORLD = 1999;
-// Viewport, scroll extents, and the content's own extent (the body's right edge
-// with its margin, and the root's height) for noticing when the page shrank.
 const MEASURE = `(() => {
   const root = document.documentElement;
   const body = document.body;
   const right = body ? body.getBoundingClientRect().right + parseFloat(getComputedStyle(body).marginRight) : innerWidth;
   return [innerWidth, innerHeight, root.clientWidth, root.clientHeight, root.scrollWidth, root.scrollHeight, right, root.getBoundingClientRect().height];
 })()`;
-// Shrinking by less than this is ignored, so the spare pixel below can't flip-flop.
 const SHRINK_SLACK = 2;
 
-// Marked transparent so nothing is painted under the page; the page itself still
-// starts white like Chrome's.
 const WHITE_PAGE = { transparent: true, backgroundColor: "#ffffff" };
 const POPUP_WINDOW = { ...WHITE_PAGE, webPreferences: { enablePreferredSizeMode: true } };
 
-// Pages keep square corners, like Chrome's popup windows, so they're inset far
-// enough that the card's rounded corner (and its anti-aliasing) never cuts them.
 function pageInset(radius: number, scale: number): number {
   const cornerCss = Math.ceil((radius / scale) * (1 - Math.SQRT1_2)) + 1;
   return Math.ceil(cornerCss * scale);
@@ -92,8 +79,6 @@ function usePreferredSize(view: RefObject<WebViewHandle | null>, mounted: (conte
       const [innerWidth, innerHeight, clientWidth, clientHeight, scrollWidth, scrollHeight, contentWidth, contentHeight] = measured;
       return { innerWidth, innerHeight, clientWidth, clientHeight, scrollWidth, scrollHeight, contentWidth, contentHeight };
     };
-    // A size reported while the page scrolls vertically counts the scrollbar,
-    // which goes away once the popup is tall enough, so it's left out.
     const changed = async (_event: unknown, next: Size) => {
       const now = await measure();
       if (now && now.scrollHeight > now.innerHeight) {
@@ -102,8 +87,6 @@ function usePreferredSize(view: RefObject<WebViewHandle | null>, mounted: (conte
         apply(next.width, next.height);
       }
     };
-    // Chromium doesn't always report size changes after the first layout (e.g.
-    // the popup's script adding or removing UI), so the page is checked directly.
     const overflow = async () => {
       const now = await measure();
       if (!now) return;
@@ -119,8 +102,6 @@ function usePreferredSize(view: RefObject<WebViewHandle | null>, mounted: (conte
         }
         return;
       }
-      // Content that exactly fills the popup can keep both scrollbars alive
-      // (each one causes the other's overflow); one spare pixel breaks that.
       const needed = (content: number, viewport: number) => (content >= viewport ? content + (content === viewport ? 1 : 0) : 0);
       setSize((prev) => {
         const width = Math.max(prev?.width ?? 0, needed(now.scrollWidth, now.innerWidth));
@@ -141,8 +122,6 @@ function usePreferredSize(view: RefObject<WebViewHandle | null>, mounted: (conte
   return size;
 }
 
-// True once the page has drawn real content at its popup size, so the card never
-// flashes an empty box while a script-built popup is still starting up.
 function useContentShown(view: RefObject<WebViewHandle | null>, ready: boolean, size: Size): boolean {
   const [hasContent, setHasContent] = useState(false);
   const [painted, setPainted] = useState(false);
@@ -165,7 +144,6 @@ function useContentShown(view: RefObject<WebViewHandle | null>, ready: boolean, 
   useEffect(() => {
     const handle = view.current;
     if (!hasContent || painted || !handle) return;
-    // A frame left over from before the popup was sized would show shrunken.
     const sized = () => {
       const frame = handle.recording.frameSize();
       return !!frame && Math.abs(frame.width - size.width) <= 1 && Math.abs(frame.height - size.height) <= 1;
@@ -187,9 +165,6 @@ function useContentShown(view: RefObject<WebViewHandle | null>, ready: boolean, 
   return painted;
 }
 
-// The size the card shows. When the page grows, its view is relaid out and
-// repainted a moment later; until a frame at the new size is presented the card
-// keeps the old size, so it never shows empty space beside the page.
 function useShownSize(view: RefObject<WebViewHandle | null>, painted: boolean, size: Size): Size {
   const [shown, setShown] = useState<Size | null>(null);
   const settled = shown !== null && shown.width === size.width && shown.height === size.height;
@@ -213,7 +188,6 @@ function useShownSize(view: RefObject<WebViewHandle | null>, painted: boolean, s
       clearTimeout(fallback);
     };
   }, [painted, settled, size.width, size.height]);
-  // Shrinking right away is safe: the page's top-left is what stays visible.
   return shown ? { width: Math.min(shown.width, size.width), height: Math.min(shown.height, size.height) } : size;
 }
 
@@ -268,9 +242,6 @@ type PopupProps = {
   actions: ExtensionActions;
 };
 
-// A closed popup's card is hidden first and its page torn down a moment later;
-// tearing the page down removes its picture before the card, which would
-// otherwise flash an empty card for a frame.
 export function ActionPopups({ popup, ...props }: PopupProps & { popup: ExtensionPopupView | null }) {
   const [leaving, setLeaving] = useState<ExtensionPopupView | null>(null);
   const previous = useRef(popup);
@@ -311,7 +282,6 @@ function ActionPopup({
   const inset = pageInset(radius, scale);
   const top = Math.round((button ? button.bottom : layout.toolbarHeight) + rem * 0.2);
   const css = size ?? POPUP_MIN;
-  // Sized in whole CSS pixels so the page's viewport is exactly what it asked for.
   const cssWidth = Math.min(clamp(css.width, POPUP_MIN.width, POPUP_MAX.width), Math.floor((layout.width - margin * 2 - inset * 2) / scale));
   const cssHeight = Math.min(clamp(css.height, POPUP_MIN.height, POPUP_MAX.height), Math.floor((layout.height - top - margin - inset * 2) / scale));
   const width = Math.ceil(cssWidth * scale);
@@ -332,11 +302,9 @@ function ActionPopup({
         style={{
           position: "absolute",
           inset: { top, left },
-          // Zero-sized (but still laid out inside) until there's something to show.
           width: visible ? cardWidth : 0,
           height: visible ? cardHeight : 0,
           cornerRadius: radius,
-          // Only the band around the page is painted, so nothing shows if the page goes first.
           border: { width: inset, color: theme.overlay },
           overflow: "hidden",
         }}
@@ -360,7 +328,6 @@ function ActionPopup({
   );
 }
 
-// The card's faint edge, drawn last so it stays on top.
 function Outline({
   x,
   y,
@@ -423,8 +390,6 @@ export function PopupWindows({
   );
 }
 
-// A web address keeps its registrable domain whole and in full colour; the
-// rest is dimmed and gives way first when space runs out.
 export function HeadingText({ heading, fontSize, theme }: { heading: SurfaceHeading; fontSize: number; theme: Theme }) {
   const text = { fontSize, wrap: false, ellipsis: true, selectable: false } as const;
   if (heading.kind === "text") {

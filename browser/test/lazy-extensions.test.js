@@ -14,7 +14,6 @@ const session = electron.session.defaultSession;
 const extensionPreloads = () => session.preloads.filter((script) => script.filePath.endsWith("extension-preload.js"));
 const extensionChannels = () => [...electron.invokeHandlers.keys()].filter((channel) => channel.startsWith("tb-ext:"));
 
-// A pane with one loaded tab, joined before any extension was installed.
 function openTab(service) {
   const { EventEmitter } = require("node:events");
   const contents = Object.assign(new EventEmitter(), {

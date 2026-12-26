@@ -22,8 +22,6 @@ const COPY = {
   needsApproval: "Needs approval",
 };
 
-// pick → install → done. Install goes through the chosen rows one at a time;
-// Cancel lets the current one finish and skips the rest.
 const imports = {
   phase: "loading",
   browsers: [],
@@ -43,7 +41,6 @@ function currentProfile() {
   return currentBrowser()?.profiles.find((candidate) => candidate.key === imports.profile) ?? null;
 }
 
-// Profiles with nothing left to import are hidden.
 function shownProfiles(browser) {
   return browser.profiles.filter((profile) => profile.items.some((item) => item.status === "ready"));
 }
@@ -154,8 +151,6 @@ function importButton(count) {
     installing ? COPY.installing : COPY.import);
 }
 
-// The page re-renders as each row finishes, which would drop a click whose press
-// and release land on different renders, so Cancel acts on press.
 function cancelButton() {
   return h("button", { class: "link quiet", onpointerdown: cancelImport, onclick: cancelImport }, COPY.cancel);
 }

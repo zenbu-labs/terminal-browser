@@ -17,8 +17,6 @@ function cannotAccess(url: string, hasTabs: boolean): string {
   return hasTabs ? `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.` : CANNOT_ACCESS_PAGE;
 }
 
-// Chromium's PermissionsData::IsRestrictedUrl: no host permission reaches these.
-// Returns Chrome's error for the page, or null when it isn't restricted.
 export function restrictedUrlError(url: string, extensionId: string, hasTabs: boolean): string | null {
   if (url === "about:blank" || url === "about:srcdoc") return null;
   let parsed: URL;
@@ -39,7 +37,6 @@ export function restrictedUrlError(url: string, extensionId: string, hasTabs: bo
   return null;
 }
 
-// Chrome lets extensions the user loaded unpacked read file:// URLs from the start.
 export function allowsFileAccess(record: ExtensionRecord): boolean {
   return record.source === "unpacked";
 }
@@ -74,8 +71,6 @@ export class LoadedExtension {
     return `chrome-extension://${this.id}/`;
   }
 
-  // Chrome's Extension::ResolveExtensionURL: a path that resolves outside this
-  // extension (another site, scheme or extension) gives nothing.
   url(relative: string): string | null {
     const resolved = canonicalUrl(relative, this.baseUrl);
     return resolved?.scheme === "chrome-extension" && resolved.host === this.id ? resolved.href : null;
@@ -115,8 +110,6 @@ export class LoadedExtension {
     return this.hostAccess.some((pattern) => pattern.all);
   }
 
-  // Chromium's PermissionsData::HasHostPermission: file:// only counts once
-  // the user allowed file access.
   hasHostAccess(url: string): boolean {
     const parsed = canonicalUrl(url);
     if (!parsed) return false;
@@ -134,7 +127,6 @@ export class LoadedExtension {
     return cannotAccess(url, hasTabs);
   }
 
-  // The pages Chromium's ContentWatcher reports CSS matches from: those the extension could run on once granted activeTab.
   couldRunOn(url: string): boolean {
     if (restrictedUrlError(url, this.id, false)) return false;
     return canonicalUrl(url)?.scheme !== "file" || this.allowsFileAccess;
@@ -148,8 +140,6 @@ export class LoadedExtension {
     this.lastUserGesture = Date.now();
   }
 
-  // Chrome only lets some calls happen during a click; a service worker has no
-  // click of its own, so it counts if the user acted on this extension just now.
   hadRecentUserGesture(withinMs = USER_GESTURE_MS): boolean {
     return Date.now() - this.lastUserGesture <= withinMs;
   }

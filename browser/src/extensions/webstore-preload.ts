@@ -1,14 +1,7 @@
-// Runs in every frame but only acts in the Chrome Web Store's top frame, where
-// it adds the chrome.webstorePrivate and chrome.management APIs the store uses
-// for "Add to Chrome" and "Remove from Chrome". The main process decides
-// everything and shows our own install prompt. Self-contained like preload.ts.
 import { contextBridge, ipcRenderer } from "electron";
 
 const WEBSTORE_ORIGIN = "https://chromewebstore.google.com";
 
-// From Chrome 142.0.7430.0 on, the store asks its server whether the browser is
-// really Chrome, which only Google's own build passes. Below that it checks the
-// user agent, which ours passes, so the store is told this version.
 const STORE_CHROME_VERSION = "142.0.7429.0";
 
 type EventListener = (name: string, args: unknown[]) => void;
@@ -49,7 +42,6 @@ if (location.origin === WEBSTORE_ORIGIN && window.top === window) {
 
 // fixme: placeholder copy
 const BRAND = "terminal-browser";
-// Only the store's own controls and notices, never listing text like descriptions
 const STORE_UI = 'button, [role="button"], [role="menuitem"], [role="alert"], [role="status"], [role="dialog"], [aria-live]';
 const CHROME_WORD = /\b(?:Google\s)?Chrome\b(?!\sWeb\sStore)/g;
 
@@ -81,8 +73,6 @@ function rebrandTree(root: Node) {
   root.querySelectorAll?.("[aria-label*='Chrome']").forEach(rebrandLabel);
 }
 
-// The store re-renders with React and navigates between listings without
-// reloading, so every text change is checked again as it lands.
 function rebrandStoreUi() {
   const observer = new MutationObserver((mutations) => {
     for (const mutation of mutations) {
@@ -105,8 +95,6 @@ function rebrandStoreUi() {
   else document.addEventListener("readystatechange", start, { once: true });
 }
 
-// Serialized into the store page's own JavaScript world, so it can't use
-// anything from the surrounding module.
 function installWebStoreApis(bridge: WebStoreBridge, chromeVersion: string): boolean {
   type Callback = (...args: unknown[]) => void;
   if (location.origin !== "https://chromewebstore.google.com" || window.top !== window) return false;
@@ -137,7 +125,6 @@ function installWebStoreApis(bridge: WebStoreBridge, chromeVersion: string): boo
     return typeof last === "function" ? (last as Callback) : null;
   };
 
-  // Answers both callback and promise callers, like Chrome's bindings.
   const respond = <T>(args: unknown[], work: Promise<T>): Promise<T> | undefined => {
     const callback = callbackOf(args);
     if (!callback) return work;
@@ -172,7 +159,6 @@ function installWebStoreApis(bridge: WebStoreBridge, chromeVersion: string): boo
     BLOCKED_FOR_CHILD_ACCOUNT: "blocked_for_child_account",
   };
 
-  // beginInstallWithManifest3 reports failures as a result code plus lastError.
   const beginInstall = (...args: unknown[]) => {
     const callback = callbackOf(args);
     const work = bridge.call("begin-install", [args[0]]) as Promise<{ result: string; error?: string }>;
@@ -187,8 +173,6 @@ function installWebStoreApis(bridge: WebStoreBridge, chromeVersion: string): boo
     return undefined;
   };
 
-  // Chromium re-adds its own chrome.management when an extension loads, so ours
-  // can't be replaced.
   const define = (name: string, value: Record<string, unknown>) =>
     Object.defineProperty(chrome, name, { value, enumerable: true, configurable: false, writable: false });
 

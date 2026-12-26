@@ -14,8 +14,6 @@ function setRef(ref: RefObject<NodeHandle | null>, node: NodeHandle | null) {
 const slot = (rem: number) => rem * 1.5;
 const gap = (rem: number) => rem * 0.25;
 
-// Which actions sit on the toolbar: pinned ones plus the one whose popup is
-// open, as many as fit in `room`; the rest live in the extensions menu.
 export function toolbarActions(view: ExtensionsView | null, rem: number, room: number): { shown: ToolbarAction[]; width: number } {
   if (!view || !view.onToolbar || view.actions.length === 0) return { shown: [], width: 0 };
   const step = slot(rem) + gap(rem);

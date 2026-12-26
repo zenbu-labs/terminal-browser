@@ -1,7 +1,3 @@
-// Chromium parses these like http(s): the host is lowercased and
-// percent-decoded, "\" counts as "/", and the "//" may be missing. The WHATWG
-// parser in Node treats them as opaque instead, so a spelling such as
-// "CHROME-EXTENSION:\\ID" would look different here than it does to Chromium.
 const HOST_SCHEMES = new Set(["chrome-extension", "chrome", "chrome-untrusted", "devtools", "terminal-browser", "terminal-browser-file"]);
 const INNER_ORIGIN_SCHEMES = new Set(["blob", "filesystem"]);
 const SCHEME = /^([a-zA-Z][a-zA-Z0-9+.-]*):/;
@@ -36,8 +32,6 @@ function hostUrl(scheme: string, rest: string, base: CanonicalUrl | null): Canon
   return { scheme, host: http.hostname, origin, href: `${origin}${http.pathname}${http.search}${http.hash}`, pathname: http.pathname };
 }
 
-// Parses a URL the way Chromium would before it is handed to Chromium, so
-// checks on the scheme, host and origin see what Chromium will act on.
 export function canonicalUrl(input: string, base?: string): CanonicalUrl | null {
   const cleaned = clean(input);
   const ownScheme = SCHEME.exec(cleaned)?.[1].toLowerCase() ?? null;

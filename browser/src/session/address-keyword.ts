@@ -5,8 +5,6 @@ import { listStep } from "shared";
 import type { OmniboxDisposition, OmniboxInput, OmniboxKeyword, OmniboxStore } from "../extensions/api/omnibox";
 import type { KeywordView } from "../ui/types";
 
-// Chrome's omnibox keyword mode for the address bar: typing an extension's keyword
-// and a space hands the rest of the text to that extension.
 export class AddressKeyword {
   private input: OmniboxInput | null = null;
   private typed = "";

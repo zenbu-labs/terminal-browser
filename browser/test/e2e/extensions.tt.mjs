@@ -25,7 +25,6 @@ function near(a, b, slack = 6) {
   return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
 }
 
-// The box covering every pixel of `color` on screen, or null.
 async function colorBox(term, color) {
   const shot = readPng((await term.screenshot({ name: "find" })).path);
   let box = null;
@@ -77,7 +76,6 @@ async function evaluate(port, urlPrefix, expression) {
   }
 }
 
-// The CSS rect of the smallest element whose text is `text`, or whose aria-label is, for "aria:<label>".
 function rectByText(text) {
   const aria = text.startsWith("aria:");
   return `(() => {
@@ -127,7 +125,6 @@ class Browser {
     await this.term.move({ x: this.padding + node.x + node.w / 2, y: this.padding + node.y + node.h / 2 });
   }
 
-  // Clicks an element of the page at `urlPrefix`, drawn with its top-left at `origin`.
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr }, { button });

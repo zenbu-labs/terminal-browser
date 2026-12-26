@@ -1,6 +1,5 @@
 export const api = window.terminalBrowser;
 
-// Builds DOM nodes. Strings become text nodes, so page data is never parsed as HTML.
 export function h(tag, props, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(props ?? {})) {
@@ -51,7 +50,6 @@ export function toggle(checked, onChange, label) {
   });
 }
 
-// Lucide icon paths (lucide.dev), drawn at 1em in the text colour.
 const ICONS = {
   "arrow-left": ["m12 19-7-7 7-7", "M19 12H5"],
   "loader-circle": ["M21 12a9 9 0 1 1-6.219-8.56"],

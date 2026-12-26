@@ -19,7 +19,6 @@ function near(a, b, slack = 6) {
   return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
 }
 
-// The box covering every pixel of `color` on screen, or null.
 async function colorBox(term, color) {
   const shot = readPng((await term.screenshot({ name: "find" })).path);
   let box = null;
@@ -71,7 +70,6 @@ async function evaluate(port, urlPrefix, expression) {
   }
 }
 
-// The CSS rect of the smallest element whose text is `text`, or whose aria-label is, for "aria:<label>".
 function rectByText(text) {
   const aria = text.startsWith("aria:");
   return `(() => {
@@ -121,7 +119,6 @@ class Browser {
     await this.term.move({ x: this.padding + node.x + node.w / 2, y: this.padding + node.y + node.h / 2 });
   }
 
-  // Clicks an element of the page at `urlPrefix`, drawn with its top-left at `origin`.
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr }, { button });
@@ -138,7 +135,6 @@ class Browser {
     }, `${JSON.stringify(String(wanted))} on ${urlPrefix}`, timeout);
   }
 
-  // The … menu's Extensions row, below any tab that is also titled Extensions.
   async hoverExtensionsRow() {
     const row = await until(() => this.screen.latest.nodes.filter((node) => node.text === "Extensions" && node.y > 30).sort((a, b) => b.y - a.y)[0], "the Extensions menu row");
     await this.term.move({ x: this.padding + row.x + row.w / 2, y: this.padding + row.y + row.h / 2 });
@@ -185,13 +181,11 @@ function write(file, value) {
   fs.writeFileSync(file, typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value, null, 2));
 }
 
-// What Chrome records as granted when the user accepted everything a package asks for.
 function grantsFor(pkg) {
   const granted = shared.grantedByInstall(shared.asManifest(pkg.manifest));
   return { api: granted.api, explicit_host: granted.hosts, scriptable_host: granted.scriptableHosts };
 }
 
-// A Chrome profile in the sandbox's home, laid out like ~/Library/Application Support/Google/Chrome.
 async function fakeChrome(home) {
   const root = MAC ? path.join(home, "Library/Application Support/Google/Chrome") : path.join(home, ".config/google-chrome");
   write(path.join(root, "Local State"), { profile: { info_cache: { Default: { name: "Personal" } }, profiles_order: ["Default"] } });
@@ -223,7 +217,6 @@ async function fakeChrome(home) {
   write(path.join(root, "Default", "Preferences"), { extensions: { settings: {} } });
 }
 
-// The store sometimes floats a "use Chrome" card over its buttons; a user would close it.
 async function dismissChromePromo(browser) {
   const find = `(() => {
     const frames = [[document, 0, 0], ...[...document.querySelectorAll("iframe")].flatMap((frame) => {
@@ -251,7 +244,6 @@ async function dismissChromePromo(browser) {
   await pause();
 }
 
-// A point on the store's Add button that nothing else covers.
 const VISIBLE_ADD_BUTTON = `(() => {
   const button = [...document.querySelectorAll("button")].find((element) => element.innerText.trim() === "Add to terminal-browser");
   if (!button) return null;

@@ -17,8 +17,6 @@ export const INTERNAL_SCHEME = "terminal-browser";
 
 type InternalMethod<H extends InternalHost> = (typeof INTERNAL_API)[H][number];
 
-// The calls a page may make on its own, e.g. as it loads. Every other call
-// changes something, so it needs the user's click or keypress in the page first.
 export const CALLS_WITHOUT_USER_ACTIVATION: { [H in InternalHost]: readonly InternalMethod<H>[] } = {
   extensions: ["list", "developerMode", "completePath", "importFind", "importInstall"],
 };
@@ -40,9 +38,6 @@ export function internalHostOf(url: string): string | null {
   return parsed?.scheme === INTERNAL_SCHEME ? parsed.host : null;
 }
 
-// Like Chrome's WebUI: a call is answered only for the top frame of one of our
-// tabs whose committed origin is exactly the page that owns the method, and a
-// call that changes something only right after the user's input in that page.
 export function allowedInternalCall<H extends InternalHost>(
   event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">,
   host: H,
@@ -85,8 +80,6 @@ export function notifyPages(...hosts: InternalHost[]) {
 
 export const PAGE_NOTIFY_MS = 250;
 
-// A change after a quiet spell reaches open pages at once; a burst of changes
-// reaches them at most once every PAGE_NOTIFY_MS.
 export function pageNotifier(host: InternalHost): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let quietAt = 0;
@@ -102,7 +95,6 @@ export function pageNotifier(host: InternalHost): () => void {
   };
 }
 
-// Web pages can't navigate a frame to a terminal-browser:// page; only the browser and those pages themselves can.
 export function guardInternalNavigation() {
   app.on("web-contents-created", (_event, contents) => {
     contents.on("will-frame-navigate", (event) => {

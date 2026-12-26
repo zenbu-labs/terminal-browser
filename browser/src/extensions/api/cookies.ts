@@ -31,7 +31,6 @@ const CAUSES: Record<string, string> = {
   "expired-overwrite": "expired_overwrite",
 };
 
-// The URL Chrome checks host permissions against for a cookie.
 export function cookieUrl(cookie: { domain?: string; secure?: boolean }): string {
   const host = (cookie.domain ?? "").replace(/^\./, "");
   return `${cookie.secure ? "https" : "http"}://${host}/`;
@@ -130,7 +129,6 @@ export function installCookies(service: ExtensionService) {
       checkHost(caller.extension, url);
       checkStore(details.storeId);
       const name = details.name ?? "";
-      // Unlike Electron's defaults, Chrome leaves sameSite unspecified and secure off.
       const set: CookiesSetDetails = {
         url: url.href,
         name,

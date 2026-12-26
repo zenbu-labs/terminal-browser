@@ -89,7 +89,6 @@ function rectByText(text) {
   })()`;
 }
 
-// A stand-in sign-in provider: /auth asks the user, /silent redirects straight back.
 function authServer() {
   const server = http.createServer((request, response) => {
     const url = new URL(request.url, "http://localhost");

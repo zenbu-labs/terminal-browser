@@ -39,7 +39,6 @@ import type { DisabledReason, ExtensionPackage, ExtensionRecord, ImportBrowser, 
 
 import { err, oneLine, out as write, outJson } from "./output";
 
-// The parts of the daemon's ExtensionSummary that `list` shows.
 interface Listed {
   id: string;
   name: string;
@@ -116,8 +115,6 @@ function daemonRequest(socket: net.Socket, message: Record<string, unknown>, tim
   });
 }
 
-// Runs an action in the browser when one is open, so it applies right away.
-// Returns undefined when no browser is running.
 async function inBrowser(message: Record<string, unknown>, timeoutMs = 20_000): Promise<unknown | undefined> {
   const socket = await connect().catch(() => null);
   if (!socket) return undefined;

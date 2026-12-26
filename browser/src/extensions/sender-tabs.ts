@@ -10,9 +10,6 @@ export interface SenderTabsSnapshot {
   tabs: chrome.tabs.Tab[];
 }
 
-// Electron fills `sender.tab` itself with windowId 0, index 0 and active false.
-// Extension contexts keep this copy of what chrome.tabs.query would return them,
-// so the preload can hand listeners the real tab.
 export class SenderTabs {
   private readonly subscribers = new Map<string, Subscriber>();
   private pending = false;

@@ -10,7 +10,6 @@ type DataType = keyof chrome.browsingData.DataTypeSet;
 type RemovalOptions = chrome.browsingData.RemovalOptions;
 type ElectronType = NonNullable<ClearDataOptions["dataTypes"]>[number];
 
-// Electron's "cache" covers both the HTTP cache and Cache Storage.
 const ELECTRON_TYPES: Partial<Record<DataType, ElectronType>> = {
   cache: "cache",
   cacheStorage: "cache",
@@ -43,7 +42,6 @@ const SINGLE: Record<string, DataType> = {
   removeWebSQL: "webSQL",
 };
 
-// What browsingData.settings reports, like Chrome (which no longer lists appcache or webSQL).
 const SETTINGS_TYPES: DataType[] = [
   "cache",
   "cacheStorage",
@@ -88,7 +86,6 @@ export function installBrowsingData(service: ExtensionService) {
     }
     const since = removal.since ?? 0;
     const dataTypes = [...new Set(types.map((type) => ELECTRON_TYPES[type]).filter((type) => type !== undefined))];
-    // Electron can only clear site data of every age, so a time range would remove more than asked.
     if (since > 0 && dataTypes.length > 0) {
       // fixme: placeholder copy
       throw new Error("Removing site data from a time range isn't supported; use since: 0.");

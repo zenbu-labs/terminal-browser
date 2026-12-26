@@ -186,12 +186,10 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       }
     },
     reload: (_sender, id) => manager.reload(asId(id)),
-    // Counts updates left off for approval too; the list then shows them as Needs approval.
     update: async () => (await service.installer.update()).filter((result) => result.status !== "failed").length,
     clearErrors: (_sender, id) => service.clearErrors(asId(id)),
     setErrorCollection: (_sender, id, on) => manager.setErrorCollection(asId(id), on === true),
     setUserScriptsAllowed: (_sender, id, allowed) => manager.setUserScriptsAllowed(asId(id), allowed === true),
-    // Only pages of an installed extension, like its options page, and the Web Store.
     openUrl: (sender, url) => {
       // fixme: placeholder copy
       if (typeof url !== "string") throw new Error("Invalid URL");
@@ -214,7 +212,6 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       if (typeof command !== "string" || typeof shortcut !== "string") throw new Error("Invalid shortcut");
       service.commands.setShortcut(asId(id), command, shortcut);
     },
-    // Sends other browsers' extension ids to the Web Store; only the browser and its own pages can open this page.
     importFind: async () => {
       const browsers = await importer.find();
       return browsers.map((browser) => ({
@@ -225,7 +222,6 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
         })),
       }));
     },
-    // The user's click on Import picks what importInstall may install.
     importStart: (sender, browser, profile, ids) => {
       // fixme: placeholder copy
       if (typeof browser !== "string" || typeof profile !== "string" || !Array.isArray(ids)) throw new Error("Invalid source");

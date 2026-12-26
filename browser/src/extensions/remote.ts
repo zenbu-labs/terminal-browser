@@ -16,8 +16,6 @@ function requireId(message: ExtensionCommand): string {
   return message.id;
 }
 
-// `terminal-browser extensions ...` sends these over the daemon socket so a
-// running browser applies changes at once (and fires onInstalled and friends).
 export async function extensionCommand(message: ExtensionCommand): Promise<unknown> {
   const service = extensionService();
   await service.whenReady();

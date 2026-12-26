@@ -13,8 +13,6 @@ export interface PopupWindowEntry {
   url: string;
 }
 
-// Popup windows from windows.create: floating cards drawn by the pane that was
-// focused when they opened. Each is its own window with a single tab.
 export class PopupWindowStore {
   private readonly entries = new Map<number, PopupWindowEntry>();
   private readonly focused = new Map<number, number>();
@@ -54,7 +52,6 @@ export class PopupWindowStore {
     return [...this.entries.values()];
   }
 
-  // The popup window focused inside `window`, or undefined when the pane's own page has focus.
   focusedIn(window: ExtensionWindow): number | undefined {
     return this.focused.get(window.id);
   }

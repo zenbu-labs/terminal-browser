@@ -12,8 +12,6 @@ const { Installer } = require("../dist/extensions/install.js");
 const CRX = path.join(__dirname, "../../shared/test/fixtures/json-formatter.crx");
 const STORE_PACKAGE = "https://clients2.googleusercontent.com/crx/blobs/json-formatter.crx";
 
-// The installed version only had storage; the store's next version also runs
-// content scripts on every site, so it waits for the user's approval.
 function installOlderVersion(pkg) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-update-approval-ext-"));
   fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ manifest_version: 3, name: pkg.name, version: "0.10.1", permissions: ["storage"] }));

@@ -10,7 +10,6 @@ import { SilentSpeech, speechPlatform, useSpeechPlatform } from "../speech";
 import { TtsController, isEventType, isLanguageTag, sortedEventTypes } from "../tts";
 import type { SpeechEngines, TtsEventType, UtteranceListener, VoiceData } from "../tts";
 
-// Chrome's own errors, from chrome/browser/speech/extension_api/tts_extension_api_constants.h.
 // fixme: placeholder copy
 const UTTERANCE_TOO_LONG = "Utterance length is too long.";
 // fixme: placeholder copy
@@ -28,8 +27,6 @@ const UNDECLARED_EVENT_TYPE = "Cannot send an event type that is not declared in
 
 const MAX_UTTERANCE_BYTES = 32768;
 
-// Chrome drops the calling renderer for arguments its own bindings would have
-// refused, so only a caller going around chrome.* gets this.
 function invalidArguments(): Error {
   // fixme: placeholder copy
   return new Error("Invalid arguments.");
@@ -73,7 +70,6 @@ function eventTypeSet(options: Options, key: string): Set<TtsEventType> {
   return new Set(list.filter(isEventType));
 }
 
-// ValidateAndConvertToTtsVoiceVector in Chrome's tts_engine_extension_api.cc.
 function validateVoices(extension: LoadedExtension, list: unknown[], stopAtFirstError: boolean): { voices: EngineVoice[]; error: string | null } {
   const voices: EngineVoice[] = [];
   let error: string | null = null;
@@ -114,7 +110,6 @@ function manifestVoices(extension: LoadedExtension): EngineVoice[] {
   }));
 }
 
-// An engine's voices are the ones it last set with updateVoices, or else its manifest's.
 function engineVoices(extension: LoadedExtension): EngineVoice[] {
   const stored = extensionTtsVoices(extension.id);
   return stored ? validateVoices(extension, stored, false).voices : manifestVoices(extension);
@@ -152,7 +147,6 @@ export function installTts(service: ExtensionService): TtsController {
   const listens = (id: string, event: string) => service.events.hasListener(id, `ttsEngine.${event}`);
 
   const engines: SpeechEngines = {
-    // TtsExtensionEngine::GetVoices: only an engine listening for both speak and stop can be picked.
     voices() {
       const voices: VoiceData[] = [];
       for (const extension of service.loaded.values()) {
@@ -190,8 +184,6 @@ export function installTts(service: ExtensionService): TtsController {
     service.broadcast("tts.onVoicesChanged", (extension) => (extension.hasApiPermission("tts") ? [] : null)),
   );
 
-  // Events about an utterance go back to the page or worker that spoke it,
-  // where chrome.tts.speak's onEvent callback waits for them.
   const listenerFor = (speaker: Speaker, srcId: number, desired: Set<TtsEventType>): UtteranceListener => {
     return (utterance, type, charIndex, length, errorMessage) => {
       if (desired.size > 0 && !desired.has(type)) return;
@@ -207,7 +199,6 @@ export function installTts(service: ExtensionService): TtsController {
     };
   };
 
-  // Like Chrome, a worker waiting for its utterance's events stays awake until the last one.
   const keepAwake = (speaker: Speaker): (() => void) => {
     if (speaker.kind !== "worker") return () => {};
     try {
@@ -261,7 +252,6 @@ export function installTts(service: ExtensionService): TtsController {
         listener,
       );
       if (listener) utterance.whenFinished(keepAwake(speaker));
-      // Like Chrome, the call answers before any of the utterance's events.
       setImmediate(() => controller.speakOrEnqueue(utterance));
     },
     { permission: "tts" },
@@ -301,7 +291,6 @@ export function installTts(service: ExtensionService): TtsController {
     { permission: "ttsEngine" },
   );
 
-  // Only ChromeOS has voice packs to install, so like Chrome elsewhere nothing listens for their status.
   router.handle(
     "ttsEngine.updateLanguage",
     (_caller, status) => {

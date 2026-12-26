@@ -182,7 +182,6 @@ function closeLoad() {
   render();
 }
 
-// Re-rendered after the click is handled, so the clicked control still gets it.
 document.addEventListener("click", (event) => {
   if (state.loadOpen && !event.target.closest(".popover, #load-unpacked")) {
     state.loadOpen = false;
@@ -277,7 +276,6 @@ function extensionRow(extension) {
   );
 }
 
-// Links other extension pages (like keyboard shortcuts) add to the bar under the title.
 const pageLinks = [
   { href: "terminal-browser://extensions/shortcuts", label: SHORTCUTS_COPY.title },
   { href: "terminal-browser://extensions/import", label: COPY.import },
@@ -343,7 +341,6 @@ function detailsView() {
       : h("span", null, COPY.unpacked, h("br"), h("span", { class: "muted" }, extension.path)),
   ]);
   rows.push(["", removeButton(extension, COPY.removeExtension)]);
-  // Last, so errors that arrive while the page is open don't push anything down.
   if (extension.errors.length) {
     rows.push([
       COPY.errorsLabel,
@@ -385,7 +382,6 @@ const KEY_NAMES = {
   MediaStop: "MediaStop",
 };
 
-// The pressed keys in Chrome's manifest syntax: on a Mac, Command is "Command" and Control is "MacCtrl".
 function shortcutFrom(event) {
   let key = KEY_NAMES[event.key];
   if (!key && /^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);

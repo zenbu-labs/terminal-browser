@@ -16,8 +16,6 @@ const GENERATION_FAILED = "Failed to generate MHTML.";
 const TOO_BIG = "The MHTML file generated is too big.";
 const WEBSTORE_ORIGINS = new Set(["https://chrome.google.com", "https://chromewebstore.google.com"]);
 
-// Chrome's PermissionsData::CanCaptureVisiblePage with the pageCapture requirement. Pages that need
-// activeTab (internal pages, the Web Store) are never allowed, since activeTab isn't granted.
 export function canCapturePage(extension: LoadedExtension, url: string): boolean {
   let parsed: URL;
   try {

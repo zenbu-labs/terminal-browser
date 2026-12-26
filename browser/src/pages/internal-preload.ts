@@ -1,7 +1,3 @@
-// Runs in every frame of the browsing session but only exposes anything to the
-// top frame of a terminal-browser:// page, and only that page's own calls. The
-// main process checks the sender again. Sandboxed preloads can only require
-// "electron", so this file must stay self-contained.
 import { contextBridge, ipcRenderer } from "electron";
 
 import { INTERNAL_API, INTERNAL_CHANGED_CHANNEL, internalChannel, isInternalHost } from "./internal-api";

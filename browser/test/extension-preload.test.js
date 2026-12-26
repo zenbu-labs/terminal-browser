@@ -24,8 +24,6 @@ function nativeEvent() {
   };
 }
 
-// Runs the preload's chrome.* setup in a fake extension context and returns
-// what the extension's own code would see.
 function context({ manifest = {}, isWorker = true } = {}) {
   const invoked = [];
   let deliver = null;

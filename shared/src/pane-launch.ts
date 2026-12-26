@@ -1,7 +1,5 @@
 export const LAUNCH_ENV = "TERMINAL_BROWSER_LAUNCH";
 
-// A pane starts with the terminal's environment, so the profile the daemon runs
-// with has to travel along or the new browser would join a different daemon.
 const PROFILE_ENV = [
   "XDG_STATE_HOME",
   "XDG_RUNTIME_DIR",
@@ -12,9 +10,6 @@ const PROFILE_ENV = [
   "TERMINAL_BROWSER_DIST_ROOT",
 ];
 
-// What a new pane runs to open a browser in it. Terminals hand this to whatever shell the
-// user has (fish, nushell...), so it holds no URLs or flags: the new browser fetches those
-// from the daemon with `token`.
 export function paneLaunchCommand(
   env: NodeJS.ProcessEnv,
   runner: string[],

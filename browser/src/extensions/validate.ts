@@ -1,4 +1,3 @@
-// The subset of Chromium's extension API schema that argument validation reads.
 export interface ArgSpec {
   type?: string;
   $ref?: string;

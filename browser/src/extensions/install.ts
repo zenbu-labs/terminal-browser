@@ -47,8 +47,6 @@ export class InstallInProgressError extends Error {
 const UPDATE_INTERVAL_MS = 5 * 60 * 60 * 1000;
 const FIRST_UPDATE_DELAY_MS = 60 * 1000;
 
-// Installs and updates extensions from the Chrome Web Store and from .crx files.
-// Nothing is unpacked or loaded until the user accepts our install prompt.
 export class Installer {
   private readonly installing = new Set<string>();
   private updateTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,7 +58,6 @@ export class Installer {
     return pkg ? this.commit(pkg) : null;
   }
 
-  // Downloads, verifies and asks; returns the package only if the user accepted.
   async prepareFromStore(id: string, window: ExtensionWindow | null): Promise<ExtensionPackage | null> {
     // fixme: placeholder copy
     if (!isExtensionId(id)) throw new Error(`${id} is not an extension id`);
@@ -95,13 +92,11 @@ export class Installer {
     return { id: pkg.id, name: pkg.name, version: pkg.version };
   }
 
-  // Installs without asking, for packages the user already accepted somewhere else.
   async installPrepared(pkg: ExtensionPackage, disabledReason: DisabledReason | null): Promise<InstallResult> {
     if (getExtension(pkg.id)) throw new AlreadyInstalledError(pkg.id);
     return this.guard(pkg.id, () => this.commit(pkg, disabledReason));
   }
 
-  // Asks before turning on an extension that wants more than the user accepted.
   async approveNewPermissions(id: string, window: ExtensionWindow | null): Promise<boolean> {
     const record = getExtension(id);
     const target = window ?? this.service.lastFocusedWindow();
@@ -119,7 +114,6 @@ export class Installer {
     return true;
   }
 
-  // Extensions left off until the user approves what they now ask for.
   awaitingApproval(): { id: string; name: string; icon: string | null }[] {
     return listExtensions()
       .filter((record) => record.disabledReason === "permissions_increase")
@@ -167,8 +161,6 @@ export class Installer {
       .map((result) => ({ id: result.id, name: result.name, version: result.version }));
   }
 
-  // A version that asks for more stays off until the user approves it from the
-  // extensions page or menu, like Chrome; an update check never prompts.
   async update(id?: string): Promise<UpdateResult[]> {
     const records = listExtensions().filter((record) => id === undefined || record.id === id);
     const results = await downloadStoreUpdates(records, process.versions.chrome);
@@ -185,14 +177,12 @@ export class Installer {
     return results;
   }
 
-  // Re-enables an extension that an update left disabled for asking for more.
   async acceptNewPermissions(id: string) {
     await this.service.manager.setEnabled(id, true);
     const record = getExtension(id);
     if (record) removeOtherVersions(id, record.path);
   }
 
-  // Returns why the new version failed to load, after putting the previous one back.
   private async applyUpdate(record: ExtensionRecord, previous: ExtensionRecord | null): Promise<string | null> {
     if (record.enabled) {
       try {
@@ -212,7 +202,6 @@ export class Installer {
     this.service.changed();
   }
 
-  // Checks at startup (once the last check is old enough) and then every 5 hours.
   startPeriodicChecks() {
     if (this.updateTimer) return;
     const lastCheck = Math.min(
@@ -252,8 +241,6 @@ function iconFile(dir: string, manifest: Record<string, unknown>): string | null
   return file.startsWith(`${dir}${path.sep}`) && fs.existsSync(file) ? file : null;
 }
 
-// The prompt shows before anything is unpacked, so the icon goes to a fresh
-// directory only this user can open, removed once the prompt is answered.
 function packageIcon(pkg: ExtensionPackage): { file: string; dispose(): void } | null {
   const relative = manifestIcon(pkg.manifest);
   if (!relative) return null;

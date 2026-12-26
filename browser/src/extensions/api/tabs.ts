@@ -41,15 +41,12 @@ const BLOCKED_SCHEMES = [
 
 const UNTRANSLATABLE_SCHEMES = new Set(["chrome", "chrome-native", "devtools", "terminal-browser"]);
 
-// Chrome's TranslateService::IsTranslatableURL, with our internal pages as its chrome:// pages.
 function isTranslatableUrl(url: string): boolean {
   const parsed = canonicalUrl(url);
   if (!parsed || UNTRANSLATABLE_SCHEMES.has(parsed.scheme)) return false;
   return !(parsed.scheme === "about" && parsed.pathname === "blank");
 }
 
-// Like Chrome, a page of another extension is only reachable when that
-// extension lists it in web_accessible_resources for the caller.
 function webAccessibleTo(target: LoadedExtension, pathname: string, callerId: string): boolean {
   const entries = (target.manifest as { web_accessible_resources?: unknown }).web_accessible_resources;
   if (!Array.isArray(entries)) return false;
@@ -62,7 +59,6 @@ function webAccessibleTo(target: LoadedExtension, pathname: string, callerId: st
   });
 }
 
-// A page of another extension that it doesn't make web accessible to `extension`.
 function otherExtensionPage(service: ExtensionService, extension: LoadedExtension, url: string): boolean {
   const resolved = canonicalUrl(url);
   if (resolved?.scheme !== "chrome-extension" || resolved.host === extension.id) return false;
@@ -179,7 +175,6 @@ export function installTabs(service: ExtensionService) {
       : window.host.resolveUrl("");
     const opener = props.openerTabId !== undefined ? service.tabRef(props.openerTabId) : null;
     const active = (props.active ?? props.selected ?? true) && !service.importer.justImported(caller.extension.id);
-    // Like Chrome, the tab opens but another extension's page it may not reach doesn't load in it.
     const blocked = otherExtensionPage(service, caller.extension, url);
     const tabs = window.host.tabs.all();
     const after = props.index !== undefined ? tabs[Math.min(props.index, tabs.length) - 1] : undefined;
@@ -272,14 +267,11 @@ export function installTabs(service: ExtensionService) {
     return oldest;
   };
 
-  // Electron can't unload a page and keep its tab id, so a discarded page is frozen
-  // instead and, like Chrome's, reloaded once it is shown.
   router.handle("tabs.discard", async (caller, tabId) => {
     const ref = tabId === undefined ? leastRecentlyUsed() : find(tabId);
     const extras = service.tabStates.get(ref.tab.contentsId ?? -1);
     const active = ref.window.host.tabs.active === ref.tab;
     if (!extras.discarded) {
-      // The active tab is reloaded right away, and a page that is still shown can't be frozen.
       if (!active) await tabHandle(ref.tab)?.cdp("Page.setWebLifecycleState", { state: "frozen" }).catch(() => {});
       extras.discarded = true;
       service.tabChanged(ref, { discarded: true });
@@ -314,7 +306,6 @@ export function installTabs(service: ExtensionService) {
     const tab = window?.host.tabs.active;
     // fixme: placeholder copy
     if (!window || !tab || tab.contentsId === null) throw new Error("No active tab.");
-    // Chrome also accepts an activeTab grant here; that needs Chromium to know about the grant, so only <all_urls> counts.
     // fixme: placeholder copy
     if (!caller.extension.hasAllUrls) throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
     const contents = service.contentsOf(tab);
@@ -340,7 +331,6 @@ export function installTabs(service: ExtensionService) {
     contents.setZoomFactor(typeof factor === "number" && factor > 0 ? factor : 1);
   });
 
-  // Stock Electron can't change how a tab zooms, so every tab zooms like Chrome's default.
   router.handle("tabs.getZoomSettings", (caller, tabId) => {
     if (tabId !== undefined) find(tabId);
     else activeTabOf(caller);

@@ -14,7 +14,6 @@ export function installSidePanel(service: ExtensionService) {
     return true;
   });
 
-  // open() resolves windowId before looking at tabId; close() only compares it.
   const target = (caller: Caller, value: unknown, windowFirst: boolean) => {
     const { tabId, windowId } = (value ?? {}) as { tabId?: number; windowId?: number };
     // fixme: placeholder copy

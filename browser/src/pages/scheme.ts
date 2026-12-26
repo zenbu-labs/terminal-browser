@@ -63,7 +63,6 @@ export function registerScheme() {
   ]);
 }
 
-// A web page or extension can't load these pages; only the browser and the pages themselves can.
 function startedByWebContent(request: Request): boolean {
   const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
   return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);

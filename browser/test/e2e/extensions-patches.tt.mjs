@@ -14,7 +14,6 @@ const NAVY = "#1d3557";
 const PAINTED = "#2d6a4f";
 const BLOCKED_BG = "#2a9d8f";
 const LOADED_BG = "#9b2226";
-// Blocked by uBOL's Peter Lowe list. Scripts like gpt.js get redirect rules, which need host access uBOL lacks by default.
 const AD_IMAGE = "https://ad.doubleclick.net/favicon.ico";
 const AD_LISTS = ["ublock-filters", "easylist", "easyprivacy", "pgl"];
 const AD_LIST_NAMES = ["EasyList", "EasyPrivacy", "Peter Lowe – Ads, trackers, and more", "uBlock filters – Ads, trackers, and more"];
@@ -29,7 +28,6 @@ function electronExecutable(app) {
   return path.join(app, "Contents", "MacOS", info.stdout.trim());
 }
 
-// Only pixel's Electron patches add session.extensions.setUserScriptsAllowed, together with static DNR rulesets.
 function hasExtensionPatches() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-patch-check-"));
   try {
@@ -103,7 +101,6 @@ function evaluate(port, urlPrefix, expression) {
   });
 }
 
-// How an image request from the page at `urlPrefix` ended: "ok" or Chromium's net error.
 function requestOutcome(port, urlPrefix, url) {
   return withTarget(port, urlPrefix, (socket) => {
     const ids = new Set();
@@ -190,7 +187,6 @@ class Browser {
     this.pid = browser.pid;
   }
 
-  // Quits the browser and its daemon, then opens it again on the same profile.
   async restart() {
     await this.term.close();
     await this.box.untilWithLog(async () => (await this.box.browsers()).length === 0, "the browser to close with its terminal");
@@ -303,7 +299,6 @@ test("chrome.userScripts only exists once Allow User Scripts is on, and its scri
   }
 });
 
-// A real-world extension, downloaded separately: UBOL_DIR=<unzipped uBOLite chromium build>.
 test("uBlock Origin Lite's built-in lists block ads, and turning them off from its dashboard lasts across a restart", async ({ launch }) => {
   const dir = process.env.UBOL_DIR;
   if (!PATCHED || !dir) return;
@@ -382,7 +377,6 @@ document.body.textContent = "user script ran";
 document.documentElement.dataset.userScript = "ran";
 `;
 
-// The Violentmonkey MV3 beta, downloaded separately: VM_DIR=<unzipped Violentmonkey-beta-mv3 zip>.
 test("Violentmonkey runs its user scripts once Allow User Scripts is on", async ({ launch }) => {
   const dir = process.env.VM_DIR;
   if (!PATCHED || !dir) return;

@@ -8,7 +8,6 @@ const OVERRIDABLE = ["newtab"] as const;
 
 type OverridablePage = (typeof OVERRIDABLE)[number];
 
-// Like Chrome, the most recently loaded extension that overrides a page wins.
 export function urlOverride(service: ExtensionService, page: OverridablePage): string | null {
   let found: string | null = null;
   for (const extension of service.loaded.values()) {
@@ -30,7 +29,6 @@ function followOverrides(service: ExtensionService, contents: WebContents) {
   });
 }
 
-// Like Chrome's omnibox: empty on the new tab page, also when an extension replaced it.
 export function addressBarUrl(url: string, replaced: string | null): string {
   const host = replaced ? new URL(replaced).host : internalHostOf(url);
   if (host === "newtab") return "";

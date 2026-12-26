@@ -29,7 +29,6 @@ function near(a, b, slack = 6) {
   return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
 }
 
-// The box covering every pixel of `color` below the toolbar, whose icons could share a few pixels of it, or null.
 async function colorBox(term, color, top = TOOLBAR_PX, bottom = Infinity, left = 0) {
   const shot = readPng((await term.screenshot({ name: "find" })).path);
   let box = null;
@@ -44,7 +43,6 @@ async function colorBox(term, color, top = TOOLBAR_PX, bottom = Infinity, left =
   return box && { ...box, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, w: box.x1 - box.x0, h: box.y1 - box.y0 };
 }
 
-// Waits for a block of `color` big enough to be a page, not a few matching pixels of an icon.
 function waitForColorBox(term, color, what, check = () => true, timeout = 15000, top = TOOLBAR_PX, bottom = Infinity, left = 0) {
   const small = top < TOOLBAR_PX;
   return until(async () => {
@@ -100,7 +98,6 @@ function rectByText(text) {
   })()`;
 }
 
-// A local web page, so side panels and popup windows can show a real http origin.
 function webServer() {
   const server = http.createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
@@ -146,7 +143,6 @@ class Browser {
     return node;
   }
 
-  // Clicks an element of the page at `urlPrefix`, drawn with its top-left at `origin`.
   async clickInPage(urlPrefix, text, origin) {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr });
@@ -407,7 +403,6 @@ tmuxTest("windows.create opens a new terminal pane, and windows.remove closes on
     const windowUrl = `chrome-extension://${id}/window.html`;
     await until(() => panes().length === 2, "a second tmux pane", 30000);
     const { width } = readPng((await term.screenshot({ name: "size" })).path);
-    // Under tmux, testingterm draws every pane's browser from one image, so only the right half is looked at.
     const pane = await waitForColorBox(term, PANE_PAGE, "the new window in the right pane", () => true, 30000, TOOLBAR_PX, Infinity, Math.round(width * 0.52));
     await until(async () => /normal window \d+/.test(await evaluate(cdpPort, windowUrl, "document.body.innerText")), "the pane to know its window id");
     await pause(PAUSE_MS * 2);

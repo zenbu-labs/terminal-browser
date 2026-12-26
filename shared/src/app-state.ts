@@ -82,8 +82,6 @@ export function setSidePanelWidth(width: number): void {
   setAppState("side-panel-width", String(Math.round(width)));
 }
 
-// What the user had accepted before an extension asked for more, so the
-// approval prompt can show only what is new.
 export function extensionAcceptedPermissions(id: string): RequestedPermissions | null {
   const value = getAppState(`extension-accepted-permissions:${id}`);
   return value === null ? null : (JSON.parse(value) as RequestedPermissions);
@@ -94,7 +92,6 @@ export function setExtensionAcceptedPermissions(id: string, accepted: RequestedP
   else setAppState(`extension-accepted-permissions:${id}`, JSON.stringify(accepted));
 }
 
-// Chrome's per-extension "Allow User Scripts" switch, which gates chrome.userScripts.
 export function extensionUserScriptsAllowed(id: string): boolean {
   return getAppState(`extension-user-scripts:${id}`) === "on";
 }
@@ -104,7 +101,6 @@ export function setExtensionUserScriptsAllowed(id: string, allowed: boolean): vo
   else deleteAppState(`extension-user-scripts:${id}`);
 }
 
-// The voices a ttsEngine extension last set with chrome.ttsEngine.updateVoices.
 export function extensionTtsVoices(id: string): unknown[] | null {
   const value = getAppState(`extension-tts-voices:${id}`);
   return value === null ? null : (JSON.parse(value) as unknown[]);

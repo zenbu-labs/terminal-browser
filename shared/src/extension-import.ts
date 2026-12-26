@@ -45,8 +45,6 @@ interface BrowserLocation {
   linux?: string[];
 }
 
-// Chromium-family browsers. mac paths are under ~/Library/Application Support,
-// linux ones under ~.
 const BROWSERS: BrowserLocation[] = [
   { key: "chrome", name: "Google Chrome", mac: "Google/Chrome", linux: [".config/google-chrome"] },
   { key: "chrome-beta", name: "Google Chrome Beta", mac: "Google/Chrome Beta", linux: [".config/google-chrome-beta"] },
@@ -71,7 +69,6 @@ const BROWSERS: BrowserLocation[] = [
   { key: "yandex", name: "Yandex Browser", mac: "Yandex/YandexBrowser", linux: [".config/yandex-browser"] },
 ];
 
-// Chromium's ManifestLocation values (extensions/common/mojom/manifest.mojom).
 const LOCATION_UNPACKED = 4;
 const LOCATION_COMPONENT = 5;
 const LOCATION_COMMAND_LINE = 8;
@@ -79,7 +76,6 @@ const LOCATION_EXTERNAL_COMPONENT = 10;
 
 type Json = Record<string, unknown>;
 
-// Other browsers' files are only ever read, never opened for writing.
 function readJson(file: string): Json | null {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")) as unknown;
@@ -110,8 +106,6 @@ function readablePreferences(dir: string): boolean {
   return readJson(path.join(dir, "Secure Preferences")) !== null || readJson(path.join(dir, "Preferences")) !== null;
 }
 
-// A browser counts as found only when its Local State and at least one
-// profile's preferences can be read.
 function chromiumProfiles(root: string): { key: string; name: string; dir: string }[] {
   const localState = readJson(path.join(root, "Local State"));
   if (!localState) return [];
@@ -120,7 +114,6 @@ function chromiumProfiles(root: string): { key: string; name: string; dir: strin
   const order = Array.isArray(profile.profiles_order) ? (profile.profiles_order as unknown[]).filter((key): key is string => typeof key === "string") : [];
   const keys = [...new Set([...order, ...Object.keys(cache)])].filter((key) => key in cache);
   const listed = keys.map((key) => ({ key, name: String(object(cache[key]).name || key), dir: path.join(root, key) }));
-  // Opera keeps its only profile in the root folder and lists none.
   const candidates = listed.length > 0 ? listed : [{ key: "Default", name: "Default", dir: path.join(root, "Default") }, { key: "", name: "Default", dir: root }];
   const found = candidates.filter((entry) => readablePreferences(entry.dir));
   return listed.length > 0 ? found : found.slice(0, 1);
@@ -143,9 +136,6 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-// Chrome keeps the permissions the user accepted as granted_permissions
-// ({api, explicit_host, scriptable_host}); API permissions with settings are
-// objects keyed by name.
 function acceptedIn(entry: Json): RequestedPermissions {
   const sets = [object(entry.granted_permissions), object(entry.active_permissions)];
   const api = sets.flatMap((set) =>
@@ -162,8 +152,6 @@ function chromiumItems(profileDir: string): ImportItem[] {
   return chromiumEntries(profileDir).map((entry) => entry.item);
 }
 
-// Brave's importer reads the same prefs (brave-core chrome_importer_utils.cc):
-// both files can hold extensions.settings, and Preferences wins.
 function chromiumEntries(profileDir: string): ImportSource[] {
   const settings = {
     ...object(object(readJson(path.join(profileDir, "Secure Preferences"))?.extensions).settings),
@@ -203,12 +191,9 @@ function sortItems(items: ImportItem[]): ImportItem[] {
 export interface FindImportsOptions {
   prodversion?: string;
   home?: string;
-  // Whether to ask the Web Store which extensions it has, which sends their ids to Google.
   checkStore?: boolean;
 }
 
-// Every browser on this machine we can import extensions from, with each
-// profile's extensions and whether we can install them from the Web Store.
 function browserProfiles(location: BrowserLocation, home: string) {
   return browserRoots(location, home)
     .filter(isDirectory)
@@ -216,8 +201,6 @@ function browserProfiles(location: BrowserLocation, home: string) {
     .find((found) => found.length > 0);
 }
 
-// Re-reads one extension straight from the other browser's profile, so an
-// import installs only what that profile really has.
 export function findImportSource(browserKey: string, profileKey: string, id: string, home = os.homedir()): ImportSource | null {
   const location = BROWSERS.find((candidate) => candidate.key === browserKey);
   const profile = location ? browserProfiles(location, home)?.find((candidate) => candidate.key === profileKey) : undefined;
@@ -256,9 +239,6 @@ export function importableItems(items: ImportItem[]): ImportItem[] {
   return items.filter((item) => item.status === "ready");
 }
 
-// Import skips the install prompt because the user accepted the extension in
-// the other browser. If today's Web Store version asks for more than that, it
-// waits for approval like an update would.
 export function importDisabledReason(source: ImportSource, manifest: Record<string, unknown>): DisabledReason | null {
   if (permissionsIncreased(source.accepted, manifest)) return "permissions_increase";
   return source.item.enabled ? null : "user";

@@ -4,7 +4,6 @@ import type { PageContext } from "./scheme";
 import { pageHtml } from "./shell";
 import { renderStartPage } from "./start";
 
-// Pages drawn in the browser by a script from pages/client/<host>.js; each talks to its INTERNAL_API handlers.
 const CLIENT_PAGES = {
   // fixme: placeholder copy
   extensions: "Extensions",

@@ -1,6 +1,3 @@
-// Extension names, paths and errors are written by strangers. Their control
-// characters are printed as visible escapes (\e, \x07, \u202e) so they can't
-// move the cursor, set the clipboard, retitle the window or reorder text.
 const CONTROL = /[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 const CONTROL_EXCEPT_NEWLINE_AND_TAB = /[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 

@@ -57,8 +57,6 @@ export function installManagement(service: ExtensionService) {
     });
   };
 
-  // Removing an extension unloads it, which may be the caller itself, so the
-  // reply goes out first.
   const removeSoon = (id: string) => {
     setTimeout(() => void manager.remove(id).catch(() => {}), 0);
   };

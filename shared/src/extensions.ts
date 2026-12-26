@@ -149,9 +149,6 @@ export function setOpensSidePanelOnActionClick(id: string, open: boolean): void 
   store().sqlite.prepare("UPDATE extensions SET open_panel_on_action_click = ? WHERE id = ?").run(open ? 1 : 0, id);
 }
 
-// Chrome derives an extension id from a public key (or, for unpacked
-// extensions without a "key", from the absolute path): the first 128 bits of
-// the SHA-256 written with the letters a-p instead of hex digits.
 export function extensionIdFromBytes(bytes: Buffer | string): string {
   const hex = crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 32);
   return [...hex].map((digit) => String.fromCharCode(97 + parseInt(digit, 16))).join("");
@@ -183,7 +180,6 @@ export function readManifestFile(dir: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-// Chrome stopped running Manifest V2 extensions, so packaged installs refuse them; unpacked ones may still load.
 export function checkManifest(manifest: Record<string, unknown>, file = "manifest.json", allowV2 = false): void {
   const version = manifest.manifest_version;
   // fixme: placeholder copy
@@ -202,7 +198,6 @@ export function checkManifest(manifest: Record<string, unknown>, file = "manifes
   }
 }
 
-// A name like __MSG_appName__ comes from the extension's default locale.
 export function displayName(manifest: Record<string, unknown>, read: (file: string) => Buffer | null): string {
   const name = String(manifest.name ?? "");
   const match = /^__MSG_(\w+)__$/.exec(name);

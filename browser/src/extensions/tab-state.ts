@@ -1,4 +1,3 @@
-// What chrome.tabs reports about a tab that the pane itself doesn't track.
 export interface TabExtras {
   reportedUrl: string;
   committed: boolean;

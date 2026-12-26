@@ -1,8 +1,6 @@
 import { getDomain } from "tldts";
 import { displayUrl } from "../url";
 
-// A web address split the way Chrome's location bar draws it: the registrable
-// domain (example.co.uk in login.example.co.uk) is the part to emphasise.
 export interface WebLocation {
   before: string;
   domain: string;
@@ -38,16 +36,12 @@ function blank(url: string): boolean {
   return url === "" || url === "about:blank";
 }
 
-// What the side panel header shows next to the extension's name: where the
-// panel's page comes from, unless it is one of the extension's own pages.
 export function sidePanelOrigin(url: string, extensionId: string): SurfaceHeading | null {
   if (ownPage(url, extensionId) || blank(url)) return null;
   const location = webLocation(url, false);
   return location ? { kind: "web", location } : { kind: "text", text: displayUrl(url) };
 }
 
-// A popup window's title bar: the address of a web page, otherwise the
-// extension's name for its own pages in an auth popup, or the page's title.
 export function popupWindowHeading(
   url: string,
   title: string,

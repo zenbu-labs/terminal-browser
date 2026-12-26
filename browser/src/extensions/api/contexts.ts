@@ -53,10 +53,7 @@ function matches(context: ExtensionContext, filter: ContextFilter): boolean {
   );
 }
 
-// Chromium's own runtime.getContexts can't tell what our tabs, popups and side
-// panels are, so it skips them (and aborts in debug builds).
 export function installContexts(service: ExtensionService) {
-  // A frame keeps its context id until it shows another page.
   const contextIds = new WeakMap<WebFrameMain, { url: string; contextId: string }>();
   const contextIdFor = (frame: WebFrameMain): string => {
     const known = contextIds.get(frame);
@@ -74,7 +71,6 @@ export function installContexts(service: ExtensionService) {
     if (popupWindow) return { type: "TAB", tabId: popupWindow.tabId, windowId: popupWindow.id };
     const surface = service.surface(contents.id);
     if (surface) return { type: SURFACE_CONTEXTS[surface.kind], tabId: UNKNOWN_ID, windowId: UNKNOWN_ID };
-    // Chromium hosts offscreen documents itself; Electron reports them as "remote".
     if (contents.getType() === "remote") return { type: "OFFSCREEN_DOCUMENT", tabId: UNKNOWN_ID, windowId: UNKNOWN_ID };
     return null;
   };

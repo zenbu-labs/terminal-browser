@@ -75,9 +75,6 @@ export function startExtensionService(target: Session = electronSession.defaultS
   return instance;
 }
 
-// Owns every loaded extension and the panes they see as windows. Feature
-// stores (actions, and later menus, side panels...) hang off it and listen
-// for loads, unloads and tab changes through its on* hooks.
 export class ExtensionService {
   readonly router: Router;
   readonly events: EventHub;
@@ -95,7 +92,6 @@ export class ExtensionService {
   readonly errors = new Map<string, string[]>();
   readonly loadErrors = new Map<string, string>();
   readonly tabStates = new TabStates();
-  // Pages like chrome://newtab that an extension replaced keep reporting Chrome's URL.
   private readonly overriddenPages = new Map<number, { chromeUrl: string; url: string }>();
   private readonly windows = new Map<number, ExtensionWindow>();
   private readonly surfaces = new Map<number, Surface>();
@@ -137,8 +133,6 @@ export class ExtensionService {
     return this.ready;
   }
 
-  // Nothing extension-specific runs in pages or listens for IPC until the first
-  // extension is installed, so people without extensions don't pay for it.
   onActivate(listener: () => void) {
     if (this.activated) listener();
     else this.activateListeners.push(listener);
@@ -175,7 +169,6 @@ export class ExtensionService {
     return () => this.unloadListeners.delete(listener);
   }
 
-  // Runs once an extension's install record is gone, after it was unloaded.
   onUninstall(listener: (id: string) => void): () => void {
     this.uninstallListeners.add(listener);
     return () => this.uninstallListeners.delete(listener);
@@ -191,7 +184,6 @@ export class ExtensionService {
     }
   }
 
-  // Runs for every tab's web contents once the tab is ready, and right away for tabs that already are.
   onTabContents(listener: (contents: WebContents, ref: TabRef) => void): () => void {
     this.contentsListeners.add(listener);
     for (const [contents, ref] of [...this.readyContents]) {
@@ -264,14 +256,11 @@ export class ExtensionService {
     return extension;
   }
 
-  // Like Chrome's error console: only in Developer mode, and then for unpacked
-  // extensions unless turned off, for the rest only once turned on.
   collectsErrors(id: string): boolean {
     if (!extensionsDeveloperMode()) return false;
     return extensionErrorCollection(id) ?? getExtension(id)?.source === "unpacked";
   }
 
-  // Failing to load is shown to everyone, what an extension logged only in Developer mode.
   visibleErrors(id: string): string[] {
     const failed = this.loadErrors.get(id);
     const logged = extensionsDeveloperMode() ? (this.errors.get(id) ?? []) : [];
@@ -301,7 +290,6 @@ export class ExtensionService {
     this.changed();
   }
 
-  // Brings what is loaded in line with the extension records, after the CLI changed them without a running browser.
   async reconcile() {
     const records = listExtensions();
     const wanted = new Map(records.filter((record) => record.enabled).map((record) => [record.id, record]));
@@ -348,7 +336,6 @@ export class ExtensionService {
     return window;
   }
 
-  // windows.create opens a pane, whose browser then joins as a new window carrying `token`.
   expectPane(token: string, timeoutMs: number): Promise<ExtensionWindow | null> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
@@ -452,7 +439,6 @@ export class ExtensionService {
     return this.surfaces.get(contentsId)?.window ?? this.popupWindows.forContents(contentsId)?.owner ?? null;
   }
 
-  // Pages the browser draws for an extension outside its tabs, like the action popup.
   registerSurface(contents: WebContents, window: ExtensionWindow, kind: SurfaceKind, extensionId: string) {
     this.surfaces.set(contents.id, { window, kind, extensionId });
     contents.once("destroyed", () => {
@@ -577,7 +563,6 @@ export class ExtensionService {
     this.overriddenPages.set(contentsId, { chromeUrl, url });
   }
 
-  // The Chrome page, like chrome://newtab/, that an extension's page at `url` stands in for in this tab.
   replacedPage(contentsId: number | null, url: string): string | null {
     const overridden = contentsId !== null ? this.overriddenPages.get(contentsId) : undefined;
     return overridden?.url === url ? overridden.chromeUrl : null;
@@ -610,8 +595,6 @@ export class ExtensionService {
     this.tabEvents.get(window.id)?.announce(tab, change);
   }
 
-  // Chrome's ExtensionTabUtil::ScrubTabForExtension: without the tabs permission or access to the page's host,
-  // an extension doesn't see a tab's URL, title or favicon.
   scrubTab(extension: LoadedExtension, info: chrome.tabs.Tab): chrome.tabs.Tab {
     let scrubbed = info;
     if (!extension.canSeeTab(info.url ?? "")) {
@@ -628,10 +611,8 @@ export class ExtensionService {
 
 const ERR_ABORTED = -3;
 
-// Chrome's tabs also say which split view they're in (missing from @types/chrome); terminal-browser has none.
 const NOT_SPLIT: object = { splitViewId: -1 };
 
-// The part of a tab change an extension may see: only what its scrubbed view of the tab shows.
 export function visibleTabChange(change: chrome.tabs.OnUpdatedInfo, scrubbed: chrome.tabs.Tab): chrome.tabs.OnUpdatedInfo | null {
   const visible = { ...change };
   if (visible.url !== undefined && visible.url !== scrubbed.url && visible.url !== scrubbed.pendingUrl) delete visible.url;
@@ -643,7 +624,6 @@ export function visibleTabChange(change: chrome.tabs.OnUpdatedInfo, scrubbed: ch
   return Object.keys(visible).length > 0 ? visible : null;
 }
 
-// WebContents.getURL() already shows a navigation that hasn't committed yet; the frame doesn't.
 function committedUrl(contents: WebContents): string {
   try {
     return contents.mainFrame.url;
@@ -652,7 +632,6 @@ function committedUrl(contents: WebContents): string {
   }
 }
 
-// Turns tab changes in one pane into chrome.tabs events for every extension.
 class TabEvents implements TabObserver {
   private readonly tracked = new WeakSet<WebContents>();
 
@@ -672,7 +651,6 @@ class TabEvents implements TabObserver {
     }
   }
 
-  // Tabs are only watched once an extension is installed; the ones open by then start being watched here.
   trackOpenTabs() {
     for (const tab of this.window.host.tabs.all()) this.track(tab);
   }
@@ -762,7 +740,6 @@ class TabEvents implements TabObserver {
 
   private watchContents(contents: WebContents, tab: Tab) {
     const extras = () => this.service.tabStates.peek(contents.id);
-    // Runs before the pane's own listener, so the pending URL is known when loading starts.
     contents.prependListener("did-start-navigation", (details) => {
       const state = extras();
       if (state && details.isMainFrame && !details.isSameDocument) state.pendingUrl = details.url;
@@ -780,7 +757,6 @@ class TabEvents implements TabObserver {
     contents.prependListener("did-stop-loading", committed);
     contents.on("did-fail-load", (_event, code, _description, _url, isMainFrame) => {
       if (!isMainFrame) return;
-      // Like Chrome, a failed load shows an error page at its URL; only a cancelled one leaves the tab where it was.
       if (code === ERR_ABORTED) settled();
       else committed();
     });

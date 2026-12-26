@@ -11,7 +11,6 @@ import type { ExtensionWindow } from "./window";
 export interface ExtensionCommand {
   name: string;
   description: string;
-  // A terminal-browser chord like "cmd+shift+y", or "" when the command has no shortcut.
   shortcut: string;
 }
 
@@ -44,8 +43,6 @@ function platformKey(platform: NodeJS.Platform): string {
   return "linux";
 }
 
-// Chrome's manifest shortcut syntax ("Ctrl+Shift+Y", "MacCtrl+Comma"). On a Mac
-// Chrome reads Ctrl as Command, and MacCtrl is the real Control key.
 export function parseChromeShortcut(spec: string, platform: NodeJS.Platform = process.platform): Chord | null {
   const parts = spec.split("+").map((part) => part.trim().toLowerCase());
   const key = parts.pop();
@@ -75,8 +72,6 @@ function suggestedKey(command: ManifestCommand, platform: NodeJS.Platform): stri
   return suggested[platformKey(platform)] ?? suggested.default ?? null;
 }
 
-// Each manifest command with the shortcut the user gave it, or else the
-// manifest's suggestion (Chrome only honours the first four suggestions).
 export function commandsFor(manifest: Manifest, record: ExtensionRecord, platform: NodeJS.Platform = process.platform): ExtensionCommand[] {
   let suggestions = 0;
   return Object.entries(manifest.commands ?? {}).map(([name, command]) => {
@@ -94,7 +89,6 @@ export function commandsFor(manifest: Manifest, record: ExtensionRecord, platfor
   });
 }
 
-// How terminal-browser shows a command's `shortcut`, e.g. "cmd+shift+y".
 export function formatShortcut(shortcut: string, platform: NodeJS.Platform = process.platform): string {
   const chord = parseChord(shortcut);
   return chord ? formatChord(chord, platform) : "";
@@ -123,7 +117,6 @@ const KEY_TEXT: Record<string, string> = {
   right: "Right",
 };
 
-// The text chrome.commands.getAll reports, like Chrome's accelerator text.
 export function chromeShortcutText(chord: Chord, platform: NodeJS.Platform = process.platform): string {
   const key = KEY_TEXT[chord.key] ?? chord.key.toUpperCase();
   if (platform === "darwin") {
@@ -145,7 +138,6 @@ interface ActiveCommand {
   chord: Chord;
 }
 
-// chrome.commands keyboard shortcuts, matched before keys reach the page.
 export class CommandStore {
   private readonly reserved: Chord[];
 
@@ -157,8 +149,6 @@ export class CommandStore {
     return this.reserved.some((taken) => sameChord(taken, chord));
   }
 
-  // Shortcuts in effect: user-set ones always, suggested ones only when no
-  // terminal-browser shortcut or earlier extension already uses the keys.
   active(): ActiveCommand[] {
     const taken: ActiveCommand[] = [];
     for (const extension of this.service.loaded.values()) {
@@ -174,7 +164,6 @@ export class CommandStore {
     return taken;
   }
 
-  // An extension's commands with the shortcut each one really has right now.
   list(manifest: Manifest, record: ExtensionRecord): ExtensionCommand[] {
     const active = this.service.get(record.id) ? this.active().filter((entry) => entry.extension.id === record.id) : null;
     return commandsFor(manifest, record).map((command) => {
@@ -187,7 +176,6 @@ export class CommandStore {
     });
   }
 
-  // A shortcut recorded on terminal-browser://extensions/shortcuts, in Chrome's syntax; "" clears it.
   setShortcut(id: string, command: string, shortcut: string) {
     const record = getExtension(id);
     // fixme: placeholder copy

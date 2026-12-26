@@ -45,8 +45,6 @@ export interface ExtensionSummary {
 
 export type InstallReason = "install" | "update";
 
-// Everything that changes which extensions exist or run goes through here, so
-// the daemon, the CLI and terminal-browser://extensions agree.
 export class ExtensionManager {
   private readonly uninstallUrls = new Map<string, string>();
 
@@ -203,7 +201,6 @@ export class ExtensionManager {
     this.service.changed();
     if (!this.service.get(id)) return;
     this.service.session.extensions.setUserScriptsAllowed(id, allowed);
-    // A running service worker keeps the chrome.userScripts it started with, so restart the extension.
     await this.service.load(record);
   }
 

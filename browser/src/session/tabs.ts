@@ -22,7 +22,6 @@ export interface Tab {
   lastAccessed: number;
 }
 
-// Hears about every tab once its page exists, for chrome.tabs events.
 export interface TabObserver {
   ready(tab: Tab): void;
   updated(tab: Tab, previous: WebViewState): void;
@@ -122,7 +121,6 @@ export class TabManager {
     if (activate) this.activate(tab.id);
     this.host.onTabsChanged();
     this.host.requestRender();
-    // The page exists once the render above has run, well before its first navigation commits.
     setImmediate(() => {
       if (this.tabs.includes(tab)) this.noticeContents(tab);
     });

@@ -11,8 +11,6 @@ import { addedPermissionWarnings, asManifest, grantedByInstall, isPrivilegeIncre
 import type { RequestedPermissions } from "./manifest";
 import { EXTENSIONS_DIR } from "./paths";
 
-// A verified CRX that hasn't been unpacked yet: enough to show the install
-// prompt before anything touches the profile.
 export interface ExtensionPackage {
   id: string;
   name: string;
@@ -76,8 +74,6 @@ export function installWarnings(manifest: Record<string, unknown>): string[] {
   return permissionWarnings(grantedByInstall(asManifest(manifest)));
 }
 
-// What the user already accepted for an installed version: everything it
-// asked for at install, plus the optional permissions they granted since.
 export function acceptedPermissions(
   manifest: Record<string, unknown>,
   record: Pick<ExtensionRecord, "grantedPermissions" | "grantedOrigins">,
@@ -90,15 +86,12 @@ export function acceptedPermissions(
   };
 }
 
-// The warnings an approval prompt shows: only what the user hasn't accepted yet.
 export function newPermissionWarnings(id: string, manifest: Record<string, unknown>): string[] {
   const accepted = extensionAcceptedPermissions(id);
   if (!accepted) return installWarnings(manifest);
   return addedPermissionWarnings(accepted, grantedByInstall(asManifest(manifest)));
 }
 
-// A new version needs the user's OK again when it asks for more than they
-// accepted, like Chrome.
 export function permissionsIncreased(accepted: RequestedPermissions, after: Record<string, unknown>): boolean {
   return isPrivilegeIncrease(accepted, grantedByInstall(asManifest(after)));
 }
@@ -107,9 +100,6 @@ export function sourceFor(pkg: ExtensionPackage): ExtensionSource {
   return pkg.fromWebStore ? "webstore" : "crx";
 }
 
-// Unpacks into EXTENSIONS_DIR/<id>/<version>_0 like Chrome, and writes the
-// developer key into manifest.json so the id stays the same when loaded.
-// The unpacked manifest must be the one the user was shown.
 export function unpackPackage(pkg: ExtensionPackage): string {
   const dir = path.join(EXTENSIONS_DIR, pkg.id, `${pkg.version}_0`);
   unzipTo(pkg.archive, dir);
@@ -143,7 +133,6 @@ export function removeOtherVersions(id: string, keep: string): void {
   }
 }
 
-// Puts back what was installed before a new version that failed to load.
 export function restoreExtension(id: string, previous: ExtensionRecord | null, failedDir: string): void {
   if (previous) saveExtension(previous);
   else deleteExtension(id);
@@ -190,8 +179,6 @@ export interface UpdateResult {
   error?: string;
 }
 
-// Checks the Web Store for newer versions of the given store extensions and
-// unpacks them. The caller loads the new version and removes the old one.
 export async function downloadStoreUpdates(records: ExtensionRecord[], prodversion?: string): Promise<UpdateResult[]> {
   const store = records.filter((record) => record.source === "webstore");
   if (store.length === 0) return [];

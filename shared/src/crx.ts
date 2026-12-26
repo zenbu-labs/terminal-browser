@@ -3,11 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 
-// Reads, verifies and unpacks CRX3 packages the way Chromium does
-// (components/crx_file/crx_verifier.cc), using only node built-ins so both the
-// daemon and the CLI can install extensions.
 
-// The SHA-256 of the Chrome Web Store's publisher key (kPublisherKeyHash in crx_verifier.cc).
 const WEBSTORE_PUBLISHER_KEY_HASH = Buffer.from([
   0x61, 0xf7, 0xf2, 0xa6, 0xbf, 0xcf, 0x74, 0xcd, 0x0b, 0xc1, 0xfe, 0x24, 0x97, 0xcc, 0x9b, 0x04, 0x25, 0x4c, 0x65,
   0x8f, 0x79, 0xf2, 0x14, 0x53, 0x92, 0x86, 0x7e, 0xa8, 0x36, 0x63, 0x67, 0xcf,
@@ -19,7 +15,6 @@ const MAX_CRX_BYTES = 512 * 1024 * 1024;
 const MAX_UNPACKED_BYTES = 1024 * 1024 * 1024;
 const MAX_ENTRIES = 100_000;
 
-// A recent Chrome version for update requests made outside the browser (the CLI).
 export const DEFAULT_PRODVERSION = "152.0.0.0";
 
 export type CrxErrorCode =
@@ -156,8 +151,6 @@ export function extensionIdForKey(publicKey: Buffer): string {
 
 export interface VerifiedCrx {
   id: string;
-  // The developer's DER SubjectPublicKeyInfo, which Chrome writes into the
-  // unpacked manifest as "key" so the id stays the same.
   publicKey: Buffer;
   fromWebStore: boolean;
   archive: Buffer;
@@ -224,7 +217,6 @@ export interface ZipEntry {
   crc: number;
   offset: number;
   directory: boolean;
-  // A symlink, device, fifo or socket.
   special: boolean;
 }
 
@@ -366,9 +358,6 @@ interface ArchiveEntry extends ZipEntry {
   relative: string;
 }
 
-// The one checked view of an archive that both the install prompt and the
-// unpacker read, so they can never disagree about which file is which.
-// macOS folds case and Unicode forms, so names that collide there are rejected.
 function archiveEntries(zip: Buffer): ArchiveEntry[] {
   const files = new Set<string>();
   const directories = new Set<string>();
@@ -398,8 +387,6 @@ export function readZipFile(zip: Buffer, name: string): Buffer | null {
   return entry ? readZipEntry(zip, entry) : null;
 }
 
-// Extracts into a fresh directory next to dest and renames it into place, so a
-// failed unpack never leaves a half-written extension behind.
 export function unzipTo(zip: Buffer, dest: string): void {
   const entries = archiveEntries(zip);
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
@@ -511,8 +498,6 @@ export async function checkStoreUpdates(
 
 const AVAILABILITY_BATCH = 25;
 
-// The ids the Web Store would serve to this Chrome version. Removed items and
-// Manifest V2 items come back without a package.
 export async function storeAvailability(ids: string[], prodversion = DEFAULT_PRODVERSION): Promise<Set<string>> {
   const unique = [...new Set(ids)];
   const batches: string[][] = [];

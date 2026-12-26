@@ -40,7 +40,6 @@ function extension(id, commands, shortcuts = {}) {
 
 const press = (key, mods = {}) => ({ kind: "press", key, mods: { super: false, ctrl: false, alt: false, shift: false, ...mods } });
 
-// The shortcuts page records what Chrome's does: on a Mac, Command is "Command" and Control is "MacCtrl".
 test("shortcuts recorded on the shortcuts page keep their keys", () => {
   assert.equal(shortcutOn("darwin", "MacCtrl+Shift+Y"), "ctrl+shift+y");
   assert.equal(shortcutOn("darwin", "Command+Shift+Y"), "cmd+shift+y");

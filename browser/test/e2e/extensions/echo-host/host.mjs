@@ -1,4 +1,3 @@
-// A native messaging host for the e2e tests: answers every message with an echo.
 let buffer = Buffer.alloc(0);
 let count = 0;
 process.stdin.on("data", (chunk) => {

@@ -8,7 +8,6 @@ interface Permissions {
   origins?: string[];
 }
 
-// Whether every URL `inner` matches is also matched by `outer`.
 export function patternCovers(outer: MatchPattern, inner: MatchPattern): boolean {
   if (inner.all) return outer.all;
   if (!inner.schemes.every((scheme) => outer.schemes.includes(scheme))) return false;
@@ -45,8 +44,6 @@ function grantedHosts(extension: LoadedExtension): string[] {
   return [...new Set([...extension.hosts, ...scripts])];
 }
 
-// The read-only half of chrome.permissions: what the extension holds. Granting or removing permissions at
-// runtime needs pixel's Electron patches.
 export function installPermissions(service: ExtensionService) {
   const { router } = service;
 

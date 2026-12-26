@@ -7,8 +7,6 @@ import { API_EVENTS, EVENT_CHANNEL, LISTEN_CHANNEL, READY_CHANNEL, UNLISTEN_CHAN
 import { extensionIdFromUrl } from "./ids";
 import type { Router } from "./router";
 
-// One context's listeners for one event. Listeners added with a filter (like
-// webNavigation's {url: [...]}) are tracked by a key the context picked.
 interface Listeners {
   unfiltered: boolean;
   filters: Map<number, unknown>;
@@ -26,8 +24,6 @@ export type EventFilterMatch = (filter: unknown) => boolean;
 interface WorkerState {
   worker: ServiceWorkerMain | null;
   ready: boolean;
-  // Electron drops messages sent to a worker that is still starting, so a
-  // worker is only ready once its script ran and Chromium reports it running.
   scriptRan: boolean;
   running: boolean;
   listening: Map<string, Listeners>;
@@ -57,8 +53,6 @@ function updateListeners(listeners: Listeners, add: boolean, key: unknown, filte
   }
 }
 
-// The keys of the filtered listeners an event reaches, or null when it reaches
-// no listener at all. Undefined means every listener gets it.
 function matchedKeys(listeners: Listeners, match: EventFilterMatch | undefined): number[] | undefined | null {
   if (!match) return undefined;
   const keys = [...listeners.filters].filter(([, filter]) => safeMatch(match, filter)).map(([key]) => key);
@@ -74,9 +68,6 @@ function safeMatch(match: EventFilterMatch, filter: unknown): boolean {
   }
 }
 
-// Tracks which extension contexts listen to which events, and delivers events
-// to them. A service worker that has gone to sleep is woken up when one of the
-// events it listened to fires, and events wait until its script has run.
 export class EventHub {
   private readonly frames = new Map<string, Map<string, Map<string, FrameTarget>>>();
   private readonly workers = new Map<string, WorkerState>();
@@ -119,7 +110,6 @@ export class EventHub {
     return (this.frames.get(id)?.get(event)?.size ?? 0) > 0;
   }
 
-  // `match` decides which filtered listeners the event reaches.
   dispatch(id: string, event: string, args: unknown[], match?: EventFilterMatch) {
     if (!this.isLoaded(id)) return;
     for (const target of [...(this.frames.get(id)?.get(event)?.values() ?? [])]) {
@@ -158,7 +148,6 @@ export class EventHub {
     return state.worker;
   }
 
-  // For events a worker can't have subscribed to before it first ran.
   async dispatchWaking(id: string, event: string, args: unknown[]) {
     const worker = await this.wake(id);
     const state = this.workers.get(id);
@@ -222,7 +211,6 @@ export class EventHub {
         resolve();
       };
     });
-    // A just-loaded extension's worker may not be registered yet, so retry briefly.
     for (let attempt = 0; ; attempt++) {
       try {
         await this.session.serviceWorkers.startWorkerForScope(`chrome-extension://${id}/`);

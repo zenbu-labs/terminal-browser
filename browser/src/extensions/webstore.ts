@@ -18,21 +18,16 @@ interface BeginResult {
   error?: string;
 }
 
-// Chrome's own error strings (extensions/browser/api/webstore_private/webstore_private_api.cc).
 // fixme: placeholder copy
 const ALREADY_INSTALLED = "This item is already installed";
 const USER_CANCELLED = "User cancelled install";
 const INVALID_ID = "Invalid id";
 const NO_BEGIN = "* does not match a previous call to beginInstallWithManifest3";
-// Chrome's strings for the webstorePrivate and chrome.management gesture checks.
 // fixme: placeholder copy
 const GESTURE_REQUIRED = "This function must be called during a user gesture";
 const UNINSTALL_GESTURE = "chrome.management.uninstall requires a user gesture.";
 const ESCALATION_GESTURE = "Re-enabling an extension disabled due to permissions increase requires a user gesture.";
 
-// Answers the Chrome Web Store page's chrome.webstorePrivate and
-// chrome.management calls. Only the store's own top frame, in one of our tabs,
-// gets an answer, and nothing installs without our prompt being accepted.
 export class WebStore {
   private readonly approved = new Map<string, ExtensionPackage>();
   private lastState = new Map<string, boolean>();
@@ -115,7 +110,6 @@ export class WebStore {
 
   private get(id: unknown) {
     const record = typeof id === "string" ? getExtension(id) : null;
-    // Chrome's chrome.management error text.
     // fixme: placeholder copy
     if (!record) throw new Error(`Failed to find extension with id ${String(id)}.`);
     return this.info(record);
@@ -155,7 +149,6 @@ export class WebStore {
       icon: summary.icon,
       warnings: [],
     });
-    // Chrome's chrome.management error text.
     // fixme: placeholder copy
     if (!accepted) throw new Error(`Extension ${record.id} uninstall canceled by user.`);
     if (getExtension(record.id)) await this.service.manager.remove(record.id);
@@ -204,7 +197,6 @@ export class WebStore {
       });
   }
 
-  // The store page keeps its buttons in sync through chrome.management events.
   private announceChanges() {
     const next = this.snapshot();
     const previous = this.lastState;

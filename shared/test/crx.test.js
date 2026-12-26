@@ -31,7 +31,6 @@ function zip(files) {
   return zipList(Object.entries(files));
 }
 
-// Entries are [name, text, unixMode?], so a list can repeat a name or hold a symlink.
 function zipList(files) {
   const locals = [];
   const centrals = [];
@@ -83,7 +82,6 @@ function idBytes(der) {
   return crypto.createHash("sha256").update(der).digest().subarray(0, 16);
 }
 
-// Builds a CRX3 the way Chromium's crx_creator does, signed by every key in `signers`.
 function buildCrx({ archive, signers, crxIdFrom = signers[0].der }) {
   const signedHeaderData = field(1, idBytes(crxIdFrom));
   const size = Buffer.alloc(4);

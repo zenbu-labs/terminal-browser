@@ -30,8 +30,6 @@ function redirectPrefix(extension: LoadedExtension): string {
   return `https://${extension.id}.chromiumapp.org/`;
 }
 
-// Resolves with the URL once the auth page sends the browser to the extension's
-// chromiumapp.org redirect, and stops that request from going out.
 function watchForRedirect(contents: WebContents, prefix: string, finish: (result: { url?: string; error?: string }) => void) {
   const check = (event: { preventDefault(): void }, url: string) => {
     if (!url.startsWith(prefix)) return false;
@@ -135,8 +133,6 @@ export function installIdentity(service: ExtensionService) {
     { permission },
   );
 
-  // Chrome sign-in doesn't exist in terminal-browser, so these answer like a
-  // signed-out Chrome.
   router.handle(
     "identity.getAuthToken",
     (caller, value) => {

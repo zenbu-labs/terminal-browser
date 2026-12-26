@@ -1,8 +1,5 @@
 import { Listeners } from "./listeners";
 
-// Chrome's speech queue (content/browser/speech/tts_controller_impl.cc): one
-// utterance speaks at a time, through the system voices or an extension's
-// ttsEngine, and the extension that asked to speak hears how it goes.
 
 export const EVENT_TYPES = [
   "start",
@@ -30,8 +27,6 @@ export function sortedEventTypes(types: Iterable<TtsEventType>): TtsEventType[] 
   return EVENT_TYPES.filter((type) => set.has(type));
 }
 
-// What Chrome's base::i18n::LanguageTagConverter accepts: a BCP 47 tag of at
-// least two characters, with legacy underscores allowed.
 export function isLanguageTag(tag: string): boolean {
   if (tag.length < 2) return false;
   try {
@@ -45,7 +40,6 @@ export interface VoiceData {
   name: string;
   lang: string;
   remote: boolean;
-  // The extension speaking this voice, or "" for a system voice.
   engineId: string;
   native: boolean;
   events: Set<TtsEventType>;
@@ -61,11 +55,8 @@ export interface UtteranceRequest {
   enqueue: boolean;
   requiredEventTypes: Set<TtsEventType>;
   desiredEventTypes: Set<TtsEventType>;
-  // options.extensionId: only voices of this engine may speak it.
   engineId: string;
-  // The options as the caller passed them, handed on to a ttsEngine.
   options: Record<string, unknown>;
-  // The extension that called speak.
   source: string;
 }
 
@@ -80,7 +71,6 @@ export type UtteranceListener = (
 export class Utterance {
   finished = false;
   private readonly finishListeners: (() => void)[] = [];
-  // The ttsEngine extension speaking this utterance, or null for a system voice.
   speakingEngine: string | null = null;
   rate: number;
   pitch: number;
@@ -125,7 +115,6 @@ export interface PlatformSpeech {
   volume: number;
 }
 
-// The system's own speech, like Chrome's TtsPlatform.
 export interface SpeechPlatform {
   voices(): Promise<VoiceData[]>;
   speak(speech: PlatformSpeech, emit: PlatformEmit): void;
@@ -136,7 +125,6 @@ export interface SpeechPlatform {
   readonly voicesChanged: Listeners<[]>;
 }
 
-// Extensions that speak through chrome.ttsEngine.
 export interface SpeechEngines {
   voices(): VoiceData[];
   speak(engineId: string, text: string, options: Record<string, unknown>, utteranceId: number): void;
@@ -151,7 +139,6 @@ export class TtsController {
   private queue: Utterance[] = [];
   private paused = false;
   private nextId = 1;
-  // The system speech in use, and its voices once they loaded.
   private system: SpeechPlatform | null = null;
   private platformVoices: VoiceData[] | null = null;
   private platformReady: Promise<void> = Promise.resolve();
@@ -196,8 +183,6 @@ export class TtsController {
     }
   }
 
-  // Like Chrome, an extension only stops speech it started itself, but
-  // without a source everything stops.
   stop(source?: string) {
     this.paused = false;
     if (source !== undefined && this.current && this.current.request.source !== source) return;
@@ -222,20 +207,17 @@ export class TtsController {
     else this.speakNext();
   }
 
-  // An event from a ttsEngine extension about the utterance it is speaking.
   engineEvent(engineId: string, utteranceId: number, type: TtsEventType, charIndex: number, length: number, errorMessage: string) {
     if (this.current?.speakingEngine !== engineId) return;
     this.onEvent(utteranceId, type, charIndex, length, errorMessage);
   }
 
-  // An engine's voices changed (chrome.ttsEngine.updateVoices).
   enginesChanged() {
     if (this.platformVoices === null) return;
     this.voicesChanged.emit();
     if (!this.current && this.queue.length > 0) this.speakNext();
   }
 
-  // An extension went away: its queued speech is dropped and its current speech stops.
   removeExtension(id: string) {
     const involves = (utterance: Utterance) => utterance.request.source === id || utterance.speakingEngine === id;
     for (const utterance of this.queue.filter(involves)) utterance.finish();
@@ -341,8 +323,6 @@ export class TtsController {
     while (this.queue.length > 0 && !this.current) this.speakNow(this.queue.shift()!);
   }
 
-  // Chrome's ttsEngine.onSpeak options: what the caller passed, minus what the
-  // queue handles itself, plus the voice and parameters the queue picked.
   private engineOptions(utterance: Utterance, voice: VoiceData): Record<string, unknown> {
     const options: Record<string, unknown> = { ...utterance.request.options };
     for (const key of ["requiredEventTypes", "desiredEventTypes", "srcId", "isFinalEvent", "onEvent"]) delete options[key];
@@ -355,9 +335,6 @@ export class TtsController {
     return Object.fromEntries(Object.keys(options).sort().map((key) => [key, options[key]]));
   }
 
-  // TtsControllerImpl::GetMatchingVoice: an exact engine and name are
-  // required, then the utterance's language, required event types and the
-  // browser's language each make a voice a better match.
   private matchingVoice(request: UtteranceRequest, voices: VoiceData[]): number {
     const appLang = this.appLocale();
     let bestScore = -1;
@@ -399,8 +376,6 @@ function splitLocale(locale: string): [string, string] {
   return [language, country];
 }
 
-// Speaks nothing: every utterance runs through start, word and end events on
-// timers. Tests use it so nothing ever plays through the speakers.
 export class SilentSpeech implements SpeechPlatform {
   readonly voicesChanged = new Listeners<[]>();
   private speaking: { id: number; timer: ReturnType<typeof setTimeout> | null; steps: (() => void)[]; emit: PlatformEmit; charIndex: number } | null = null;

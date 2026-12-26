@@ -10,8 +10,6 @@ function codePointEnd(text: string, from: number, count: number): number {
   return index;
 }
 
-// Chromium's base::MatchPattern: `*` matches any run, `?` zero or one character,
-// `\` escapes. Like Chromium it commits to each literal run's leftmost match.
 export function matchesGlob(text: string, pattern: string): boolean {
   let p = 0;
   let t = 0;
@@ -43,8 +41,6 @@ export function matchesGlob(text: string, pattern: string): boolean {
   return true;
 }
 
-// Chromium's URLPattern::MatchesPath: only `*` is a wildcard, and "/foo/*" also
-// matches "/foo".
 export function matchesUrlPatternPath(path: string, patternPath: string): boolean {
   const escaped = patternPath.replaceAll("\\", "\\\\").replaceAll("?", "\\?");
   if (escaped.length === path.length + 2 && escaped.startsWith(path) && escaped.endsWith("/*")) return true;

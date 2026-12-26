@@ -292,7 +292,6 @@ function watchVisits() {
 const EXTENSIONS_LABEL = "Extensions";
 const DEFAULT_SIDE_PANEL_WIDTH = 360;
 
-// An extension's page menu items go between separators, like Chrome's.
 function extensionMenu(items: PageMenuItem[]): PageMenuItem[] {
   if (items.length === 0) return [];
   return [
@@ -387,7 +386,6 @@ class Session {
     | { kind: "action"; extensionId: string; x: number; y: number }
     | null = null;
   private extensions: PaneExtensions | null = null;
-  // The keyboard-highlighted row at each open level of the page menu, for the menu object it was set on.
   private pageMenuKeys: { menu: object | null; path: number[] } = { menu: null, path: [] };
   private urlText = "";
   private readonly keyword = new AddressKeyword(
@@ -990,7 +988,6 @@ class Session {
     },
     permissionRequest: (id, request) => this.permissions.request(id, request),
     permissionCheck: (check) => this.permissions.check(check),
-    // the page closed itself (window.close()); a pane never closes with it, so its last tab shows the start page
     closed: (id) => {
       if (this.appExiting || !this.tabs.has(id) || this.closing.has(id)) return;
       if (this.tabs.count <= 1) this.tabs.create(START_URL);
@@ -1552,7 +1549,6 @@ class Session {
       return true;
     }
     const extensions = this.extensions;
-    // The shortcuts page records keys itself, so extension shortcuts wait while it is open.
     const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
     if (extensions && !this.findOpen && !recordingShortcuts && extensions.service.commands.handleKey(extensions.window, event)) return true;
     return false;
@@ -2353,7 +2349,6 @@ class Session {
     ];
   }
 
-  // Arrow keys, enter and escape inside the open page menu and its submenus.
   private pageMenuKey(event: EngineKeyEvent): boolean {
     const menu = this.pageMenuView();
     if (!menu || !this.pageMenu) return false;

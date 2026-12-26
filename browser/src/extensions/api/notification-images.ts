@@ -16,8 +16,6 @@ function corsAllows(headers: Record<string, string | string[]>, origin: string):
 
 const isWeb = (url: string) => /^https?:\/\//i.test(url);
 
-// Chrome loads notification images from the extension's own context: no
-// cookies, and another site's image only with host access or that site's CORS consent.
 export function fetchNotificationImage(session: Session, url: string, requester: ImageRequester): Promise<Buffer | null> {
   return new Promise((resolve) => {
     let current = url;

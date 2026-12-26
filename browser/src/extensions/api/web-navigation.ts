@@ -8,8 +8,6 @@ const permission = "webNavigation";
 const QUEUE_LIMIT = 100;
 const QUEUE_WINDOW_MS = 15_000;
 
-// Chromium's extension frame ids: 0 is a tab's main frame, other frames use
-// their frame tree node id.
 export function frameIdOf(frame: WebFrameMain): number {
   return frame.parent ? frame.frameTreeNodeId : 0;
 }
@@ -20,7 +18,6 @@ export function frameForId(contents: WebContents, frameId: number): WebFrameMain
   return main.framesInSubtree.find((frame) => frame.parent && frame.frameTreeNodeId === frameId) ?? null;
 }
 
-// Electron throws when a page's frame is being swapped out (e.g. mid-navigation).
 function liveMainFrame(contents: WebContents): WebFrameMain | null {
   try {
     return contents.mainFrame;
@@ -29,7 +26,6 @@ function liveMainFrame(contents: WebContents): WebFrameMain | null {
   }
 }
 
-// Chrome's webNavigation hides documents with other schemes, such as extension pages, everywhere but onCommitted.
 const NAVIGATION_SCHEMES = new Set(["chrome:", "http:", "https:", "file:", "ftp:", "javascript:", "data:", "filesystem:"]);
 
 function reportsNavigation(url: string): boolean {
@@ -45,7 +41,6 @@ interface FrameState {
   rendererInitiated: boolean;
 }
 
-// Turns a tab's navigations into chrome.webNavigation events.
 class TabNavigation {
   private readonly frames = new Map<number, FrameState>();
   private readonly queue: (() => void)[] = [];
@@ -76,7 +71,6 @@ class TabNavigation {
       const frame = webFrameMain.fromId(processId, routingId);
       if (frame) this.frameEvent("onCompleted", frame);
     });
-    // Electron reports a failed navigation as did-fail-load too, so that's the only one needed.
     contents.on("did-fail-load", (_event, code, description, url, _main, processId, routingId) => {
       const frame = webFrameMain.fromId(processId, routingId);
       if (frame) this.failed(frame, code, description, url);
@@ -175,7 +169,6 @@ class TabNavigation {
     });
   }
 
-  // Like Chrome, a frame whose navigation failed reports nothing more until its next navigation.
   private frameEvent(name: string, frame: WebFrameMain) {
     const url = frame.url;
     if (this.state(frame).errorOccurred || !reportsNavigation(url)) return;

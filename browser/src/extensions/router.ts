@@ -18,15 +18,10 @@ export interface HandlerOptions {
 
 export class ApiError extends Error {}
 
-// A page acts for the user when the user just clicked or typed in it. A service
-// worker has no input of its own, so it needs a recent click on the extension
-// (its action, menu item or shortcut).
 export function hasUserGesture(caller: Caller): boolean {
   return caller.kind === "frame" ? hadRecentInput(caller.contents) : caller.extension.hadRecentUserGesture();
 }
 
-// Every privileged call is answered here. The calling extension is always
-// derived from the sender's own origin or worker scope, never from arguments.
 export class Router {
   private readonly handlers = new Map<string, { run: Handler; options: HandlerOptions }>();
   private readonly wiredWorkers = new WeakSet<ServiceWorkerMain>();

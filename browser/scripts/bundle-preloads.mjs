@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 
 import { build } from "esbuild";
 
-// Preloads run sandboxed, where only "electron" can be required, so each is bundled into one file.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const preloads = [
   ["src/extensions/preload.ts", "extension-preload.js"],

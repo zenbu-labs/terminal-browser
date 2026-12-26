@@ -10,7 +10,6 @@ import type { ServiceWorkerMain } from "electron";
 import type { Caller } from "./router";
 import type { ExtensionService } from "./service";
 
-// Chrome's own error strings (extensions/browser/api/messaging/native_message_host.cc).
 // fixme: placeholder copy
 export const NATIVE_ERRORS = {
   invalidName: "Invalid native messaging host name specified.",
@@ -25,7 +24,6 @@ const HOST_MESSAGE_LIMIT = 1024 * 1024;
 const BROWSER_MESSAGE_LIMIT = 64 * 1024 * 1024;
 const KILL_GRACE_MS = 2_000;
 
-// TERMINAL_BROWSER_NATIVE_MESSAGING_HOSTS replaces Chrome's folders with its own list, for tests.
 export function nativeHostDirs(): string[] {
   const override = process.env.TERMINAL_BROWSER_NATIVE_MESSAGING_HOSTS;
   if (override) return override.split(path.delimiter).filter(Boolean);
@@ -49,13 +47,10 @@ interface HostManifest {
   path: string;
 }
 
-// Chromium checks allowed_origins with URLPattern::MatchesSecurityOrigin, which
-// ignores the path.
 function originAllowed(entries: unknown[], extensionId: string): boolean {
   return entries.some((entry) => typeof entry === "string" && /^chrome-extension:\/\/([a-p]{32})\//.exec(entry)?.[1] === extensionId);
 }
 
-// Finds and checks a host's manifest the way Chrome's LaunchContext does.
 export function findNativeHost(name: string, extensionId: string): HostManifest {
   if (!isValidHostName(name)) throw new Error(NATIVE_ERRORS.invalidName);
   const file = nativeHostDirs()
@@ -86,7 +81,6 @@ export function findNativeHost(name: string, extensionId: string): HostManifest 
   return { path: hostPath };
 }
 
-// The 4-byte native-endian length prefix plus JSON that hosts speak on stdio.
 export function encodeNativeMessage(message: unknown): Buffer {
   const json = Buffer.from(JSON.stringify(message ?? null), "utf8");
   const header = Buffer.alloc(4);
@@ -97,7 +91,6 @@ export function encodeNativeMessage(message: unknown): Buffer {
 
 type Owner = { kind: "frame"; processId: number; routingId: number; contentsId: number } | { kind: "worker"; worker: ServiceWorkerMain };
 
-// One running host process talking to one extension context.
 class NativeHost {
   private readonly child: ChildProcess;
   private buffer = Buffer.alloc(0);
@@ -152,7 +145,6 @@ class NativeHost {
     this.child.stdin?.write(encoded);
   }
 
-  // `error` is null when the extension closed the port itself.
   close(error: string | null) {
     if (this.closed) return;
     this.closed = true;
@@ -191,8 +183,6 @@ function sameOwner(a: Owner, b: Owner): boolean {
   return b.kind === "frame" && a.processId === b.processId && a.routingId === b.routingId;
 }
 
-// chrome.runtime.connectNative / sendNativeMessage. A port only ever talks to
-// the frame or worker that opened it, and its host dies with that context.
 export class NativeMessaging {
   private readonly ports = new Map<string, Port>();
 
@@ -272,8 +262,6 @@ export class NativeMessaging {
     });
   }
 
-  // Keeps a worker running while its port is open, and closes a frame's port
-  // when that frame goes away or loads another document.
   private keepOwnerAlive(caller: Caller, close: () => void): () => void {
     if (caller.kind === "worker") {
       let task: { end(): void } | null = null;

@@ -233,9 +233,6 @@ function inTriangle(p: Point, a: Point, b: Point, c: Point): boolean {
   return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
 }
 
-// Keeps an open submenu open while the pointer heads for it across other rows,
-// like macOS menus: hovering a row only takes over once the pointer stops
-// moving toward the submenu (or leaves the triangle from it to the submenu).
 function useSubmenuAim(setOpen: (id: string | null) => void) {
   const state = useRef({
     last: null as Point | null,
@@ -276,7 +273,6 @@ function useSubmenuAim(setOpen: (id: string | null) => void) {
         return;
       }
       state.pending = id;
-      // The row's enter event arrives just before the move that caused it.
       setTimeout(() => {
         if (state.pending === undefined) return;
         if (state.aiming && submenu.current) arm();
@@ -373,7 +369,6 @@ function ItemIcon({ icon, rem, theme }: { icon: NonNullable<PageMenuItem["icon"]
   return <Image src={icon.src} error={letter} style={{ width: size, height: size, flexShrink: 0 }} />;
 }
 
-// An extension's badge text, as a quiet pill tinted with its badge colour.
 function MenuBadge({ badge, rem, theme }: { badge: NonNullable<PageMenuItem["badge"]>; rem: number; theme: Theme }) {
   return (
     <Box

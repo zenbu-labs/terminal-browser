@@ -118,7 +118,6 @@ function contextsFrom(values: string[] | undefined): Set<ContextType> {
   return contexts;
 }
 
-// Chrome's ExtensionContextAndPatternMatch + MenuItemMatchesParams.
 function matchesParams(item: StoredItem, params: Electron.ContextMenuParams): boolean {
   const { contexts } = item;
   const hasLink = params.linkURL !== "";
@@ -146,7 +145,6 @@ function actionType(extension: LoadedExtension): ContextType {
   return "page_action";
 }
 
-// chrome.contextMenus items, grouped per extension the way Chrome shows them.
 export class MenuStore {
   private readonly menus = new Map<string, StoredItem[]>();
   private readonly byKey = new Map<string, StoredItem>();
@@ -211,7 +209,6 @@ export class MenuStore {
     extension.noteUserGesture();
     if (tab && tab.contentsId !== null) {
       const shown = this.service.tabInfo(extension, { window, tab });
-      // Chrome doesn't scrub the tab here: the user picked this extension on this page.
       tabInfo = { ...shown, url: tab.state.url, title: tab.state.title || tab.state.url };
     }
     this.service.dispatch(extension.id, "contextMenus.onclick", [info, tabInfo]);
@@ -247,7 +244,6 @@ export class MenuStore {
     };
   }
 
-  // Chrome's RecursivelyAppendExtensionItems: radio runs get separators around them.
   private render(items: StoredItem[], selection: string, filter: (item: StoredItem) => boolean): ExtensionMenuItem[] {
     const out: ExtensionMenuItem[] = [];
     let last: ItemType = "normal";
@@ -297,7 +293,6 @@ export class MenuStore {
     for (let i = at + 1; i < list.length && list[i].type === "radio"; i++) list[i].checked = false;
   }
 
-  // Each run of adjacent radio items keeps exactly one checked item.
   private sanitizeRadios(list: StoredItem[]) {
     let i = 0;
     while (i < list.length) {

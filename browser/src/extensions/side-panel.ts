@@ -14,8 +14,6 @@ export interface PanelOptions {
   tabId?: number;
 }
 
-// One live side panel page. A tab-specific panel (tabId set) belongs to one tab,
-// a global one (tabId null) to the whole window.
 interface PanelInstance {
   key: string;
   extensionId: string;
@@ -27,9 +25,6 @@ interface PanelInstance {
   openedSent: boolean;
 }
 
-// What one window shows, modelled on Chrome's side panel registries: the
-// window's last shown global panel, and per tab the tab-specific panel the
-// user last had open there.
 interface WindowPanels {
   instances: Map<string, PanelInstance>;
   showing: { key: string; extensionId: string } | null;
@@ -61,8 +56,6 @@ function available(options: PanelOptions): options is { path: string; enabled: t
   return options.enabled === true && typeof options.path === "string";
 }
 
-// chrome.sidePanel state for every window: options per extension (global and
-// per tab), which panel each window shows, and the live panel pages.
 export class SidePanelStore {
   private readonly options = new Map<string, Map<number, PanelOptions>>();
   private readonly windows = new Map<number, WindowPanels>();
@@ -85,8 +78,6 @@ export class SidePanelStore {
     return extension?.hasApiPermission(SIDE_PANEL_PERMISSION) ? extension : null;
   }
 
-  // Chrome's resolution: the tab's own options, else the extension's defaults,
-  // else the manifest's side_panel.default_path. Keys come out sorted like Chrome's.
   getOptions(extension: LoadedExtension, tabId: number | null): PanelOptions {
     const stored = this.options.get(extension.id);
     const found = (tabId !== null ? stored?.get(tabId) : undefined) ?? stored?.get(NO_TAB) ?? manifestOptions(extension);
@@ -164,14 +155,10 @@ export class SidePanelStore {
     }
   }
 
-  // Chrome lets a side panel show a web page by its http(s) URL; any other
-  // path must stay inside the extension, or the panel stays empty.
   private urlFor(extension: LoadedExtension, path: string): string {
     return /^https?:\/\//i.test(path.trim()) ? path : (extension.url(path) ?? "about:blank");
   }
 
-  // The entry Chrome picks for an extension on a tab: its tab-specific panel
-  // when one is enabled there, otherwise its global panel.
   private entryFor(extension: LoadedExtension, tabId: number | null): { extension: LoadedExtension; tabId: number | null } {
     return { extension, tabId: this.hasTabPanel(extension, tabId) ? tabId : null };
   }
@@ -218,8 +205,6 @@ export class SidePanelStore {
     window.host.sidePanelsChanged(focus);
   }
 
-  // Drops the pages nothing can bring back: not showing, not the window's open
-  // global panel, and not any tab's open tab-specific panel.
   private prune(window: ExtensionWindow) {
     const state = this.stateOf(window);
     const kept = new Set([...state.tabActive].map(([tabId, extensionId]) => instanceKey(extensionId, tabId)));
@@ -228,8 +213,6 @@ export class SidePanelStore {
     for (const key of [...state.instances.keys()]) if (!kept.has(key)) this.dispose(window, key);
   }
 
-  // Like closing the side panel in Chrome: hides it, forgets the window's and the
-  // active tab's open panel, and drops every page no tab still needs.
   close(window: ExtensionWindow) {
     const state = this.stateOf(window);
     if (!state.showing) return;
@@ -268,7 +251,6 @@ export class SidePanelStore {
     return instance.tabId === null ? { path, windowId: window.id } : { path, tabId: instance.tabId, windowId: window.id };
   }
 
-  // The pane mounted the page for a panel instance.
   mounted(window: ExtensionWindow, key: string, contents: WebContents) {
     const instance = this.stateOf(window).instances.get(key);
     if (!instance || instance.contents === contents) return;
@@ -296,7 +278,6 @@ export class SidePanelStore {
     return this.stateOf(window).showing?.extensionId ?? null;
   }
 
-  // What the action icon and its "Open side panel" menu item do.
   toggle(window: ExtensionWindow, extension: LoadedExtension) {
     if (this.showingExtension(window) === extension.id) {
       this.close(window);
@@ -370,7 +351,6 @@ export class SidePanelStore {
     this.dispose(window, instanceKey(extension.id, tabId));
   }
 
-  // The page inside a panel called window.close().
   closeSelf(contents: WebContents) {
     for (const window of this.service.allWindows()) {
       const state = this.stateOf(window);
@@ -383,8 +363,6 @@ export class SidePanelStore {
     }
   }
 
-  // What a newly active tab shows, as in Chrome: its own open panel, else the
-  // extension that was showing, else the window's open global panel.
   tabActivated(window: ExtensionWindow) {
     const state = this.stateOf(window);
     const tabId = this.activeTabId(window);
@@ -406,8 +384,6 @@ export class SidePanelStore {
     this.close(window);
   }
 
-  // The showing entry is left in place so the next active tab can fall back
-  // to the same extension's global panel, like Chrome does.
   tabRemoved(window: ExtensionWindow, tabId: number) {
     const state = this.stateOf(window);
     state.tabActive.delete(tabId);

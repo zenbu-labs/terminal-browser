@@ -1,7 +1,3 @@
-// Runs in every frame and service worker of the browsing session. It only does
-// anything inside chrome-extension:// contexts, where it replaces the chrome.*
-// APIs Electron lacks with versions answered by the main process. Sandboxed
-// preloads can only require "electron", so this file must stay self-contained.
 import { contextBridge, ipcRenderer } from "electron";
 
 import {
@@ -54,8 +50,6 @@ const bridge: BridgeShape = {
   },
 };
 
-// Offscreen documents run without context isolation, and like in Chrome they
-// only get the chrome.runtime that Chromium already provides.
 const isWorker = process.type === "service-worker";
 if (process.contextIsolated && (isWorker || globalThis.location?.protocol === "chrome-extension:")) {
   contextBridge.executeInMainWorld({
@@ -64,22 +58,16 @@ if (process.contextIsolated && (isWorker || globalThis.location?.protocol === "c
   });
 }
 
-// Serialized into the page's own JavaScript world, so it can't use anything
-// from the surrounding module.
 export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: ApiSpec, schemas: ApiSchemas): boolean {
   type Fn = (...args: unknown[]) => unknown;
   if (globalThis.location?.protocol !== "chrome-extension:") return false;
   const g = globalThis as unknown as { chrome: Record<string, Record<string, unknown>> };
   const chrome = g.chrome;
   if (!chrome || !chrome.runtime) return false;
-  // runs once the extension's own top-level script has finished
   setTimeout(() => bridge.ready(), 0);
   const manifest = (chrome.runtime.getManifest as () => Record<string, unknown>)();
-  // Like Chrome, a namespace only exists while its permission is granted.
   const granted = new Set<string>((manifest.permissions as string[] | undefined) ?? []);
 
-  // Chromium deletes chrome.runtime.lastError after each of its own failed
-  // calls, so ours only exists while one of our callbacks runs, like Chrome's.
   function withLastError(error: Error, callback: Fn) {
     const lastError = { message: error.message };
     let checked = false;
@@ -105,9 +93,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     return bridge.invoke(method, args);
   }
 
-  // Chrome checks each call against the API's schema before sending it and
-  // throws right away (extensions/renderer/bindings/api_signature.cc and
-  // argument_spec.cc), with these exact messages.
   type Spec = ArgSpec;
   const valueType = (value: unknown): string => {
     if (value === null) return "null";
@@ -166,7 +151,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     }
     return false;
   };
-  // Chrome's error for `value`, or null when it fits `spec`.
   const check = (spec: Spec, value: unknown): string | null => {
     if (!correctType(spec, value)) return `Invalid type: expected ${typeName(spec)}, found ${valueType(value)}.`;
     if (spec.$ref) return check(referenced(spec), value);
@@ -242,10 +226,7 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
       throw new TypeError(`Error in invocation of ${name}(${signature}): ${error}`);
     };
     if (args.length > params.length) fail("No matching signature.");
-    // The argument each parameter got, or -1 when it was left out.
     const argumentFor: number[] = [];
-    // Optional parameters may be left out anywhere, so try every way the
-    // arguments could line up with the parameters by type.
     const match = (a: number, p: number): boolean => {
       if (args.length - a > params.length - p) return false;
       if (p === params.length) return true;
@@ -269,7 +250,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     });
   }
 
-  // `leading` arguments go before the caller's, and `result` reshapes the answer.
   function method(name: string, validated = true, leading: unknown[] = [], result = (value: unknown) => value): Fn {
     return function (this: unknown, ...args: unknown[]) {
       if (validated) validate(name, args);
@@ -286,13 +266,11 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   }
 
   const events = new Map<string, Set<Fn>>();
-  // Filtered listeners per event, keyed so the main process can say which matched.
   const filterKeys = new Map<string, Map<Fn, number>>();
   let nextFilterKey = 1;
 
   class LocalEvent {
     constructor(protected readonly listeners: Set<Fn> = new Set()) {}
-    // Like Chrome, anything but a function is silently ignored.
     addListener(listener: Fn) {
       if (typeof listener !== "function") return;
       this.listeners.add(listener);
@@ -358,7 +336,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   }
 
   const localHandlers = new Map<string, (args: unknown[]) => void>();
-  // Like Chrome's argument massagers: hand listeners extra arguments and act on what they return.
   const massagers = new Map<string, (args: unknown[], dispatch: (args: unknown[]) => unknown[]) => void>();
 
   bridge.onEvent((name, args, matched) => {
@@ -433,7 +410,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     events: spec.tabs.events,
     constants: { TAB_ID_NONE: -1, TAB_INDEX_NONE: -1, MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND: 2, SPLIT_VIEW_ID_NONE: -1 },
   });
-  // Chrome only gives these to Manifest V2 extensions; Electron's own chrome.tabs has them too.
   if ((manifest.manifest_version as number) >= 3) {
     for (const event of ["onActiveChanged", "onHighlightChanged", "onSelectionChanged"]) delete tabs[event];
   }
@@ -473,7 +449,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
                 Object.entries(imageData as Record<string, unknown>).map(([size, image]) => [size, encode(image)]),
               );
       }
-      // Chrome resolves icon paths against the calling script, not the extension root
       const absolute = (value: unknown) => (typeof value === "string" ? new URL(value, location.href).href : value);
       const path =
         details.path && typeof details.path === "object"
@@ -571,7 +546,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     const inputChanged = new ExtensionEvent("omnibox.onInputChanged");
     const withSuggest = new WeakMap<Fn, Fn>();
     const { addListener, removeListener, hasListener } = inputChanged;
-    // Chrome hands onInputChanged listeners a suggest() bound to this round of typing.
     Object.assign(inputChanged, {
       addListener(listener: Fn) {
         // fixme: placeholder copy
@@ -626,7 +600,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     namespace("sidePanel", { methods: spec.sidePanel.methods, events: spec.sidePanel.events });
   });
 
-  // Without the permission Chrome only exposes the calls about the extension itself.
   namespace(
     "management",
     has("management")
@@ -644,7 +617,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
       },
     },
   });
-  // Electron rejects every managed storage read; Chrome without admin policies answers with nothing set
   const managed = (chrome.storage as Record<string, unknown> | undefined)?.managed as Record<string, unknown> | undefined;
   if (managed) {
     const answer = (value: unknown) =>
@@ -744,7 +716,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
           : Object.fromEntries(Object.entries(imageData).map(([size, image]) => [size, encode(image)]));
       return { ...action, imageData: encoded };
     };
-    // Like Chrome's declarative events, which check their arguments without saying what was wrong.
     const checkRuleCall = (name: string, args: unknown[]) => {
       try {
         validate(`declarativeContent.${name}`, args);
@@ -805,7 +776,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     });
   });
 
-  // Methods Chrome gives no callback: they return nothing and only log their errors.
   const unanswered = (name: string) =>
     function (...args: unknown[]) {
       validate(name, args);
@@ -814,8 +784,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     };
 
   gated("tts", () => has("tts"), () => {
-    // Chrome's tts_custom_bindings.js: speak's onEvent stays in this context
-    // and the utterance's events find it again by srcId.
     const onEventHandlers = new Map<number, Fn>();
     let nextSrcId = 1;
     localHandlers.set("tts.onEvent", ([event]) => {
@@ -882,7 +850,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
       },
       extra: Object.fromEntries(spec.ttsEngine.methods.map((name) => [name, unanswered(`ttsEngine.${name}`)])),
     });
-    // Chrome's tts_engine_custom_bindings.js hands onSpeak listeners a sendTtsEvent for this utterance.
     massagers.set("ttsEngine.onSpeak", ([utterance, options, requestId], dispatch) => {
       const sendTtsEvent = (event: unknown) => (engine.sendTtsEvent as Fn)(requestId, event);
       dispatch([utterance, options, sendTtsEvent]);
@@ -893,13 +860,10 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   runtime.openOptionsPage = method("runtime.openOptionsPage");
   runtime.setUninstallURL = method("runtime.setUninstallURL");
   runtime.requestUpdateCheck = method("runtime.requestUpdateCheck");
-  // Chromium's own getContexts doesn't know our tabs and popups
   runtime.getContexts = method("runtime.getContexts");
-  // Electron's loader never fires these, so the main process does
   runtime.onInstalled = new ExtensionEvent("runtime.onInstalled");
   runtime.onStartup = new ExtensionEvent("runtime.onStartup");
 
-  // Electron's sender.tab always says windowId 0, index 0, inactive; the main process keeps a correct copy here
   const senderTabs = new Map<number, Record<string, unknown>>();
   let watchingSenderTabs = false;
   const storeSenderTabs = (snapshot: unknown) => {
@@ -990,7 +954,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     };
   }
 
-  // Chromium also exposes the same APIs as `browser`, a separate object
   const mirrorBrowser = () => {
     if (!browserNamespace || browserNamespace === (chrome as unknown)) return;
     for (const key of Object.keys(chrome)) {

@@ -32,8 +32,6 @@ interface Shown {
   native: Notification | null;
 }
 
-// Where notifications go: macOS's notification center, or a toast in the pane. TERMINAL_BROWSER_NOTIFICATIONS=toast
-// skips the notification center, for machines where nobody looks at it.
 function nativeAllowed(): boolean {
   return process.env.TERMINAL_BROWSER_NOTIFICATIONS !== "toast" && Notification.isSupported();
 }

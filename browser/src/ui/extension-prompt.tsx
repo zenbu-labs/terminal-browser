@@ -14,9 +14,6 @@ const NAME_LIMIT = 45;
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const BIDI_CONTROLS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
-// Chrome's Extension::LoadName: whitespace runs holding a line break are
-// removed, other runs become one space. Bidi controls are dropped so a name
-// can't reorder the text around it.
 export function promptName(name: string): string {
   return name
     .replace(BIDI_CONTROLS, "")

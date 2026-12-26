@@ -6,8 +6,6 @@ export interface ApiNamespace {
   settings?: Record<string, ArgSpec>;
 }
 
-// Every chrome.* call and event terminal-browser answers itself. Calls not
-// listed here go to Electron's own implementation, or don't exist.
 export const API_SPEC = {
   extension: {
     methods: ["isAllowedFileSchemeAccess", "isAllowedIncognitoAccess", "setUpdateUrlData"],

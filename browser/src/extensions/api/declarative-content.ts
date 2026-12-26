@@ -61,7 +61,6 @@ function rulesDir(): string {
   return dir;
 }
 
-// Chrome keeps an extension's rules across restarts, until it's uninstalled.
 function rulesFile(extensionId: string): string {
   return path.join(rulesDir(), `${extensionId}.json`);
 }
@@ -85,8 +84,6 @@ function checkRule(raw: unknown): Omit<ContentRule, "id" | "priority"> & { id?: 
   return rule as unknown as ContentRule;
 }
 
-// chrome.declarativeContent: rules that show an extension's action (or change its
-// icon, or add content scripts) while a page matches.
 export class DeclarativeContentStore {
   private readonly rules = new Map<string, ContentRule[]>();
   private readonly pages = new Map<number, PageState>();
@@ -204,7 +201,6 @@ export class DeclarativeContentStore {
     return [...all].sort();
   }
 
-  // Keeps a watcher in the page that answers once the set of matching selectors changes.
   private watchCss(contents: WebContents) {
     if (contents.isDestroyed()) return;
     const selectors = this.selectors(contents.getURL());
@@ -282,7 +278,6 @@ export class DeclarativeContentStore {
     }
   }
 
-  // The extension's own worker injects the files, so they run in its content script world.
   private requestContentScripts(extension: LoadedExtension, ref: TabRef, rule: ContentRule, page: PageState) {
     if (page.injected.has(`${extension.id}:${rule.id}`)) return;
     const scripts = rule.actions.filter((action) => action.instanceType === CONTENT_SCRIPT);

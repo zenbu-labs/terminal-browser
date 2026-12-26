@@ -843,7 +843,6 @@ function withLocalFiles(args: string[]): string[] {
   return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
 
-// A pane the browser opened for an extension's window: its arguments wait in the daemon under the token.
 async function claimLaunch(token: string): Promise<string[]> {
   const reply = await new Promise<{ ok?: boolean; argv?: unknown } | null>((resolve) => {
     connectDaemon().then((socket) => {

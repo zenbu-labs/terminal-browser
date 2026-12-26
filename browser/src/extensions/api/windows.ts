@@ -69,7 +69,6 @@ export function installWindows(service: ExtensionService) {
     return windows;
   });
 
-  // Like `terminal-browser open --split`: the terminal opens a pane whose browser joins as the new window.
   const openPane = async (owner: ExtensionWindow, urls: string[], focused: boolean): Promise<ExtensionWindow | null> => {
     const token = randomUUID();
     const joined = service.expectPane(token, PANE_JOIN_MS);
@@ -116,7 +115,6 @@ export function installWindows(service: ExtensionService) {
     }
     const pane = await openPane(owner, urls, data.focused !== false);
     if (pane) return service.windowInfo(pane, true, caller.extension);
-    // Without a terminal that can split, the window's tabs open in the current pane.
     const opened = (urls.length > 0 ? urls : [owner.host.resolveUrl("")]).map((url, index) =>
       owner.host.tabs.create(url, (data.focused ?? true) && index === 0),
     );
@@ -133,8 +131,6 @@ export function installWindows(service: ExtensionService) {
     const window = service.window(windowId);
     // fixme: placeholder copy
     if (!popup && !window) throw new Error(`No window with id: ${windowId}.`);
-    // A pane's size, position and state belong to the terminal, so like Chrome with a
-    // window it can't move, those requests leave the pane as it is.
     if (popup) {
       const size = (value: number | undefined) => (typeof value === "number" && value > 0 ? Math.round(value) : undefined);
       popup.owner.host.updatePopupWindow(popup.id, {
@@ -160,13 +156,11 @@ export function installWindows(service: ExtensionService) {
     const window = service.window(windowId);
     // fixme: placeholder copy
     if (!window) throw new Error(`No window with id: ${windowId}.`);
-    // Only panes opened by windows.create; the user's own panes stay theirs.
     // fixme: placeholder copy
     if (!service.openedByExtension(window)) throw new Error("Extensions cannot close terminal-browser panes.");
     window.host.closePane();
   });
 
-  // The preload routes window.close() in extension pages here, since Chromium won't close a page it didn't open by script.
   router.handle("windows.closeSelf", (caller) => {
     if (caller.kind !== "frame") return;
     const contentsId = caller.contents.id;

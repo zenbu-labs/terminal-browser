@@ -6,17 +6,11 @@ import { SilentSpeech, isEventType } from "./tts";
 
 export { SilentSpeech };
 
-// The voices and events Chromium's macOS speech (content/browser/speech/tts_mac.mm) reports.
 const SYSTEM_VOICE_EVENTS: TtsEventType[] = ["start", "end", "word", "pause", "resume"];
 
-// Runs in a hidden page and drives the Web Speech API there, which Chromium
-// speaks with the system's voices. The main process collects its events by
-// waiting on next().
 const PAGE_SCRIPT = `globalThis.tbSpeech = (() => {
   const pending = [];
   let wake = null;
-  // macOS drops the word events of an utterance spoken right after a cancel,
-  // so speech waits a moment after one.
   let quietUntil = 0;
   let generation = 0;
   const push = (event) => {
@@ -83,8 +77,6 @@ interface PageEvent {
   errorMessage?: string;
 }
 
-// The system's voices through Chromium's own speech support, like Chrome's
-// platform speech, in a hidden page of its own session.
 export class SystemSpeech implements SpeechPlatform {
   readonly voicesChanged = new Listeners<[]>();
   private page: Promise<BrowserWindow> | null = null;
@@ -185,7 +177,6 @@ export function speechPlatform(): SpeechPlatform {
   return platform;
 }
 
-// Swaps the system speech, e.g. for SilentSpeech in automated runs that must never make a sound.
 export function useSpeechPlatform(next: SpeechPlatform) {
   platform = next;
 }

@@ -19,7 +19,6 @@ export interface ExtensionPopupWindowView {
   height: number | null;
   extensionId: string;
   extensionName: string;
-  // Auth popups name the extension on its own pages, like Chrome's read-only location bar.
   showsLocation: boolean;
 }
 
@@ -37,7 +36,6 @@ export interface ExtensionsView {
   popup: ExtensionPopupView | null;
   popupWindows: ExtensionPopupWindowView[];
   sidePanel: ExtensionSidePanelView | null;
-  // Every live panel page; only `sidePanel` is visible, the rest keep their state hidden.
   sidePanels: ExtensionSidePanelView[];
   prompt: (Omit<ExtensionPrompt, "extensionId"> & { key: number }) | null;
   scale: number;
