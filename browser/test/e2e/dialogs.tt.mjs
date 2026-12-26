@@ -242,7 +242,7 @@ test("a dialog from a background tab waits for that tab without taking focus", a
 }, { timeout: 90000 });
 
 test("closing a background tab that guards against leaving brings it forward to ask, and leaving returns to the tab being viewed", async ({ launch }) => {
-  await withBrowser(launch, "/dialog?leave", async ({ term, screen, padding, openTab, tabTitles }) => {
+  await withBrowser(launch, "/dialog?leave", async ({ term, screen, site, padding, openTab, tabTitles }) => {
     await term.click(PAGE);
     await expect(term).toHaveTitle(/^guarded$/);
     await openTab("/docs");
@@ -251,7 +251,7 @@ test("closing a background tab that guards against leaving brings it forward to 
     await expect(term).toHaveTitle(/^inbox$/);
 
     const closeGuardedTab = async () => {
-      const title = await screen.settledNode("guarded");
+      const title = await screen.settledNode(`${new URL(site.url).host}/dialog?leave`);
       const y = Math.round(padding + title.y + title.h / 2);
       const x = Math.round(padding + title.x - title.h * 0.775);
       const reach = Math.round(title.h / 2);
