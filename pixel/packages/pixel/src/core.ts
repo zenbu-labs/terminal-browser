@@ -56,7 +56,7 @@ export function createRoot(options: CoreRootOptions): CoreRoot {
         rest.onColors?.(colors);
       },
       onResize(size) {
-        if (registry) for (const listener of registry.resizeListeners) listener();
+        registry?.queryLayout();
         rest.onResize?.(size);
       },
     },
