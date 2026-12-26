@@ -75,6 +75,7 @@ async function withBrowser(launch, startPath, run) {
 }
 
 async function ask(term, screen, site, text) {
+  await screen.waitForGone(text);
   await term.click(PAGE);
   await expect(term).toHaveTitle(/^asking$/);
   await screen.waitForText(`${site.host} says`);
