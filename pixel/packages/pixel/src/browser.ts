@@ -8,7 +8,7 @@ import { appExecutable } from "./app-executable";
 
 export type BrowserSupport =
   | { available: true; executable: string }
-  | { available: false; reason: "missing" | "libraries" | "loader" | "sandbox"; libraries: string[]; message: string; command?: string; needsAppArmor?: boolean };
+  | { available: false; reason: "missing" | "libraries" | "loader" | "sandbox"; libraries: string[]; packages?: string[]; message: string; command?: string; needsAppArmor?: boolean };
 
 export function browserDirectory(): string {
   const version = require("../package.json").config.electron;
@@ -32,14 +32,17 @@ function osRelease() {
 }
 
 export function libraryInstallCommand(libraries: string[], release = osRelease()): string | undefined {
-  const packages = packagesFor(libraries, release);
+  return aptCommand(packagesFor(libraries, release));
+}
+
+function aptCommand(packages: string[] | undefined) {
   if (packages) return "sudo apt-get update && sudo apt-get install " + packages.join(" ");
 }
 
 export function installBrowserLibraries(executable?: string): BrowserSupport {
   const support = browserSupport({ executable });
   if (support.available || support.reason !== "libraries") return support;
-  const packages = packagesFor(support.libraries, osRelease());
+  const packages = support.packages;
   if (!packages) return support;
   for (const args of [["update"], ["install", ...packages]]) {
     const result = spawnSync("sudo", ["apt-get", ...args], { stdio: "inherit" });
@@ -82,10 +85,11 @@ export function browserSupport(options: { executable?: string; installCommand?: 
     const output = [result.stdout, result.stderr].join("\n");
     const libraries = missingLibraries(output);
     if (libraries.length) {
-      const command = libraryInstallCommand(libraries);
+      const packages = packagesFor(libraries, osRelease());
+      const command = aptCommand(packages);
       // fixme: placeholder copy
       const message = "Browser support needs " + libraries.join(", ") + (command ? ". Run " + command : ". Install these libraries with your package manager.");
-      return { available: false, reason: "libraries", libraries, message, command };
+      return { available: false, reason: "libraries", libraries, packages, message, command };
     }
     if ((result.status !== 0 && !isLauncherScript(binary)) || /version .* not found/.test(output)) {
       // fixme: placeholder copy

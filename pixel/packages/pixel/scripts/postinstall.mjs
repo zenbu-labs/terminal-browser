@@ -7,6 +7,7 @@ import path from "node:path";
 const packageDir = path.resolve(import.meta.dirname, "..");
 const version = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8")).config.electron;
 const electronDir = path.join(packageDir, "electron");
+const bundle = process.argv[2] === "--bundle";
 const browserOnly = process.argv[2] === "--browser";
 const dest = browserOnly
   ? path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache"), "pixel", "browser", version, process.platform + "-" + process.arch)
@@ -14,7 +15,7 @@ const dest = browserOnly
 const typesFile = path.join(electronDir, "electron.d.ts");
 const typesMarker = path.join(electronDir, ".electron.d.ts.source");
 const marker = path.join(dest, ".zenbu-electron-sha256");
-const skipBinary = !browserOnly && process.env.PIXEL_SKIP_DOWNLOAD === "1";
+const skipBinary = !bundle && !browserOnly && process.env.PIXEL_SKIP_DOWNLOAD === "1";
 
 const platforms = {
   "darwin-arm64": "darwin-arm64",
@@ -22,9 +23,10 @@ const platforms = {
   "linux-x64": "linux-x64",
   "linux-arm64": "linux-arm64",
 };
-const platform = platforms[`${process.platform}-${process.arch}`];
+const target = bundle ? process.argv[3] : `${process.platform}-${process.arch}`;
+const platform = platforms[target];
 if (!platform) {
-  process.stderr.write(`pixel: unsupported platform ${process.platform}-${process.arch}\n`);
+  process.stderr.write(`pixel: unsupported platform ${target}\n`);
   process.exit(1);
 }
 
@@ -102,7 +104,7 @@ const listed = (name) =>
 // releases predate that asset, so fall back to upstream's types for the version.
 const typesSha = listed("electron.d.ts");
 const wantedSource = typesSha ? `${version} ${typesSha}` : `${version} npm`;
-if (!browserOnly && (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile))) {
+if (!bundle && !browserOnly && (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile))) {
   let bytes;
   if (typesSha) {
     bytes = await fetchBytes(`${mirror}/electron.d.ts`);

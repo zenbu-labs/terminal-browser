@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { browserSupport, installBrowserSandbox, libraryInstallCommand } = require("../dist/browser");
+const { browserSupport, installBrowserLibraries, installBrowserSandbox, libraryInstallCommand } = require("../dist/browser");
 const { connect } = require("../dist/web/protocol");
 const { Duplex } = require("node:stream");
 
@@ -115,4 +115,24 @@ test("Linux rechecks the AppArmor profile for the selected executable", { skip: 
   assert.equal(installBrowserSandbox(executable).available, true);
   assert.equal(installBrowserSandbox(executable).available, true);
   assert.equal(setup.mock.callCount(), 1);
+});
+
+test("Linux installs the packages shown by the probe and rechecks the renderer", { skip: process.platform !== "linux" }, t => {
+  const fs = require("node:fs");
+  const read = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (file, ...args) => file === "/etc/os-release" ? "ID=debian\nVERSION_ID=12" : read(file, ...args));
+  const commands = [];
+  t.mock.method(require("node:child_process"), "spawnSync", (command, args) => {
+    if (command === "ldd") {
+      const missing = "libnspr4.so => not found\nlibnss3.so => not found\nlibsmime3.so => not found";
+      return { status: 0, stdout: commands.length === 2 ? "" : missing };
+    }
+    commands.push([command, ...args]);
+    return { status: 0 };
+  });
+  const executable = process.execPath;
+  const support = browserSupport({ executable });
+  assert.deepEqual(support.packages, ["libnspr4", "libnss3"]);
+  assert.equal(installBrowserLibraries(executable).available, true);
+  assert.deepEqual(commands, [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", ...support.packages]]);
 });
