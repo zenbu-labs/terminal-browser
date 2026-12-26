@@ -12,6 +12,10 @@ const PROBE_ID = 4207;
 
 const UNANSWERED_PROBE_TIMEOUT_MS = 3000;
 
+const PROBE_RETRY_MS = 250;
+
+const LATE_ANSWER_WAIT_MS = 2 * PROBE_RETRY_MS;
+
 const PANE_PIXELS_TIMEOUT_MS = 500;
 
 function passthrough(seq: string): string {
@@ -32,8 +36,8 @@ function graphicsReply(buffer: string): boolean | null {
   return rest.startsWith("OK");
 }
 
-function deviceAttributesReply(buffer: string): boolean {
-  return /\x1b\[\?[\d;]*c/.test(buffer);
+function countAnswers(buffer: string): number {
+  return buffer.match(/\x1b\[\?[\d;]*c/g)?.length ?? 0;
 }
 
 const SAVE_CURSOR = "\x1b7";
@@ -56,12 +60,16 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
   return new Promise<GraphicsSupport>((resolve) => {
     let buffer = "";
     let timer: NodeJS.Timeout | null = null;
+    let retry: NodeJS.Timeout | null = null;
+    let sent = 0;
     let done = false;
+    const inTmux = terminal?.wrapper === "tmux";
 
     const finish = (graphics: GraphicsSupport) => {
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
+      if (retry) clearTimeout(retry);
       stdin.off("data", onData);
       try {
         if (!wasRaw) stdin.setRawMode?.(false);
@@ -73,8 +81,27 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
 
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
-      if (deviceAttributesReply(buffer)) return finish(graphicsReply(buffer) ? "supported" : "unsupported");
+      const answers = countAnswers(buffer);
+      if (answers > 0) {
+        const answer = graphicsReply(buffer) ? "supported" : "unsupported";
+        if (answers >= sent) return finish(answer);
+        // tmux would type a reply that arrives after this into the app, so wait for the ones still on their way.
+        if (retry) clearTimeout(retry);
+        retry = setTimeout(() => finish(answer), LATE_ANSWER_WAIT_MS);
+        return;
+      }
       if (buffer.length > 1024) finish("unknown");
+    };
+
+    const send = () => {
+      try {
+        fs.writeSync(1, `${sent === 0 ? SAVE_CURSOR : ""}${probeSequence(inTmux)}`);
+      } catch {
+        return finish("unknown");
+      }
+      sent++;
+      // tmux drops the probe if its client is still attaching or redrawing.
+      if (inTmux) retry = setTimeout(send, PROBE_RETRY_MS);
     };
 
     try {
@@ -91,11 +118,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
       finish(terminal?.wrapper ? "unsupported" : "unknown");
     }, UNANSWERED_PROBE_TIMEOUT_MS);
 
-    try {
-      fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(terminal?.wrapper === "tmux")}`);
-    } catch {
-      finish("unknown");
-    }
+    send();
   });
 }
 
