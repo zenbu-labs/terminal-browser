@@ -643,7 +643,7 @@ Tests: `packages/pixel/test/pair.test.js`.
 
 | export | what it does |
 | --- | --- |
-| `detect(env?, run?): Terminal \| null` | detects herdr, tmux, tty7, wezterm, kitty, cmux, supacode, ghostty, vscode, in that order |
+| `detect(env?, run?): Terminal \| null` | detects herdr, tmux, the herdr desktop app, tty7, wezterm, kitty, cmux, supacode, ghostty, vscode, in that order |
 | `checkTerminal(terminal, env?): Promise<{ terminal, graphics }>` | detection plus kitty graphics probe |
 | `probeGraphics(terminal)` | kitty graphics query with a 500ms timeout |
 | `canSplit(terminal)` | whether the terminal implements `split` |
