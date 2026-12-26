@@ -125,7 +125,7 @@ export const SETTINGS = {
     label: "Show full url when tab is active",
     hint: "When a tab is active the full url of the website will show, instead of its title",
     schema: z.enum(["on", "off"]),
-    default: "off",
+    default: "on",
     choices: onOff,
   }),
   "agent.glow": setting({
