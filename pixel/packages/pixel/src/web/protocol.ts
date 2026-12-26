@@ -4,6 +4,8 @@ import type { SurfaceFrame } from "../react/surface";
 import type { TerminalTheme } from "./session";
 import type { WebViewState } from "./types";
 import type { PointerShape } from "../react";
+import type { AppCalls, EngineCalls, EngineOptions } from "../extensions/link";
+import type { StoredExtension } from "../extensions/records";
 
 export type PageArgs = ConstructorParameters<typeof PageHost>;
 export type Layer = "page" | "popup" | "devtools";
@@ -29,6 +31,7 @@ export type Event =
   | { type: "cursor"; cursor: PointerShape; popup?: PointerShape; devtools?: PointerShape }
   | { type: "popup"; state?: NonNullable<PageHost["popup"]>["state"] }
   | { type: "tools"; open: boolean }
+  | { type: "extensions"; method: keyof AppCalls; args: unknown[] }
   | { type: "callback"; name: "onQuit" | "onOpenWindow" | "onContextMenu" | "onDownload" | "onDevtoolsAction" | "onDialog" | "permission"; args: unknown[] };
 
 type Packet<T> = { id: number; view: number; body: T } | { reply: number; result?: unknown; error?: string };
@@ -65,7 +68,7 @@ export function connect<Incoming, Outgoing>(stream: Duplex, handle: (view: numbe
     if ("reply" in packet) {
       const waiter = pending.get(packet.reply);
       pending.delete(packet.reply);
-      if (packet.error) waiter?.reject(new Error(packet.error));
+      if (packet.error !== undefined) waiter?.reject(new Error(packet.error));
       else waiter?.resolve(packet.result);
       return;
     }
@@ -74,7 +77,7 @@ export function connect<Incoming, Outgoing>(stream: Duplex, handle: (view: numbe
     void run().then(result => {
       if (id) write({ reply: id, result });
     }, error => {
-      if (id) write({ reply: id, error: String(error) });
+      if (id) write({ reply: id, error: error instanceof Error ? error.message : String(error) });
       else process.emitWarning(error);
     });
   }
@@ -133,11 +136,13 @@ export const methods = [
   "setAudioMuted", "setVisible", "setTerminalVisible", "setBackground", "resize", "inspect",
   "find", "findNext", "stopFind", "key", "wheel", "pointer", "paste", "pasteEvent",
   "scaleZoom", "zoom", "invalidate", "pinFrameRate", "closeDevtools", "cdp", "selectionText",
-  "requestClose", "sendToPage", "executeJavaScript", "restartPainting",
+  "requestClose", "place", "sendToPage", "executeJavaScript", "restartPainting",
 ] as const satisfies readonly (keyof PageHost)[];
 
 export type Command =
   | { type: "create"; config: Create }
+  | { type: "startExtensions"; records: StoredExtension[]; options: EngineOptions }
+  | { type: "extensions"; method: keyof EngineCalls; args: unknown[] }
   | { type: "release"; serial: number }
   | { type: "theme"; theme: TerminalTheme }
   | { type: "zoomHosts"; ids: number[]; ratio: number }

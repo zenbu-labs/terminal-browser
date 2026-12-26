@@ -8,6 +8,7 @@ import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const RELEASE = path.join(ROOT, "dist-release");
 const FIRST = path.join(ROOT, "browser/test/e2e/pages/first.html");
+const STAMP = path.join(ROOT, "browser/test/e2e/extensions/stamp");
 const TOP_HALF = { x: 0.5, y: 0.3 };
 
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tb-release-")));
@@ -76,6 +77,24 @@ test("the installed browser loads a page, takes input, lets agent-browser drive 
     const screen = await term.screen();
     expect(screen.altScreen).toBe(false);
     expect(screen.mouseTracking).toBe(false);
+  } finally {
+    try {
+      cli("shutdown");
+    } catch {}
+    try {
+      execFileSync("pkill", ["-f", path.join(env.XDG_DATA_HOME, "terminal-browser/app/")]);
+    } catch {}
+  }
+});
+
+test("the installed browser runs an extension", async ({ launch }) => {
+  cli("extensions", "load", STAMP);
+  const term = launch([BIN, "open", FIRST], { cols: 100, rows: 30, env, timeout: 20000 });
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await waitForColor(term, { x: 0.05, y: 0.95 }, "#00c853");
+    await term.press("ctrl+q");
+    await expect(term).toHaveExited({ code: 0 });
   } finally {
     try {
       cli("shutdown");

@@ -14,10 +14,14 @@ import { nextZoom, zoomHosts } from "./zoom";
 import { browserHost } from "./provider";
 import { connect, methods, type Command, type Event, type Frame, type Layer, type PageArgs } from "./protocol";
 import type { TerminalTheme } from "./session";
+import type { ExtensionController } from "../extensions/create";
+import { APP_METHODS, APP_NOTICES, ENGINE_METHODS } from "../extensions/link";
+import type { EngineCalls } from "../extensions/link";
 
 export interface Options {
   theme: TerminalTheme | null;
   navigationPrefix?: string;
+  extensions?: ExtensionController;
   openWindow?: OpenWindowPolicy;
   onExternalNavigation?(url: string): void;
   onError?(error: Error): void;
@@ -30,6 +34,7 @@ interface View {
   error(error: Error): void;
 }
 
+type ExtensionEvent = Extract<Event, { type: "extensions" }>;
 type Link = ReturnType<typeof connect<Event, Command>>;
 interface Waiting {
   id: number;
@@ -57,6 +62,9 @@ function launch() {
   let status: EngineStatus = "ready";
   let idle: NodeJS.Timeout | undefined;
   let stop = () => {};
+  let extensions: ExtensionController | null = null;
+  let engineChanges = 0;
+  let stopSharingRecords = () => {};
 
   const link = {
     send(id: number, command: Command) {
@@ -72,6 +80,27 @@ function launch() {
       });
     },
   };
+  function startExtensions(controller: ExtensionController) {
+    if (extensions === controller) return;
+    // fixme: placeholder copy
+    if (extensions) throw new Error("Pages in one app have to share their createExtensions() object.");
+    extensions = controller;
+    void link.request(0, { type: "startExtensions", records: controller.records.list(), options: controller.engineOptions }).catch((error) => {
+      controller.error("", String(error));
+    });
+    const call = (method: keyof EngineCalls, ...args: unknown[]) => link.request(0, { type: "extensions", method, args });
+    const shareRecords = () => call("records", controller.records.list(), engineChanges);
+    stopSharingRecords = controller.records.onWrite(() => void shareRecords().catch(() => {}));
+    controller.connect({
+      ...Object.fromEntries(ENGINE_METHODS.map((method) => [method, (...args: unknown[]) => call(method, ...args)])),
+      records: shareRecords,
+    } as unknown as EngineCalls);
+  }
+  function extensionEvent({ method, args }: ExtensionEvent) {
+    if (!extensions || ![...APP_METHODS, ...APP_NOTICES].includes(method)) return;
+    if (method === "updateRecord") engineChanges++;
+    return Reflect.apply(extensions[method], extensions, args);
+  }
   function close(id: number) {
     if (live) return live.send(id, { type: "stop" });
     const error = new Error("The page was closed");
@@ -87,6 +116,8 @@ function launch() {
     for (const entry of waiting.splice(0)) entry.cancel(error);
     for (const view of views.values()) view.error(error);
     views.clear();
+    stopSharingRecords();
+    extensions?.connect(null);
   }
   function open(executable: string) {
     if (failure) return;
@@ -94,7 +125,7 @@ function launch() {
       shared = undefined;
       return;
     }
-    const connection = start(executable, views, fail);
+    const connection = start(executable, views, extensionEvent, fail);
     live = connection.link;
     stop = connection.stop;
     status = "ready";
@@ -112,7 +143,7 @@ function launch() {
       stop();
     }, 10000).unref();
   }
-  const host = { views, link, retire, close, get status() { return status; } };
+  const host = { views, link, retire, close, startExtensions, get status() { return status; } };
 
   const support = checkMachineWebViewSupport();
   if (support.available) {
@@ -130,10 +161,10 @@ function launch() {
   return host;
 }
 
-function start(executable: string, views: Map<number, View>, closed: (error: Error) => void) {
+function start(executable: string, views: Map<number, View>, extensionEvent: (event: ExtensionEvent) => unknown, closed: (error: Error) => void) {
   const sandbox = browserSandbox();
   const args: string[] = [];
-  if (!sandbox) args.push("--no-sandbox");
+  if (!sandbox) args.push("--no-sandbox", "--enable-sandbox");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
     args.push("--ozone-platform=headless", "--screen-info={8192x8192}");
   const binding = requireBinding();
@@ -186,6 +217,7 @@ function start(executable: string, views: Map<number, View>, closed: (error: Err
   }
 
   const link = connect<Event, Command>(stream, (id, event) => {
+    if (event.type === "extensions") return extensionEvent(event);
     if (event.type === "frame") present(id, event.frame);
     return views.get(id)?.event(event);
   }, error => {
@@ -224,7 +256,8 @@ export function createPage(...args: [...PageArgs, Options]): Page {
   const [layout, options, hooks] = args;
   if (browserHost) return new browserHost.PageHost(layout, options);
   const engine = browser();
-  const { views, link, retire, close } = engine;
+  const { views, link, retire, close, startExtensions } = engine;
+  if (hooks.extensions) startExtensions(hooks.extensions);
   const id = ++nextView;
   const send = (command: Command) => link.send(id, command);
   const layers: View["layers"] = {};
@@ -311,6 +344,7 @@ export function createPage(...args: [...PageArgs, Options]): Page {
     setVisible: (...args) => call("setVisible", ...args),
     setTerminalVisible: (...args) => call("setTerminalVisible", ...args),
     resize: (...args) => call("resize", ...args),
+    place: (...args) => call("place", ...args),
     inspect: (...args) => call("inspect", ...args),
     find: (...args) => call("find", ...args),
     findNext: (...args) => call("findNext", ...args),

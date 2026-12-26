@@ -810,8 +810,12 @@ fn frame_image_id(relayed: bool) -> u32 {
     if !relayed {
         return 1;
     }
-    crate::kitty::placeholder_image_id(std::process::id())
+    static OPENED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nth = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::kitty::placeholder_image_id(std::process::id().wrapping_add(nth.wrapping_mul(IDS_BETWEEN_TERMINALS)))
 }
+
+const IDS_BETWEEN_TERMINALS: u32 = 7919;
 
 
 

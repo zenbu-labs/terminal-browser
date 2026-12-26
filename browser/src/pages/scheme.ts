@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { protocol } from "electron";
 
 import { MARKDOWN_CSP, renderMarkdown } from "./markdown";
-import { renderStartPage } from "./start";
+import { routeInternalPage } from "./routes";
 import type { Theme } from "../ui/theme";
 import { DOC_SCHEME } from "../url";
 
@@ -63,11 +63,15 @@ export function registerScheme() {
   ]);
 }
 
+function startedByWebContent(request: Request): boolean {
+  const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
+  return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);
+}
+
 export function servePages(context: () => PageContext) {
   protocol.handle(SCHEME, async (request) => {
-    const url = new URL(request.url);
-    if (url.host === "start") return renderStartPage(url, context());
-    return new Response("", { status: 404 });
+    if (startedByWebContent(request)) return new Response("", { status: 403 });
+    return routeInternalPage(new URL(request.url), context());
   });
   protocol.handle(DOC_SCHEME, async (request) => {
     const url = new URL(request.url);
@@ -142,6 +146,8 @@ export function pageColors(theme: Theme | null) {
     muted: css(theme?.muted, "#8a8f98"),
     accent: css(theme?.accent, "#6ea8ff"),
     hairline: css(theme?.hairline, "rgba(255,255,255,0.12)"),
+    hover: css(theme?.hover, "rgba(255,255,255,0.12)"),
+    surface: css(theme?.overlay, "#1e1e1e"),
     field: css(theme?.field, "rgba(255,255,255,0.06)"),
     red: css(theme?.red, "#f2777a"),
     green: css(theme?.green, "#99cc99"),

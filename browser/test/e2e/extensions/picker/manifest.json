@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Picker",
+  "version": "1.0.0",
+  "description": "Context menus, keyboard shortcuts and an omnibox keyword.",
+  "permissions": ["contextMenus", "scripting", "tabs"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Picker" },
+  "commands": {
+    "paint-now": { "description": "Paint the page now" },
+    "_execute_action": { "description": "Run Picker's action" }
+  },
+  "omnibox": { "keyword": "pk" }
+}

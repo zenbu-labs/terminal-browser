@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Counter",
+  "version": "2.1.0",
+  "description": "Counts toolbar clicks on its badge.",
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Counter" }
+}

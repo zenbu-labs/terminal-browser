@@ -17,6 +17,7 @@ export interface Tab {
   targetId: string | null;
   agentControlAt: number | null;
   devtools: boolean;
+  readonly openerId: number | null;
 }
 
 export interface TabTarget {
@@ -80,7 +81,7 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true, after?: Tab): Tab {
+  create(url: string, activate = true, after?: Tab, openerId: number | null = null): Tab {
     const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
@@ -97,6 +98,7 @@ export class TabManager {
       agentControlAt: null,
       devtools: false,
       page: null,
+      openerId,
     };
     tab.page = this.host.createPage(tab);
     const at = after ? this.tabs.indexOf(after) : -1;
@@ -146,7 +148,7 @@ export class TabManager {
       if (details.url.startsWith(`${DOC_SCHEME}://`)) return "deny";
       return "popup";
     }
-    this.create(details.url, details.disposition === "foreground-tab");
+    this.create(details.url, details.disposition === "foreground-tab", undefined, tab.id);
     this.host.onTabOpened(tab, details.url);
     return "deny";
   }
@@ -196,7 +198,7 @@ export class TabManager {
     const at = this.tabs.findIndex((t) => t.id === id);
     if (at < 0) return;
     const [closed] = this.tabs.splice(at, 1);
-    closed?.page?.close();
+    closed.page?.close();
     if (this.activeId === id) {
       const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
       if (fallback) this.activate(fallback.id);
@@ -279,7 +281,7 @@ export class TabManager {
     return (
       this.tabs.find((tab) => {
         try {
-          return tab.ref.current?.webContents.id === contentsId;
+          return tabHandle(tab)?.webContents.id === contentsId;
         } catch {
           return false;
         }
@@ -296,17 +298,18 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  private showsUrl(tab: Tab, fullUrlWhenActive: boolean): boolean {
+  private showsUrl(tab: Tab, fullUrlWhenActive: boolean, url: string): boolean {
+    if (!url) return false;
     if (fullUrlWhenActive && tab.id === this.activeId) return true;
     return tab.customTitle === null && isLocalhost(tab.state.url);
   }
 
-  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
+  view(renamingId: number | null, fullUrlWhenActive: boolean, shownUrl: (tab: Tab) => string): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive)
-          ? displayUrl(tab.state.url)
+        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive, shownUrl(tab))
+          ? displayUrl(shownUrl(tab))
           : this.label(tab),
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,

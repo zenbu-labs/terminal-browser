@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Windows pane</title><style>
+body{margin:0;padding:16px;font:18px sans-serif;background:#e0f7fa;color:#004d40}
+.button{display:block;height:44px;margin:10px 0;color:#fff;font-weight:bold;line-height:44px;text-align:center;cursor:pointer;border-radius:6px}
+#other{background:#6d4c41}#self{background:#c62828}
+#who{font-size:24px;font-weight:bold}#error{color:#b71c1c;min-height:24px}
+li{font:14px monospace}
+</style></head>
+<body>
+<div id="who">window ?</div>
+<div class="button" id="other">Close the first window</div>
+<div id="error"></div>
+<div class="button" id="self">Close this window</div>
+<div>events:</div>
+<ul id="events"></ul>
+<script src="window.js"></script>
+</body>
+</html>

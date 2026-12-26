@@ -6,12 +6,17 @@ import { app } from "electron";
 import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
-import { DAEMON_SOCKET, ensureSocketsDir } from "shared";
+import { DAEMON_SOCKET, ensureSocketsDir, isLaunchToken } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
+import { claimLaunch } from "./session/pane-launch";
 import { pruneSessions } from "./session/resume";
 import type { HeadlessOptions, SessionHandle, ViewContext } from "./session/session";
 import { servePages } from "./pages/scheme";
+import { installPages } from "./pages/install";
+import { startExtensions } from "./extensions";
+import { extensionCommand } from "./extensions/remote";
+import type { ExtensionCommand } from "./extensions/remote";
 
 // what
 const IDLE_EXIT_MS = 15_000;
@@ -50,6 +55,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
+  installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
     const shown = all.filter((open) => open.showsStartPage());
@@ -76,7 +82,12 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
 
   const exitAfterAgents = (code: number, delay: number) => {
     if (sessions.size === 0) pruneSessions();
-    void stopAllAgentBrowsers().finally(() => setTimeout(() => app.exit(code), delay));
+    void stopAllAgentBrowsers().finally(() =>
+      setTimeout(() => {
+        for (const open of sessions.values()) open.appWillExit();
+        app.exit(code);
+      }, delay),
+    );
   };
 
   const stopEverything = (code: number) => {
@@ -200,6 +211,16 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
         } else if (message.cmd === "close") {
           viewed?.detach();
           session?.close(0, { terminalClosed: message.terminalClosed === true });
+        } else if (message.cmd === "extensions") {
+          void extensionCommand(message as unknown as ExtensionCommand).then(
+            (data) => reply({ ok: true, data }),
+            (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+          );
+        } else if (message.cmd === "claim-launch") {
+          const { token } = message as unknown as { token?: unknown };
+          const argv = isLaunchToken(token) ? claimLaunch(token) : null;
+          reply(argv ? { ok: true, argv } : { ok: false, error: "unknown launch" });
+          connection.end();
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();

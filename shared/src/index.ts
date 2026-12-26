@@ -9,6 +9,7 @@ export {
   agentBrowserSession,
   DAEMON_SOCKET,
   DB_FILE,
+  EXTENSIONS_DIR,
   CONFIG_DIR,
   SETTINGS_FILE,
   SHORTCUTS_FILE,
@@ -17,20 +18,27 @@ export {
 } from "./paths";
 export { openStore, store } from "./client";
 export type { Store } from "./client";
-export { appState, instances, settings, sitePermissions } from "./schema";
+export { appState, extensions, instances, settings, sitePermissions } from "./schema";
 export type { DevtoolsDock, InstanceRow, NewInstanceRow, SettingsRow, SitePermissionRow } from "./schema";
 export { setSitePermission, sitePermission } from "./site-permissions";
 export type { SitePermission } from "./site-permissions";
 export { listInstances, removeInstance, upsertInstance } from "./instances";
 export {
   anonymousId,
+  extensionsDeveloperMode,
+  setSidePanelWidth,
+  sidePanelWidth,
   lastActiveDay,
   lastLaunchDay,
   lastSeenVersion,
   setLastActiveDay,
   setLastLaunchDay,
+  setExtensionsDeveloperMode,
   setLastSeenVersion,
 } from "./app-state";
+export { extensionState } from "./extension-state";
+export { LAUNCH_ENV, isLaunchToken, paneLaunchCommand } from "./pane-launch";
+export * from "./extension-import";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
 export type { LatestRelease } from "./release";

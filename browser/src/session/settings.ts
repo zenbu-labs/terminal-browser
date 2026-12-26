@@ -51,7 +51,7 @@ function settingRow(key: SettingKey, value: string): SettingRow {
     key,
     group: def.group,
     label: def.label,
-    hint: def.hint,
+    hint: def.hint ?? null,
     modified: value !== def.default,
   };
   if (!def.choices) return { ...base, kind: "string", value };

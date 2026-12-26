@@ -7,6 +7,7 @@ import { AGENT, CLI, alive, page, sandbox, until } from "./harness.mjs";
 
 const PAGE = page("headless.html");
 const SECOND = page("second.html");
+const STAMP = path.resolve(import.meta.dirname, "extensions/stamp");
 
 async function openHeadless(launch, box, args, options = {}) {
   const term = box.run(launch, ["node", CLI, "--headless", ...args], { capabilities: "xterm", ...options });
@@ -250,6 +251,36 @@ test("new-tab without a key never lands in a browser nobody can see, or one show
     const term = box.run(launch, ["node", CLI, "attach", (await only(box)).key]);
     await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
     await newTab(2);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+agentTest("extensions run on a headless page, stay when it is attached and left, and a page can close itself", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    await expect(box.run(launch, ["node", CLI, "ls"])).toHaveExited({ code: 0 });
+    await box.cli(["extensions", "load", STAMP]);
+    const { key, evaluate, action } = await openHeadless(launch, box, [PAGE]);
+    const stamped = () => evaluate("!!document.querySelector('#stamped')");
+    await until(stamped, "the extension to stamp the headless page");
+
+    const term = box.run(launch, ["node", CLI, "attach", key]);
+    await expect(term).toHaveTitle(/^headless$/, { timeout: 30000 });
+    await expect(term).toHaveColorAt({ x: 200, y: 970 }, "#00c853", { tolerance: 6, timeout: 15000 });
+    await term.press("ctrl+q");
+    await until(async () => !(await only(box)).attached, "the browser to go back to headless");
+    expect(await stamped()).toBe(true);
+
+    await action("open", SECOND);
+    await until(async () => (await only(box)).tabs.some((tab) => tab.title === "second"), "the second tab to load");
+    await until(stamped, "the extension to stamp the second page");
+    const before = (await only(box)).tabs.length;
+    await action("eval", "setTimeout(() => window.close(), 200); 1");
+    await until(async () => {
+      const { tabs } = await only(box);
+      return tabs.length === Math.max(1, before - 1) && !tabs.some((tab) => tab.title === "second");
+    }, "the page to close its tab");
   } finally {
     await box.cleanup();
   }

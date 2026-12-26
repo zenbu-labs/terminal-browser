@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Scripter",
+  "version": "1.0.0",
+  "description": "Registers a user script with chrome.userScripts.",
+  "permissions": ["userScripts"],
+  "host_permissions": ["<all_urls>"],
+  "icons": { "48": "icon.png" }
+}

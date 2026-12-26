@@ -11,6 +11,7 @@ import {
   ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
+  LAUNCH_ENV,
   socketTerminal,
   terminalSocket,
 } from "shared";
@@ -23,6 +24,7 @@ import {
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
@@ -42,7 +44,7 @@ import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
-const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
+const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX", "PIXEL_SILENT_SPEECH"]);
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -839,8 +841,31 @@ function withLocalFiles(args: string[]): string[] {
   return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
 
+async function claimLaunch(token: string): Promise<string[]> {
+  const reply = await new Promise<{ ok?: boolean; argv?: unknown } | null>((resolve) => {
+    connectDaemon().then((socket) => {
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(null);
+      }, 10_000);
+      nextReply(socket, (line) => {
+        clearTimeout(timer);
+        socket.end();
+        resolve(line as unknown as { ok?: boolean; argv?: unknown });
+      });
+      socket.write(`${JSON.stringify({ cmd: "claim-launch", token })}\n`);
+    }, () => resolve(null));
+  });
+  const argv = reply?.ok && Array.isArray(reply.argv) ? reply.argv.filter((arg): arg is string => typeof arg === "string") : null;
+  // fixme: placeholder copy
+  if (!argv) fail("this pane's browser launch expired or was already used");
+  return argv;
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  const launch = process.env[LAUNCH_ENV];
+  if (launch && args.length === 0) return openHere(await claimLaunch(launch));
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
   if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {
@@ -940,6 +965,7 @@ async function main(): Promise<number> {
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();
+  if (command === "extensions") return extensionsCommand(args);
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
