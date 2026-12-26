@@ -631,11 +631,14 @@ test("the herdr app types text without enter and without resizing the terminal",
 
 test("the herdr app says so when its window is closed", async (t) => {
   const { terminal } = await herdrApp(t, { root: HERDR_ROW, windowOpen: false });
-  await assert.rejects(terminal.focusPane("t2"), /the Herdr window is not open/);
+  await assert.rejects(terminal.focusPane("t2"), /no Herdr window is open on the computer this pane runs on/);
 });
 
-test("tmux in a herdr app pane is tmux, and a Ghostty started from one is ghostty", async (t) => {
+test("tmux in a herdr app pane is tmux, and a terminal started from one keeps its own name", async (t) => {
   const { env } = await herdrApp(t, { root: HERDR_ROW });
   assert.equal(detect({ ...env, TMUX: "/tmp/x,1,0" }, async () => "")?.name, "tmux");
   assert.equal(detect({ ...env, ...GHOSTTY_LOOKALIKE }, async () => "")?.name, "ghostty");
+  assert.equal(detect({ ...env, TERM_PROGRAM: "WezTerm", WEZTERM_PANE: "0" }, async () => "")?.name, "wezterm");
+  assert.equal(detect({ ...env, TERM_PROGRAM: "iTerm.app", ITERM_SESSION_ID: "w0t0p0:1" }, async () => "")?.name, "iterm2");
+  assert.equal(detect({ ...env, TERM: "xterm-kitty", KITTY_WINDOW_ID: "1" }, async () => "")?.name, "kitty");
 });

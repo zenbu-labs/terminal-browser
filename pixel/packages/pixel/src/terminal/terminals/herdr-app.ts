@@ -186,11 +186,15 @@ function typeInto(socketPath: string, terminal: string, text: string): Promise<v
   });
 }
 
+// A terminal started from a Herdr pane inherits its variables, but sets its own TERM_PROGRAM or TERM.
+function startedFromHerdr(env: NodeJS.ProcessEnv): boolean {
+  return !/^(ghostty|herdr)$/.test(env.TERM_PROGRAM ?? "") || /^xterm-(ghostty|kitty)$/.test(env.TERM ?? "");
+}
+
 export const herdrApp: Detect = (env, run) => {
   const current = env.HC_TERMINAL_ID;
   const coreSocket = env.HC_TERMINAL_SOCKET;
-  // Ghostty and kitty started from a Herdr pane inherit its variables.
-  if (!current || !coreSocket || /^xterm-(ghostty|kitty)$/.test(env.TERM ?? "")) return null;
+  if (!current || !coreSocket || startedFromHerdr(env)) return null;
 
   const home = env.HOME ?? os.homedir();
   const appHome = env.HERDR_APP_HOME ?? path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "herdr-app");
@@ -208,7 +212,7 @@ export const herdrApp: Detect = (env, run) => {
     const line = await askLine(path.join(appHome, "herdr-app.sock"), { do: command, args }).catch((error) => {
       if (error.code !== "ENOENT" && error.code !== "ECONNREFUSED") throw error;
       // fixme: placeholder copy
-      throw new Error("the Herdr window is not open");
+      throw new Error("no Herdr window is open on the computer this pane runs on");
     });
     const reply = JSON.parse(line) as T & { error?: string };
     if (reply.error) throw new Error(reply.error);
