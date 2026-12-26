@@ -43,6 +43,8 @@ const DATA_FRAME = 0;
 const CLOSE_FRAME = 2;
 const AUTOMATIC_INPUT_FRAME = 6;
 
+const VIEWER_THAT_NEVER_RESIZES = { cols: 1, rows: 1, resumed: true };
+
 const SPLIT_DIRECTION: Record<Direction, "right" | "down"> = {
   right: "right",
   left: "right",
@@ -172,8 +174,7 @@ function typeInto(socketPath: string, terminal: string, text: string): Promise<v
         if (end < 0) return;
         framed = true;
         buffer = buffer.subarray(end + 1);
-        // A viewer that joins as resumed, with a size the terminal does not have, never resizes the terminal.
-        const params = { terminal, cols: 1, rows: 1, resumed: true };
+        const params = { terminal, ...VIEWER_THAT_NEVER_RESIZES };
         const request = { jsonrpc: "2.0", id: 2, method: "terminal.attach", params };
         socket.write(encodeFrame({ channel: 0, kind: DATA_FRAME, payload: Buffer.from(JSON.stringify(request)) }));
       }
@@ -186,15 +187,14 @@ function typeInto(socketPath: string, terminal: string, text: string): Promise<v
   });
 }
 
-// A terminal started from a Herdr pane inherits its variables, but sets its own TERM_PROGRAM or TERM.
-function startedFromHerdr(env: NodeJS.ProcessEnv): boolean {
+function anotherTerminalInheritedHerdrVariables(env: NodeJS.ProcessEnv): boolean {
   return !/^(ghostty|herdr)$/.test(env.TERM_PROGRAM ?? "") || /^xterm-(ghostty|kitty)$/.test(env.TERM ?? "");
 }
 
 export const herdrApp: Detect = (env, run) => {
   const current = env.HC_TERMINAL_ID;
   const coreSocket = env.HC_TERMINAL_SOCKET;
-  if (!current || !coreSocket || startedFromHerdr(env)) return null;
+  if (!current || !coreSocket || anotherTerminalInheritedHerdrVariables(env)) return null;
 
   const home = env.HOME ?? os.homedir();
   const appHome = env.HERDR_APP_HOME ?? path.join(env.XDG_CONFIG_HOME ?? path.join(home, ".config"), "herdr-app");
@@ -297,8 +297,8 @@ export const herdrApp: Detect = (env, run) => {
       }
       if (!size) return;
       const parent = parentOf(tab.root, block.id);
-      // A split along the pane's own row or column divides that pane's share. Any other split puts both panes in a new container.
-      const share = parent?.type === SPLIT_CONTAINER[native] ? weightOf(block) : 1;
+      const splitsAlongParent = parent?.type === SPLIT_CONTAINER[native];
+      const share = splitsAlongParent ? weightOf(block) : 1;
       await app("layout.resize", { id: created.pane, weight: share * size });
       await app("layout.resize", { id: block.id, weight: share * (1 - size) });
     },
