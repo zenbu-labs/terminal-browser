@@ -4,7 +4,7 @@ import { initialWebViewState } from "@zenbu-labs/pixel";
 import type { OpenWindowDecision, Page, PageHandle, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 
 import type { TabRow } from "../ui/types";
-import { DOC_SCHEME, displayUrl, isMarkdownDocument } from "../url";
+import { DOC_SCHEME, displayUrl, isLocalhost, isMarkdownDocument } from "../url";
 
 export interface Tab {
   readonly id: number;
@@ -296,11 +296,16 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
+  private showsUrl(tab: Tab, fullUrlWhenActive: boolean): boolean {
+    if (fullUrlWhenActive && tab.id === this.activeId) return true;
+    return tab.customTitle === null && isLocalhost(tab.state.url);
+  }
+
   view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        fullUrlWhenActive && tab.id === this.activeId && tab.id !== renamingId
+        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive)
           ? displayUrl(tab.state.url)
           : this.label(tab),
       renaming: tab.id === renamingId,
