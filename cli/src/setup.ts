@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -243,7 +244,12 @@ function setupLibraries(executable: string): boolean {
   const packages = missingPackages(executable);
   if (!packages) return true;
   // fixme: placeholder copy
-  console.error(`Terminal Browser needs these missing system libraries to open pages:\n  ${packages.join(", ")}\n`);
+  console.error(`terminal-browser needs these missing system libraries to open pages:\n  ${packages.join(", ")}\n`);
+  if (spawnSync("/bin/sh", ["-c", "command -v sudo"], { stdio: "ignore" }).status !== 0) {
+    // fixme: placeholder copy
+    console.error(`sudo is unavailable. Ask an administrator to run:\n  apt-get update && apt-get install ${packages.join(" ")}`);
+    return false;
+  }
   // fixme: placeholder copy
   const answer = askOnTerminal("Install them using sudo? [Y/n] ");
   if (answer === null || !/^(y|yes|)$/i.test(answer.trim())) {
