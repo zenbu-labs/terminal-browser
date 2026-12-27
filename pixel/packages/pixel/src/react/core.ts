@@ -770,7 +770,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           info.cellWidth = event.cellWidth!;
           info.cellHeight = event.cellHeight!;
           info.basePx = size.basePx;
-          info.displayScale = event.displayScale ?? null;
+          info.displayScale = event.displayScale ?? info.displayScale;
           options.onResize?.(size);
         } else if (devtoolsBridge() === bridge) {
           devtoolsStore.update((s) => ({ ...s, ...size }));

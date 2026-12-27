@@ -147,7 +147,7 @@ export function createRoot(options: RootOptions = {}): Root {
     ...options,
     tty: embed ? undefined : tty,
     stream: stream ?? undefined,
-    sessionEnv: options.sessionEnv ?? (stream ? terminalFromEnv(env) : undefined),
+    sessionEnv: options.sessionEnv ?? (stream ? { ...terminalFromEnv(env), ...(env.PIXEL_DISPLAY_SCALE && { PIXEL_DISPLAY_SCALE: env.PIXEL_DISPLAY_SCALE }) } : undefined),
     host: embed && tty ? { socket: embed, pane: randomBytes(8).toString("hex"), name, tty } : undefined,
     wrapper: options.wrapper ?? (embed ? undefined : terminal?.wrapper),
     keyEventTypes: true,
@@ -196,7 +196,7 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   if (browserHost) initOffscreenMode(engineRoot.sharedTextures);
-  const terminalScale = engineRoot.info.displayScale ?? 1;
+  const terminalScale = engineRoot.info.displayScale;
   const displayScale = options.pageScale ?? terminalScale;
   scaler = new PageScaler(displayScale, terminalScale);
   scaler.resized(engineRoot.info);

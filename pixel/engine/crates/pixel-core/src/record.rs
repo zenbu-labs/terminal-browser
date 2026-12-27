@@ -975,7 +975,7 @@ mod tests {
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
     fn font()-> crate::fonts::Font {
-        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
     }
 
     #[test]

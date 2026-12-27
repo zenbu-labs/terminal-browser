@@ -4,7 +4,7 @@ const { test } = require("node:test");
 const { installedBinding, setBinding } = require("../dist/react/binding.js");
 const { PageScaler, displayHz } = require("../dist/scale.js");
 
-function pane(width, height, cellWidth, cellHeight, basePx, displayScale = null) {
+function pane(width, height, cellWidth, cellHeight, basePx, displayScale) {
   return { width, height, cellWidth, cellHeight, basePx, displayScale };
 }
 
@@ -24,9 +24,9 @@ test("a font zoom in a pane that keeps its size is followed", () => {
   scaler.resized(pane(560, 574, 7, 14, 10.6, 2));
   near(scaler.resized(pane(560, 585, 8, 15, 11.4, 2)), 11.4 / 10.6);
 
-  const unknown = new PageScaler(1);
-  unknown.resized(pane(2622, 1776, 19, 37, 28.0));
-  near(unknown.resized(pane(2620, 1748, 20, 38, 28.8)), 28.8 / 28.0);
+  const retina = new PageScaler(2);
+  retina.resized(pane(2622, 1776, 19, 37, 28.0, 2));
+  near(retina.resized(pane(2620, 1748, 20, 38, 28.8, 2)), 28.8 / 28.0);
 });
 
 test("font zoom steps that keep the row count are still followed", () => {
@@ -57,7 +57,7 @@ test("pages made for another scale are zoomed to the terminal's display", () => 
   near(new PageScaler(1, 2).pageZoom, 2);
 });
 
-test("native displays provide the refresh rate without Electron", (t) => {
+test("native displays provide the refresh rate without Electron", { skip: process.platform === "linux" }, (t) => {
   const binding = installedBinding();
   t.after(() => setBinding(binding));
   setBinding({ activeDisplays: () => [{ x: 0, y: 0, width: 1512, height: 982, scale: 2, hz: 120 }] });

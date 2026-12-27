@@ -5,9 +5,8 @@ import { browserHost } from "./web/provider";
 import type { EngineInfo } from "./react";
 
 export function displayHz(): number {
-  const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? installedBinding()?.activeDisplays?.()[0]?.hz;
-  if (hz && hz > 0) return Math.round(hz);
-  return process.platform === "linux" ? Math.round(linuxDisplayHz()) : 60;
+  const hz = browserHost?.screen.getPrimaryDisplay().displayFrequency ?? (process.platform === "linux" ? linuxDisplayHz() : installedBinding()?.activeDisplays?.()[0]?.hz);
+  return hz && hz > 0 ? Math.round(hz) : 60;
 }
 
 type PaneSize = Pick<EngineInfo, "width" | "height" | "basePx" | "cellWidth" | "cellHeight" | "displayScale">;
@@ -31,7 +30,7 @@ export class PageScaler {
     const { width, height, basePx, cellWidth, cellHeight, displayScale } = info;
     const prev = this.last;
     this.last = { basePx, width, height };
-    if (displayScale && Math.abs(displayScale - this.scale) > this.scale * 0.001) {
+    if (Math.abs(displayScale - this.scale) > this.scale * 0.001) {
       const ratio = displayScale / this.scale;
       this.scale = displayScale;
       return ratio;

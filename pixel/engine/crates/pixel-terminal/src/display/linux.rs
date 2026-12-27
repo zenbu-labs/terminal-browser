@@ -89,7 +89,7 @@ fn wayland(env: &SessionEnv) -> Option<Vec<Display>> {
         }
     }
     queue.roundtrip(&mut outputs).ok()?;
-    let displays: Vec<Display> = outputs.found.values().filter_map(Output::display).collect();
+    let displays: Vec<Display> = outputs.bound.iter().filter_map(|(id, _)| outputs.found.get(id)?.display()).collect();
     (!displays.is_empty()).then_some(displays)
 }
 

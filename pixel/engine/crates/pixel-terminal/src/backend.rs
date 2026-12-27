@@ -69,7 +69,7 @@ pub struct TerminalBackend {
     term: Terminal,
     trackpad_helper: TrackpadHelper,
     display: DisplayScale,
-    first_scale: Option<std::thread::JoinHandle<Option<f32>>>,
+    first_scale: Option<std::thread::JoinHandle<Vec<f32>>>,
     window: (u32, u32),
     cell: (u32, u32),
     cell_estimate: Option<(u32, u32)>,
@@ -364,9 +364,9 @@ impl TerminalBackend {
 }
 
 impl Backend for TerminalBackend {
-    fn display_scale(&mut self) -> Option<f32> {
+    fn display_scales(&mut self) -> Vec<f32> {
         match self.first_scale.take() {
-            Some(first) => first.join().ok().flatten(),
+            Some(first) => first.join().unwrap_or_default(),
             None => self.display.get(),
         }
     }

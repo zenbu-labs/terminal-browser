@@ -45,13 +45,17 @@ impl DisplayScale {
         }
     }
 
-    pub fn get(&self) -> Option<f32> {
+    pub fn get(&self) -> Vec<f32> {
         match self {
-            Self::Fixed(scale) => Some(*scale),
-            Self::Unknown => None,
+            Self::Fixed(scale) => vec![*scale],
+            Self::Unknown => Vec::new(),
             Self::OnThisMachine { tty, env } => {
                 let displays = system::displays(env);
-                shared_scale(&displays).or_else(|| system::place(tty.as_deref()).and_then(|place| scale_at(&displays, place))).map(|scale| scale as f32)
+                let scales = distinct_scales(&displays);
+                if scales.len() < 2 {
+                    return scales;
+                }
+                system::place(tty.as_deref()).and_then(|place| scale_at(&displays, place)).map_or(scales, |scale| vec![scale as f32])
             }
         }
     }
@@ -62,12 +66,14 @@ pub fn displays() -> Vec<Display> {
 }
 
 pub fn current_scale() -> Option<f32> {
-    DisplayScale::OnThisMachine { tty: None, env: SessionEnv::of_process() }.get()
+    DisplayScale::OnThisMachine { tty: None, env: SessionEnv::of_process() }.get().first().copied()
 }
 
-fn shared_scale(displays: &[Display]) -> Option<f64> {
-    let first = displays.first()?.scale;
-    displays.iter().all(|display| (display.scale - first).abs() < 0.001).then_some(first)
+fn distinct_scales(displays: &[Display]) -> Vec<f32> {
+    let mut scales: Vec<f32> = displays.iter().map(|display| display.scale as f32).collect();
+    scales.sort_by(f32::total_cmp);
+    scales.dedup_by(|a, b| (*a - *b).abs() < 0.001);
+    scales
 }
 
 fn scale_at(displays: &[Display], place: Rect) -> Option<f64> {
@@ -98,10 +104,10 @@ mod tests {
 
     #[test]
     fn displays_that_agree_need_no_window() {
-        assert_eq!(shared_scale(&[LAPTOP]), Some(2.0));
-        assert_eq!(shared_scale(&[MONITOR, MONITOR]), Some(1.0));
-        assert_eq!(shared_scale(&[LAPTOP, MONITOR]), None);
-        assert_eq!(shared_scale(&[]), None);
+        assert_eq!(distinct_scales(&[LAPTOP]), [2.0]);
+        assert_eq!(distinct_scales(&[MONITOR, MONITOR]), [1.0]);
+        assert_eq!(distinct_scales(&[LAPTOP, MONITOR, LAPTOP]), [1.0, 2.0]);
+        assert!(distinct_scales(&[]).is_empty());
     }
 
     #[test]
@@ -121,7 +127,7 @@ mod tests {
 
     #[test]
     fn a_terminal_on_another_machine_has_no_known_scale() {
-        assert_eq!(of(&[("SSH_CONNECTION", "a 1 b 22")]).get(), None);
+        assert!(of(&[("SSH_CONNECTION", "a 1 b 22")]).get().is_empty());
         assert_eq!(DisplayScale::of(&env(&[]), None, true), DisplayScale::Unknown);
     }
 
