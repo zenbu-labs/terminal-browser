@@ -363,8 +363,10 @@ impl Kitty {
         if let Some(model) = self.watched_screen() {
             model.feed(body, cell);
         }
-        let mut out = Vec::with_capacity(body.len() + 16);
+        let before_frame = std::mem::take(&mut self.before_frame);
+        let mut out = Vec::with_capacity(before_frame.len() + body.len() + 16);
         out.extend_from_slice(b"\x1b[?2026h");
+        out.extend_from_slice(&before_frame);
         out.extend_from_slice(body);
         out.extend_from_slice(b"\x1b[?2026l");
         if let Some(at) = self.present_at.take() {
