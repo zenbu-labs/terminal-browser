@@ -409,6 +409,38 @@ fn keys_typed_while_one_waits_for_the_app_all_land_in_order() {
     assert_eq!(engine.comp.views[0].tree.input_text(input), Some("needle"));
 }
 
+fn scrolls_while_typing_at_the_end(text: &str) -> Vec<(f32, f32)> {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_shrink: 0.0, flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: text.into(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut events = Vec::new();
+    for c in "abc".chars() {
+        events.extend(send(&mut engine, typed(c)));
+        events.extend(pump(&mut engine));
+    }
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some(format!("{text}abc").as_str()));
+    events.iter().filter_map(|event| match event {
+        EngineEvent::Scroll { offset, max, .. } => Some((*offset, *max)),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn typing_on_the_last_row_of_an_input_that_fits_does_not_scroll() {
+    let scrolls = scrolls_while_typing_at_the_end("one\ntwo\n");
+    assert!(scrolls.iter().all(|&(offset, max)| offset == 0.0 && max == 0.0), "{scrolls:?}");
+}
+
+#[test]
+fn typing_on_the_last_row_of_a_tall_input_scrolls_to_the_end_and_no_further() {
+    let scrolls = scrolls_while_typing_at_the_end(&"row\n".repeat(20));
+    assert!(scrolls.last().is_some_and(|&(offset, max)| max > 0.0 && offset == max), "{scrolls:?}");
+    assert!(scrolls.iter().all(|&(offset, max)| offset <= max), "{scrolls:?}");
+}
+
 #[test]
 fn a_cancelable_key_handler_only_holds_the_keys_it_names() {
     let mut engine = engine();
