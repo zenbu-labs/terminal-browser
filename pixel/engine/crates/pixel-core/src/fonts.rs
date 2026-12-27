@@ -15,6 +15,7 @@ const BOLD_THRESHOLD: u16 = 600;
 pub struct Font {
     faces: Vec<Face>,
     optical: Option<Arc<OpticalFace>>,
+    pixels_per_point: f32,
     id: usize,
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
@@ -32,7 +33,7 @@ fn next_id() -> usize {
 
 impl Font {
     pub fn single(face: fontdue::Font) -> Font {
-        Font { faces: vec![Arc::new(face)], optical: None, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
+        Font { faces: vec![Arc::new(face)], optical: None, pixels_per_point: 1.0, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
     }
 
     pub fn primary(&self) -> &fontdue::Font {
@@ -40,11 +41,11 @@ impl Font {
     }
 
     pub fn face_at(&self, px: f32) -> &fontdue::Font {
-        self.optical.as_ref().and_then(|optical| optical.at(px)).unwrap_or_else(|| self.primary())
+        self.optical.as_ref().and_then(|optical| optical.at_points(px / self.pixels_per_point)).unwrap_or_else(|| self.primary())
     }
 
     fn tracking(&self, px: f32) -> f32 {
-        self.optical.as_ref().map_or(0.0, |optical| optical.tracking(px))
+        self.optical.as_ref().map_or(0.0, |optical| optical.tracking(px, px / self.pixels_per_point))
     }
 
     pub fn fallback_for(&self, ch: char) -> Option<&fontdue::Font> {
@@ -66,7 +67,7 @@ impl Font {
     }
 
     pub fn rasterize_shifted(&self, ch: char, px: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
-        let (mut metrics, pixels) = self.optical.as_ref()?.rasterize_shifted(ch, px, shift)?;
+        let (mut metrics, pixels) = self.optical.as_ref()?.rasterize_shifted(ch, px, px / self.pixels_per_point, shift)?;
         metrics.advance_width += self.tracking(px);
         Some((metrics, pixels))
     }
@@ -113,6 +114,7 @@ pub struct FontRegistry {
     stacks: Vec<Font>,
     interned: HashMap<StackKey, usize>,
     metrics: Arc<dyn TextMetrics>,
+    pixels_per_point: f32,
 }
 
 pub const DEFAULT_FAMILIES: usize = 0;
@@ -123,7 +125,7 @@ const GENERIC_ALIASES: [(&str, &str); 2] = [("system-ui", SANS_SERIF), ("ui-mono
 
 impl FontRegistry {
     pub fn new(monospace: fontdue::Font, sans_serif: fontdue::Font) -> Self {
-        let mut registry = Self { faces: Vec::new(), family_lists: Vec::new(), family_ids: HashMap::new(), stacks: Vec::new(), interned: HashMap::new(), metrics: Arc::new(FontMetrics) };
+        let mut registry = Self { faces: Vec::new(), family_lists: Vec::new(), family_ids: HashMap::new(), stacks: Vec::new(), interned: HashMap::new(), metrics: Arc::new(FontMetrics), pixels_per_point: 1.0 };
         registry.add_face(MONOSPACE, REGULAR, false, monospace, "bundled:monospace");
         registry.add_face(SANS_SERIF, REGULAR, false, sans_serif, "bundled:sans-serif");
         registry.families(&[MONOSPACE.to_string()]);
@@ -154,6 +156,15 @@ impl FontRegistry {
     pub fn set_text_metrics(&mut self, metrics: Arc<dyn TextMetrics>) {
         self.metrics = metrics;
         self.rebuild();
+    }
+
+    pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) -> bool {
+        if self.pixels_per_point == pixels_per_point {
+            return false;
+        }
+        self.pixels_per_point = pixels_per_point;
+        self.rebuild();
+        true
     }
 
     fn rebuild(&mut self) {
@@ -205,6 +216,7 @@ impl FontRegistry {
         Font {
             faces: picked.iter().map(|r| r.face.clone()).collect(),
             optical: primary.and_then(|r| r.optical.clone()),
+            pixels_per_point: self.pixels_per_point,
             id: next_id(),
             synthetic_bold: weight >= BOLD_THRESHOLD && primary.is_some_and(|r| r.weight < BOLD_THRESHOLD),
             synthetic_italic: italic && primary.is_some_and(|r| !r.italic),

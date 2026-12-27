@@ -1,5 +1,4 @@
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use ttf_parser::{GlyphId, Tag};
 
@@ -9,15 +8,8 @@ const TRAK: Tag = Tag::from_bytes(b"trak");
 
 const SIZES: [f32; 8] = [12.0, 14.0, 17.0, 20.0, 24.0, 28.0, 36.0, 48.0];
 
-static PIXELS_PER_POINT: AtomicU32 = AtomicU32::new(0x3f80_0000);
-
-pub fn set_text_px(base_px: f32) {
-    let scale = (base_px / 14.0).round().clamp(1.0, 2.0);
-    PIXELS_PER_POINT.store(scale.to_bits(), Ordering::Relaxed);
-}
-
-fn points(px: f32) -> f32 {
-    px / f32::from_bits(PIXELS_PER_POINT.load(Ordering::Relaxed))
+pub fn pixels_per_point(base_px: f32) -> f32 {
+    (base_px / 14.0).round().clamp(1.0, 2.0)
 }
 
 struct Sized {
@@ -47,15 +39,11 @@ impl OpticalFace {
         Some(Self { data, index, weight, opsz, sizes: Default::default(), tracking: tracking(&face), units_per_em: f32::from(face.units_per_em()) })
     }
 
-    pub fn at(&self, px: f32) -> Option<&fontdue::Font> {
-        self.at_points(points(px))
-    }
-
     pub fn body(&self) -> Option<&fontdue::Font> {
         self.at_points(17.0)
     }
 
-    fn at_points(&self, size: f32) -> Option<&fontdue::Font> {
+    pub fn at_points(&self, size: f32) -> Option<&fontdue::Font> {
         self.sized(size).map(|sized| &sized.font)
     }
 
@@ -64,11 +52,7 @@ impl OpticalFace {
         self.sizes[slot].get_or_init(|| self.build(SIZES[slot])).as_ref()
     }
 
-    pub fn rasterize_shifted(&self, ch: char, px: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
-        self.rasterize_shifted_at(ch, px, points(px), shift)
-    }
-
-    fn rasterize_shifted_at(&self, ch: char, px: f32, size: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
+    pub fn rasterize_shifted(&self, ch: char, px: f32, size: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
         let sized = self.sized(size)?;
         let advance_width = sized.font.metrics(ch, px).advance_width;
         let id = sized.face.glyph_index(ch)?;
@@ -77,8 +61,8 @@ impl OpticalFace {
         Some((fontdue::Metrics { advance_width, ..metrics }, pixels))
     }
 
-    pub fn tracking(&self, px: f32) -> f32 {
-        self.tracking_units(points(px)) * px / self.units_per_em
+    pub fn tracking(&self, px: f32, size: f32) -> f32 {
+        self.tracking_units(size) * px / self.units_per_em
     }
 
     fn tracking_units(&self, size: f32) -> f32 {
@@ -94,13 +78,13 @@ impl OpticalFace {
 
     fn build(&self, size: f32) -> Option<Sized> {
         let mut face = ttf_parser::Face::parse(self.data, self.index).ok()?;
-        face.set_variation(WGHT, self.weight);
-        if let Some((min, max)) = self.opsz {
-            face.set_variation(OPSZ, size.clamp(min, max));
+        let axes: Vec<(Tag, f32)> = std::iter::once((WGHT, self.weight)).chain(self.opsz.map(|(min, max)| (OPSZ, size.clamp(min, max)))).collect();
+        for &(axis, value) in &axes {
+            face.set_variation(axis, value);
         }
         let bytes = instance(&face)?;
         let font = fontdue::Font::from_bytes(bytes.as_slice(), fontdue::FontSettings::default()).ok()?;
-        crate::kerning::remember(&bytes, &font);
+        crate::kerning::remember_instance(self.data, self.index, axes, &font);
         Some(Sized { font, face })
     }
 }
@@ -217,7 +201,7 @@ fn instance(face: &ttf_parser::Face<'_>) -> Option<Vec<u8>> {
     hhea.get_mut(34..36)?.copy_from_slice(&count.to_be_bytes());
 
     let mut tables: Vec<([u8; 4], Vec<u8>)> = vec![(*b"glyf", glyf), (*b"head", head), (*b"hhea", hhea), (*b"hmtx", hmtx), (*b"loca", loca)];
-    for tag in [b"cmap", b"maxp", b"name", b"post", b"OS/2", b"GDEF", b"GPOS", b"GSUB", b"kern"] {
+    for tag in [b"cmap", b"maxp", b"name", b"post", b"OS/2", b"GSUB"] {
         if let Some(data) = raw.table(Tag::from_bytes(tag)) {
             tables.push((*tag, data.to_vec()));
         }
@@ -275,6 +259,17 @@ mod tests {
     }
 
     #[test]
+    fn kerning_follows_the_weight_and_optical_size() {
+        let to = |weight: u16, size: f32| {
+            let face = OpticalFace::new(INTER, 0, weight).unwrap();
+            let font = face.at_points(size).unwrap();
+            crate::kerning::kern(font, font.lookup_glyph_index('T'), font.lookup_glyph_index('o'), face.units_per_em)
+        };
+        assert_eq!(to(400, 14.0), -160.0);
+        assert!((to(700, 48.0) + 251.0).abs() <= 2.0, "{}", to(700, 48.0));
+    }
+
+    #[test]
     fn tracking_interpolates_between_listed_sizes() {
         let face = OpticalFace { data: INTER, index: 0, weight: 400.0, opsz: None, sizes: Default::default(), tracking: vec![(10.0, 20.0), (20.0, -20.0)], units_per_em: 1000.0 };
         assert_eq!(face.tracking_units(15.0), 0.0);
@@ -293,7 +288,7 @@ mod tests {
         let ink = face.at_points(17.0).unwrap().rasterize('a', 32.0).1.iter().filter(|&&a| a > 0).count();
         assert!(ink > 50, "every glyph keeps its outline, even ones with many variation tuples");
         let stem = |shift: f32| {
-            let (metrics, pixels) = face.rasterize_shifted_at('l', 28.0, 14.0, shift).unwrap();
+            let (metrics, pixels) = face.rasterize_shifted('l', 28.0, 14.0, shift).unwrap();
             let row = &pixels[metrics.width * metrics.height / 2..][..metrics.width];
             (row.iter().filter(|&&a| a == 255).count(), row.iter().map(|&a| u32::from(a)).sum::<u32>())
         };

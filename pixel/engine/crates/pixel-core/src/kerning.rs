@@ -1,12 +1,14 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
+use ttf_parser::gpos::{Device, PairAdjustment, PositioningSubtable, ValueRecord};
 use ttf_parser::{GlyphId, Tag};
 
 struct Pairs {
-    data: Arc<[u8]>,
+    data: Cow<'static, [u8]>,
     index: u32,
+    axes: Vec<(Tag, f32)>,
     lookups: Vec<u16>,
     units_per_em: f32,
     found: Mutex<HashMap<(u16, u16), i16>>,
@@ -17,17 +19,20 @@ static FONTS: Mutex<Option<HashMap<usize, Option<Arc<Pairs>>>>> = Mutex::new(Non
 const KERN: Tag = Tag::from_bytes(b"kern");
 
 pub fn remember(bytes: &[u8], font: &fontdue::Font) {
-    let mut fonts = FONTS.lock().unwrap();
-    let fonts = fonts.get_or_insert_with(HashMap::new);
-    if fonts.contains_key(&font.file_hash()) {
-        return;
-    }
-    fonts.insert(font.file_hash(), pairs_in(bytes));
+    insert(font, || pairs_in(Cow::Owned(bytes.to_vec()), 0, Vec::new()));
 }
 
-fn pairs_in(bytes: &[u8]) -> Option<Arc<Pairs>> {
-    let index = 0;
-    let face = ttf_parser::Face::parse(bytes, index).ok()?;
+pub fn remember_instance(bytes: &'static [u8], index: u32, axes: Vec<(Tag, f32)>, font: &fontdue::Font) {
+    insert(font, || pairs_in(Cow::Borrowed(bytes), index, axes));
+}
+
+fn insert(font: &fontdue::Font, pairs: impl FnOnce() -> Option<Arc<Pairs>>) {
+    let mut fonts = FONTS.lock().unwrap();
+    fonts.get_or_insert_with(HashMap::new).entry(font.file_hash()).or_insert_with(pairs);
+}
+
+fn pairs_in(data: Cow<'static, [u8]>, index: u32, axes: Vec<(Tag, f32)>) -> Option<Arc<Pairs>> {
+    let face = ttf_parser::Face::parse(&data, index).ok()?;
     let mut lookups: Vec<u16> = face
         .tables()
         .gpos
@@ -38,7 +43,8 @@ fn pairs_in(bytes: &[u8]) -> Option<Arc<Pairs>> {
     if lookups.is_empty() && face.tables().kern.is_none() {
         return None;
     }
-    Some(Arc::new(Pairs { data: Arc::from(bytes), index, lookups, units_per_em: f32::from(face.units_per_em()), found: Mutex::new(HashMap::new()) }))
+    let units_per_em = f32::from(face.units_per_em());
+    Some(Arc::new(Pairs { data, index, axes, lookups, units_per_em, found: Mutex::new(HashMap::new()) }))
 }
 
 pub fn kern(font: &fontdue::Font, left: u16, right: u16, px: f32) -> f32 {
@@ -67,14 +73,17 @@ impl Pairs {
     }
 
     fn look_up(&self, left: GlyphId, right: GlyphId) -> i16 {
-        let Ok(face) = ttf_parser::Face::parse(&self.data, self.index) else { return 0 };
+        let Ok(mut face) = ttf_parser::Face::parse(&self.data, self.index) else { return 0 };
+        for &(axis, value) in &self.axes {
+            face.set_variation(axis, value);
+        }
         if let Some(gpos) = face.tables().gpos {
             let mut total = 0i16;
             for &index in &self.lookups {
                 let Some(lookup) = gpos.lookups.get(index) else { continue };
                 for subtable in lookup.subtables.into_iter::<PositioningSubtable<'_>>() {
                     let PositioningSubtable::Pair(pair) = subtable else { continue };
-                    if let Some(units) = pair_adjustment(&pair, left, right) {
+                    if let Some(units) = pair_adjustment(&face, &pair, left, right) {
                         total = total.saturating_add(units);
                         break;
                     }
@@ -91,17 +100,25 @@ impl Pairs {
     }
 }
 
-fn pair_adjustment(pair: &PairAdjustment<'_>, left: GlyphId, right: GlyphId) -> Option<i16> {
+fn pair_adjustment(face: &ttf_parser::Face<'_>, pair: &PairAdjustment<'_>, left: GlyphId, right: GlyphId) -> Option<i16> {
     match pair {
         PairAdjustment::Format1 { coverage, sets } => {
             let index = coverage.get(left)?;
-            sets.get(index)?.get(right).map(|(first, _)| first.x_advance)
+            sets.get(index)?.get(right).map(|(first, _)| x_advance(face, &first))
         }
         PairAdjustment::Format2 { coverage, classes, matrix } => {
             coverage.get(left)?;
-            matrix.get((classes.0.get(left), classes.1.get(right))).map(|(first, _)| first.x_advance)
+            matrix.get((classes.0.get(left), classes.1.get(right))).map(|(first, _)| x_advance(face, &first))
         }
     }
+}
+
+fn x_advance(face: &ttf_parser::Face<'_>, value: &ValueRecord<'_>) -> i16 {
+    let delta = match value.x_advance_device {
+        Some(Device::Variation(at)) => face.tables().gdef.and_then(|gdef| gdef.glyph_variation_delta(at.outer_index, at.inner_index, face.variation_coordinates())),
+        _ => None,
+    };
+    (f32::from(value.x_advance) + delta.unwrap_or(0.0)).round() as i16
 }
 
 #[cfg(test)]
