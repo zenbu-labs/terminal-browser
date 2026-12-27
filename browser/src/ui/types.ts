@@ -112,7 +112,7 @@ export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
-  items: PageMenuItem[];
+  groups: PageMenuItem[][];
 }
 
 import type { SettingGroup } from "shared";
