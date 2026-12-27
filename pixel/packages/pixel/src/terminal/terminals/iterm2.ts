@@ -6,7 +6,7 @@ const LIST_SCRIPT = `
 on run argv
   set out to ""
   set sep to tab
-  tell application "iTerm"
+  tell application id "com.googlecode.iterm2"
     repeat with w in windows
       set tabIndex to 0
       repeat with tb in tabs of w
@@ -28,7 +28,7 @@ on run argv
   set wanted to item 1 of argv
   set startCommand to item 2 of argv
   set place to item 3 of argv
-  tell application "iTerm"
+  tell application id "com.googlecode.iterm2"
     repeat with w in windows
       repeat with tb in tabs of w
         repeat with s in sessions of tb
