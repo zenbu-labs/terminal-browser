@@ -233,7 +233,7 @@ impl Engine {
         let tree = &self.comp.views[view].tree;
         tree.scrollers_topmost_first().into_iter().find(|&id| {
             !tree.inert(id)
-                && tree.get(id).is_some_and(|node| node.user_scrolls(Axis::Y))
+                && tree.user_scrolls(id, Axis::Y)
                 && tree.scroll_max(id, Axis::Y) > 0.0
                 && tree.scroll_area(id).is_some_and(|area| {
                     let (x, y) = tree.beside(id, local);
@@ -244,7 +244,7 @@ impl Engine {
 
     fn select_overshoot(&self, view: usize, id: NodeId, at: (f32, f32)) -> (f32, f32) {
         let tree = &self.comp.views[view].tree;
-        let area = tree.scroll_area(id);
+        let area = tree.scroll_area(id).filter(|_| tree.user_scrolls(id, Axis::Y));
         let zoomed = tree.zoom_box_of(id);
         let Some(shown) = zoomed.and_then(|_| tree.screen_rect(id)).or(area.map(|area| area.rect)) else {
             return (0.0, 0.0);
@@ -322,7 +322,7 @@ impl Engine {
             tree.pan_by(zoomed, Axis::X, step_x / scale);
             step_y = tree.pan_by(zoomed, Axis::Y, step_y / scale);
         }
-        if step_y != 0.0 && tree.scrolls(scroller, Axis::Y) {
+        if step_y != 0.0 && tree.user_scrolls(scroller, Axis::Y) {
             let max = tree.scroll_max(scroller, Axis::Y);
             if let Some(state) = tree.scroll_state_mut(scroller, Axis::Y) {
                 let next = (state.position + step_y).clamp(0.0, max);

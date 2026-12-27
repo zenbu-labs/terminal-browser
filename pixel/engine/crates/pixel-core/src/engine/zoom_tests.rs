@@ -450,3 +450,39 @@ fn a_cell_grid_ignores_the_style_and_does_not_clip() {
     page.engine.comp.views[0].tree.set_lattice((8.0, 16.0));
     assert!(!clips(&page));
 }
+
+#[test]
+fn a_scroll_box_removed_while_its_bar_is_dragged_ends_the_drag_quietly() {
+    let mut page = page();
+    let other = add(&mut page.engine, None, Props { style: Style { pinch_zoom: Some(4.0), ..sized(200.0, 100.0) }, ..Props::default() });
+    pump(&mut page.engine);
+    page.engine.comp.views[0].tree.zoom_about(other, (0.0, 0.0), 2.0);
+    page.engine.bar_drag = Some((0, page.list, Axis::Y, 0.0));
+    page.engine.comp.views[0].tree.remove(page.list);
+    move_to(&mut page.engine, 190, 60);
+    press(&mut page.engine, MouseKind::Up, 190, 60);
+    assert!(page.engine.bar_drag.is_none());
+}
+
+#[test]
+fn a_selection_past_the_top_leaves_a_clipped_box_following_its_end() {
+    let mut engine = engine();
+    let clipped = Style { pinch_zoom: Some(4.0), overflow: Overflow::Hidden, scroll_anchor: crate::style::ScrollAnchor::End, flex_direction: crate::style::FlexDirection::Column, inset: Inset { top: Some(InsetValue::Px(20.0)), left: Some(InsetValue::Px(0.0)), ..Inset::default() }, position: Position::Absolute, ..sized(200.0, 80.0) };
+    let log = add(&mut engine, None, Props { style: clipped, ..Props::default() });
+    for n in 0..10 {
+        add(&mut engine, Some(log), Props { text: Some(format!("line {n} of the log")), style: sized(200.0, ROW), ..Props::default() });
+    }
+    pump(&mut engine);
+    let offset = |engine: &Engine| engine.comp.views[0].tree.scroll_state(log, Axis::Y).unwrap().position;
+    assert_eq!(offset(&engine), 120.0);
+    send(&mut engine, Event::Pinch { at: Some((10.0, 60.0)), magnification: 1.0 });
+    press(&mut engine, MouseKind::Down, 40, 60);
+    move_to(&mut engine, 40, 2);
+    for _ in 0..500 {
+        engine.step_select_scroll(0.016);
+    }
+    let tree = &engine.comp.views[0].tree;
+    assert_eq!(tree.zoom_of(log).unwrap().y, 0.0);
+    assert_eq!(offset(&engine), 120.0);
+    press(&mut engine, MouseKind::Up, 40, 2);
+}

@@ -38,7 +38,7 @@ impl Tree {
     }
 
     pub(crate) fn lens_inside(&self, zoomed: NodeId) -> Lens {
-        let node = self.node(zoomed);
+        let Some(node) = self.get(zoomed) else { return Lens::NONE };
         let outer = self.lens_of(zoomed);
         node.zoomed().map_or(outer, |zoom| outer.over(zoom.onto(node.abs)))
     }

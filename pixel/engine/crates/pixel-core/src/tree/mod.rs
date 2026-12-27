@@ -3191,6 +3191,10 @@ impl Tree {
         self.get(id).is_some_and(|node| node.scrolls(axis))
     }
 
+    pub(crate) fn user_scrolls(&self, id: NodeId, axis: Axis) -> bool {
+        self.get(id).is_some_and(|node| node.user_scrolls(axis))
+    }
+
     pub fn scroll_area(&self, id: NodeId) -> Option<ScrollArea> {
         let node = self.get(id)?;
         if !node.scrolls(Axis::Y) {
