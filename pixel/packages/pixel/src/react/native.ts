@@ -76,6 +76,7 @@ export interface EngineInfo {
   cellWidth: number;
   cellHeight: number;
   basePx: number;
+  displayScale: number | null;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";
   terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";

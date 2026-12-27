@@ -1284,3 +1284,56 @@ fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_o
         assert!(damage.iter().any(|part| part.contains(drawn)), "top {top}: drawn at {drawn:?}, repainted {damage:?}");
     }
 }
+
+struct MovingBackend {
+    scale: std::sync::Arc<std::sync::Mutex<Option<f32>>>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Backend for MovingBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        StillBackend.start()
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn display_scale(&mut self) -> Option<f32> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.scale.lock().unwrap()
+    }
+}
+
+#[test]
+fn the_display_scale_is_asked_again_only_when_the_cells_change_size() {
+    let scale = std::sync::Arc::new(std::sync::Mutex::new(Some(2.0)));
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
+    let fonts = crate::fonts::FontRegistry::new(face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")));
+    let backend = Box::new(MovingBackend { scale: scale.clone(), asked: asked.clone() });
+    let mut engine = Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap();
+    let asks = || asked.load(std::sync::atomic::Ordering::Relaxed);
+    let (window, cell) = (engine.comp.window, engine.cell);
+    assert_eq!((engine.display_scale, asks()), (Some(2.0), 1));
+
+    engine.apply_metrics(Metrics { window: (window.0 + 100, window.1), cell });
+    assert_eq!(asks(), 1);
+
+    *scale.lock().unwrap() = Some(1.0);
+    engine.apply_metrics(Metrics { window, cell: (cell.0, cell.1 * 2) });
+    assert_eq!((engine.display_scale, asks()), (Some(1.0), 2));
+    let reported = engine.pending.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
+        _ => None,
+    });
+    assert_eq!(reported, Some(Some(1.0)));
+}

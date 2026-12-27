@@ -288,7 +288,6 @@ export interface PixelRoot {
   startProfile(): void;
   stopProfile(): Promise<string | null>;
   setRender(settings: RenderSettings): void;
-  setDisplayScale(scale: number | null): void;
   setLogFile(path: string | null): void;
   setFocusClick(enabled: boolean): void;
   setUnfocusedHover(enabled: boolean | null): void;
@@ -346,6 +345,7 @@ interface EngineEventJson {
   cellWidth?: number;
   cellHeight?: number;
   basePx?: number;
+  displayScale?: number | null;
   colors?: TerminalColors;
   message?: string;
   error?: string | null;
@@ -770,6 +770,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           info.cellWidth = event.cellWidth!;
           info.cellHeight = event.cellHeight!;
           info.basePx = size.basePx;
+          info.displayScale = event.displayScale ?? null;
           options.onResize?.(size);
         } else if (devtoolsBridge() === bridge) {
           devtoolsStore.update((s) => ({ ...s, ...size }));
@@ -1045,11 +1046,6 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         });
         stopRecording();
       });
-    },
-    setDisplayScale(scale: number | null) {
-      bridge.push(APP_VIEW, { op: "setDisplayScale", scale });
-      if (options.onLayout) askLayout(options.layoutIds?.());
-      bridge.flush();
     },
     setRender(settings: RenderSettings) {
       // The browser should not bother producing frames the engine would only drop.

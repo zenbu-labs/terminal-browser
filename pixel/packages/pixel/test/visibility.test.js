@@ -78,12 +78,3 @@ test("hiding one root leaves another root visible and still measuring layout", a
   a.root.stop();
   b.root.stop();
 });
-
-test("a new display scale reaches the engine at once and measures the text again", async () => {
-  const { engine, root } = mount();
-  await settle();
-  const before = engine.ops.length;
-  root.setDisplayScale(1);
-  assert.deepEqual(engine.ops.slice(before).map((op) => op.op), ["setDisplayScale", "queryLayout"]);
-  root.stop();
-});

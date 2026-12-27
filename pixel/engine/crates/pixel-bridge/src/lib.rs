@@ -80,6 +80,7 @@ pub fn engine_info(engine: &Engine) -> serde_json::Value {
         "cellWidth": cell_w,
         "cellHeight": cell_h,
         "basePx": engine.base_px,
+        "displayScale": engine.display_scale,
         "device": device_json(&engine.device),
         "colors": colors_json(&engine.colors),
         "protocol": PROTOCOL_VERSION,

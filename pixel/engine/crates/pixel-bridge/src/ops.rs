@@ -186,10 +186,6 @@ enum Op {
     SetCpuThrottle {
         rate: f32,
     },
-    SetDisplayScale {
-        #[serde(default)]
-        scale: Option<f32>,
-    },
     #[serde(rename_all = "camelCase")]
     SetRender {
         #[serde(default)]
@@ -1333,7 +1329,6 @@ fn apply_op(
         Op::SetLogCapture { on } => engine.set_log_capture(on),
         Op::SetLogFile { path } => engine.set_log_file(path.map(std::path::PathBuf::from)),
         Op::SetCpuThrottle { rate } => engine.set_cpu_throttle(rate),
-        Op::SetDisplayScale { scale } => engine.set_display_scale(scale),
         Op::SetRender { max_fps } => {
             if let Some(fps) = max_fps {
                 engine.set_max_fps(fps);

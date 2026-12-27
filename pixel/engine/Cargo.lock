@@ -1120,6 +1120,9 @@ dependencies = [
  "pixel-raster",
  "rustix",
  "serde_json",
+ "wayland-client",
+ "wayland-protocols",
+ "x11rb",
 ]
 
 [[package]]

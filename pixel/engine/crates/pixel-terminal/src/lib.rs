@@ -1,4 +1,5 @@
 mod backend;
+pub mod display;
 mod hosted;
 mod presenter;
 mod system_clipboard;

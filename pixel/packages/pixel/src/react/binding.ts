@@ -3,7 +3,7 @@ import type { DiffRow, HighlightSpan, HostOptions, MarkdownBlock, NativeEngine, 
 export interface NativeBinding {
   pollVideoEvents?(): void;
   activeDisplays?(): Array<{ x: number; y: number; width: number; height: number; hz: number; scale: number }>;
-  cursorPosition?(): [number, number] | null;
+  displayScale?(): number | null;
   openFrameChannel(name: string): [number, number];
   closeFrameChannel(port: number): void;
   sendFrame(name: string, handle: number): boolean;

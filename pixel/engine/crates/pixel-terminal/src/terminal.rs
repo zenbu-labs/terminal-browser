@@ -262,7 +262,7 @@ impl Waker {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionEnv {
     session: Option<std::collections::HashMap<String, String>>,
 }

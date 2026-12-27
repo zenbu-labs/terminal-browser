@@ -164,6 +164,7 @@ pub enum EngineEvent {
         height: u32,
         cell: (u32, u32),
         base_px: f32,
+        display_scale: Option<f32>,
     },
     Colors {
         colors: HostColors,
@@ -310,7 +311,7 @@ pub struct Engine {
     cell_metrics_font: usize,
     pub cell: (u32, u32),
     pub base_px: f32,
-    display_scale: Option<f32>,
+    pub display_scale: Option<f32>,
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
@@ -407,7 +408,8 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
-        fonts.set_pixels_per_point(likely_display_scale(base_px));
+        let display_scale = backend.display_scale();
+        fonts.set_pixels_per_point(display_scale.unwrap_or_else(|| likely_display_scale(base_px)));
         logging::info(
             "engine",
             format!(
@@ -422,7 +424,7 @@ impl Engine {
             cell_metrics_font: config.cell_metrics_font,
             cell,
             base_px,
-            display_scale: None,
+            display_scale,
             colors,
             device: info.device.clone(),
             cursor: None,
@@ -613,6 +615,7 @@ impl Engine {
                 height: size.1,
                 cell: self.cell,
                 base_px: self.base_px,
+                display_scale: self.display_scale,
             });
         }
     }
@@ -913,21 +916,6 @@ impl Engine {
         Ok(())
     }
 
-    pub fn set_display_scale(&mut self, scale: Option<f32>) {
-        self.display_scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0);
-        self.apply_text_scale();
-    }
-
-    fn apply_text_scale(&mut self) {
-        let scale = self.display_scale.unwrap_or_else(|| likely_display_scale(self.base_px));
-        if self.fonts.set_pixels_per_point(scale) {
-            for view in &mut self.comp.views {
-                view.tree.mark_layout();
-            }
-            self.comp.dirty = true;
-        }
-    }
-
     fn apply_metrics(&mut self, metrics: Metrics) {
         let Metrics { window, cell } = metrics;
         if window == self.comp.window && cell == self.cell {
@@ -957,9 +945,16 @@ impl Engine {
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
         self.comp.window = window;
+        if cell != self.cell {
+            self.display_scale = self.backend.display_scale();
+        }
         self.cell = cell;
         self.base_px = base_px;
-        self.apply_text_scale();
+        if self.fonts.set_pixels_per_point(self.display_scale.unwrap_or_else(|| likely_display_scale(base_px))) {
+            for view in &mut self.comp.views {
+                view.tree.mark_layout();
+            }
+        }
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }

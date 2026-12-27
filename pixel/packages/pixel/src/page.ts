@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { electronDisplays } from "./scale";
+import { installedBinding } from "./react/binding";
 import { decideOpenWindow, memoryPartition, persistentPartition, unansweredDialog } from "./web/policy";
 import { browserHost } from "./web/provider";
 import type { Page as ViewHost } from "./web/page";
@@ -112,7 +112,7 @@ export class Page implements PageHandle {
   readonly scale: number;
 
   constructor(private readonly options: PageOptions) {
-    this.scale = options.scale ?? electronDisplays.cursorScale();
+    this.scale = options.scale ?? installedBinding()?.displayScale?.() ?? 1;
     this.host = createPageHost(this.layout(), {
       ...options,
       background: options.background ?? "#ffffff",

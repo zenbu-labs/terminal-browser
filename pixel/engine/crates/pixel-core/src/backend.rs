@@ -125,6 +125,10 @@ pub trait Backend: Any + Send {
         Ok(None)
     }
 
+    fn display_scale(&mut self) -> Option<f32> {
+        None
+    }
+
     fn pending_present(&self) -> bool {
         false
     }
