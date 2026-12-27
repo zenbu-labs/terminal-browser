@@ -10,7 +10,7 @@ pub(crate) enum MeasureCtx {
         text: String,
         px: f32,
         font: usize,
-        font_id: usize,
+        font_id: u64,
         wrap: bool,
         marks: Vec<Mark>,
         cell_caret: bool,
@@ -102,9 +102,7 @@ fn measure_wrapped_text(
     fonts: &[crate::fonts::Font],
 ) -> taffy::Size<f32> {
     let font = &fonts[font.min(fonts.len() - 1)];
-    let line = font
-        .horizontal_line_metrics(px)
-        .map_or(px, |m| m.new_line_size);
+    let line = font.horizontal_line_metrics(px).new_line_size;
     let max_width = if wrap {
         match available.width {
             taffy::AvailableSpace::Definite(w) => Some(w),

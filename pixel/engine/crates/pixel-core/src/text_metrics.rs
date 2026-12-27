@@ -4,7 +4,7 @@ use crate::fonts::Font;
 use crate::system_fonts;
 use crate::text_input::{MARK_CHAR, Mark, mark_advance_at};
 
-pub use fontdue::LineMetrics;
+pub use crate::face::LineMetrics;
 
 pub trait TextMetrics: Send + Sync {
     fn advance(&self, font: &Font, ch: char, px: f32) -> f32;
@@ -13,7 +13,7 @@ pub trait TextMetrics: Send + Sync {
         if monospace_advance(font, px).is_some() {
             return 0.0;
         }
-        crate::kerning::kern(font.face_at(px), font.lookup_glyph_index(left), font.lookup_glyph_index(right), px)
+        font.kern(left, right, px)
     }
 }
 
@@ -29,7 +29,7 @@ impl TextMetrics for FontMetrics {
             return 0.0;
         }
         if draws_itself(font, ch) {
-            let natural = font.metrics(ch, px).advance_width;
+            let natural = font.advance(ch, px);
             return match (monospace_advance(font, px), grid_advance(font, px)) {
                 (Some(cell), Some(grid)) => on_grid(natural, cell, grid),
                 _ => natural,
@@ -42,7 +42,7 @@ impl TextMetrics for FontMetrics {
     }
 
     fn line(&self, font: &Font, px: f32) -> LineMetrics {
-        font.face_at(px).horizontal_line_metrics(px).expect("font has horizontal metrics")
+        font.primary().line_metrics(px)
     }
 }
 
@@ -56,12 +56,11 @@ pub fn grid_advance(font: &Font, px: f32) -> Option<f32> {
 }
 
 pub fn monospace_advance(font: &Font, px: f32) -> Option<f32> {
-    let narrow = font.metrics('i', px).advance_width;
-    (narrow > 0.0 && narrow == font.metrics('M', px).advance_width).then_some(narrow)
+    font.cell_advance(px)
 }
 
 pub fn draws_itself(font: &Font, ch: char) -> bool {
-    font.lookup_glyph_index(ch) != 0 || (ch.is_whitespace() && font.fallback_for(ch).is_none())
+    font.glyph_index(ch) != 0 || (ch.is_whitespace() && font.fallback_for(ch).is_none())
 }
 
 pub fn columns(ch: char) -> usize {
@@ -70,12 +69,12 @@ pub fn columns(ch: char) -> usize {
 
 fn natural_fallback_advance(font: &Font, ch: char, px: f32) -> f32 {
     if let Some(face) = font.fallback_for(ch) {
-        return face.metrics(ch, px).advance_width;
+        return face.advance(ch, px, px);
     }
-    system_fonts::advance(ch, px).unwrap_or_else(|| if columns(ch) == 0 { 0.0 } else { font.metrics(ch, px).advance_width })
+    system_fonts::advance(ch, px).unwrap_or_else(|| if columns(ch) == 0 { 0.0 } else { font.advance(ch, px) })
 }
 
-type AdvanceKey = (usize, char, u32);
+type AdvanceKey = (u64, char, u32);
 
 std::thread_local! {
     static ADVANCE_CACHE: std::cell::RefCell<std::collections::HashMap<AdvanceKey, f32>> =
@@ -111,7 +110,7 @@ pub fn advance_at(font: &Font, text: &str, ch: char, offset: usize, end: usize, 
     char_advance(font, ch, offset, px, marks) + kern_after(font, ch, next, px)
 }
 
-type KernKey = (usize, char, char, u32);
+type KernKey = (u64, char, char, u32);
 
 std::thread_local! {
     static KERN_CACHE: std::cell::RefCell<std::collections::HashMap<KernKey, f32>> =

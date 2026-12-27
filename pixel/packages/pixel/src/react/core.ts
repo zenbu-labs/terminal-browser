@@ -288,6 +288,7 @@ export interface PixelRoot {
   startProfile(): void;
   stopProfile(): Promise<string | null>;
   setRender(settings: RenderSettings): void;
+  setDisplayScale(scale: number | null): void;
   setLogFile(path: string | null): void;
   setFocusClick(enabled: boolean): void;
   setUnfocusedHover(enabled: boolean | null): void;
@@ -1044,6 +1045,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         });
         stopRecording();
       });
+    },
+    setDisplayScale(scale: number | null) {
+      bridge.push(APP_VIEW, { op: "setDisplayScale", scale });
     },
     setRender(settings: RenderSettings) {
       // The browser should not bother producing frames the engine would only drop.

@@ -1,124 +1,90 @@
-use std::borrow::Cow;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use skrifa::instance::Location;
+use skrifa::raw::TableProvider;
+use skrifa::raw::tables::gpos::{PairPos, PositionSubtables, ValueRecord};
+use skrifa::raw::tables::kern::SubtableKind;
+use skrifa::raw::tables::layout::DeviceOrVariationIndex;
+use skrifa::raw::tables::variations::DeltaSetIndex;
+use skrifa::{FontRef, GlyphId, Tag};
 
-use ttf_parser::gpos::{Device, PairAdjustment, PositioningSubtable, ValueRecord};
-use ttf_parser::{GlyphId, Tag};
+const KERN: Tag = Tag::new(b"kern");
 
-struct Pairs {
-    data: Cow<'static, [u8]>,
-    index: u32,
-    axes: Vec<(Tag, f32)>,
-    lookups: Vec<u16>,
-    units_per_em: f32,
-    found: Mutex<HashMap<(u16, u16), i16>>,
+pub enum Kerning {
+    None,
+    Lookups(Vec<u16>),
+    Table,
 }
 
-static FONTS: Mutex<Option<HashMap<usize, Option<Arc<Pairs>>>>> = Mutex::new(None);
-
-const KERN: Tag = Tag::from_bytes(b"kern");
-
-pub fn remember(bytes: &[u8], font: &fontdue::Font) {
-    insert(font, || pairs_in(Cow::Owned(bytes.to_vec()), 0, Vec::new()));
-}
-
-pub fn remember_instance(bytes: &'static [u8], index: u32, axes: Vec<(Tag, f32)>, font: &fontdue::Font) {
-    insert(font, || pairs_in(Cow::Borrowed(bytes), index, axes));
-}
-
-fn insert(font: &fontdue::Font, pairs: impl FnOnce() -> Option<Arc<Pairs>>) {
-    let mut fonts = FONTS.lock().unwrap();
-    fonts.get_or_insert_with(HashMap::new).entry(font.file_hash()).or_insert_with(pairs);
-}
-
-fn pairs_in(data: Cow<'static, [u8]>, index: u32, axes: Vec<(Tag, f32)>) -> Option<Arc<Pairs>> {
-    let face = ttf_parser::Face::parse(&data, index).ok()?;
-    let mut lookups: Vec<u16> = face
-        .tables()
-        .gpos
-        .map(|gpos| gpos.features.into_iter().filter(|feature| feature.tag == KERN).flat_map(|feature| feature.lookup_indices.into_iter()).collect())
-        .unwrap_or_default();
-    lookups.sort_unstable();
-    lookups.dedup();
-    if lookups.is_empty() && face.tables().kern.is_none() {
-        return None;
-    }
-    let units_per_em = f32::from(face.units_per_em());
-    Some(Arc::new(Pairs { data, index, axes, lookups, units_per_em, found: Mutex::new(HashMap::new()) }))
-}
-
-pub fn kern(font: &fontdue::Font, left: u16, right: u16, px: f32) -> f32 {
-    if left == 0 || right == 0 {
-        return 0.0;
-    }
-    let pairs = {
-        let fonts = FONTS.lock().unwrap();
-        match fonts.as_ref().and_then(|fonts| fonts.get(&font.file_hash())) {
-            Some(Some(pairs)) => pairs.clone(),
-            _ => return 0.0,
+impl Kerning {
+    pub fn of(font: &FontRef<'_>) -> Self {
+        let mut lookups = lookups(font).unwrap_or_default();
+        lookups.sort_unstable();
+        lookups.dedup();
+        match lookups.is_empty() {
+            false => Self::Lookups(lookups),
+            true if font.kern().is_ok() => Self::Table,
+            true => Self::None,
         }
-    };
-    let units = pairs.units(left, right);
-    f32::from(units) * px / pairs.units_per_em
-}
-
-impl Pairs {
-    fn units(&self, left: u16, right: u16) -> i16 {
-        if let Some(&units) = self.found.lock().unwrap().get(&(left, right)) {
-            return units;
-        }
-        let units = self.look_up(GlyphId(left), GlyphId(right));
-        self.found.lock().unwrap().insert((left, right), units);
-        units
     }
 
-    fn look_up(&self, left: GlyphId, right: GlyphId) -> i16 {
-        let Ok(mut face) = ttf_parser::Face::parse(&self.data, self.index) else { return 0 };
-        for &(axis, value) in &self.axes {
-            face.set_variation(axis, value);
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub fn between(&self, font: &FontRef<'_>, location: &Location, left: GlyphId, right: GlyphId) -> f32 {
+        match self {
+            Self::None => 0.0,
+            Self::Lookups(lookups) => lookups.iter().filter_map(|&index| lookup(font, location, index, left, right)).sum(),
+            Self::Table => table(font, left, right).unwrap_or(0) as f32,
         }
-        if let Some(gpos) = face.tables().gpos {
-            let mut total = 0i16;
-            for &index in &self.lookups {
-                let Some(lookup) = gpos.lookups.get(index) else { continue };
-                for subtable in lookup.subtables.into_iter::<PositioningSubtable<'_>>() {
-                    let PositioningSubtable::Pair(pair) = subtable else { continue };
-                    if let Some(units) = pair_adjustment(&face, &pair, left, right) {
-                        total = total.saturating_add(units);
-                        break;
-                    }
-                }
-            }
-            if !self.lookups.is_empty() {
-                return total;
-            }
-        }
-        face.tables()
-            .kern
-            .and_then(|kern| kern.subtables.into_iter().filter(|table| table.horizontal && !table.variable).find_map(|table| table.glyphs_kerning(left, right)))
-            .unwrap_or(0)
     }
 }
 
-fn pair_adjustment(face: &ttf_parser::Face<'_>, pair: &PairAdjustment<'_>, left: GlyphId, right: GlyphId) -> Option<i16> {
+fn lookups(font: &FontRef<'_>) -> Option<Vec<u16>> {
+    let features = font.gpos().ok()?.feature_list().ok()?;
+    let kern = features.feature_records().iter().filter(|record| record.feature_tag() == KERN);
+    Some(kern.filter_map(|record| record.feature(features.offset_data()).ok()).flat_map(|feature| feature.lookup_list_indices().iter().map(|index| index.get())).collect())
+}
+
+fn lookup(font: &FontRef<'_>, location: &Location, index: u16, left: GlyphId, right: GlyphId) -> Option<f32> {
+    let lookup = font.gpos().ok()?.lookup_list().ok()?.lookups().get(usize::from(index)).ok()?;
+    let PositionSubtables::Pair(pairs) = lookup.subtables().ok()? else { return None };
+    pairs.iter().flatten().find_map(|pair| adjustment(font, location, &pair, left, right))
+}
+
+fn adjustment(font: &FontRef<'_>, location: &Location, pair: &PairPos<'_>, left: GlyphId, right: GlyphId) -> Option<f32> {
     match pair {
-        PairAdjustment::Format1 { coverage, sets } => {
-            let index = coverage.get(left)?;
-            sets.get(index)?.get(right).map(|(first, _)| x_advance(face, &first))
+        PairPos::Format1(pair) => {
+            let index = pair.coverage().ok()?.get(left)?;
+            let set = pair.pair_sets().get(index as usize).ok()?;
+            let record = set.find_pair_value_record(right.try_into().ok()?)?;
+            Some(x_advance(font, location, record.value_record1()))
         }
-        PairAdjustment::Format2 { coverage, classes, matrix } => {
-            coverage.get(left)?;
-            matrix.get((classes.0.get(left), classes.1.get(right))).map(|(first, _)| x_advance(face, &first))
+        PairPos::Format2(pair) => {
+            pair.coverage().ok()?.get(left)?;
+            let (first, second) = (pair.class_def1().ok()?.get(left), pair.class_def2().ok()?.get(right));
+            let [first, _] = pair.class_value_records().get(first.try_into().ok()?, second.try_into().ok()?)?;
+            Some(x_advance(font, location, &first))
         }
+        _ => None,
     }
 }
 
-fn x_advance(face: &ttf_parser::Face<'_>, value: &ValueRecord<'_>) -> i16 {
-    let delta = match value.x_advance_device {
-        Some(Device::Variation(at)) => face.tables().gdef.and_then(|gdef| gdef.glyph_variation_delta(at.outer_index, at.inner_index, face.variation_coordinates())),
-        _ => None,
+fn x_advance(font: &FontRef<'_>, location: &Location, value: &ValueRecord<'_>) -> f32 {
+    let delta = || {
+        let Ok(DeviceOrVariationIndex::VariationIndex(at)) = value.x_advance_device()? else { return None };
+        let store = font.gdef().ok()?.item_var_store()?.ok()?;
+        store.compute_delta(DeltaSetIndex { outer: at.delta_set_outer_index(), inner: at.delta_set_inner_index() }, location.coords())
     };
-    (f32::from(value.x_advance) + delta.unwrap_or(0.0)).round() as i16
+    f32::from(value.x_advance().unwrap_or(0)) + delta().map_or(0.0, |delta| delta.to_f64() as f32)
+}
+
+fn table(font: &FontRef<'_>, left: GlyphId, right: GlyphId) -> Option<i32> {
+    font.kern().ok()?.subtables().flatten().filter(|table| table.is_horizontal() && !table.is_variable()).find_map(|table| match table.kind().ok()? {
+        SubtableKind::Format0(pairs) => pairs.kerning(left, right),
+        SubtableKind::Format2(classes) => classes.kerning(left, right),
+        SubtableKind::Format3(classes) => classes.kerning(left, right),
+        SubtableKind::Format1(_) => None,
+    })
 }
 
 #[cfg(test)]
@@ -126,10 +92,8 @@ mod tests {
     use crate::fonts::Font;
     use crate::text_metrics::measure_text;
 
-    fn font(bytes: &[u8]) -> Font {
-        let face = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
-        super::remember(bytes, &face);
-        Font::single(face)
+    fn font(bytes: &'static [u8]) -> Font {
+        Font::single(crate::face::FontFace::parse(bytes).unwrap())
     }
 
     #[test]

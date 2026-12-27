@@ -3,6 +3,7 @@ const { createRoot, Box, Text, useRect } = require("../../../dist/index.js");
 
 const h = React.createElement;
 const widths = {};
+const fontSize = Number(process.env.TEXT_PX) || undefined;
 
 const root = createRoot({
   onKey(event) {
@@ -27,7 +28,7 @@ function Measured({ id, style, children }) {
 function App() {
   return h(
     Box,
-    { style: { width: "100%", height: "100%", padding: 16, gap: 10, background: "#0c0c0c", color: "#e6e6e6", fontFamily: "system-ui", flexDirection: "column", alignItems: "start" } },
+    { style: { width: "100%", height: "100%", padding: 16, gap: 10, background: "#0c0c0c", color: "#e6e6e6", fontFamily: "system-ui", fontSize, flexDirection: "column", alignItems: "start" } },
     h(Measured, { id: "heading", style: { fontSize: 46, fontWeight: 700 } }, "Where the frames go missing"),
     h(Measured, { id: "regular" }, "Go ahead and merge it. I've told the agent to rebase onto main after it lands."),
     h(Measured, { id: "bold", style: { fontWeight: 700 } }, "Go ahead and merge it. I've told the agent to rebase onto main after it lands."),

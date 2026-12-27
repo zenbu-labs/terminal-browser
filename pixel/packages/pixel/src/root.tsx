@@ -20,7 +20,7 @@ import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
 import { zoomPagesByHost } from "./web/client";
-import { PageScaler, displayHz, electronDisplays, hostDisplayScale } from "./scale";
+import { PageScaler, displayHz, electronDisplays, hostDisplayScale, knownDisplayScale } from "./scale";
 import { detect } from "./terminal";
 import { terminalWindowBounds } from "./terminal-window";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
@@ -113,6 +113,11 @@ export function createRoot(options: RootOptions = {}): Root {
   const ownsTerminal = tty != null && !embed && !stream;
   const resume = createResumeReporter(ownsTerminal ? resumeToken : undefined, launcher, (body) => engineRoot.reportResume(body));
 
+  let scaleIsKnown = false;
+  const followDisplay = () => {
+    if (scaleIsKnown && scaler) engineRoot.setDisplayScale(scaler.displayScale);
+  };
+
   const terminalResized = () => engineRoot.nudgeResize();
 
   const shutdown = (code: number, keepResume = false) => {
@@ -170,6 +175,7 @@ export function createRoot(options: RootOptions = {}): Root {
     onVisible: (visible) => options.onVisible?.(visible),
     onResize: (size) => {
       const ratio = scaler?.resized(engineRoot.info) ?? null;
+      if (ratio != null) followDisplay();
       if (registry) {
         if (ratio != null) zoomPages(registry, ratio, scaler!.pageZoom);
         registry.queryLayout();
@@ -201,6 +207,8 @@ export function createRoot(options: RootOptions = {}): Root {
   const displayScale = options.pageScale ?? terminalScale;
   scaler = new PageScaler(electronDisplays, displayScale, terminalScale);
   scaler.resized(engineRoot.info);
+  scaleIsKnown = !stream && knownDisplayScale(terminal, env) != null;
+  followDisplay();
 
   const quit = (entry: ViewEntry | null) => {
     if (options.onQuit) options.onQuit((entry?.handle as WebViewHandle | null) ?? null);
@@ -218,7 +226,9 @@ export function createRoot(options: RootOptions = {}): Root {
   if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
     void terminalWindowBounds().then((bounds) => {
       const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
-      if (ratio != null) zoomPages(views, ratio, scaler!.pageZoom);
+      if (ratio == null) return;
+      followDisplay();
+      zoomPages(views, ratio, scaler!.pageZoom);
     });
   }
 

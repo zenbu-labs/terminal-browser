@@ -318,7 +318,7 @@ pub(crate) struct Resolved {
     pub weight: u16,
     pub italic: bool,
     pub font: usize,
-    pub font_id: usize,
+    pub font_id: u64,
     pub selectable: bool,
     pub selection_color: Color,
     pub hit_testable: bool,
@@ -650,7 +650,7 @@ pub(crate) const DEFAULT_RESOLVED: Resolved = Resolved {
     weight: crate::fonts::REGULAR,
     italic: false,
     font: 0,
-    font_id: usize::MAX,
+    font_id: u64::MAX,
     selectable: true,
     selection_color: DEFAULT_SELECTION_COLOR,
     hit_testable: true,
@@ -2343,7 +2343,7 @@ impl Tree {
         let families = node.style.font_family.unwrap_or(inherited.families);
         let weight = node.style.font_weight.unwrap_or(inherited.weight);
         let italic = node.style.font_italic.unwrap_or(inherited.italic);
-        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != usize::MAX {
+        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != u64::MAX {
             inherited.font
         } else {
             registry.resolve(families, weight, italic)

@@ -62,6 +62,7 @@ export function createRoot(options: CoreRootOptions): CoreRoot {
     },
     hostedPlatform,
   );
+  if (options.displayScale) root.setDisplayScale(options.displayScale);
   const views = new ViewRegistry(root, displayScale, false, { quit: () => {} });
   registry = views;
   return {

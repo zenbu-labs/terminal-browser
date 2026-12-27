@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
 const { installedBinding, setBinding } = require("../dist/react/binding.js");
-const { PageScaler, hostDisplayScale, electronDisplays, displayHz } = require("../dist/scale.js");
+const { PageScaler, hostDisplayScale, knownDisplayScale, electronDisplays, displayHz } = require("../dist/scale.js");
 
 function pane(width, height, cellWidth, cellHeight, basePx) {
   return { width, height, cellWidth, cellHeight, basePx };
@@ -128,4 +128,17 @@ test("Linux display rates use the current mode, preferring the primary X11 outpu
   assert.equal(waylandHz(modes.join("\n")), 119.98);
   assert.equal(x11Hz(""), undefined);
   assert.equal(waylandHz(""), undefined);
+});
+
+test("text follows the display's own scale when the terminal is on this machine", () => {
+  assert.equal(knownDisplayScale(null, {}, desk([LAPTOP], { x: 10, y: 10 })), 2);
+  assert.equal(knownDisplayScale(null, {}, desk([LAPTOP, MONITOR], { x: 2000, y: 100 })), 1);
+  assert.equal(knownDisplayScale({ reportsCssPixels: true }, {}, desk([LAPTOP], { x: 10, y: 10 })), 1);
+});
+
+test("the display's scale is unknown over ssh and without displays, unless it is set", () => {
+  const displays = desk([LAPTOP], { x: 10, y: 10 });
+  assert.equal(knownDisplayScale(null, { SSH_CONNECTION: "a 1 b 2" }, displays), null);
+  assert.equal(knownDisplayScale(null, {}, { ...displays, scaleFactors: () => [] }), null);
+  assert.equal(knownDisplayScale(null, { SSH_CONNECTION: "a 1 b 2", PIXEL_DISPLAY_SCALE: "2" }, displays), 2);
 });

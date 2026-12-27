@@ -66,6 +66,18 @@ export function hostDisplayScale(
   return displays.cursorScale();
 }
 
+const REMOTE = ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"];
+
+export function knownDisplayScale(
+  terminal: Terminal | null,
+  env: NodeJS.ProcessEnv,
+  displays: Displays = electronDisplays,
+): number | null {
+  if (Number(env.PIXEL_DISPLAY_SCALE) > 0 || terminal?.reportsCssPixels) return hostDisplayScale(terminal, env, displays);
+  if (REMOTE.some((name) => env[name]) || displays.scaleFactors().length === 0) return null;
+  return hostDisplayScale(terminal, env, displays);
+}
+
 type PaneSize = Pick<EngineInfo, "width" | "height" | "basePx" | "cellWidth" | "cellHeight">;
 
 export class PageScaler {
@@ -78,6 +90,10 @@ export class PageScaler {
     shownAt = createdAt,
   ) {
     this.scale = shownAt;
+  }
+
+  get displayScale(): number {
+    return this.scale;
   }
 
   get pageZoom(): number {

@@ -16,12 +16,7 @@ allow = [
 ]
 
 [advisories]
-ignore = [
-    # ttf-parser (via fontdue) is unmaintained, not vulnerable. It only ever
-    # parses our own bundled font, and fontdue is interim scaffolding until we
-    # adopt a full text stack (swash/cosmic-text or fontations/skrifa).
-    "RUSTSEC-2026-0192",
-]
+ignore = []
 
 [bans]
 multiple-versions = "warn"

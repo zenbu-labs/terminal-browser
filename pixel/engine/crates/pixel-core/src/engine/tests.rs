@@ -61,7 +61,7 @@ pub(super) fn engine() -> Engine {
 }
 
 fn engine_on(backend: Box<dyn Backend>) -> Engine {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1029,7 +1029,7 @@ fn copies(events: &[EngineEvent]) -> Vec<Copied> {
 
 #[test]
 fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the_clipboard_is_written() {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1075,7 +1075,7 @@ fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the
 }
 
 fn copy_engine() -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),

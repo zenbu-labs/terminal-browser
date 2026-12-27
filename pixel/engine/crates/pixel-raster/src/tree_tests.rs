@@ -8,7 +8,7 @@ static FONT_BYTES: &[u8] =
     include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 fn font() -> pixel_core::fonts::Font {
-    pixel_core::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+    pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(FONT_BYTES).unwrap())
 }
 
 fn tree_of(window: (f32, f32), children: Vec<Desc>) -> Tree {

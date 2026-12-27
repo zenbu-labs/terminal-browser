@@ -414,7 +414,7 @@ impl Recorder<'_> {
         let px = node.resolved.px;
         let font_index = node.resolved.font.min(fonts.len() - 1);
         let font = &fonts[font_index];
-        let Some(line_metrics) = font.horizontal_line_metrics(px) else { return };
+        let line_metrics = font.horizontal_line_metrics(px);
         let color = match (hovered, node.style.hover_color) {
             (true, Some(c)) => c,
             _ => node.resolved.color,
@@ -658,7 +658,7 @@ impl<'a> TextRuns<'a> {
         let text = node.text.as_deref()?;
         let font_index = node.resolved.font.min(fonts.len().checked_sub(1)?);
         let px = node.resolved.px;
-        let ascent = fonts[font_index].horizontal_line_metrics(px)?.ascent;
+        let ascent = fonts[font_index].horizontal_line_metrics(px).ascent;
         let marks = node.marks();
         let room = tree
             .taffy

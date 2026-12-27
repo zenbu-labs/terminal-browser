@@ -2,10 +2,10 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use crate::optical::OpticalFace;
+use crate::face::{FontFace, LineMetrics, Metrics};
 use crate::text_metrics::{FontMetrics, TextMetrics};
 
-pub type Face = Arc<fontdue::Font>;
+pub type Face = Arc<FontFace>;
 
 pub const REGULAR: u16 = 400;
 pub const BOLD: u16 = 700;
@@ -14,7 +14,6 @@ const BOLD_THRESHOLD: u16 = 600;
 #[derive(Clone)]
 pub struct Font {
     faces: Vec<Face>,
-    optical: Option<Arc<OpticalFace>>,
     pixels_per_point: f32,
     id: usize,
     pub synthetic_bold: bool,
@@ -32,58 +31,53 @@ fn next_id() -> usize {
 }
 
 impl Font {
-    pub fn single(face: fontdue::Font) -> Font {
-        Font { faces: vec![Arc::new(face)], optical: None, pixels_per_point: 1.0, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
+    pub fn single(face: FontFace) -> Font {
+        Font { faces: vec![Arc::new(face)], pixels_per_point: 1.0, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
     }
 
-    pub fn primary(&self) -> &fontdue::Font {
+    pub fn primary(&self) -> &FontFace {
         &self.faces[0]
     }
 
-    pub fn face_at(&self, px: f32) -> &fontdue::Font {
-        self.optical.as_ref().and_then(|optical| optical.at_points(px / self.pixels_per_point)).unwrap_or_else(|| self.primary())
+    fn points(&self, px: f32) -> f32 {
+        px / self.pixels_per_point
     }
 
-    fn tracking(&self, px: f32) -> f32 {
-        self.optical.as_ref().map_or(0.0, |optical| optical.tracking(px, px / self.pixels_per_point))
+    pub fn fallback_for(&self, ch: char) -> Option<&FontFace> {
+        self.faces[1..].iter().map(|face| face.as_ref()).find(|face| face.glyph_index(ch) != 0)
     }
 
-    pub fn fallback_for(&self, ch: char) -> Option<&fontdue::Font> {
-        self.faces[1..].iter().map(|face| face.as_ref()).find(|face| face.lookup_glyph_index(ch) != 0)
-    }
-
-    pub fn id(&self) -> usize {
-        self.id * 2 + usize::from(self.optical.is_some() && self.pixels_per_point > 1.0)
+    pub fn id(&self) -> u64 {
+        let scale = if self.primary().follows_size() { self.pixels_per_point.to_bits() } else { 0 };
+        (self.id as u64) << 32 | u64::from(scale)
     }
 
     pub fn variant(&self, bold: bool, italic: bool) -> usize {
         self.variants[usize::from(bold) | usize::from(italic) << 1]
     }
 
-    pub fn metrics(&self, ch: char, px: f32) -> fontdue::Metrics {
-        let mut metrics = self.face_at(px).metrics(ch, px);
-        metrics.advance_width += self.tracking(px);
-        metrics
+    pub fn advance(&self, ch: char, px: f32) -> f32 {
+        self.primary().advance(ch, px, self.points(px))
     }
 
-    pub fn rasterize_shifted(&self, ch: char, px: f32, shift: f32) -> Option<(fontdue::Metrics, Vec<u8>)> {
-        let (mut metrics, pixels) = self.optical.as_ref()?.rasterize_shifted(ch, px, px / self.pixels_per_point, shift)?;
-        metrics.advance_width += self.tracking(px);
-        Some((metrics, pixels))
+    pub fn cell_advance(&self, px: f32) -> Option<f32> {
+        self.primary().cell_advance(px, self.points(px))
     }
 
-    pub fn rasterize(&self, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
-        let (mut metrics, pixels) = self.face_at(px).rasterize(ch, px);
-        metrics.advance_width += self.tracking(px);
-        (metrics, pixels)
+    pub fn kern(&self, left: char, right: char, px: f32) -> f32 {
+        self.primary().kern(left, right, px, self.points(px))
     }
 
-    pub fn lookup_glyph_index(&self, ch: char) -> u16 {
-        self.primary().lookup_glyph_index(ch)
+    pub fn rasterize(&self, ch: char, px: f32, zoom: f32, shift: f32) -> (Metrics, Vec<u8>) {
+        self.primary().rasterize(ch, px * zoom, self.points(px), shift)
     }
 
-    pub fn horizontal_line_metrics(&self, px: f32) -> Option<fontdue::LineMetrics> {
-        Some(self.metrics.line(self, px))
+    pub fn glyph_index(&self, ch: char) -> u32 {
+        self.primary().glyph_index(ch)
+    }
+
+    pub fn horizontal_line_metrics(&self, px: f32) -> LineMetrics {
+        self.metrics.line(self, px)
     }
 
     pub fn text_metrics(&self) -> &dyn TextMetrics {
@@ -97,7 +91,6 @@ struct Registered {
     italic: bool,
     source: String,
     face: Face,
-    optical: Option<Arc<OpticalFace>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -124,7 +117,7 @@ pub const SANS_SERIF: &str = "sans-serif";
 const GENERIC_ALIASES: [(&str, &str); 2] = [("system-ui", SANS_SERIF), ("ui-monospace", MONOSPACE)];
 
 impl FontRegistry {
-    pub fn new(monospace: fontdue::Font, sans_serif: fontdue::Font) -> Self {
+    pub fn new(monospace: impl Into<Face>, sans_serif: impl Into<Face>) -> Self {
         let mut registry = Self { faces: Vec::new(), family_lists: Vec::new(), family_ids: HashMap::new(), stacks: Vec::new(), interned: HashMap::new(), metrics: Arc::new(FontMetrics), pixels_per_point: 1.0 };
         registry.add_face(MONOSPACE, REGULAR, false, monospace, "bundled:monospace");
         registry.add_face(SANS_SERIF, REGULAR, false, sans_serif, "bundled:sans-serif");
@@ -133,22 +126,12 @@ impl FontRegistry {
         registry
     }
 
-    pub fn add_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) -> bool {
+    pub fn add_face(&mut self, family: &str, weight: u16, italic: bool, face: impl Into<Face>, source: &str) -> bool {
         let family = normalize(family);
         if self.faces.iter().any(|r| r.family == family && r.weight == weight && r.italic == italic && r.source == source) {
             return false;
         }
-        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: Arc::new(face), optical: None });
-        self.rebuild();
-        true
-    }
-
-    pub fn add_optical_face(&mut self, family: &str, weight: u16, italic: bool, optical: Arc<OpticalFace>, body: Face, source: &str) -> bool {
-        let family = normalize(family);
-        if self.faces.iter().any(|r| r.family == family && r.weight == weight && r.italic == italic && r.source == source) {
-            return false;
-        }
-        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: body, optical: Some(optical) });
+        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: face.into() });
         self.rebuild();
         true
     }
@@ -217,7 +200,6 @@ impl FontRegistry {
         let primary = picked.first().copied();
         Font {
             faces: picked.iter().map(|r| r.face.clone()).collect(),
-            optical: primary.and_then(|r| r.optical.clone()),
             pixels_per_point: self.pixels_per_point,
             id: next_id(),
             synthetic_bold: weight >= BOLD_THRESHOLD && primary.is_some_and(|r| r.weight < BOLD_THRESHOLD),
@@ -241,7 +223,7 @@ impl FontRegistry {
 #[cfg(test)]
 impl FontRegistry {
     pub fn bundled() -> Self {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| FontFace::parse(bytes).unwrap();
         Self::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -283,8 +265,8 @@ mod tests {
     const MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     const SANS: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 
-    fn face(bytes: &[u8]) -> fontdue::Font {
-        fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap()
+    fn face(bytes: &'static [u8]) -> FontFace {
+        FontFace::parse(bytes).unwrap()
     }
 
     fn registry() -> FontRegistry {
@@ -379,9 +361,7 @@ mod scale_tests {
     fn returning_to_a_scale_returns_to_the_ids_it_had() {
         const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
         let mut fonts = FontRegistry::bundled();
-        let optical = Arc::new(OpticalFace::new(INTER, 0, 400).unwrap());
-        let body = Arc::new(optical.body().unwrap().clone());
-        fonts.add_optical_face(SANS_SERIF, REGULAR, false, optical, body, "system:sans-serif");
+        fonts.add_face(SANS_SERIF, REGULAR, false, FontFace::system(INTER, REGULAR).unwrap(), "system:sans-serif");
         let families = fonts.families(&[SANS_SERIF.to_string()]);
         let sans = fonts.resolve(families, REGULAR, false);
         let ids = |fonts: &FontRegistry| (fonts[0].id(), fonts[sans].id());

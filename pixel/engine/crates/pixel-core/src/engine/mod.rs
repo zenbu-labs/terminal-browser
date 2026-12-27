@@ -310,6 +310,7 @@ pub struct Engine {
     cell_metrics_font: usize,
     pub cell: (u32, u32),
     pub base_px: f32,
+    display_scale: Option<f32>,
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
@@ -406,7 +407,7 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
-        fonts.set_pixels_per_point(crate::optical::pixels_per_point(base_px));
+        fonts.set_pixels_per_point(likely_display_scale(base_px));
         logging::info(
             "engine",
             format!(
@@ -421,6 +422,7 @@ impl Engine {
             cell_metrics_font: config.cell_metrics_font,
             cell,
             base_px,
+            display_scale: None,
             colors,
             device: info.device.clone(),
             cursor: None,
@@ -494,7 +496,7 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) {
+    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: crate::face::FontFace, source: &str) {
         if !self.fonts.add_face(family, weight, italic, face, source) {
             return;
         }
@@ -911,6 +913,21 @@ impl Engine {
         Ok(())
     }
 
+    pub fn set_display_scale(&mut self, scale: Option<f32>) {
+        self.display_scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0);
+        self.apply_text_scale();
+    }
+
+    fn apply_text_scale(&mut self) {
+        let scale = self.display_scale.unwrap_or_else(|| likely_display_scale(self.base_px));
+        if self.fonts.set_pixels_per_point(scale) {
+            for view in &mut self.comp.views {
+                view.tree.mark_layout();
+            }
+            self.comp.dirty = true;
+        }
+    }
+
     fn apply_metrics(&mut self, metrics: Metrics) {
         let Metrics { window, cell } = metrics;
         if window == self.comp.window && cell == self.cell {
@@ -939,14 +956,10 @@ impl Engine {
             format!("resize {}x{} cell {}x{}", window.0, window.1, cell.0, cell.1)
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
-        if self.fonts.set_pixels_per_point(crate::optical::pixels_per_point(base_px)) {
-            for view in &mut self.comp.views {
-                view.tree.mark_layout();
-            }
-        }
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;
+        self.apply_text_scale();
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
@@ -1146,11 +1159,12 @@ pub struct CopyPart {
     pub rects: Vec<PxRect>,
 }
 
+fn likely_display_scale(base_px: f32) -> f32 {
+    (base_px / 14.0).round().clamp(1.0, 2.0)
+}
+
 pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
-    let probe = font
-        .primary()
-        .horizontal_line_metrics(100.0)
-        .expect("font has horizontal metrics");
+    let probe = font.primary().line_metrics(100.0);
     (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
 }
 

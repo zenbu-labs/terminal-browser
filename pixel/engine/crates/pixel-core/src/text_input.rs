@@ -971,8 +971,7 @@ impl TextInput {
 }
 
 pub fn line_height(font: &crate::fonts::Font, px: f32) -> f32 {
-    font.horizontal_line_metrics(px)
-        .map_or(px, |m| m.new_line_size)
+    font.horizontal_line_metrics(px).new_line_size
 }
 
 pub fn offset_to_point(
@@ -1057,7 +1056,7 @@ mod tests {
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
     fn font() -> crate::fonts::Font {
-        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
     }
 
     fn input(text: &str, cursor: usize) -> TextInput {

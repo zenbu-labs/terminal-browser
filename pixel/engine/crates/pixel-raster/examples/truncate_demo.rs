@@ -91,7 +91,7 @@ fn scene(t: f32) -> Desc {
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "truncate.mp4".into());
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     let mut fonts = pixel_core::fonts::FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
