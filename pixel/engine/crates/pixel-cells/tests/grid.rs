@@ -255,13 +255,19 @@ fn wheel_scrolling_a_list_lets_the_terminal_move_its_rows() {
 }
 
 fn scrolled_list(tier: ColorTier) -> (String, String) {
+    scrolled(tier, None)
+}
+
+fn scrolled(tier: ColorTier, border: Option<Border>) -> (String, String) {
     let (mut engine, handle) = engine(12, 6, tier);
     let list = Desc {
         key: Some("list".into()),
         style: Style {
+            width: Dimension::Px(120.0),
             height: Dimension::Px(120.0),
             overflow: pixel_core::Overflow::Scroll,
             flex_direction: FlexDirection::Column,
+            border,
             ..Style::default()
         },
         children: (0..12).map(|i| text(&format!("row {i}"))).collect(),
@@ -292,9 +298,19 @@ fn a_scrollbar_fills_its_cells_so_no_gap_shows_between_rows() {
 }
 
 #[test]
-fn a_scrollbar_without_colors_is_drawn_with_a_glyph() {
-    let (shown, _) = scrolled_list(ColorTier::Mono);
-    assert!(shown.contains('▐'), "{shown}");
+fn a_scrollbar_with_few_colors_is_drawn_with_a_glyph() {
+    for tier in [ColorTier::Mono, ColorTier::Ansi16] {
+        let (shown, _) = scrolled_list(tier);
+        assert!(shown.contains('▐'), "{shown}");
+    }
+}
+
+#[test]
+fn a_scrollbar_leaves_the_border_of_its_list_whole() {
+    let (shown, _) = scrolled(ColorTier::TrueColor, Some(Border::hairline(FG)));
+    let rows: Vec<&str> = shown.lines().collect();
+    assert!(!shown.contains("row 0"), "the list scrolled: {shown}");
+    assert!(rows[1..5].iter().all(|row| row.starts_with('│') && row.ends_with('│')), "{shown}");
 }
 
 #[test]
