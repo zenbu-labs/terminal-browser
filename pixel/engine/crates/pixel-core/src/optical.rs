@@ -12,7 +12,7 @@ const SIZES: [f32; 8] = [12.0, 14.0, 17.0, 20.0, 24.0, 28.0, 36.0, 48.0];
 static PIXELS_PER_POINT: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 pub fn set_text_px(base_px: f32) {
-    let scale = (base_px / 14.0).round().max(1.0);
+    let scale = (base_px / 14.0).round().clamp(1.0, 2.0);
     PIXELS_PER_POINT.store(scale.to_bits(), Ordering::Relaxed);
 }
 
