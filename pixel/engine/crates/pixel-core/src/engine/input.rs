@@ -398,7 +398,8 @@ impl Engine {
         let caret = geometry.caret_rect(&text, &marks, cursor, &self.fonts);
         let margin = px * 1.1;
         let current = tree.scroll_state(scroller, crate::scroll::Axis::Y).map_or(0.0, |s| s.target);
-        if let Some(target) = area.target_to_reveal(caret, current, margin)
+        let max = tree.scroll_max(scroller, crate::scroll::Axis::Y);
+        if let Some(target) = area.target_to_reveal(caret, current, margin).map(|target| target.clamp(0.0, max))
             && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
         {
             state.reveal = false;
