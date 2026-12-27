@@ -266,23 +266,16 @@ impl Kitty {
         }
     }
 
-    pub fn close(&mut self, on_screen: bool) {
+    pub fn close(&mut self, on_screen: bool) -> Vec<u8> {
         if self.embedded {
             if self.transport == FrameTransport::Host {
                 self.payloads.remove_all();
-                return;
+                return Vec::new();
             }
-            let _ = self.io.out().write_all(&crate::kitty::kitty_delete_one(self.image_id));
-            let _ = self.io.out().flush();
-            return;
+            return crate::kitty::kitty_delete_one(self.image_id);
         }
         self.payloads.remove_all();
-        if !on_screen {
-            return;
-        }
-        let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
-        let _ = self.io.out().write_all(&delete);
-        let _ = self.io.out().flush();
+        if on_screen { crate::kitty::kitty_delete(self.image_id, self.wrapper) } else { Vec::new() }
     }
 
     fn probe_transport(&mut self, tty: &mut dyn Tty, env: &dyn Vars) -> io::Result<FrameTransport> {

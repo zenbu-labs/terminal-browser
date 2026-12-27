@@ -133,7 +133,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn close(&mut self, term: &mut Terminal) {
-        self.kitty.close(term.on_screen());
+        term.write_on_leave(&self.kitty.close(term.on_screen()));
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
@@ -310,7 +310,7 @@ impl Presenter for CellsPresenter {
 
     fn close(&mut self, term: &mut Terminal) {
         if term.on_screen() {
-            let _ = term.write(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+            term.write_on_leave(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
         }
     }
 
