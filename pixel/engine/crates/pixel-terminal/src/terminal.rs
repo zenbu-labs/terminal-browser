@@ -200,6 +200,7 @@ pub struct Terminal {
     kitty_keyboard: bool,
     pixel_mouse: bool,
     on_screen: bool,
+    on_leave: Vec<u8>,
     key_event_types: bool,
 }
 
@@ -470,12 +471,17 @@ impl Terminal {
             kitty_keyboard: false,
             pixel_mouse: false,
             on_screen: true,
+            on_leave: Vec::new(),
             key_event_types: false,
         }
     }
 
     pub fn on_screen(&self) -> bool {
         self.on_screen
+    }
+
+    pub fn write_on_leave(&mut self, bytes: &[u8]) {
+        self.on_leave.extend_from_slice(bytes);
     }
 
     pub fn enter_screen(&mut self) -> Vec<u8> {
@@ -1048,12 +1054,6 @@ impl Terminal {
         self.io.out().flush()
     }
 
-    fn restore_pointer_shape(&mut self) {
-        if self.pointer_shape_written {
-            let _ = self.io.out().write_all(b"\x1b]22;text\x1b\\");
-        }
-    }
-
     pub fn set_title(&mut self, text: &str) -> io::Result<()> {
         if self.hosted.is_some() {
             return self.host_send(crate::hosted::title(text));
@@ -1319,31 +1319,31 @@ impl Drop for Terminal {
         if let Some(slot) = self.resize_slot.take() {
             RESIZE_WAKE_FDS[slot].store(-1, std::sync::atomic::Ordering::Release);
         }
+        let mut out = std::mem::take(&mut self.on_leave);
+        if self.pointer_shape_written {
+            out.extend_from_slice(b"\x1b]22;text\x1b\\");
+        }
         if self.is_embedded() {
-            self.restore_pointer_shape();
-            let _ = self.io.out().flush();
+            let _ = self.write(&out);
             return;
         }
         if !self.kitty_keyboard {
-            let _ = self.io.out().write_all(b"\x1b[>4;0m");
+            out.extend_from_slice(b"\x1b[>4;0m");
         }
         if self.color_scheme_updates {
-            let _ = self.io.out().write_all(b"\x1b[?2031l");
+            out.extend_from_slice(b"\x1b[?2031l");
         }
         if self.paste_events {
-            let _ = self.io.out().write_all(b"\x1b[?5522l");
+            out.extend_from_slice(b"\x1b[?5522l");
         }
-        self.restore_pointer_shape();
         if self.status_written {
-            let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
+            out.extend_from_slice(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
         }
-        let _ = self.io.out().write_all(
-            b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h",
-        );
+        out.extend_from_slice(b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h");
         if self.on_screen {
-            let _ = self.io.out().write_all(b"\x1b[?1049l");
+            out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
         }
-        let _ = self.io.out().flush();
+        let _ = self.write(&out);
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
                 termios::tcsetattr(self.io.read_fd(), OptionalActions::Flush, saved)
