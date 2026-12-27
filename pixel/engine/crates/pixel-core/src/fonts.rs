@@ -53,7 +53,7 @@ impl Font {
     }
 
     pub fn id(&self) -> usize {
-        self.id
+        self.id * 2 + usize::from(self.optical.is_some() && self.pixels_per_point > 1.0)
     }
 
     pub fn variant(&self, bold: bool, italic: bool) -> usize {
@@ -163,7 +163,9 @@ impl FontRegistry {
             return false;
         }
         self.pixels_per_point = pixels_per_point;
-        self.rebuild();
+        for stack in &mut self.stacks {
+            stack.pixels_per_point = pixels_per_point;
+        }
         true
     }
 
@@ -366,5 +368,29 @@ mod tests {
         assert!(weight_preference(500, 400) < weight_preference(500, 600));
         assert!(weight_preference(300, 200) < weight_preference(300, 400));
         assert!(weight_preference(700, 800) < weight_preference(700, 600));
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn returning_to_a_scale_returns_to_the_ids_it_had() {
+        const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+        let mut fonts = FontRegistry::bundled();
+        let optical = Arc::new(OpticalFace::new(INTER, 0, 400).unwrap());
+        let body = Arc::new(optical.body().unwrap().clone());
+        fonts.add_optical_face(SANS_SERIF, REGULAR, false, optical, body, "system:sans-serif");
+        let families = fonts.families(&[SANS_SERIF.to_string()]);
+        let sans = fonts.resolve(families, REGULAR, false);
+        let ids = |fonts: &FontRegistry| (fonts[0].id(), fonts[sans].id());
+        let at_one = ids(&fonts);
+        assert!(fonts.set_pixels_per_point(2.0));
+        let at_two = ids(&fonts);
+        assert_eq!(at_one.0, at_two.0);
+        assert_ne!(at_one.1, at_two.1);
+        assert!(fonts.set_pixels_per_point(1.0));
+        assert_eq!(ids(&fonts), at_one);
     }
 }
