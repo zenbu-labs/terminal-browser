@@ -189,3 +189,59 @@ test("clicking the corner of a tab's close button closes the tab, and clicking t
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
 });
+
+test("with scrollable tabs, narrowing the window keeps the selected tab in view, and renaming a cut off tab scrolls to it", async ({ launch }) => {
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on", "tabs.fullUrl": "off" }));
+  const titles = ["alpha", "bravo", "charlie", "delta"];
+  const files = titles.map((title) => path.join(home, `${title}.html`));
+  titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [files[0]], { cols: 100, env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+  const inside = (title) => async () => {
+    const { width } = await term.pixels();
+    const node = screen.latest.nodes.find((candidate) => candidate.text === title);
+    return node && node.x >= 0 && node.x + node.w <= width - padding * 2;
+  };
+
+  try {
+    await expect(term).toHaveTitle("alpha", { timeout: 60000 });
+    for (let i = 1; i < files.length; i++) {
+      await term.press("ctrl+t");
+      await term.type(files[i]);
+      await term.press("Enter");
+      await expect(term).toHaveTitle(titles[i]);
+    }
+    await screen.settledNode("delta");
+    await term.resize(60, 30);
+    // fixme: placeholder copy
+    await until(inside("delta"), "the selected tab inside the narrowed window");
+
+    await term.wheel(-40, { col: 20, row: 0 });
+    // fixme: placeholder copy
+    await until(inside("alpha"), "the tab strip scrolled back to the first tab");
+    const alpha = await screen.settledNode("alpha");
+    const bravo = await screen.settledNode("bravo");
+    const charlieX = bravo.x + (bravo.x - alpha.x);
+    await term.click({ x: padding + charlieX - alpha.h, y: padding + alpha.y + alpha.h / 2 }, { button: "right" });
+    const rename = await screen.settledNode("Rename tab");
+    await term.click({ x: padding + rename.x + rename.w / 2, y: padding + rename.y + rename.h / 2 });
+    await screen.nodeGone("Rename tab");
+    await term.type("renamed");
+    // fixme: placeholder copy
+    await until(inside("renamed"), "the name being typed inside the window");
+    await term.press("Enter");
+    await screen.settledNode("renamed");
+    expect(await inside("renamed")()).toBe(true);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
