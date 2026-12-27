@@ -1048,6 +1048,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     },
     setDisplayScale(scale: number | null) {
       bridge.push(APP_VIEW, { op: "setDisplayScale", scale });
+      if (options.onLayout) askLayout(options.layoutIds?.());
+      bridge.flush();
     },
     setRender(settings: RenderSettings) {
       // The browser should not bother producing frames the engine would only drop.
