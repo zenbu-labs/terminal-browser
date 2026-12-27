@@ -366,12 +366,29 @@ impl ScenePainter<'_> {
             match bar.axis {
                 Axis::Y => {
                     let x = ((rect.x + rect.w / 2.0) / self.cell.0).floor() as i32 + self.origin.0;
-                    self.glyph_column(x, area.y0, area.y1.max(area.y0 + 1), '▐', *color);
+                    let y1 = area.y1.max(area.y0 + 1);
+                    if self.palette.tier == ColorTier::Mono {
+                        self.glyph_column(x, area.y0, y1, '▐', *color);
+                    } else {
+                        self.bar_column(x, area.y0, y1, *color);
+                    }
                 }
                 Axis::X => {
                     let y = ((rect.y + rect.h / 2.0) / self.cell.1).floor() as i32 + self.origin.1;
                     self.glyph_row(y, area.x0, area.x1.max(area.x0 + 1), '▄', *color);
                 }
+            }
+        }
+    }
+
+    fn bar_column(&mut self, x: i32, y0: i32, y1: i32, color: [u8; 4]) {
+        let area = Area { x0: x, y0, x1: x + 1, y1 }.intersect(self.clip());
+        for y in area.y0..area.y1 {
+            if let Some(i) = self.at(x, y) {
+                let filled = blend(color, self.grid.bg_rgb[i]);
+                self.grid.blank(i);
+                self.grid.bg_rgb[i] = filled;
+                self.grid.attrs[i] = 0;
             }
         }
     }
