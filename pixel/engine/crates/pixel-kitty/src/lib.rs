@@ -277,6 +277,10 @@ impl Kitty {
         self.payloads.remove_all();
         let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
         let _ = self.io.out().write_all(&delete);
+        if self.wrapper.relayed() {
+            // the other buffer of the relayed full presenter
+            let _ = self.io.out().write_all(&crate::kitty::kitty_delete(self.image_id ^ 1, self.wrapper));
+        }
         let _ = self.io.out().flush();
     }
 
@@ -810,7 +814,17 @@ fn frame_image_id(relayed: bool) -> u32 {
     if !relayed {
         return 1;
     }
-    crate::kitty::placeholder_image_id(std::process::id())
+    relayed_image_id(std::process::id())
+}
+
+/// The first of a relayed browser's two frame buffers; the second is `id ^ 1`.
+/// Seeding with an even number keeps each pair to itself: the seed `2 * pid`
+/// gives an id with the low bit clear, and its partner is the id of seed
+/// `2 * pid + 1`, which no other pid starts from. Seeding with the pid itself
+/// made the partner of one browser the first buffer of the browser whose pid
+/// is one more or less, and the two panes then overwrote each other's frames.
+fn relayed_image_id(pid: u32) -> u32 {
+    crate::kitty::placeholder_image_id(pid.wrapping_mul(2))
 }
 
 
@@ -956,6 +970,24 @@ fn nearest_shape_ghostty_macos_draws(shape: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn relayed_browsers_with_neighbouring_pids_share_no_frame_buffer() {
+        let buffers = |pid: u32| {
+            let id = relayed_image_id(pid);
+            [id, id ^ 1]
+        };
+        let mut seen = std::collections::HashMap::new();
+        for pid in 0..30_720 {
+            for id in buffers(pid) {
+                assert_eq!((id >> 8) & 0xffff, 0, "pid {pid}: {id} needs more than 256 colors");
+                assert!(id & 0xff >= 16, "pid {pid}: {id} uses an ANSI color");
+                if let Some(other) = seen.insert(id, pid) {
+                    panic!("pids {other} and {pid} both draw to image {id}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn probe_replies_span_only_the_reply() {
