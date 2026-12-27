@@ -265,6 +265,7 @@ impl Engine {
                 divider: self.comp.divider(),
                 overlay: &overlay,
                 relayout,
+                input: self.focused().map(|(view, id)| (view, id.to_bits())),
             };
             let bytes = crate::profiler::span("draw", || self.backend.present(frame))?;
             self.comp.dirty = false;

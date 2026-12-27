@@ -120,7 +120,7 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
 
 fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
     let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
-    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false };
+    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
     let mut pixels = shown.canvas.pixels.clone();

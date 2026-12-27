@@ -11,12 +11,17 @@ pub(crate) enum Placement {
 }
 
 pub(crate) const PLACEMENT_ID: u32 = 1;
+pub(crate) const TOP_Z: i32 = (1 << 29) + 2;
+
+pub(crate) fn below_text(z: i32) -> i32 {
+    z - TOP_Z - 1
+}
 
 impl Placement {
     fn keys(self) -> String {
         match self {
-            Placement::Cursor { z, offset: (0, 0) } => format!("p={PLACEMENT_ID},C=1,z={z}"),
-            Placement::Cursor { z, offset: (x, y) } => format!("p={PLACEMENT_ID},C=1,z={z},X={x},Y={y}"),
+            Placement::Cursor { z, offset: (0, 0) } => format!("p={PLACEMENT_ID},C=1,z={}", below_text(z)),
+            Placement::Cursor { z, offset: (x, y) } => format!("p={PLACEMENT_ID},C=1,z={},X={x},Y={y}", below_text(z)),
             Placement::Cells { cols, rows } => format!("U=1,c={cols},r={rows}"),
         }
     }
@@ -113,10 +118,7 @@ pub(crate) fn kitty_transmit_unplaced(image_id: u32, width: u32, height: u32, na
 }
 
 pub(crate) fn kitty_place_rows(image_id: u32, rows: Option<(u32, u32)>, offset: (u32, u32), z: i32, wrapper: Wrapper) -> Vec<u8> {
-    let mut keys = format!("a=p,i={image_id},p={PLACEMENT_ID},C=1");
-    if z != 0 {
-        keys.push_str(&format!(",z={z}"));
-    }
+    let mut keys = format!("a=p,i={image_id},p={PLACEMENT_ID},C=1,z={}", below_text(z));
     if let Some((y, h)) = rows {
         keys.push_str(&format!(",y={y},h={h}"));
     }
@@ -336,10 +338,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_image_sits_between_the_cell_backgrounds_and_the_text() {
+        for z in [0, 1, TOP_Z] {
+            assert!(below_text(z) < 0 && below_text(z) > i32::MIN / 2);
+        }
+        assert!(below_text(0) < below_text(1));
+    }
+
+    #[test]
     fn transmit_emits_single_chunk_for_small_images() {
         let out = kitty_transmit(1, 1, 1, &[0xff, 0x00, 0x00, 0xff]);
         let text = String::from_utf8(out).unwrap();
-        assert!(text.starts_with("\x1b_Ga=T,f=32,o=z,s=1,v=1,t=d,i=1,p=1,C=1,z=0,q=2,m=0;"));
+        assert!(text.starts_with(&format!("\x1b_Ga=T,f=32,o=z,s=1,v=1,t=d,i=1,p=1,C=1,z={},q=2,m=0;", below_text(0))));
         assert!(text.ends_with("\x1b\\"));
 
         let payload = text
@@ -441,7 +451,7 @@ mod tests {
             Wrapper::None,
         );
         let text = String::from_utf8(out).unwrap();
-        assert!(text.starts_with("\x1b_Ga=T,f=32,s=40,v=20,t=s,i=9,p=1,C=1,z=7,N=1,q=2;"));
+        assert!(text.starts_with(&format!("\x1b_Ga=T,f=32,s=40,v=20,t=s,i=9,p=1,C=1,z={},N=1,q=2;", below_text(7))));
         assert_eq!(
             kitty_delete_placement(9),
             b"\x1b_Ga=d,d=i,i=9,p=1,q=2\x1b\\"
