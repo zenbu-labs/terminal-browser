@@ -21,16 +21,16 @@ function Measured({ id, style, children }) {
   React.useEffect(() => {
     if (Object.values(widths).every((width) => width)) root.setTitle(`widths ${Object.entries(widths).map(([key, width]) => `${key}:${width}`).join(" ")}`);
   });
-  return h(Box, { ref, style: { alignSelf: "flex-start" } }, h(Text, { style: { wrap: false, ...style } }, children));
+  return h(Box, { ref }, h(Text, { style: { wrap: false, ...style } }, children));
 }
 
 function App() {
   return h(
     Box,
-    { style: { width: "100%", height: "100%", padding: 16, gap: 10, background: "#0c0c0c", color: "#e6e6e6", fontFamily: "system-ui", flexDirection: "column" } },
+    { style: { width: "100%", height: "100%", padding: 16, gap: 10, background: "#0c0c0c", color: "#e6e6e6", fontFamily: "system-ui", flexDirection: "column", alignItems: "start" } },
     h(Measured, { id: "heading", style: { fontSize: 46, fontWeight: 700 } }, "Where the frames go missing"),
     h(Measured, { id: "regular" }, "Go ahead and merge it. I've told the agent to rebase onto main after it lands."),
-    h(Measured, { id: "bold", style: { fontWeight: 700 } }, "Most likely spot: the window between the screen switching over"),
+    h(Measured, { id: "bold", style: { fontWeight: 700 } }, "Go ahead and merge it. I've told the agent to rebase onto main after it lands."),
     h(Measured, { id: "italic", style: { fontStyle: "italic" } }, "When it reports back, I'll review the diff and push the branch."),
   );
 }
