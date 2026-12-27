@@ -96,6 +96,14 @@ test("the app draws and quits cleanly", async ({ launch }) => {
   await verifyApp(launch, ["npm", "run", "dev"], app);
 }, { timeout: 120000 });
 
+test("the app draws its wordmark in half blocks without graphics", async ({ launch }) => {
+  const term = launch(["npm", "run", "dev"], { cwd: app, cols: 100, rows: 30, env: { PIXEL_RENDERER: "cells" }, timeout: 60000 });
+  await term.waitForText("ctrl+c to quit");
+  for (const row of ["▀            █", "█▀▀█ █ ▀▄ ▄▀ █▀▀█ █", "█  █ █  ▄▀▄  █▀▀▀ █", "█▀▀▀ ▀ ▀   ▀ ▀▀▀▀ ▀▀"]) await term.waitForText(row);
+  await term.press("ctrl+c");
+  await expect(term).toHaveExited({ code: 0 });
+}, { timeout: 120000 });
+
 test("the extracted app runs on its own Node without a browser", async ({ launch }) => {
   run("npm", ["run", "bundle"], app);
   const destination = path.join(work, "standalone app");
