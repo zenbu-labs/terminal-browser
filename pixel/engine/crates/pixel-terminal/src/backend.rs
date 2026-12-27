@@ -366,7 +366,7 @@ impl TerminalBackend {
 impl Backend for TerminalBackend {
     fn display_scales(&mut self) -> Vec<f32> {
         match self.first_scale.take() {
-            Some(first) => first.join().unwrap_or_default(),
+            Some(first) => first.join().unwrap_or_else(|_| self.display.get()),
             None => self.display.get(),
         }
     }

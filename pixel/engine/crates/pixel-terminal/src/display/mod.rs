@@ -1,3 +1,5 @@
+use pixel_core::backend::UNKNOWN_DISPLAY_SCALES;
+
 use crate::terminal::SessionEnv;
 
 #[cfg(target_os = "linux")]
@@ -48,11 +50,14 @@ impl DisplayScale {
     pub fn get(&self) -> Vec<f32> {
         match self {
             Self::Fixed(scale) => vec![*scale],
-            Self::Unknown => Vec::new(),
+            Self::Unknown => UNKNOWN_DISPLAY_SCALES.to_vec(),
             Self::OnThisMachine { tty, env } => {
                 let displays = system::displays(env);
                 let scales = distinct_scales(&displays);
-                if scales.len() < 2 {
+                if scales.is_empty() {
+                    return vec![1.0];
+                }
+                if scales.len() == 1 {
                     return scales;
                 }
                 system::place(tty.as_deref()).and_then(|place| scale_at(&displays, place)).map_or(scales, |scale| vec![scale as f32])
@@ -126,8 +131,8 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_on_another_machine_has_no_known_scale() {
-        assert!(of(&[("SSH_CONNECTION", "a 1 b 22")]).get().is_empty());
+    fn a_terminal_on_another_machine_could_be_at_either_scale() {
+        assert_eq!(of(&[("SSH_CONNECTION", "a 1 b 22")]).get(), [1.0, 2.0]);
         assert_eq!(DisplayScale::of(&env(&[]), None, true), DisplayScale::Unknown);
     }
 

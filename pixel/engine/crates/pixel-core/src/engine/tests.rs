@@ -1325,32 +1325,32 @@ fn moving(scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>
 fn the_display_scale_is_asked_again_only_when_the_cells_change_size() {
     let (mut engine, scales, asked) = moving(&[2.0]);
     let asks = || asked.load(std::sync::atomic::Ordering::Relaxed);
-    assert_eq!((engine.display_scale, asks()), (Some(2.0), 1));
+    assert_eq!((engine.display_scale, asks()), (2.0, 1));
 
     engine.apply_metrics(Metrics { window: (1100, 600), cell: (10, 19) });
     assert_eq!(asks(), 1);
 
     *scales.lock().unwrap() = vec![1.0];
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 38) });
-    assert_eq!((engine.display_scale, asks()), (Some(1.0), 2));
+    assert_eq!((engine.display_scale, asks()), (1.0, 2));
     let reported = engine.pending.iter().rev().find_map(|event| match event {
         EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
         _ => None,
     });
-    assert_eq!(reported, Some(Some(1.0)));
+    assert_eq!(reported, Some(1.0));
 }
 
 #[test]
 fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window() {
     let (mut engine, _, _) = moving(&[1.0, 2.0]);
-    assert_eq!(engine.display_scale, Some(1.0));
+    assert_eq!(engine.display_scale, 1.0);
 
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (16, 30) });
-    assert_eq!(engine.display_scale, Some(1.0), "a font zoom stays on its display");
+    assert_eq!(engine.display_scale, 1.0, "a font zoom stays on its display");
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
 
     engine.apply_metrics(Metrics { window: (2000, 1200), cell: (20, 38) });
-    assert_eq!(engine.display_scale, Some(2.0), "everything doubled, so the window moved");
+    assert_eq!(engine.display_scale, 2.0, "everything doubled, so the window moved");
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
-    assert_eq!(engine.display_scale, Some(1.0));
+    assert_eq!(engine.display_scale, 1.0);
 }

@@ -164,7 +164,7 @@ pub enum EngineEvent {
         height: u32,
         cell: (u32, u32),
         base_px: f32,
-        display_scale: Option<f32>,
+        display_scale: f32,
     },
     Colors {
         colors: HostColors,
@@ -311,7 +311,7 @@ pub struct Engine {
     cell_metrics_font: usize,
     pub cell: (u32, u32),
     pub base_px: f32,
-    pub display_scale: Option<f32>,
+    pub display_scale: f32,
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
@@ -409,7 +409,7 @@ impl Engine {
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
         let display_scale = closest_scale(&backend.display_scales(), base_px);
-        fonts.set_pixels_per_point(display_scale.unwrap_or_else(|| likely_display_scale(base_px)));
+        fonts.set_pixels_per_point(display_scale);
         logging::info(
             "engine",
             format!(
@@ -916,10 +916,6 @@ impl Engine {
         Ok(())
     }
 
-    pub fn text_scale(&self) -> f32 {
-        self.display_scale.unwrap_or_else(|| likely_display_scale(self.base_px))
-    }
-
     fn apply_metrics(&mut self, metrics: Metrics) {
         let Metrics { window, cell } = metrics;
         if window == self.comp.window && cell == self.cell {
@@ -950,15 +946,15 @@ impl Engine {
         let base_changed = (base_px - self.base_px).abs() > 0.01;
         if cell != self.cell {
             let scales = self.backend.display_scales();
-            self.display_scale = match self.display_scale.filter(|_| scales.len() > 1) {
-                Some(scale) => Some(moved_scale(&scales, scale, Metrics { window: self.comp.window, cell: self.cell }, metrics)),
-                None => closest_scale(&scales, base_px),
+            self.display_scale = match scales.contains(&self.display_scale) {
+                true => moved_scale(&scales, self.display_scale, Metrics { window: self.comp.window, cell: self.cell }, metrics),
+                false => closest_scale(&scales, base_px),
             };
         }
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;
-        if self.fonts.set_pixels_per_point(self.text_scale()) {
+        if self.fonts.set_pixels_per_point(self.display_scale) {
             for view in &mut self.comp.views {
                 view.tree.mark_layout();
             }
@@ -1162,9 +1158,9 @@ pub struct CopyPart {
     pub rects: Vec<PxRect>,
 }
 
-fn closest_scale(scales: &[f32], base_px: f32) -> Option<f32> {
+fn closest_scale(scales: &[f32], base_px: f32) -> f32 {
     let distance = |scale: f32| (base_px / 14.0 / scale).ln().abs();
-    scales.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+    scales.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(1.0)
 }
 
 fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
@@ -1175,10 +1171,6 @@ fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
         return scale;
     }
     scales.iter().copied().find(|&other| near(other, scale * grown, 0.05)).unwrap_or(scale)
-}
-
-fn likely_display_scale(base_px: f32) -> f32 {
-    (base_px / 14.0).round().clamp(1.0, 2.0)
 }
 
 pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {

@@ -19,7 +19,7 @@ for (const [points, macosWidth] of Object.entries(MACOS_REGULAR_WIDTH)) {
 }
 
 test("system-ui text measures the same after zooming to a size as when launched at it", async ({ launch }) => {
-  const options = { cols: 96, rows: 9, env: { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" }, isolate: true, timeout: 30000 };
+  const options = { cols: 96, rows: 9, env: { PIXEL_DISPLAY_SCALE: "2" }, isolate: true, timeout: 30000 };
   const fresh = launch(["node", PIXEL, APP], { ...options, fontSize: 14 });
   const zoomed = launch(["node", PIXEL, APP], { ...options, fontSize: 9 });
   await expect(fresh).toHaveTitle(WIDTHS, { timeout: 20000 });
@@ -28,4 +28,16 @@ test("system-ui text measures the same after zooming to a size as when launched 
   await expect(zoomed).not.toHaveTitle(title);
   await zoomed.setFontSize(14);
   await expect(zoomed).toHaveTitle(title, { timeout: 5000 });
+});
+
+test("over ssh, system-ui text takes the scale that fits the terminal's text", async ({ launch }) => {
+  const options = { cols: 96, rows: 9, isolate: true, timeout: 30000 };
+  const title = async (fontSize, env) => {
+    const term = launch(["node", PIXEL, APP], { ...options, fontSize, env });
+    await expect(term).toHaveTitle(WIDTHS, { timeout: 20000 });
+    return (await term.screen()).title;
+  };
+  const ssh = { SSH_CONNECTION: "10.0.0.1 1 10.0.0.2 22" };
+  expect(await title(14, ssh)).toBe(await title(14, { PIXEL_DISPLAY_SCALE: "2" }));
+  expect(await title(7, ssh)).toBe(await title(7, { PIXEL_DISPLAY_SCALE: "1" }));
 });
