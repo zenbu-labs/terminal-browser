@@ -457,8 +457,8 @@ impl RNode {
         self.scrolls(Axis::Y) || self.scrolls(Axis::X)
     }
 
-    pub(crate) fn clips(&self) -> bool {
-        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible || self.style.pinch_zoom.is_some()
+    pub(crate) fn clips(&self, cells: bool) -> bool {
+        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible || (!cells && self.style.pinch_zoom.is_some())
     }
 
     pub(crate) fn zoomed(&self) -> Option<Zoom> {
@@ -500,11 +500,11 @@ impl RNode {
         matches!(self.style.position, Position::Absolute | Position::Sticky)
     }
 
-    pub(crate) fn stacks(&self) -> bool {
+    pub(crate) fn stacks(&self, cells: bool) -> bool {
         self.parent.is_none()
             || self.positioned()
             || self.modal
-            || self.clips()
+            || self.clips(cells)
             || self.surface.is_some()
             || self.style.mask.is_some()
             || !self.style.backdrop_filter.is_empty()
@@ -1682,6 +1682,7 @@ impl Tree {
     pub fn set_lattice(&mut self, lattice: (f32, f32)) {
         if lattice != self.lattice {
             self.lattice = lattice;
+            self.order_stale = true;
             for id in self.zoomed_boxes() {
                 self.limit_zoom(id);
             }
@@ -1822,7 +1823,7 @@ impl Tree {
     fn stacked_children(&self, id: NodeId, placed: bool, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
         let children = self.get(id).map_or(&[][..], |n| if placed { n.placed_children() } else { &n.children });
         let mut raised = Vec::new();
-        if own_stack || self.get(id).is_some_and(RNode::stacks) {
+        if own_stack || self.get(id).is_some_and(|n| n.stacks(self.cells())) {
             self.raised_within(id, &mut raised, placed);
         }
         let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
@@ -1845,7 +1846,7 @@ impl Tree {
             }
             if node.positioned() {
                 out.push(child);
-            } else if !node.stacks() {
+            } else if !node.stacks(self.cells()) {
                 self.raised_within(child, out, placed);
             }
         }
@@ -1854,7 +1855,7 @@ impl Tree {
     fn paint_parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.get(id)?;
         let mut parent = node.parent?;
-        while node.positioned() && !self.get(parent)?.stacks() {
+        while node.positioned() && !self.get(parent)?.stacks(self.cells()) {
             parent = self.get(parent)?.parent?;
         }
         Some(parent)
@@ -2642,7 +2643,7 @@ impl Tree {
         let node = self.node(id);
         let shown = |axis: Axis| if node.scrolls(axis) { node.scroll_on(axis).shown() } else { 0.0 };
         let child_origin = (raw.x - shown(Axis::X), raw.y - shown(Axis::Y));
-        let clips = node.clips();
+        let clips = node.clips(self.cells());
         let row_x = (node.style.layout == Layout::List).then_some(child_origin.0 + layout.padding.left + layout.border.left);
         let child_clip = match clips {
             true if node.zoom > 1.0 => Some(rect),

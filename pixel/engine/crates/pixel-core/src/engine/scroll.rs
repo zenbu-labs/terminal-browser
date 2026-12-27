@@ -163,7 +163,7 @@ impl Engine {
                     && tree
                         .scrollbar_rects(id, axis)
                         .is_some_and(|r| {
-                            let (x, y) = tree.beside(id, point);
+                            let (x, y) = tree.inside(id, point);
                             r.zone.contains(x, y) && tree.over(id, point)
                         })
             }).map(|axis| (id, axis))
@@ -178,7 +178,7 @@ impl Engine {
             return false;
         };
         let (thumb_start, thumb_len) = along_rect(axis, rects.thumb);
-        let at = along(axis, self.comp.views[view].tree.beside(id, point));
+        let at = along(axis, self.comp.views[view].tree.inside(id, point));
         let grab = if at >= thumb_start && at < thumb_start + thumb_len {
             at - thumb_start
         } else {
@@ -193,7 +193,7 @@ impl Engine {
 
     pub(super) fn drag_bar_with(&mut self, view: usize, point: (f32, f32)) {
         if let Some((_, id, axis, grab)) = self.bar_drag {
-            let at = along(axis, self.comp.views[view].tree.beside(id, point));
+            let at = along(axis, self.comp.views[view].tree.inside(id, point));
             self.drag_bar_to(view, id, axis, at - grab);
         }
     }
@@ -355,7 +355,7 @@ impl Engine {
             out,
         );
         if zooms {
-            self.zoom(view, point, magnification.exp());
+            self.zoom(view, point, 1.0 + magnification);
         }
     }
 

@@ -50,7 +50,7 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
     };
     const pinch = async (at, factor) => {
       for (let n = 0; n < 10; n++) {
-        pad.send(`z ${Math.log(factor) / 10} ${at.x} ${at.y}`);
+        pad.send(`z ${factor ** (1 / 10) - 1} ${at.x} ${at.y}`);
         await term.waitForStable(20);
       }
     };

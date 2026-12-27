@@ -301,7 +301,7 @@ impl Recorder<'_> {
         let mut item = Item {
             node: id.to_bits(),
             bounds: rect,
-            clips: node.clips(),
+            clips: node.clips(tree.cells()),
             zoom: node.zoomed(),
             opaque: node.style.opaque,
             radius: node.style.corner_radius,
@@ -410,7 +410,7 @@ impl Recorder<'_> {
         let Some(text) = &node.text else { return };
         let rect = node.abs;
         let visible = node.visible;
-        let clips_children = node.clips();
+        let clips_children = node.clips(tree.cells());
         let px = node.resolved.px;
         let font_index = node.resolved.font.min(fonts.len() - 1);
         let font = &fonts[font_index];

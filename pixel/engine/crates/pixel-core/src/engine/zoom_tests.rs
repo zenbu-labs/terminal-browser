@@ -5,7 +5,7 @@ use crate::input::{Mods, Mouse, MouseButton, MouseKind};
 use crate::menu::MenuMode;
 use crate::scroll::{Axis, ScrollAlign};
 use crate::style::{Dimension, Inset, InsetValue, Overflow, Position, Style};
-use crate::tree::{NodeId, Props, TextLink};
+use crate::tree::{InputProps, NodeId, Props, TextLink};
 use crate::zoom::Zoom;
 
 struct Page {
@@ -37,7 +37,7 @@ impl Page {
     }
 
     fn zoom_to(&mut self, at: (f32, f32), scale: f32) {
-        self.pinch(at, scale.ln());
+        self.pinch(at, scale - 1.0);
         assert!((self.zoom().scale - scale).abs() < 1e-4);
     }
 
@@ -136,7 +136,7 @@ fn an_app_that_prevents_the_pinch_keeps_the_box_from_zooming() {
     let token = token_of(&page.pinch((100.0, 50.0), 0.5)).unwrap();
     page.engine.resolve_event(token, false);
     pump(&mut page.engine);
-    assert!(close(page.zoom().scale, 0.5f32.exp()));
+    assert!(close(page.zoom().scale, 1.5));
 }
 
 #[test]
@@ -359,4 +359,94 @@ fn zooming_leaves_every_rect_the_app_can_measure_alone() {
     let before = rects(&page);
     page.zoom_to((120.0, 40.0), 3.3);
     assert_eq!(rects(&page), before);
+}
+
+#[test]
+fn a_pinch_out_and_the_same_pinch_in_cancel() {
+    let mut page = page();
+    page.zoom_to((100.0, 50.0), 2.0);
+    page.pinch((100.0, 50.0), 0.2);
+    page.pinch((100.0, 50.0), 1.0 / 1.2 - 1.0);
+    assert!(close(page.zoom().scale, 2.0), "{:?}", page.zoom());
+}
+
+#[test]
+fn a_click_and_a_drag_in_a_zoomed_input_land_on_the_drawn_characters() {
+    let mut page = page();
+    let text = "hello wide world";
+    let input = add(&mut page.engine, Some(page.rows[1]), Props { style: sized(200.0, ROW), input: Some(InputProps { initial: text.into(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut page.engine);
+    let state = |page: &mut Page| {
+        let input = page.engine.comp.views[0].tree.input_mut(input).unwrap();
+        (input.cursor(), input.selection())
+    };
+    press(&mut page.engine, MouseKind::Down, 60, 30);
+    press(&mut page.engine, MouseKind::Up, 60, 30);
+    let to = state(&mut page).0;
+    press(&mut page.engine, MouseKind::Down, 30, 30);
+    press(&mut page.engine, MouseKind::Up, 30, 30);
+    let from = state(&mut page).0;
+    assert!(0 < from && from < to && to < text.len(), "{from} {to}");
+    page.zoom_to((0.0, 30.0), 2.0);
+    press(&mut page.engine, MouseKind::Down, 60, 30);
+    assert_eq!(state(&mut page).0, from);
+    press(&mut page.engine, MouseKind::Move, 120, 30);
+    assert_eq!(state(&mut page), (to, Some(from..to)));
+    press(&mut page.engine, MouseKind::Move, 60, 30);
+    press(&mut page.engine, MouseKind::Move, 120, 110);
+    assert_eq!(state(&mut page), (to, Some(from..to)), "a drag that leaves the box follows the same scale");
+    press(&mut page.engine, MouseKind::Up, 120, 110);
+}
+
+#[test]
+fn a_selection_pans_a_zoomed_box_that_has_nothing_to_scroll() {
+    let mut engine = engine();
+    let zoom = add(&mut engine, None, Props { style: Style { pinch_zoom: Some(4.0), ..sized(200.0, 100.0) }, ..Props::default() });
+    let text = add(&mut engine, Some(zoom), Props { text: Some("hello world".into()), style: Style { wrap: false, ..sized(200.0, ROW) }, ..Props::default() });
+    pump(&mut engine);
+    send(&mut engine, Event::Pinch { at: Some((0.0, 0.0)), magnification: 3.0 });
+    press(&mut engine, MouseKind::Down, 2, 10);
+    move_to(&mut engine, 199, 10);
+    for _ in 0..500 {
+        engine.step_select_scroll(0.016);
+    }
+    let tree = &engine.comp.views[0].tree;
+    assert!(close(tree.zoom_of(zoom).unwrap().x, 150.0), "{:?}", tree.zoom_of(zoom));
+    assert_eq!(tree.doc_selection_ranges().into_iter().find(|(id, _)| *id == text).map(|(_, range)| range), Some(0..11));
+    press(&mut engine, MouseKind::Up, 199, 10);
+}
+
+#[test]
+fn the_scrollbar_of_a_zoomed_scroll_box_is_grabbed_where_it_is_drawn() {
+    let mut engine = engine();
+    let scrollbar = Some(crate::style::ScrollbarStyle::for_rem(16.0));
+    let list = add(&mut engine, None, Props { style: Style { pinch_zoom: Some(4.0), overflow: Overflow::Scroll, scrollbar, ..sized(200.0, 100.0) }, ..Props::default() });
+    add(&mut engine, Some(list), Props { style: sized(200.0, 400.0), ..Props::default() });
+    pump(&mut engine);
+    send(&mut engine, Event::Pinch { at: Some((199.0, 1.0)), magnification: 1.0 });
+    engine.comp.views[0].tree.step_bar(list, Axis::Y, true, 1.0, std::time::Instant::now());
+    let tree = &engine.comp.views[0].tree;
+    let thumb = tree.scrollbar_rects(list, Axis::Y).unwrap().thumb;
+    let drawn = tree.lens_inside(list).rect(thumb);
+    let at = (drawn.x + 1.0, drawn.y + drawn.h / 2.0);
+    assert!(at.0 < thumb.x, "the drawn thumb reaches past the unscaled one");
+    engine.aim(at);
+    let local = engine.comp.to_local(0, at);
+    assert!(engine.begin_bar_drag(0, local));
+    engine.drag_bar_with(0, engine.comp.to_local(0, (at.0, at.1 + 20.0)));
+    let tree = &engine.comp.views[0].tree;
+    let moved = tree.lens_inside(list).rect(tree.scrollbar_rects(list, Axis::Y).unwrap().thumb);
+    assert!((moved.y - drawn.y - 20.0).abs() < 1.0, "{drawn:?} {moved:?}");
+}
+
+#[test]
+fn a_cell_grid_ignores_the_style_and_does_not_clip() {
+    let mut page = page();
+    let clips = |page: &Page| {
+        let tree = &page.engine.comp.views[0].tree;
+        tree.get(page.zoom).unwrap().clips(tree.cells())
+    };
+    assert!(clips(&page));
+    page.engine.comp.views[0].tree.set_lattice((8.0, 16.0));
+    assert!(!clips(&page));
 }

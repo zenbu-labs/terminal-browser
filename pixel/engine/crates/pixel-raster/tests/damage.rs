@@ -43,6 +43,10 @@ impl Screen {
     }
 
     fn frame(&mut self) -> Option<Vec<Rect>> {
+        self.frame_with(&[])
+    }
+
+    fn frame_with(&mut self, extra: &[Rect]) -> Option<Vec<Rect>> {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         self.tree.flush_layout(&mut self.fonts, 16.0);
         while self.tree.rows_pending() {
@@ -59,7 +63,7 @@ impl Screen {
         self.frames += 1;
         let window = PxRect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
         let whole = changed.is_none();
-        let mut rects: Vec<Rect> = changed.unwrap_or_default().iter().map(|r| Rect::covering(r.outset(1.0))).collect();
+        let mut rects: Vec<Rect> = changed.unwrap_or_default().iter().map(|r| Rect::covering(r.outset(1.0))).chain(extra.iter().copied()).collect();
         self.zoomed.update(&self.scene, window, &mut rects, &mut shift, self.tree.any_zoomed());
         self.shifts += usize::from(shift.is_some());
         let parts = (!whole).then(|| merge_damage(rects.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect()));
@@ -639,6 +643,31 @@ fn content_changing_where_only_the_zoom_brings_it_into_view_is_repainted() {
     screen.tree.reconcile(Desc { children, ..Desc::default() });
     screen.label = "recolor".into();
     screen.frame();
+}
+
+#[test]
+fn a_strip_of_a_surface_changing_in_a_zoomed_box_leaves_no_stale_edges() {
+    let surface = 0x5a00_0001;
+    let mut pixels = vec![40u8; 100 * 100 * 4];
+    let stride = 100 * 4;
+    pixel_core::surfaces::write(surface, 100, 100, None, &pixels, stride);
+    let page = Desc { surface: Some(surface), ..boxed("page", Style { width: px(100.0), height: px(100.0), flex_shrink: 0.0, ..Style::default() }, vec![]) };
+    let zoomable = Style { width: px(100.0), height: px(100.0), flex_shrink: 0.0, pinch_zoom: Some(4.0), ..Style::default() };
+    let mut screen = Screen::new((200, 200), vec![boxed("zoom", zoomable, vec![page])]);
+    let zoom = screen.id("zoom");
+    for scale in [4.0, 0.6, 0.7] {
+        screen.tree.zoom_about(zoom, (50.0, 50.0), scale);
+        screen.frame();
+        for (x, shade) in [(47, 250), (52, 5), (50, 200)] {
+            for y in 40..60 {
+                pixels[y * stride + x * 4..][..3].fill(shade);
+            }
+            pixel_core::surfaces::write(surface, 100, 100, None, &pixels, stride);
+            screen.label = format!("column {x} at {:?}", screen.tree.zoom_of(zoom));
+            screen.frame_with(&[Rect { x: x as u32, y: 40, w: 1, h: 20 }]);
+        }
+    }
+    pixel_core::surfaces::remove(surface);
 }
 
 fn zoomable_keys(desc: &Desc, out: &mut Vec<String>) {

@@ -6,6 +6,10 @@ const NEARLY_UNZOOMED: f32 = 1.001;
 const POINTER_GRAIN: f32 = 64.0;
 
 impl Tree {
+    pub(crate) fn cells(&self) -> bool {
+        self.lattice != (1.0, 1.0)
+    }
+
     pub fn any_zoomed(&self) -> bool {
         !self.zoomed.is_empty()
     }
@@ -74,10 +78,18 @@ impl Tree {
     }
 
     pub(crate) fn beside(&self, id: NodeId, point: (f32, f32)) -> (f32, f32) {
+        self.through(point, |tree| tree.lens_of(id))
+    }
+
+    pub(crate) fn inside(&self, id: NodeId, point: (f32, f32)) -> (f32, f32) {
+        self.through(point, |tree| tree.lens_inside(id))
+    }
+
+    fn through(&self, point: (f32, f32), lens: impl FnOnce(&Tree) -> Lens) -> (f32, f32) {
         if self.zoomed.is_empty() {
             return point;
         }
-        let (from, to) = (self.aim_lens(), self.lens_of(id));
+        let (from, to) = (self.aim_lens(), lens(self));
         if from == to { point } else { to.back(self.on_screen(point)) }
     }
 
@@ -103,7 +115,7 @@ impl Tree {
     }
 
     pub(crate) fn zoomable_at(&self, point: (f32, f32)) -> Option<NodeId> {
-        if self.lattice != (1.0, 1.0) {
+        if self.cells() {
             return None;
         }
         self.hit_path(point.0, point.1).into_iter().find(|&id| self.node(id).style.pinch_zoom.is_some_and(|max| max > 1.0))
@@ -133,7 +145,7 @@ impl Tree {
     }
 
     pub(super) fn limit_zoom(&mut self, id: NodeId) {
-        let cells = self.lattice != (1.0, 1.0);
+        let cells = self.cells();
         let node = self.node_mut(id);
         let max = if cells { 1.0 } else { node.style.pinch_zoom.unwrap_or(1.0).max(1.0) };
         let from = node.zoom;

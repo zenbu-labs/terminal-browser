@@ -11,7 +11,7 @@ use crate::tree::{HitTarget, NodeId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DragTarget {
     Input(NodeId),
-    Text { scroller: Option<NodeId>, moved: bool },
+    Text { edges: Vec<NodeId>, moved: bool },
     Node(Vec<NodeId>),
 }
 
@@ -170,7 +170,7 @@ impl Engine {
                             self.clear_doc_selections(None);
                             self.set_focus(view, Some(id));
                             self.drag = Some((view, DragTarget::Input(id)));
-                            self.forward_mouse(view, id, &mouse, out)?;
+                            self.forward_mouse(view, id, &mouse, local, out)?;
                         }
                         Some(id)
                     }
@@ -274,16 +274,11 @@ impl Engine {
                     let local = self.comp.to_local(view, point);
                     match target {
                         DragTarget::Input(id) => {
-                            let translated = Mouse {
-                                x: local.0.max(0.0) as i32,
-                                y: local.1.max(0.0) as i32,
-                                ..mouse
-                            };
-                            self.forward_mouse(view, id, &translated, out)?;
+                            self.forward_mouse(view, id, &mouse, local, out)?;
                         }
-                        DragTarget::Text { scroller, .. } => {
-                            self.drag = Some((view, DragTarget::Text { scroller, moved: true }));
-                            let point = self.select_point(view, scroller, local);
+                        DragTarget::Text { edges, .. } => {
+                            let point = self.select_point(view, &edges, local);
+                            self.drag = Some((view, DragTarget::Text { edges, moved: true }));
                             let fonts = &self.fonts;
                             self.comp.views[view].tree.doc_select_drag(point, fonts);
                         }
@@ -337,13 +332,7 @@ impl Engine {
                     match target {
                         DragTarget::Input(id) => {
                             let local = self.comp.to_local(view, point);
-                            let translated = Mouse {
-                                kind: MouseKind::Up,
-                                x: local.0.max(0.0) as i32,
-                                y: local.1.max(0.0) as i32,
-                                ..mouse
-                            };
-                            self.forward_mouse(view, id, &translated, out)?;
+                            self.forward_mouse(view, id, &Mouse { kind: MouseKind::Up, ..mouse }, local, out)?;
                             if self.copy_on_select
                                 && let Some(input) = self.comp.views[view].tree.input_mut(id).filter(|input| input.selection().is_some())
                             {

@@ -211,8 +211,7 @@ impl Engine {
         self.clear_doc_selections(Some(view));
         let pointer = self.backend.pointer();
         let fonts = &self.fonts;
-        let scroller = self.selection_scroller(view, local);
-        let target = DragTarget::Text { scroller, moved: false };
+        let target = DragTarget::Text { edges: self.selection_edges(view, local), moved: false };
         if self.comp.views[view].tree.doc_select_down(local, pointer, fonts) {
             self.collapse_focused_input();
             self.drag = Some((view, target));
@@ -221,6 +220,13 @@ impl Engine {
         } else {
             self.comp.views[view].tree.doc_collapse();
         }
+    }
+
+    fn selection_edges(&self, view: usize, local: (f32, f32)) -> Vec<NodeId> {
+        let tree = &self.comp.views[view].tree;
+        let scroller = self.selection_scroller(view, local);
+        let zoomed = tree.aimed_box().filter(|&zoomed| !scroller.is_some_and(|id| tree.within(id, zoomed)));
+        zoomed.into_iter().chain(scroller).collect()
     }
 
     fn selection_scroller(&self, view: usize, local: (f32, f32)) -> Option<NodeId> {
@@ -236,13 +242,13 @@ impl Engine {
         })
     }
 
-    fn select_overshoot(&self, view: usize, scroller: NodeId, at: (f32, f32)) -> (f32, f32) {
+    fn select_overshoot(&self, view: usize, id: NodeId, at: (f32, f32)) -> (f32, f32) {
         let tree = &self.comp.views[view].tree;
-        let Some(area) = tree.scroll_area(scroller) else {
+        let area = tree.scroll_area(id);
+        let zoomed = tree.zoom_box_of(id);
+        let Some(shown) = zoomed.and_then(|_| tree.screen_rect(id)).or(area.map(|area| area.rect)) else {
             return (0.0, 0.0);
         };
-        let zoomed = tree.zoom_box_of(scroller);
-        let shown = zoomed.and_then(|_| tree.screen_rect(scroller)).unwrap_or(area.rect);
         let size = self.comp.views[view].size;
         let past = |at: f32, start: f32, len: f32, edge: f32, end: f32, (back, ahead): (bool, bool)| {
             let last = start + len;
@@ -261,31 +267,34 @@ impl Engine {
             (back > 0.0, ahead > 0.0)
         });
         let (up, down) = room(Axis::Y);
-        let y = past(at.1, shown.y, shown.h, self.cell.1 as f32, size.1 as f32, (up || area.offset > 0.0, down || area.offset < tree.scroll_max(scroller, Axis::Y)));
+        let y = past(at.1, shown.y, shown.h, self.cell.1 as f32, size.1 as f32, (up || area.is_some_and(|area| area.offset > 0.0), down || area.is_some_and(|area| area.offset < tree.scroll_max(id, Axis::Y))));
         let x = past(at.0, shown.x, shown.w, self.cell.0 as f32, size.0 as f32, room(Axis::X));
         (x, y)
     }
 
-    pub(super) fn select_point(&self, view: usize, scroller: Option<NodeId>, local: (f32, f32)) -> (f32, f32) {
+    fn first_overshoot(&self, view: usize, edges: &[NodeId], at: (f32, f32)) -> Option<(NodeId, (f32, f32))> {
+        edges.iter().map(|&id| (id, self.select_overshoot(view, id, at))).find(|&(_, over)| over != (0.0, 0.0))
+    }
+
+    pub(super) fn select_point(&self, view: usize, edges: &[NodeId], local: (f32, f32)) -> (f32, f32) {
         let tree = &self.comp.views[view].tree;
         let at = tree.on_screen(local);
-        let over = scroller.map_or((0.0, 0.0), |id| self.select_overshoot(view, id, at));
-        if over == (0.0, 0.0) {
+        let Some((_, over)) = self.first_overshoot(view, edges, at) else {
             return local;
-        }
+        };
         let (x, y) = tree.aimed((at.0 - over.0, at.1 - over.1));
         if over.1 < 0.0 { (x, tree.below_stuck(x, y)) } else { (x, y) }
     }
 
     fn select_scroll_target(&self) -> Option<(usize, NodeId, (f32, f32))> {
-        let &(view, DragTarget::Text { scroller: Some(scroller), moved: true }) = self.drag.as_ref()? else {
+        let (view, DragTarget::Text { edges, moved: true }) = self.drag.as_ref()? else {
             return None;
         };
-        if !self.comp.views[view].tree.doc_selecting() {
+        if !self.comp.views[*view].tree.doc_selecting() {
             return None;
         }
-        let over = self.select_overshoot(view, scroller, self.comp.in_view(view, self.cursor?));
-        (over != (0.0, 0.0)).then_some((view, scroller, over))
+        let (id, over) = self.first_overshoot(*view, edges, self.comp.in_view(*view, self.cursor?))?;
+        Some((*view, id, over))
     }
 
     pub(super) fn select_scrolling(&self) -> bool {
@@ -313,7 +322,7 @@ impl Engine {
             tree.pan_by(zoomed, Axis::X, step_x / scale);
             step_y = tree.pan_by(zoomed, Axis::Y, step_y / scale);
         }
-        if step_y != 0.0 {
+        if step_y != 0.0 && tree.scrolls(scroller, Axis::Y) {
             let max = tree.scroll_max(scroller, Axis::Y);
             if let Some(state) = tree.scroll_state_mut(scroller, Axis::Y) {
                 let next = (state.position + step_y).clamp(0.0, max);
@@ -326,7 +335,8 @@ impl Engine {
         }
         let Some(cursor) = self.cursor else { return };
         let local = self.comp.to_local(view, cursor);
-        let point = self.select_point(view, Some(scroller), local);
+        let Some((_, DragTarget::Text { edges, .. })) = &self.drag else { return };
+        let point = self.select_point(view, edges, local);
         self.comp.views[view].tree.doc_select_drag(point, &self.fonts);
     }
 }

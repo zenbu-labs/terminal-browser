@@ -100,7 +100,7 @@ impl Zoomed {
             }
             let mapped: Vec<Rect> = parts
                 .iter()
-                .map(|part| shown.lens.rect(PxRect { x: part.x as f32, y: part.y as f32, w: part.w as f32, h: part.h as f32 }).outset(1.0).intersect(shown.area))
+                .map(|part| shown.lens.rect(PxRect { x: part.x as f32, y: part.y as f32, w: part.w as f32, h: part.h as f32 }.outset(1.0)).intersect(shown.area))
                 .filter(|part| !part.is_empty())
                 .map(Rect::covering)
                 .collect();
