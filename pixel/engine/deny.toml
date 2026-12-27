@@ -13,7 +13,11 @@ allow = [
     "Zlib",
     "BSD-2-Clause",
     "BSD-3-Clause",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "ISC",
 ]
+exceptions = [{ allow = ["MPL-2.0"], crate = "mp4parse" }]
 
 [advisories]
 ignore = []
