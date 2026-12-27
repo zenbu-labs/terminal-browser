@@ -96,7 +96,6 @@ for (const [what, place, pasted] of [
 test("an image's menu copies its address, saves it and opens it in a new tab", async ({ launch }) => {
   await browse(launch, async ({ term, box, site, screen, imageName, choose }) => {
     await choose(IMAGE, "Copy image address");
-    // fixme: placeholder copy
     await until(async () => (await term.clipboard()) === `${site.url}/orange.png`, "the image's address on the clipboard");
 
     const places = [path.join(term.home, "Downloads"), term.home, path.join(os.userInfo().homedir, "Downloads")].map((folder) =>
@@ -112,7 +111,6 @@ test("an image's menu copies its address, saves it and opens it in a new tab", a
     }
 
     await choose(IMAGE, "Open image in new tab");
-    // fixme: placeholder copy
     await until(async () => {
       const [{ tabs }] = await box.browsers();
       return tabs.length === 2 && tabs[1].active && tabs[1].url === `${site.url}/orange.png`;

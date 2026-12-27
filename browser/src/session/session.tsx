@@ -2030,9 +2030,7 @@ class Session {
         return;
       case "copy-image":
         void copyImage(contents, params).then(
-          // fixme: placeholder copy
           () => this.showToast("Image copied", "done"),
-          // fixme: placeholder copy
           (error) => this.showToast("Could not copy the image", "failed", error instanceof Error ? error.message : String(error)),
         );
         return;

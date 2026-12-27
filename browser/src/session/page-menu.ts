@@ -24,13 +24,11 @@ function searchLabel(engine: string | null, selection: string): string {
   const text = selection.replace(/\s+/g, " ");
   const chars = [...text];
   const shown = chars.length > SEARCH_LABEL_MAX ? `${chars.slice(0, SEARCH_LABEL_MAX - 1).join("")}…` : text;
-  // fixme: placeholder copy
   return engine ? `Search ${engine} for “${shown}”` : `Search for “${shown}”`;
 }
 
 function linkItems(params: Electron.ContextMenuParams): PageMenuItem[] {
   if (!params.linkURL) return [];
-  // fixme: placeholder copy
   return [
     item("open-link-tab", "Open link in new tab"),
     ...(SAVEABLE_LINK.test(params.linkURL) ? [item("save-link", "Save link")] : []),
@@ -40,13 +38,11 @@ function linkItems(params: Electron.ContextMenuParams): PageMenuItem[] {
 
 function mediaItems(params: Electron.ContextMenuParams, canCopyImage: boolean): PageMenuItem[] {
   const { mediaType, srcURL } = params;
-  // fixme: placeholder copy
   if (mediaType === "canvas") return !canCopyImage ? [] : [item("copy-image", "Copy image")];
   if (mediaType !== "image" && mediaType !== "video" && mediaType !== "audio") return [];
   const local = srcURL.startsWith("blob:");
   const image = mediaType === "image";
   const addressable = srcURL !== "" && !local;
-  // fixme: placeholder copy
   return [
     ...(image ? [item("copy-image", "Copy image", canCopyImage)] : []),
     ...(addressable ? [item("copy-media-address", `Copy ${mediaType} address`)] : []),
@@ -58,7 +54,6 @@ function mediaItems(params: Electron.ContextMenuParams, canCopyImage: boolean): 
 function textItems(params: Electron.ContextMenuParams, searchEngine: string | null): PageMenuItem[] {
   const { editFlags, isEditable } = params;
   const selection = params.selectionText.trim();
-  // fixme: placeholder copy
   return [
     ...(isEditable ? [item("cut", "Cut", editFlags.canCut, editShortcut("x"))] : []),
     ...(isEditable || selection
@@ -71,7 +66,6 @@ function textItems(params: Electron.ContextMenuParams, searchEngine: string | nu
 }
 
 function navigationItems(context: PageMenuContext): PageMenuItem[] {
-  // fixme: placeholder copy
   return [
     item("page.back", "Back", context.canGoBack, context.shortcut("page.back")),
     item("page.forward", "Forward", context.canGoForward, context.shortcut("page.forward")),
