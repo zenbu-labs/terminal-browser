@@ -74,6 +74,35 @@ node "$app/node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs" "$target"
 
 `$app` is the folder being bundled and `$target` is one of `darwin-arm64`, `darwin-x64`, `linux-arm64` or `linux-x64`.
 
+<!-- fixme: placeholder copy -->
+### Offer WebViews as an add-on
+
+An app can ship without the engine and install it when the user asks for a feature that needs it. The engine adds about 120 MB to a compressed bundle on an Apple silicon Mac. Create the app without WebViews, or remove the `download-engine.mjs` line from `bundle.sh`. The app then runs the same script itself:
+
+```ts
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { checkMachineWebViewSupport } from "@zenbu-labs/pixel/browser";
+
+const pixel = path.dirname(require.resolve("@zenbu-labs/pixel/package.json"));
+const script = path.join(pixel, "scripts/download-engine.mjs");
+
+const child = spawn(process.execPath, [script, `${process.platform}-${process.arch}`], { stdio: "ignore" });
+child.once("close", () => {
+  const support = checkMachineWebViewSupport();
+  if (support.available) showWebView();
+  else showError(support.message);
+});
+```
+
+1. Call `checkMachineWebViewSupport()` when the app starts. The `reason` is `missing` until the add-on is installed.
+2. Run the script when the user installs the add-on. The app keeps running during the download.
+3. Render the `<WebView>` after the script exits and the check returns `available: true`. The app does not need to restart.
+
+The script installs the engine inside the app's copy of `@zenbu-labs/pixel`, so the user needs write access to the app's folder and `unzip`. A new copy of the app needs the add-on installed again. The script keeps the download in `~/.cache/pixel` and reuses it for the same engine version.
+
+The [optional-webview example](examples/optional-webview) is a complete app with install, error and retry states.
+
 Two environment variables change where the engine comes from:
 
 - `PIXEL_ELECTRON_MIRROR` is the URL of a folder with the engine zip and `SHASUMS256.txt`, for hosting the download yourself.

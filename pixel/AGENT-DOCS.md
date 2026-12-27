@@ -48,6 +48,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/create-pixel/template` | the `npm create @zenbu-labs/pixel@latest` starter; run it from the repo root with `pnpm starter` |
 | `examples/hello` | `createRoot` + `root.loadURL`, one full screen page |
 | `examples/composed` | React layout, two `WebView`s, `DevTools`, `Input`, preload script |
+| `examples/optional-webview` | an app that ships without the browser engine and installs it as an add-on while running, with error and retry states |
 | `examples/transparent` | transparent root and transparent `WebView` |
 | `examples/ssh` | `connectSsh` with a remote bundle, proxied `WebView` |
 | `examples/daemon` | one Node process serving many terminals via `createRoot({ tty, sessionEnv })` |
@@ -69,6 +70,7 @@ npm install @zenbu-labs/pixel react@19.2
 - Use `pixel dev <entry|dir>` during development. The first `<WebView>` or `createPage` downloads the browser engine to `node_modules/@zenbu-labs/pixel/electron/dist` without blocking the app. `loadURL`, `executeJavaScript` and other calls wait for the engine; pointer, key and paste input to the page is dropped until the engine runs.
 - `pixel <entry|dir>` never downloads. With no engine, `<WebView>` shows the error and calls `onBrowserError`.
 - To bundle the engine, run `node node_modules/@zenbu-labs/pixel/scripts/download-engine.mjs <target>` inside the app being bundled. Targets: `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64`.
+- To install the engine from a running app, spawn `process.execPath` with the path of `scripts/download-engine.mjs` and `${process.platform}-${process.arch}`. Exit code 0 means the engine is installed; stderr has the error otherwise. Then call `checkMachineWebViewSupport()` and mount the `<WebView>` when it returns `available: true`. No restart is needed. The script writes inside the installed `@zenbu-labs/pixel` package and needs `unzip`. Example: `examples/optional-webview`.
 - `PIXEL_ELECTRON_MIRROR` is the URL of a folder with the engine zip and `SHASUMS256.txt`. `PIXEL_ELECTRON_APP` is the path of an engine already on the machine.
 - `@zenbu-labs/pixel/browser` exports `checkMachineWebViewSupport({ executable?, sandbox? })`, `installSystemLibraries(executable?)` and `installAppArmorProfile(executable?)`. The check changes nothing and returns `{ available: true, executable }` or `{ available: false, reason, message, libraries, packages?, command?, needsAppArmor? }` with `reason` one of `missing`, `libraries`, `loader`, `sandbox`. The installers use sudo, so ask the user first; each returns a new check.
 - Args after `--` are `process.argv[2...]`.
