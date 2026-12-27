@@ -1,8 +1,11 @@
-const remember = (kind) => async (details) => {
+let saved = Promise.resolve();
+const remember = (kind) => (details) => {
   if (details.frameId !== 0) return;
-  const { nav = [] } = await chrome.storage.local.get("nav");
-  nav.push(`${kind} ${new URL(details.url).pathname}`);
-  await chrome.storage.local.set({ nav: nav.slice(-8) });
+  saved = saved.then(async () => {
+    const { nav = [] } = await chrome.storage.local.get("nav");
+    nav.push(`${kind} ${new URL(details.url).pathname}`);
+    await chrome.storage.local.set({ nav: nav.slice(-8) });
+  });
 };
 const local = { url: [{ hostEquals: "127.0.0.1" }] };
 chrome.webNavigation.onBeforeNavigate.addListener(remember("onBeforeNavigate"), local);
