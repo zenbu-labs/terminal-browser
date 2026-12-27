@@ -664,18 +664,23 @@ export function TabStrip({
     });
     actions.tabClose(tab.id);
   };
-  const activeRect = active && tabRects.get(active.id);
-  const revealed = useRef<string | null>(null);
-  const revealKey = active ? `${active.id}:${tabs.length}` : null;
+  const renaming = tabs.find((tab) => tab.renaming);
+  const target = renaming ?? active;
+  const targetRect = target && tabRects.get(target.id);
+  const revealedActive = useRef<string | null>(null);
+  const revealedRename = useRef<string | null>(null);
+  const revealKey = target && stripRect ? `${target.id}:${tabs.length}:${Math.round(stripRect.width)}` : null;
   useEffect(() => {
-    if (anchored) revealed.current = revealKey;
-    if (!scrolling || !stripRect || !activeRect || revealed.current === revealKey) return;
-    const settled = Math.abs(activeRect.width - activeWidth) < 1;
+    if (!renaming) revealedRename.current = null;
+    const revealed = renaming ? revealedRename : revealedActive;
+    if (anchored && !renaming) revealed.current = revealKey;
+    if (!scrolling || !stripRect || !targetRect || revealed.current === revealKey) return;
+    const settled = Math.abs(targetRect.width - activeWidth) < 1;
     if (settled) revealed.current = revealKey;
-    const left = activeRect.x - stripRect.x + scrollX;
-    const right = activeRect.x - stripRect.x + scrollX + activeWidth;
-    const target = left < scrollX ? left : right > scrollX + stripRect.width ? right - stripRect.width : null;
-    if (target != null) strip.current?.scrollTo(target, settled, false, "x");
+    const left = targetRect.x - stripRect.x + scrollX;
+    const right = left + activeWidth;
+    const offset = left < scrollX ? left : right > scrollX + stripRect.width ? right - stripRect.width : null;
+    if (offset != null) strip.current?.scrollTo(offset, settled, false, "x");
   });
   const floatingLeftOf = (current: TabDrag) =>
     stripRect
