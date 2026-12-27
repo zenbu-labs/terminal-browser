@@ -194,7 +194,7 @@ fn main() {
         tree.flush_layout(&mut fonts, 16.0);
         let scene = record_scene(&tree, &fonts);
         let views = [ViewFrame { view: 0, origin_x: 0, size: (W, H), clear: PAGE, scene: &scene, damage: Damage::Whole, shift: None }];
-        let pixels = raster.render(&Frame { window: (W, H), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false }, RasterOptions::default());
+        let pixels = raster.render(&Frame { window: (W, H), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None }, RasterOptions::default());
         stdin.write_all(&pixels.canvas.pixels).unwrap();
     }
     drop(ffmpeg.stdin.take());

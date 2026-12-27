@@ -950,7 +950,8 @@ fn selection_rects(
         if top > visible.y + visible.h {
             break;
         }
-        let overlaps = selection.start <= line.end && selection.end > line.start;
+        let begins_below = lines.get(i + 1).is_some_and(|next| next.start == selection.start);
+        let overlaps = !begins_below && selection.start <= line.end && selection.end > line.start;
         if overlaps && top + line_h >= visible.y {
             let from = selection.start.max(line.start);
             let to = selection.end.min(line.end);
@@ -970,6 +971,25 @@ mod tests {
 
     const RED: Color = [255, 0, 0, 255];
     const FALLBACK: Color = [9, 9, 9, 255];
+    static FONT_BYTES: &[u8] =
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+
+    fn font()-> crate::fonts::Font {
+        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+    }
+
+    #[test]
+    fn a_selection_that_starts_a_wrapped_line_leaves_the_line_above_alone() {
+        let everywhere = PxRect { x: 0.0, y: 0.0, w: 500.0, h: 500.0 };
+        let tops = |text: &str, lines: &[Range<usize>], selection: Range<usize>| {
+            let mut out = Vec::new();
+            selection_rects(&mut out, text, lines, &selection, (0.0, 0.0), &font(), 10.0, 20.0, everywhere, RED, &[]);
+            out.iter().map(|op| if let Op::Selection { rect, .. } = op { rect.y } else { f32::NAN }).collect::<Vec<_>>()
+        };
+        assert_eq!(tops("hello world", &[0..6, 6..11], 6..9), [20.0]);
+        assert_eq!(tops("hello world", &[0..6, 6..11], 4..9), [0.0, 20.0]);
+        assert_eq!(tops("hello\nworld", &[0..5, 6..11], 5..8), [0.0, 20.0], "the line break itself is selected");
+    }
 
     fn span(start: usize, end: usize) -> TextSpan {
         TextSpan { start, end, color: RED, ..TextSpan::default() }

@@ -101,6 +101,7 @@ pub struct Kitty {
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
     before_frame: Vec<u8>,
+    caret: Option<pixel_core::PxRect>,
     ready_at: Option<Instant>,
     shm_pool: Option<shm_pool::ShmPool>,
     overlay: present::Overlay,
@@ -210,6 +211,7 @@ impl Kitty {
             force_tiles: None,
             present_at: None,
             before_frame: Vec::new(),
+            caret: None,
             ready_at: None,
             shm_pool: None,
             overlay: present::Overlay::default(),
@@ -443,6 +445,14 @@ impl Kitty {
 
     pub fn present_at(&mut self, at: Option<Instant>) {
         self.present_at = at;
+    }
+
+    pub fn keep_cursor_at(&mut self, caret: Option<pixel_core::PxRect>) {
+        self.caret = caret.or(self.caret);
+    }
+
+    pub fn cursor_for_herdr(&self) -> Vec<u8> {
+        if self.herdr.is_some() && !self.hosted { self.caret_position() } else { Vec::new() }
     }
 
     pub fn write_before_frame(&mut self, bytes: Vec<u8>) {

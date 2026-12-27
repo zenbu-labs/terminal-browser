@@ -144,9 +144,11 @@ impl Presenter for KittyPresenter {
             host_surfaces: false,
         };
         let pixels = self.raster.render(&frame, options);
+        self.kitty.keep_cursor_at(frame.input_start());
         self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
         term.write(&self.kitty.take_unwritten())?;
+        term.write(&self.kitty.cursor_for_herdr())?;
         self.relay(term);
         written
     }
