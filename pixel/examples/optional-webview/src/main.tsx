@@ -17,7 +17,7 @@ const DEFAULT_LINKS = [
   "https://sw.kovidgoyal.net/kitty/graphics-protocol/",
   "https://react.dev/learn",
 ];
-const links = process.argv.length > 2 ? process.argv.slice(2) : DEFAULT_LINKS;
+const links = process.argv.length > 2 ? process.argv.slice(2).map((link) => (/^[a-z]+:/.test(link) ? link : `https://${link}`)) : DEFAULT_LINKS;
 
 function label(url: string) {
   const { host, pathname } = new URL(url);
