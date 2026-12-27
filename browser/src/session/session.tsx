@@ -23,6 +23,7 @@ import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 import {
   commandLabel,
+  engineBySearch,
   ENGINE_LOG_FILE,
   fetchLatestRelease,
   imageRate,
@@ -81,6 +82,8 @@ import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
 import { TabDialogs } from "./dialogs";
+import { copyImage } from "./copy-image";
+import { pageMenuGroups } from "./page-menu";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
@@ -348,10 +351,7 @@ class Session {
         kind: "page";
         x: number;
         y: number;
-        pageX: number;
-        pageY: number;
-        linkURL: string;
-        selectionText: string;
+        params: Electron.ContextMenuParams;
       }
     | { kind: "toolbar" }
     | { kind: "tab"; tabId: number; x: number; y: number }
@@ -734,6 +734,10 @@ class Session {
 
   private searchUrl(): SearchUrl {
     return searchUrlFor(this.settings.get("search.engine"));
+  }
+
+  private searchEngineName(): string | null {
+    return engineBySearch(this.settings.get("search.engine"))?.name ?? null;
   }
 
   private async closeOrShutdown(id: number) {
@@ -1684,10 +1688,7 @@ class Session {
       kind: "page",
       x: this.surfaceLayout.x + params.x * scale,
       y: this.surfaceLayout.y + params.y * scale,
-      pageX: params.x,
-      pageY: params.y,
-      linkURL: params.linkURL,
-      selectionText: params.selectionText.trim(),
+      params,
     };
     this.render();
   }
@@ -1979,7 +1980,7 @@ class Session {
           this.openDevtools();
           return;
         }
-        const { pageX, pageY } = menu;
+        const { x: pageX, y: pageY } = menu.params;
         const contents = handle.webContents;
         if (tab.devtools) {
           contents.inspectElement(pageX, pageY);
@@ -1991,15 +1992,55 @@ class Session {
       }
     }
     if (menu.kind !== "page") return;
+    const { params } = menu;
+    const contents = handle.webContents;
     switch (id) {
+      case "page.back":
+      case "page.forward":
+      case "page.reload":
+        this.runCommand(id);
+        return;
+      case "cut":
+        contents.cut();
+        this.root?.setClipboard(params.selectionText);
+        return;
       case "copy":
-        this.root?.setClipboard(menu.selectionText);
+        this.root?.setClipboard(params.selectionText);
+        return;
+      case "paste":
+        contents.paste();
+        return;
+      case "select-all":
+        contents.selectAll();
+        return;
+      case "search":
+        this.tabs.create(this.searchUrl()(params.selectionText.trim()));
         return;
       case "copy-link":
-        this.root?.setClipboard(menu.linkURL);
+        this.root?.setClipboard(params.linkURL);
         return;
       case "open-link-tab":
-        this.tabs.create(menu.linkURL);
+        this.tabs.create(params.linkURL);
+        return;
+      case "save-link":
+        contents.downloadURL(params.linkURL);
+        return;
+      case "copy-image":
+        void copyImage(contents, params).then(
+          // fixme: placeholder copy
+          () => this.showToast("Image copied", "done"),
+          // fixme: placeholder copy
+          (error) => this.showToast("Could not copy the image", "failed", error instanceof Error ? error.message : String(error)),
+        );
+        return;
+      case "copy-media-address":
+        this.root?.setClipboard(params.srcURL);
+        return;
+      case "open-media-tab":
+        this.tabs.create(params.srcURL);
+        return;
+      case "save-media":
+        contents.downloadURL(params.srcURL);
         return;
     }
   }
@@ -2130,33 +2171,23 @@ class Session {
           percent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
           shortcut: zoomShortcut(this.keymap.label("zoom.out"), this.keymap.label("zoom.in")),
         },
-        items: this.toolbarMenuItems(),
+        groups: [this.toolbarMenuItems()],
       };
     }
     if (this.pageMenu.kind === "tab") {
-      return { x: this.pageMenu.x, y: this.pageMenu.y, items: this.tabMenuItems() };
+      return { x: this.pageMenu.x, y: this.pageMenu.y, groups: [this.tabMenuItems()] };
     }
-    const items: PageMenuItem[] = [
-      ...(this.pageMenu.selectionText
-        ? [
-            {
-              id: "copy",
-              label: "Copy",
-              enabled: true,
-              shortcut: process.platform === "darwin" ? "cmd+c" : "ctrl+c",
-            },
-          ]
-        : []),
-      ...(this.pageMenu.linkURL
-        ? [
-            { id: "open-link-tab", label: "Open link in new tab", enabled: true, shortcut: "" },
-            { id: "copy-link", label: "Copy link address", enabled: true, shortcut: "" },
-          ]
-        : []),
-      this.grabMenuItem(),
-      ...this.toolMenuItems(),
-    ];
-    return { x: this.pageMenu.x, y: this.pageMenu.y, items };
+    const groups = pageMenuGroups(this.pageMenu.params, {
+      searchEngine: this.searchEngineName(),
+      canGoBack: this.tabs.activeState?.canGoBack ?? false,
+      canGoForward: this.tabs.activeState?.canGoForward ?? false,
+      shortcut: (id) => this.keymap.label(id),
+    });
+    return {
+      x: this.pageMenu.x,
+      y: this.pageMenu.y,
+      groups: [...groups, [this.grabMenuItem(), ...this.toolMenuItems()]],
+    };
   }
 
   private openUrlEdit() {
