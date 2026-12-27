@@ -266,7 +266,7 @@ impl Kitty {
         }
     }
 
-    pub fn close(&mut self) {
+    pub fn close(&mut self, on_screen: bool) {
         if self.embedded {
             if self.transport == FrameTransport::Host {
                 self.payloads.remove_all();
@@ -277,6 +277,9 @@ impl Kitty {
             return;
         }
         self.payloads.remove_all();
+        if !on_screen {
+            return;
+        }
         let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
         let _ = self.io.out().write_all(&delete);
         let _ = self.io.out().flush();
