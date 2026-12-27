@@ -570,7 +570,7 @@ mod tests {
         // macOS rounds a shared-memory object up to whole pages
         assert!(rustix::fs::fstat(&object).unwrap().st_size >= 25 * 30 * 4);
 
-        kitty.close();
+        kitty.close(true);
         drop(term);
         assert_eq!(std::fs::read(&tty).unwrap(), b"", "nothing may be written to the host's tty");
         assert!(

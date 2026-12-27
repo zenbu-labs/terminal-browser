@@ -132,8 +132,8 @@ impl Presenter for KittyPresenter {
         false
     }
 
-    fn close(&mut self, _term: &mut Terminal) {
-        self.kitty.close();
+    fn close(&mut self, term: &mut Terminal) {
+        self.kitty.close(term.on_screen());
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {

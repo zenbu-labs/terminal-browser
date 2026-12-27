@@ -24,4 +24,4 @@ function App() {
   );
 }
 
-setTimeout(() => root.render(h(App)), 300);
+setTimeout(() => (process.argv.includes("--quit") ? root.stop() : root.render(h(App))), 300);
