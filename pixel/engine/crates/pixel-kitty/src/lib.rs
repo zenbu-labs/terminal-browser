@@ -100,6 +100,7 @@ pub struct Kitty {
     highlight_transmits: bool,
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
+    before_frame: Vec<u8>,
     ready_at: Option<Instant>,
     shm_pool: Option<shm_pool::ShmPool>,
     overlay: present::Overlay,
@@ -208,6 +209,7 @@ impl Kitty {
             highlight_transmits: false,
             force_tiles: None,
             present_at: None,
+            before_frame: Vec::new(),
             ready_at: None,
             shm_pool: None,
             overlay: present::Overlay::default(),
@@ -445,6 +447,14 @@ impl Kitty {
 
     pub fn present_at(&mut self, at: Option<Instant>) {
         self.present_at = at;
+    }
+
+    pub fn write_before_frame(&mut self, bytes: Vec<u8>) {
+        self.before_frame = bytes;
+    }
+
+    pub fn take_unwritten(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.before_frame)
     }
 
     pub fn take_ready_at(&mut self) -> Option<Instant> {

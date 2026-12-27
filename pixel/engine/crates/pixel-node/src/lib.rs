@@ -386,6 +386,8 @@ const RENDER_IMAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3)
 const RENDER_IMAGE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 const PAINT_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(50);
 
+const FIRST_FRAME_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
+
 enum Command {
     Ops(String),
     Measure { ops: String, query: LayoutQuery, reply: SyncSender<Measured> },
@@ -581,7 +583,8 @@ impl PixelEngine {
         let query = LayoutQuery { view: view as usize, only: Some(ids) };
         self.tx.send(Command::Measure { ops, query, reply }).ok()?;
         self.waker.wake();
-        answer.recv_timeout(MEASURE_WAIT_LIMIT).ok()
+        let started = self.presented.load(Ordering::Relaxed) > 0;
+        answer.recv_timeout(if started { MEASURE_WAIT_LIMIT } else { FIRST_FRAME_WAIT_LIMIT }).ok()
     }
 
     #[napi]
@@ -852,7 +855,8 @@ impl PixelEngine {
                         let moved = rects != last_measured;
                         last_measured = rects;
                         if moved {
-                            engine.hold_paint(PAINT_HOLD_LIMIT);
+                            let started = engine.presented.load(Ordering::Relaxed) > 0;
+                            engine.hold_paint(if started { PAINT_HOLD_LIMIT } else { FIRST_FRAME_WAIT_LIMIT });
                         } else {
                             engine.release_paint();
                         }

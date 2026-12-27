@@ -90,11 +90,20 @@ impl Engine {
     }
 
     pub(super) fn draws_something(&self) -> bool {
-        self.comp.dirty
-            || self.backend.pending_present()
+        self.has_content()
+            && (self.comp.dirty
+                || self.backend.pending_present()
+                || self.comp.active_views().iter().any(|&i| {
+                    let view = &self.comp.views[i];
+                    view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                }))
+    }
+
+    fn has_content(&self) -> bool {
+        self.opened
             || self.comp.active_views().iter().any(|&i| {
-                let view = &self.comp.views[i];
-                view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                let tree = &self.comp.views[i].tree;
+                !tree.children(tree.root()).is_empty()
             })
     }
 
@@ -103,6 +112,10 @@ impl Engine {
         self.tick_shaders();
         if !self.host_visible {
             return self.keep_presenter_tidy_while_hidden();
+        }
+        self.opened = self.has_content();
+        if !self.opened {
+            return Ok(());
         }
         if let Some(until) = self.reveal_hold {
             if Instant::now() < until {
