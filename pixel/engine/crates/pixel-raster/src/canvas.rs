@@ -1,5 +1,6 @@
 use pixel_core::surfaces::{OpaqueArea, Rect};
 use crate::glyphs::{self as system_fonts, Glyph};
+use pixel_core::face::Metrics;
 use pixel_core::{MARK_CHAR, Mark, mark_advance_at, rounded_rect_path};
 use pixel_core::text_metrics::{char_advance, columns, draws_itself, grid_advance};
 #[cfg(test)]
@@ -45,7 +46,7 @@ pub struct Overlay {
     pub above: bool,
 }
 
-type GlyphKey = (usize, char, u32);
+type GlyphKey = (u64, char, u32);
 
 fn glyph_key(font: &pixel_core::fonts::Font, ch: char, px: f32) -> GlyphKey {
     (font.id(), ch, px.to_bits())
@@ -56,64 +57,42 @@ fn quarter_pixel(x: f32) -> (i32, u8) {
     (quarters.div_euclid(4), quarters.rem_euclid(4) as u8)
 }
 
-// Moves a glyph's coverage right by `fraction` of a pixel, spreading each column over the two pixels it now spans.
-fn shift_glyph(glyph: &Glyph, fraction: f32) -> Glyph {
-    let (width, height) = (glyph.metrics.width, glyph.metrics.height);
-    let mut pixels = vec![0u8; (width + 1) * height];
-    for row in 0..height {
-        for col in 0..=width {
-            let here = if col < width { f32::from(glyph.pixels[row * width + col]) } else { 0.0 };
-            let left = if col > 0 { f32::from(glyph.pixels[row * width + col - 1]) } else { 0.0 };
-            pixels[row * (width + 1) + col] = (here * (1.0 - fraction) + left * fraction).round() as u8;
-        }
-    }
-    let mut metrics = glyph.metrics;
-    metrics.width = width + 1;
-    Glyph { metrics, pixels, color: false }
-}
-
-fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Glyph {
+fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32, zoom: f32, shift: f32) -> Glyph {
     if ch == '\t' {
-        return rasterize_glyph(font, ' ', px);
+        return rasterize_glyph(font, ' ', px, zoom, shift);
     }
+    let blank = || Glyph::mask((Metrics::default(), Vec::new()));
     if ch.is_control() {
-        return Glyph { metrics: fontdue::Metrics::default(), pixels: Vec::new(), color: false };
+        return blank();
     }
     if draws_itself(font, ch) {
-        let (metrics, pixels) = font.rasterize(ch, px);
-        return Glyph { metrics, pixels, color: false };
+        return Glyph::mask(font.rasterize(ch, px, zoom, shift));
     }
-    let cell = grid_advance(font, px);
+    let size = px * zoom;
+    let cell = grid_advance(font, size);
     let span = cell.map(|cell| cell * columns(ch) as f32);
-    let mut glyph = borrowed_glyph(font, ch, px);
+    let mut glyph = borrowed_glyph(font, ch, size, shift);
     if let (Some(span), Some(drawn)) = (span, &glyph)
         && span > 0.0
         && drawn.metrics.width as f32 > span
     {
-        glyph = borrowed_glyph(font, ch, px * span / drawn.metrics.width as f32);
+        glyph = borrowed_glyph(font, ch, size * span / drawn.metrics.width as f32, shift);
     }
-    let mut glyph = glyph.unwrap_or_else(|| {
-        if columns(ch) == 0 {
-            return Glyph { metrics: fontdue::Metrics::default(), pixels: Vec::new(), color: false };
-        }
-        let (metrics, pixels) = font.rasterize(ch, px);
-        Glyph { metrics, pixels, color: false }
-    });
+    let mut glyph = glyph.unwrap_or_else(|| if columns(ch) == 0 { blank() } else { Glyph::mask(font.rasterize(ch, px, zoom, shift)) });
     if let (Some(cell), Some(span)) = (cell, span) {
         fit_to_cells(&mut glyph.metrics, cell, span);
     }
     glyph
 }
 
-fn borrowed_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Option<Glyph> {
-    if let Some(face) = font.fallback_for(ch) {
-        let (metrics, pixels) = face.rasterize(ch, px);
-        return Some(Glyph { metrics, pixels, color: false });
+fn borrowed_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32, shift: f32) -> Option<Glyph> {
+    match font.fallback_for(ch) {
+        Some(face) => Some(Glyph::mask(face.rasterize(ch, px, px, shift))),
+        None => system_fonts::rasterize(ch, px, shift),
     }
-    system_fonts::rasterize(ch, px)
 }
 
-fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
+fn fit_to_cells(metrics: &mut Metrics, cell: f32, span: f32) {
     metrics.xmin = if span == 0.0 {
         (-(cell + metrics.width as f32) / 2.0).round() as i32
     } else {
@@ -124,25 +103,21 @@ fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
 
 const ZOOMED_GLYPH_BYTES: usize = 16 << 20;
 
+type ZoomedKey = (GlyphKey, u32, u8);
+
 #[derive(Default)]
 struct ZoomedGlyphs {
-    glyphs: std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>,
+    glyphs: std::collections::HashMap<ZoomedKey, std::rc::Rc<Glyph>>,
     bytes: usize,
 }
 
 impl ZoomedGlyphs {
-    fn get(&mut self, font: &pixel_core::fonts::Font, ch: char, px: f32, quarter: u8) -> std::rc::Rc<Glyph> {
-        let key = (glyph_key(font, ch, px), quarter);
+    fn get(&mut self, font: &pixel_core::fonts::Font, ch: char, px: f32, zoom: f32, quarter: u8) -> std::rc::Rc<Glyph> {
+        let key = (glyph_key(font, ch, px), zoom.to_bits(), quarter);
         if let Some(glyph) = self.glyphs.get(&key) {
             return glyph.clone();
         }
-        let glyph = match quarter {
-            0 => std::rc::Rc::new(rasterize_glyph(font, ch, px)),
-            _ => {
-                let whole = self.get(font, ch, px, 0);
-                if whole.color { whole } else { std::rc::Rc::new(shift_glyph(&whole, f32::from(quarter) / 4.0)) }
-            }
-        };
+        let glyph = std::rc::Rc::new(rasterize_glyph(font, ch, px, zoom, f32::from(quarter) / 4.0));
         if self.bytes > ZOOMED_GLYPH_BYTES {
             *self = Self::default();
         }
@@ -157,8 +132,8 @@ std::thread_local! {
     static GLYPH_CACHE: std::cell::RefCell<GlyphCache> = std::cell::RefCell::new(GlyphCache::new());
     static ZOOMED_GLYPHS: std::cell::RefCell<ZoomedGlyphs> = std::cell::RefCell::new(ZoomedGlyphs::default());
     static SHIFTED_GLYPHS: std::cell::RefCell<std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>> = std::cell::RefCell::new(std::collections::HashMap::new());
-    static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(usize, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
-    static TO_WARM: std::cell::RefCell<Vec<(usize, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(u64, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static TO_WARM: std::cell::RefCell<Vec<(u64, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn note_size(font: &pixel_core::fonts::Font, px: f32) {
@@ -179,7 +154,7 @@ pub(crate) fn warm_glyphs(fonts: &[pixel_core::fonts::Font], until: std::time::I
             continue;
         };
         GLYPH_CACHE.with_borrow_mut(|cache| {
-            cache.entry(glyph_key(font, ch, px)).or_insert_with(|| rasterize_glyph(font, ch, px));
+            cache.entry(glyph_key(font, ch, px)).or_insert_with(|| rasterize_glyph(font, ch, px, 1.0, 0.0));
         });
         TO_WARM.with_borrow_mut(|queue| match char::from_u32(ch as u32 + 1).filter(|next| *next <= '~') {
             Some(next) => {
@@ -777,7 +752,7 @@ impl Canvas {
                 let key = glyph_key(font, ch, px);
                 let glyph = cache.entry(key).or_insert_with(|| {
                     note_size(font, px);
-                    rasterize_glyph(font, ch, px)
+                    rasterize_glyph(font, ch, px, 1.0, 0.0)
                 });
                 let next = text.get(range.start + i + ch.len_utf8()..range.end).and_then(|rest| rest.chars().next());
                 let kern = pixel_core::text_metrics::kern_after(font, ch, next, px);
@@ -786,7 +761,7 @@ impl Canvas {
                 let glyph: &Glyph = if glyph.color || quarter == 0 {
                     glyph
                 } else {
-                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(shift_glyph(glyph, f32::from(quarter) / 4.0))).clone());
+                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(rasterize_glyph(font, ch, px, 1.0, f32::from(quarter) / 4.0))).clone());
                     &shifted
                 };
                 let metrics = glyph.metrics;
@@ -832,7 +807,7 @@ impl Canvas {
                 if ch != MARK_CHAR && pen + advance >= left {
                     let centered = if fitted { (char_advance(layout, ch, i, px, &t.marks) - char_advance(face, ch, i, px, &t.marks)) * zoom / 2.0 } else { 0.0 };
                     let (whole, quarter) = quarter_pixel(pen + centered);
-                    let glyph = glyphs.get(face, ch, size, quarter);
+                    let glyph = glyphs.get(face, ch, px, zoom, quarter);
                     let metrics = glyph.metrics;
                     let y = baseline - metrics.height as i32 - metrics.ymin;
                     if glyph.color {
@@ -1679,7 +1654,7 @@ mod tests {
 
     #[test]
     fn a_monospace_character_is_a_whole_number_of_pixels_wide_and_draws_the_same_in_every_cell() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..]).unwrap());
         for px in [13.0, 17.3, 25.7576] {
             let cell = pixel_core::text_metrics::measure_text(&font, "e", px);
             assert_eq!(cell, cell.round(), "{px}px gives a {cell}px cell");
@@ -1698,7 +1673,7 @@ mod tests {
 
     #[test]
     fn a_glyph_moves_by_the_fraction_of_a_pixel_its_pen_moves() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..], fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..]).unwrap());
         let drawn_at = |x: f32| {
             let mut canvas = Canvas::new(40, 40);
             canvas.draw_glyphs(&font, "l", 0..1, x, 30, 24.0, [255, 255, 255, 255], &[], 0.0);
@@ -1713,12 +1688,12 @@ mod tests {
     #[test]
     fn a_tab_draws_as_blank_space_and_other_control_characters_draw_nothing() {
         let font = pixel_core::fonts::Font::single(
-            fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap(),
+            pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..]).unwrap(),
         );
         let px = 16.0;
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "a\tb", px), pixel_core::text_metrics::measure_text(&font, "a b", px));
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "\r\x1b", px), 0.0);
-        assert_eq!(rasterize_glyph(&font, '\t', px).metrics.advance_width, rasterize_glyph(&font, ' ', px).metrics.advance_width);
+        assert_eq!(rasterize_glyph(&font, '\t', px, 1.0, 0.0).metrics.advance_width, rasterize_glyph(&font, ' ', px, 1.0, 0.0).metrics.advance_width);
         for ch in ['\t', '\r', '\x1b'] {
             let mut canvas = Canvas::new(40, 30);
             canvas.fill([0, 0, 0, 255]);
@@ -2052,7 +2027,7 @@ mod tests {
 
     #[test]
     fn borrowed_glyphs_follow_the_cell_grid() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(), fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()).unwrap());
         let cell = measure_text(&font, "a", 20.0);
         assert_eq!(measure_text(&font, "ᗜ", 20.0), cell);
         assert_eq!(measure_text(&font, "漢", 20.0), cell * 2.0);
@@ -2063,7 +2038,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn emoji_draw_in_colour_regardless_of_text_colour() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(), fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()).unwrap());
         let mut canvas = Canvas::new(40, 40);
         canvas.draw_text(&font, "🙂", 4, 30, 24.0, [255, 255, 255, 255]);
         let yellowish = canvas.pixels.chunks_exact(4).any(|p| p[0] > 150 && p[1] > 100 && p[2] < 80);

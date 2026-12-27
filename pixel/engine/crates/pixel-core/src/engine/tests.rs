@@ -61,7 +61,7 @@ pub(super) fn engine() -> Engine {
 }
 
 fn engine_on(backend: Box<dyn Backend>) -> Engine {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1029,7 +1029,7 @@ fn copies(events: &[EngineEvent]) -> Vec<Copied> {
 
 #[test]
 fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the_clipboard_is_written() {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1075,7 +1075,7 @@ fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the
 }
 
 fn copy_engine() -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1283,4 +1283,74 @@ fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_o
         let drawn = Rect { x: x as u32, y: y as u32, w: 20, h: 30 };
         assert!(damage.iter().any(|part| part.contains(drawn)), "top {top}: drawn at {drawn:?}, repainted {damage:?}");
     }
+}
+
+struct MovingBackend {
+    scales: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Backend for MovingBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        Ok(HostInfo { metrics: Metrics { window: (1000, 600), cell: (10, 19) }, colors: Default::default(), device: Default::default() })
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn display_scales(&mut self) -> Vec<f32> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.scales.lock().unwrap().clone()
+    }
+}
+
+fn moving(scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let (scales, asked) = (std::sync::Arc::new(std::sync::Mutex::new(scales.to_vec())), std::sync::Arc::default());
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
+    let fonts = crate::fonts::FontRegistry::new(face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")));
+    let backend = Box::new(MovingBackend { scales: scales.clone(), asked: std::sync::Arc::clone(&asked) });
+    (Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap(), scales, asked)
+}
+
+#[test]
+fn the_display_scale_is_asked_again_only_when_the_cells_change_size() {
+    let (mut engine, scales, asked) = moving(&[2.0]);
+    let asks = || asked.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!((engine.display_scale, asks()), (2.0, 1));
+
+    engine.apply_metrics(Metrics { window: (1100, 600), cell: (10, 19) });
+    assert_eq!(asks(), 1);
+
+    *scales.lock().unwrap() = vec![1.0];
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 38) });
+    assert_eq!((engine.display_scale, asks()), (1.0, 2));
+    let reported = engine.pending.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
+        _ => None,
+    });
+    assert_eq!(reported, Some(1.0));
+}
+
+#[test]
+fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window() {
+    let (mut engine, _, _) = moving(&[1.0, 2.0]);
+    assert_eq!(engine.display_scale, 1.0);
+
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (16, 30) });
+    assert_eq!(engine.display_scale, 1.0, "a font zoom stays on its display");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+
+    engine.apply_metrics(Metrics { window: (2000, 1200), cell: (20, 38) });
+    assert_eq!(engine.display_scale, 2.0, "everything doubled, so the window moved");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+    assert_eq!(engine.display_scale, 1.0);
 }

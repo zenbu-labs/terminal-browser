@@ -46,8 +46,8 @@ impl Overlay {
 
 fn render(font: &pixel_core::fonts::Font, text: &str, px: f32, fg: [u8; 4], bg: [u8; 4]) -> (u32, u32, Vec<u8>) {
     let metrics = font.horizontal_line_metrics(px);
-    let ascent = metrics.map_or(px * 0.8, |m| m.ascent);
-    let line = metrics.map_or(px * 1.4, |m| m.ascent - m.descent + m.line_gap);
+    let ascent = metrics.ascent;
+    let line = metrics.new_line_size;
     let width = pixel_core::backend::measure_text(font, text, px).ceil().max(1.0) as u32 + PAD * 2;
     let height = line.ceil().max(1.0) as u32 + PAD;
     let mut canvas = Canvas::new(width, height);

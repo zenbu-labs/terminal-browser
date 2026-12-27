@@ -5,7 +5,9 @@ pub mod clipboard_image;
 mod desc;
 mod engine;
 pub mod fonts;
-pub mod kerning;
+mod kerning;
+mod coverage;
+pub mod face;
 pub mod image_cache;
 mod input;
 pub mod logging;
@@ -64,4 +66,3 @@ pub use tree::{
 };
 pub use wrap::{WRAP_SLACK, line_of_offset, wrap_lines};
 
-pub use fontdue;

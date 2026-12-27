@@ -1,3 +1,4 @@
+use crate::display::DisplayScale;
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
@@ -67,6 +68,8 @@ pub struct TerminalBackend {
     presenter: Box<dyn Presenter>,
     term: Terminal,
     trackpad_helper: TrackpadHelper,
+    display: DisplayScale,
+    first_scale: Option<std::thread::JoinHandle<Vec<f32>>>,
     window: (u32, u32),
     cell: (u32, u32),
     cell_estimate: Option<(u32, u32)>,
@@ -101,6 +104,12 @@ pub(crate) fn window_from(ws: &WindowSize, cell: (u32, u32), cell_is_exact: bool
 
 impl TerminalBackend {
     pub fn new(options: TerminalOptions) -> io::Result<Self> {
+        let tty = options.tty.clone().or_else(|| options.host.as_ref().and_then(|host| host.tty.clone()));
+        let display = DisplayScale::of(&options.session_env, tty, options.stream.is_some());
+        let first_scale = std::thread::Builder::new().name("display-scale".into()).spawn({
+            let display = display.clone();
+            move || display.get()
+        });
         let open = |pixel_mouse: bool| match (&options.stream, &options.tty) {
             (Some(stream), _) => Terminal::connect_stream(&stream.socket, stream.size, options.wrapper, pixel_mouse),
             (None, Some(path)) => Terminal::open(path, options.wrapper, pixel_mouse),
@@ -129,6 +138,8 @@ impl TerminalBackend {
             presenter,
             term,
             trackpad_helper: options.trackpad_helper,
+            display,
+            first_scale: first_scale.ok(),
             window: (0, 0),
             cell: terminal::DEFAULT_CELL,
             cell_estimate: None,
@@ -353,6 +364,13 @@ impl TerminalBackend {
 }
 
 impl Backend for TerminalBackend {
+    fn display_scales(&mut self) -> Vec<f32> {
+        match self.first_scale.take() {
+            Some(first) => first.join().unwrap_or_else(|_| self.display.get()),
+            None => self.display.get(),
+        }
+    }
+
     fn start(&mut self) -> io::Result<HostInfo> {
         let colors = self.term.query_colors()?;
         let ws = self.term.size()?;

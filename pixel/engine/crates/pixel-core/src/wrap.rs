@@ -143,7 +143,7 @@ mod tests {
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
     fn font() -> crate::fonts::Font {
-        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
     }
 
     fn parts<'a>(text: &'a str, lines: &[Range<usize>]) -> Vec<&'a str> {
@@ -303,7 +303,7 @@ pub fn cut_line(text: &str, line: Range<usize>, ellipsis: &crate::style::Ellipsi
     if measure(line.clone()) <= room {
         return None;
     }
-    let marker = ellipsis.marker.clone().unwrap_or_else(|| if font.lookup_glyph_index('\u{2026}') != 0 { "\u{2026}" } else { "..." }.to_string());
+    let marker = ellipsis.marker.clone().unwrap_or_else(|| if font.glyph_index('\u{2026}') != 0 { "\u{2026}" } else { "..." }.to_string());
     let budget = room - crate::text_metrics::measure_text(font, &marker, px);
     let give = ellipsis
         .range
