@@ -9,6 +9,7 @@ import type { Theme } from "./theme";
 import type { ChromeActions, TabRow } from "./types";
 
 const ANIM_MS = 200;
+const SCROLL_TAB_REMS = 14;
 const ACTIVE_TAB_ALPHA = 0.08;
 const HOVER_TAB_ALPHA = 0.04;
 const WHEEL_NOTCH_SCALE = 4;
@@ -560,7 +561,7 @@ export function TabStrip({
   };
   const avail = stripRect?.width ?? Math.max(0, width - rem * 1.75);
   const minInactive = padX * 2 + slotW;
-  const minSqueezed = rem * 6;
+  const scrollTabWidth = Math.min(rem * SCROLL_TAB_REMS, avail);
   // A lone tab has no resting background, so a box wider than its label would
   // appear from nowhere on hover; it fits its content instead of taking the cap.
   const active = tabs.find((tab) => tab.active);
@@ -570,7 +571,7 @@ export function TabStrip({
     innerGap +
     (active ? active.title.length + 1 : 0) * charW +
     (active ? indicatorCount(active) * (slotW + innerGap) : 0);
-  const sharedWidth = Math.max(scroll ? minSqueezed : minInactive, Math.floor(avail / Math.max(1, tabs.length)));
+  const sharedWidth = Math.max(scroll ? scrollTabWidth : minInactive, Math.floor(avail / Math.max(1, tabs.length)));
   const activeWidth = tabs.length === 1 ? Math.max(rem * 4, Math.min(intrinsicActive, avail)) : sharedWidth;
   const { entries, unfreeze } = useCompactTabs(
     tabs,
