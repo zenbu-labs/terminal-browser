@@ -15,6 +15,7 @@ pub struct View {
     pub size: (u32, u32),
     pub damage_parts: Vec<Rect>,
     pub scene: crate::scene::Scene,
+    pub zoomed: crate::zoom::Zoomed,
     pub scene_size: (u32, u32),
     pub shaders: bool,
     pub shaders_running: bool,
@@ -32,6 +33,7 @@ impl View {
             size: window,
             damage_parts: Vec::new(),
             scene: crate::scene::Scene::default(),
+            zoomed: crate::zoom::Zoomed::default(),
             scene_size: (0, 0),
             shaders: false,
             shaders_running: false,
@@ -122,8 +124,12 @@ impl Compositor {
         }
     }
 
-    pub(crate) fn to_local(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
+    pub(crate) fn in_view(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
         (point.0 - self.views[view].origin_x as f32, point.1)
+    }
+
+    pub(crate) fn to_local(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
+        self.views[view].tree.aimed(self.in_view(view, point))
     }
 
     pub(crate) fn divider_x(&self) -> Option<u32> {

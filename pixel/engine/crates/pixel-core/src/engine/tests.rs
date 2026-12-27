@@ -56,7 +56,7 @@ impl Backend for WaitLog {
     }
 }
 
-fn engine() -> Engine {
+pub(super) fn engine() -> Engine {
     engine_on(Box::new(StillBackend))
 }
 
@@ -88,7 +88,7 @@ fn set_spacer(engine: &mut Engine, height: f32) {
     tree.update(spacer, block("spacer", height, false).props());
 }
 
-fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
+pub(super) fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
     let mut events = Vec::new();
     for _ in 0..3 {
         events.extend(engine.pump(Some(Duration::ZERO)).unwrap());
@@ -96,7 +96,7 @@ fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
     events
 }
 
-fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
+pub(super) fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     let mouse = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Default::default(), x, y };
     engine.handle_mouse(mouse, &mut out).unwrap();
@@ -104,7 +104,7 @@ fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
     out
 }
 
-fn hover_events(events: &[EngineEvent]) -> Vec<(&'static str, Option<String>)> {
+pub(super) fn hover_events(events: &[EngineEvent]) -> Vec<(&'static str, Option<String>)> {
     events
         .iter()
         .filter_map(|event| match event {
@@ -204,7 +204,7 @@ fn layout_moving_the_hovered_node_away_from_a_still_pointer_drops_its_hover() {
     assert!(!hover_painted(&engine));
 }
 
-fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
+pub(super) fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
     let tree = &mut engine.comp.views[0].tree;
     let id = tree.create(props);
     let parent = parent.unwrap_or(tree.root());
@@ -212,11 +212,11 @@ fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
     id
 }
 
-fn sized(width: f32, height: f32) -> Style {
+pub(super) fn sized(width: f32, height: f32) -> Style {
     Style { width: Dimension::Px(width), height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() }
 }
 
-fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEvent> {
+pub(super) fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     let mouse = Mouse { kind, button: MouseButton::Left, mods: Default::default(), x, y };
     engine.handle_mouse(mouse, &mut out).unwrap();
@@ -224,7 +224,7 @@ fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEven
     out
 }
 
-fn send(engine: &mut Engine, event: crate::backend::Event) -> Vec<EngineEvent> {
+pub(super) fn send(engine: &mut Engine, event: crate::backend::Event) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     engine.handle_event(event, &mut out).unwrap();
     out.extend(pump(engine));
@@ -239,7 +239,7 @@ fn typed(c: char) -> crate::backend::Event {
     crate::backend::Event::Key(KeyEvent { text: Some(c.to_string()), ..KeyEvent::plain(Key::Char(c)) })
 }
 
-fn token_of(events: &[EngineEvent]) -> Option<u64> {
+pub(super) fn token_of(events: &[EngineEvent]) -> Option<u64> {
     events.iter().find_map(|event| match event {
         EngineEvent::Wheel { token, .. } | EngineEvent::MouseDown { token, .. } | EngineEvent::NodeKey { token, .. } => *token,
         _ => None,

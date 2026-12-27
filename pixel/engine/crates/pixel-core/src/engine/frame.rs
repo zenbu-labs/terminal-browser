@@ -218,6 +218,8 @@ impl Engine {
                         None => everything = everything.or(Some("everything was invalidated")),
                     }
                 }
+                let window = crate::tree::PxRect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
+                view.zoomed.update(&view.scene, window, &mut parts, &mut shift, view.tree.any_zoomed());
                 let parts: Vec<Rect> = parts.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
                 let parts = crate::surfaces::merge_damage(parts);
                 let area: u64 = parts.iter().map(|r| r.area()).sum();
@@ -253,7 +255,7 @@ impl Engine {
                         Some((_, Some(parts), shift)) => (Damage::Parts(parts), shift.as_ref()),
                         None => (Damage::None, None),
                     };
-                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: &view.scene, damage, shift }
+                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: view.zoomed.scene().unwrap_or(&view.scene), damage, shift }
                 })
                 .collect();
             let frame = Frame {

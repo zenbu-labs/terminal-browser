@@ -213,6 +213,7 @@ Text names fonts by family, as in CSS. `FontFace` is `{ family, src, weight?, st
 | `scrollbar` | `ScrollbarStyle`: `width`, `hoverWidth`, `margin`, `minThumb`, `thumbColor`, `thumbHoverColor`, `trackColor`, and `radius` for the corners of the thumb and track (fully round when unset, `0` for square corners) |
 | `selectionMode` | `"text" \| "unified"` |
 | `pointerShape` | `PointerShape`, CSS cursor names (`"pointer"`, `"text"`, `"grab"`, `"ns-resize"`, ...). Text under a span with a `link` always shows `"pointer"` |
+| `pinchZoom` | `{ max }`, a number above 1. A trackpad pinch over the box, or ctrl with the wheel, magnifies what is inside it up to `max` times around the pointer, the way a browser zooms a page. Nothing outside the box changes. The box keeps its size and clips its content, and nothing is laid out again: lines keep their breaks and `useRect` keeps its values. See Zoomable boxes |
 | `pointerEvents` | `"auto" \| "none"`, inherited. `"none"` lets the pointer pass through the node and its children; a child can set `"auto"` to take it again |
 
 `Color` = `[r, g, b, a] \| [r, g, b] \| "#rgb" \| "#rgba" \| "#rrggbb" \| "#rrggbbaa"`. There is no `minHeight`.
@@ -358,6 +359,17 @@ Stacking follows CSS: `position: "absolute"` and `"sticky"` nodes paint and hit-
 `onMouseEnter` / `onMouseLeave` follow the whole path under the pointer and do not bubble: a box stays hovered while the pointer is over its children. Hover only starts when the pointer moves; a layout change under a still pointer can end hover but never start it. `hoverBackground` / `hoverColor` paint from the same state.
 
 Handlers are passive: the engine runs its built-in action (wheel scrolling, focus and text selection on mouse down, inserting a paste, a focused input's key handling) without waiting. Wrap a handler in `cancelable(handler)` to make the engine wait for it, and call `event.preventDefault()` to cancel the built-in action. Only use it where you need to cancel, since the engine holds input until the handler answers.
+
+### Zoomable boxes
+
+`style.pinchZoom: { max }` makes a box zoomable. While it is zoomed:
+
+- The wheel moves the magnified view up, down and sideways. A list inside that is taller than the view moves the view first and scrolls with what is left; a small scroll box that fits in the view scrolls first. `scrollIntoView` and `scrollTo` also move the view.
+- Clicks, hover, drags, links and text selection land on what is drawn under the pointer. A selection dragged past the edge moves the view.
+- `onClick`, `onContextMenu`, `onMouseDown`, `onMouseMove` and `onDrag` report where the pointer is on screen, so a menu or a drag preview drawn outside the box can use the values as they are. `onWheel` and `onPointer` report the point in the box's own layout, the same space as `useRect`.
+- Text and icons are drawn at the larger size, images are decoded at a higher resolution, and surfaces are scaled up.
+
+Pinching back out ends at exactly the original size. Taking `pinchZoom` off the box also returns it to that size. To keep a pinch for yourself, cancel it in `onWheel` (see `cancelable`). The cell renderer ignores `pinchZoom`.
 
 ### Keys
 

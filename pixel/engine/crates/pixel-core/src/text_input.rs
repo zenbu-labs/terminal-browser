@@ -939,14 +939,14 @@ impl TextInput {
     pub fn handle_mouse(
         &mut self,
         mouse: &Mouse,
+        at: (f32, f32),
         geometry: InputGeometry,
         fonts: &[crate::fonts::Font],
     ) -> InputReply {
-        let point = (mouse.x as f32, mouse.y as f32);
         match (mouse.kind, mouse.button) {
             (MouseKind::Down, MouseButton::Left) => {
-                let offset = geometry.offset_at(&self.text, &self.marks, point, fonts);
-                match ClickGesture::from_count(self.clicks.register(point, Some(0), Instant::now())) {
+                let offset = geometry.offset_at(&self.text, &self.marks, at, fonts);
+                match ClickGesture::from_count(self.clicks.register((mouse.x as f32, mouse.y as f32), Some(0), Instant::now())) {
                     ClickGesture::Place => {
                         self.set_cursor(offset, false);
                         self.selecting = true;
@@ -957,7 +957,7 @@ impl TextInput {
                 InputReply::Selected
             }
             (MouseKind::Move, MouseButton::Left) if self.selecting => {
-                let offset = geometry.offset_at(&self.text, &self.marks, point, fonts);
+                let offset = geometry.offset_at(&self.text, &self.marks, at, fonts);
                 self.set_cursor(offset, true);
                 InputReply::Selected
             }
@@ -1575,47 +1575,24 @@ mod tests {
             }
         };
 
-        let reply = i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        let send = |i: &mut TextInput, mouse: Mouse| i.handle_mouse(&mouse, (mouse.x as f32, mouse.y as f32), geometry, &fonts);
+        let reply = send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(reply, InputReply::Selected);
         assert_eq!(i.cursor(), 8, "click lands the caret at the point");
 
-        i.handle_mouse(
-            &event(MouseKind::Move, MouseButton::Left, 2),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Move, MouseButton::Left, 2));
         assert_eq!(i.selection(), Some(2..8), "dragging extends");
 
-        i.handle_mouse(
-            &event(MouseKind::Up, MouseButton::Left, 2),
-            geometry,
-            &fonts,
-        );
-        let reply = i.handle_mouse(
-            &event(MouseKind::Move, MouseButton::Left, 5),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Up, MouseButton::Left, 2));
+        let reply = send(&mut i, event(MouseKind::Move, MouseButton::Left, 5));
         assert_eq!(reply, InputReply::None, "no drag after release");
         assert_eq!(i.selection(), Some(2..8));
 
         // A second down at the first click's point within the chain window
         // is a double click: the word under it gets selected.
-        i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(i.selected_text(), Some("world"));
-        i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(
             i.selected_text(),
             Some("hello world"),

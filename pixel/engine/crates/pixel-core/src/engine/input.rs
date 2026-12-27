@@ -68,6 +68,7 @@ impl Engine {
         view: usize,
         id: NodeId,
         mouse: &Mouse,
+        at: (f32, f32),
         out: &mut Vec<EngineEvent>,
     ) -> io::Result<()> {
         let Some(geometry) = self.comp.views[view].tree.input_geometry(id) else {
@@ -77,7 +78,7 @@ impl Engine {
         let Some(input) = self.comp.views[view].tree.input_mut(id) else {
             return Ok(());
         };
-        let reply = input.handle_mouse(mouse, geometry, fonts);
+        let reply = input.handle_mouse(mouse, at, geometry, fonts);
         if reply != InputReply::None {
             self.finish_reply(view, id, reply, ChangeSource::Edit, out)?;
         }

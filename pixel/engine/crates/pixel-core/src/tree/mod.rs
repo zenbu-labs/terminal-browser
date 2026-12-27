@@ -1,5 +1,6 @@
 mod layout;
 mod text_layout;
+mod zoom;
 
 pub use text_layout::{TextLayout, TextLeaf, TextLine};
 
@@ -12,6 +13,7 @@ use taffy::prelude::TaffyMaxContent as _;
 use layout::{MeasureCtx, to_taffy};
 
 use crate::image_cache::ImageStatus;
+use crate::zoom::Zoom;
 use crate::shape::ShapeProps;
 use crate::scroll::{Axis, ScrollState};
 use crate::scrollbar::{self, BarState, ScrollbarRects};
@@ -354,6 +356,9 @@ pub(crate) struct RNode {
     pub scroll_max: f32,
     pub scroll_x: ScrollState,
     pub scroll_max_x: f32,
+    pub zoom: f32,
+    pub pan: ScrollState,
+    pub pan_x: ScrollState,
     pub content_height: Option<f32>,
     pub shape: Option<ShapeProps>,
     pub scroll_events: bool,
@@ -452,19 +457,54 @@ impl RNode {
         self.scrolls(Axis::Y) || self.scrolls(Axis::X)
     }
 
-    pub(crate) fn clips(&self) -> bool {
-        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible
+    pub(crate) fn clips(&self, cells: bool) -> bool {
+        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible || (!cells && self.style.pinch_zoom.is_some())
+    }
+
+    pub(crate) fn zoomed(&self) -> Option<Zoom> {
+        (self.zoom > 1.0).then(|| Zoom { scale: self.zoom, x: self.pan_x.position, y: self.pan.position })
+    }
+
+    pub(crate) fn pan_on(&self, axis: Axis) -> &ScrollState {
+        match axis {
+            Axis::Y => &self.pan,
+            Axis::X => &self.pan_x,
+        }
+    }
+
+    fn pan_on_mut(&mut self, axis: Axis) -> &mut ScrollState {
+        match axis {
+            Axis::Y => &mut self.pan,
+            Axis::X => &mut self.pan_x,
+        }
+    }
+
+    pub(crate) fn pan_max(&self, axis: Axis) -> f32 {
+        let size = match axis {
+            Axis::Y => self.abs.h,
+            Axis::X => self.abs.w,
+        };
+        size * (1.0 - 1.0 / self.zoom)
+    }
+
+    fn keep_pan_inside(&mut self) {
+        for axis in Axis::BOTH {
+            let max = self.pan_max(axis);
+            let pan = self.pan_on_mut(axis);
+            pan.position = pan.position.clamp(0.0, max);
+            pan.target = pan.target.clamp(0.0, max);
+        }
     }
 
     pub(crate) fn positioned(&self) -> bool {
         matches!(self.style.position, Position::Absolute | Position::Sticky)
     }
 
-    pub(crate) fn stacks(&self) -> bool {
+    pub(crate) fn stacks(&self, cells: bool) -> bool {
         self.parent.is_none()
             || self.positioned()
             || self.modal
-            || self.clips()
+            || self.clips(cells)
             || self.surface.is_some()
             || self.style.mask.is_some()
             || !self.style.backdrop_filter.is_empty()
@@ -556,6 +596,8 @@ pub struct Tree {
     modal: Option<NodeId>,
     modals: HashSet<NodeId>,
     scrollables: HashSet<NodeId>,
+    zoomed: HashSet<NodeId>,
+    aim: Option<NodeId>,
     line_inputs: HashSet<NodeId>,
     images: HashSet<NodeId>,
     mounted_images: HashSet<NodeId>,
@@ -641,6 +683,8 @@ impl Tree {
             modal: None,
             modals: HashSet::new(),
             scrollables: HashSet::new(),
+            zoomed: HashSet::new(),
+            aim: None,
             line_inputs: HashSet::new(),
             images: HashSet::new(),
             mounted_images: HashSet::new(),
@@ -807,6 +851,9 @@ impl Tree {
             scroll_max: 0.0,
             scroll_x: ScrollState::default(),
             scroll_max_x: 0.0,
+            zoom: 1.0,
+            pan: ScrollState::default(),
+            pan_x: ScrollState::default(),
             content_height: props.content_height,
             shape: props.shape,
             scroll_events: props.scroll_events,
@@ -998,6 +1045,7 @@ impl Tree {
             self.image_slot_parents.remove(&id);
             self.mark_parents.remove(&id);
             self.scrollables.remove(&id);
+            self.zoomed.remove(&id);
             self.line_inputs.remove(&id);
             self.images.remove(&id);
             self.mounted_images.remove(&id);
@@ -1306,6 +1354,7 @@ impl Tree {
         if changed {
             self.repaint.insert(id);
         }
+        self.limit_zoom(id);
     }
 
     pub fn set_input_text(&mut self, id: NodeId, text: &str) {
@@ -1633,6 +1682,10 @@ impl Tree {
     pub fn set_lattice(&mut self, lattice: (f32, f32)) {
         if lattice != self.lattice {
             self.lattice = lattice;
+            self.order_stale = true;
+            for id in self.zoomed_boxes() {
+                self.limit_zoom(id);
+            }
             self.restyle_all();
         }
     }
@@ -1735,7 +1788,9 @@ impl Tree {
 
     fn nodes_at(&self, x: f32, y: f32) -> Vec<NodeId> {
         let mut found = Vec::new();
-        self.collect_at(self.modal.unwrap_or(self.root), x, y, &mut found);
+        let top = self.modal.unwrap_or(self.root);
+        let (x, y) = self.beside(top, (x, y));
+        self.collect_at(top, x, y, &mut found);
         found
     }
 
@@ -1768,7 +1823,7 @@ impl Tree {
     fn stacked_children(&self, id: NodeId, placed: bool, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
         let children = self.get(id).map_or(&[][..], |n| if placed { n.placed_children() } else { &n.children });
         let mut raised = Vec::new();
-        if own_stack || self.get(id).is_some_and(RNode::stacks) {
+        if own_stack || self.get(id).is_some_and(|n| n.stacks(self.cells())) {
             self.raised_within(id, &mut raised, placed);
         }
         let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
@@ -1791,7 +1846,7 @@ impl Tree {
             }
             if node.positioned() {
                 out.push(child);
-            } else if !node.stacks() {
+            } else if !node.stacks(self.cells()) {
                 self.raised_within(child, out, placed);
             }
         }
@@ -1800,7 +1855,7 @@ impl Tree {
     fn paint_parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.get(id)?;
         let mut parent = node.parent?;
-        while node.positioned() && !self.get(parent)?.stacks() {
+        while node.positioned() && !self.get(parent)?.stacks(self.cells()) {
             parent = self.get(parent)?.parent?;
         }
         Some(parent)
@@ -1814,10 +1869,18 @@ impl Tree {
         if hidden_child(node) || node.offscreen || !node.extent.offset(node.abs.x, node.abs.y).contains(x, y) {
             return;
         }
-        for child in self.paint_children(id).rev() {
-            self.collect_at(child, x, y, found);
+        let shown = node.visible.contains(x, y);
+        let inner = match node.zoomed() {
+            Some(_) if !shown => None,
+            Some(zoom) => Some(zoom.onto(node.abs).back((x, y))),
+            None => Some((x, y)),
+        };
+        if let Some((x, y)) = inner {
+            for child in self.paint_children(id).rev() {
+                self.collect_at(child, x, y, found);
+            }
         }
-        if node.visible.contains(x, y) {
+        if shown {
             found.push(id);
         }
     }
@@ -2539,6 +2602,7 @@ impl Tree {
         node.abs = rect;
         node.visible = visible;
         node.text_offset_y = text_offset_y;
+        node.keep_pan_inside();
         if node.scrolls(Axis::X) {
             let max = (layout.content_size.width - rect.w).max(0.0);
             node.scroll_max_x = max;
@@ -2579,9 +2643,13 @@ impl Tree {
         let node = self.node(id);
         let shown = |axis: Axis| if node.scrolls(axis) { node.scroll_on(axis).shown() } else { 0.0 };
         let child_origin = (raw.x - shown(Axis::X), raw.y - shown(Axis::Y));
-        let clips = node.clips();
+        let clips = node.clips(self.cells());
         let row_x = (node.style.layout == Layout::List).then_some(child_origin.0 + layout.padding.left + layout.border.left);
-        let child_clip = if clips { Some(visible) } else { clip };
+        let child_clip = match clips {
+            true if node.zoom > 1.0 => Some(rect),
+            true => Some(visible),
+            false => clip,
+        };
         let image_src = node.image.clone();
         let mut extent = rect;
         let children = match skip {
@@ -2963,7 +3031,7 @@ impl Tree {
     pub fn below_stuck(&self, x: f32, mut y: f32) -> f32 {
         while let Some(bottom) = self.nodes_at(x, y).into_iter().find_map(|id| {
             let node = self.get(id)?;
-            node.stuck.then_some(node.visible.y + node.visible.h)
+            (node.stuck && self.beside(id, (x, y)) == (x, y)).then_some(node.visible.y + node.visible.h)
         }) {
             if bottom <= y {
                 break;
@@ -3026,7 +3094,7 @@ impl Tree {
             if node.hidden {
                 continue;
             }
-            if node.outside_click_events && !node.visible.contains(x, y) {
+            if node.outside_click_events && !self.over(id, (x, y)) {
                 targets.push(id);
             }
             stack.extend(node.children.iter().rev());
@@ -3115,12 +3183,16 @@ impl Tree {
 
     pub fn scroller_at(&self, x: f32, y: f32, axis: Axis) -> Option<NodeId> {
         self.scrollers_topmost_first().into_iter().find(|&id| {
-            !self.inert(id) && self.get(id).is_some_and(|node| node.user_scrolls(axis) && node.visible.contains(x, y))
+            !self.inert(id) && self.get(id).is_some_and(|node| node.user_scrolls(axis)) && self.over(id, (x, y))
         })
     }
 
     pub fn scrolls(&self, id: NodeId, axis: Axis) -> bool {
         self.get(id).is_some_and(|node| node.scrolls(axis))
+    }
+
+    pub(crate) fn user_scrolls(&self, id: NodeId, axis: Axis) -> bool {
+        self.get(id).is_some_and(|node| node.user_scrolls(axis))
     }
 
     pub fn scroll_area(&self, id: NodeId) -> Option<ScrollArea> {
@@ -3326,6 +3398,7 @@ impl Tree {
         point: (f32, f32),
         fonts: &[crate::fonts::Font],
     ) -> Option<usize> {
+        let point = self.beside(id, point);
         let text = Tree::text_of(self, id)?;
         let geometry = self.text_geometry(id)?;
         let font = fonts.get(geometry.font).or_else(|| fonts.first())?;
@@ -3347,6 +3420,7 @@ impl Tree {
         point: (f32, f32),
         fonts: &[crate::fonts::Font],
     ) -> Option<usize> {
+        let point = self.beside(id, point);
         let text = Tree::text_of(self, id)?;
         let geometry = self.text_geometry(id)?;
         if fonts.is_empty() || point.0 < geometry.origin.0 || point.1 < geometry.origin.1 {
