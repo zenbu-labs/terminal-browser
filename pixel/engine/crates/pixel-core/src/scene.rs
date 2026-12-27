@@ -18,6 +18,7 @@ pub struct Item {
     pub bounds: PxRect,
     pub extent: PxRect,
     pub clips: bool,
+    pub zoom: Option<crate::zoom::Zoom>,
     pub opaque: bool,
     pub radius: [f32; 4],
     pub fills: Fills,
@@ -139,6 +140,7 @@ pub struct Text {
     pub font: usize,
     pub face: usize,
     pub px: f32,
+    pub zoom: f32,
     pub x: f32,
     pub top: f32,
     pub ascent: f32,
@@ -162,6 +164,7 @@ pub struct Image {
     pub px: f32,
     pub color: Color,
     pub glyph: Option<String>,
+    pub zoomed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +180,16 @@ pub struct Icon {
     pub rect: PxRect,
     pub path: ShapeProps,
     pub glyph: Option<String>,
+    pub zoom: f32,
+}
+
+impl Icon {
+    pub fn scale(&self) -> f32 {
+        match self.path.view_box {
+            Some(view_box) if view_box > 0.0 => self.rect.w.min(self.rect.h) / view_box,
+            _ => self.zoom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,8 +293,13 @@ impl Item {
 }
 
 impl Text {
+    pub fn size(&self) -> f32 {
+        self.px * self.zoom
+    }
+
     pub fn reach(&self) -> PxRect {
-        PxRect { x: self.x - self.px * 0.5, y: self.top - self.px * 0.5, w: self.width + self.px * 1.5, h: self.ascent + self.px * 1.5 }
+        let px = self.size();
+        PxRect { x: self.x - px * 0.5, y: self.top - px * 0.5, w: self.width + px * 1.5, h: self.ascent + px * 1.5 }
     }
 }
 
@@ -294,10 +312,7 @@ impl Op {
             Op::Image(image) => image.rect,
             Op::Surface(surface) => surface.rect,
             Op::Icon(icon) => {
-                let scale = match icon.path.view_box {
-                    Some(view_box) if view_box > 0.0 => icon.rect.w.min(icon.rect.h) / view_box,
-                    _ => 1.0,
-                };
+                let scale = icon.scale();
                 let path = crate::build_path(&icon.path.cmds).map(|path| path.bounds()).map(|b| PxRect {
                     x: icon.rect.x + b.left() * scale,
                     y: icon.rect.y + b.top() * scale,

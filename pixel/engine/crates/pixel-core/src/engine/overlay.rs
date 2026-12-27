@@ -53,7 +53,7 @@ impl Engine {
         if visible.w <= 0.0 || visible.h <= 0.0 {
             return;
         }
-        let Some(abs) = v.tree.rect(id) else {
+        let Some(abs) = v.tree.rect(id).map(|rect| v.tree.lens_of(id).rect(rect)) else {
             return;
         };
         let metrics = v.tree.box_metrics(id).unwrap_or_default();
@@ -113,6 +113,7 @@ impl Engine {
                 font: 0,
                 face: 0,
                 px,
+                zoom: 1.0,
                 x: lx + pad,
                 top: ly + pad / 2.0,
                 ascent: metrics.ascent,

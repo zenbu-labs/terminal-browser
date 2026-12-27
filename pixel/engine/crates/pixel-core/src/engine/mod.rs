@@ -15,6 +15,8 @@ mod scroll;
 mod shaders;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zoom_tests;
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -346,7 +348,7 @@ pub struct Engine {
     select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
     latch: scroll::Latch,
-    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, scroll::Moved, f32)>>,
     reveal: bool,
     pub cpu_throttle: CpuThrottle,
     throttle_registered: bool,

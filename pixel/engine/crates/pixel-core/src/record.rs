@@ -146,6 +146,7 @@ fn own_reach(item: &Item) -> PxRect {
 
 fn extent(item: &Item) -> PxRect {
     let inner = item.children.iter().map(|c| c.extent).fold(reach(&item.inner).union(reach(&item.after)), PxRect::union);
+    let inner = if item.zoom.is_some() { item.bounds } else { inner };
     let own = reach(&item.ops).union(if item.clips { inner.intersect(item.bounds) } else { inner });
     if item.backdrop.is_empty() { own } else { own.union(item.bounds) }
 }
@@ -301,6 +302,7 @@ impl Recorder<'_> {
             node: id.to_bits(),
             bounds: rect,
             clips: node.clips(),
+            zoom: node.zoomed(),
             opaque: node.style.opaque,
             radius: node.style.corner_radius,
             fills: fills(tree, id),
@@ -316,7 +318,7 @@ impl Recorder<'_> {
         }
         if let Some(shape) = &node.shape {
             if node.visible.w > 0.0 && node.visible.h > 0.0 {
-                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone() }));
+                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone(), zoom: 1.0 }));
             }
             return Some((item, enclosing));
         }
@@ -375,6 +377,7 @@ impl Recorder<'_> {
                 px: node.resolved.px,
                 color: node.resolved.color,
                 glyph: image.glyph.clone(),
+                zoomed: false,
             }));
         }
         if let Some(index) = enclosing
@@ -502,6 +505,7 @@ impl Recorder<'_> {
                 font: font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent,
@@ -696,6 +700,7 @@ impl<'a> TextRuns<'a> {
                 font: self.font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent: self.ascent,

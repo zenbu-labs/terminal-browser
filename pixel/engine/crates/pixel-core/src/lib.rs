@@ -26,6 +26,7 @@ mod text_input;
 pub(crate) mod throttle;
 mod tree;
 mod wrap;
+pub mod zoom;
 
 pub use text_metrics::{FontMetrics, TextMetrics, measure_text};
 pub use device::{ColorDepth, Device, Pointer};

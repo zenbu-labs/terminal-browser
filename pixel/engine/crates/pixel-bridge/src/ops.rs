@@ -864,6 +864,7 @@ struct StyleDto {
     selection_mode: Option<String>,
     pointer_shape: Option<String>,
     pointer_events: Option<String>,
+    pinch_zoom: Option<f32>,
 }
 
 fn dimension(dto: Option<DimensionDto>) -> Dimension {
@@ -1052,6 +1053,7 @@ impl StyleDto {
             },
             pointer_shape: self.pointer_shape,
             hit_testable: self.pointer_events.map(|value| value != "none"),
+            pinch_zoom: self.pinch_zoom.filter(|max| max.is_finite() && *max > 1.0),
         }
     }
 }

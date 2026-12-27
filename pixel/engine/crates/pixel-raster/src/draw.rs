@@ -34,7 +34,15 @@ pub(crate) fn draw_glyphs(canvas: &mut Canvas, fonts: &[Font], t: &Text, baselin
     let font = &fonts[t.font.min(fonts.len() - 1)];
     let face = &fonts[t.face.min(fonts.len() - 1)];
     let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
-    let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.px / 24.0).max(1.0) as i32));
+    let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.size() / 24.0).max(1.0) as i32));
+    if t.zoom != 1.0 {
+        let plain = t.style == TextStyle::Label;
+        let (face, passes) = if plain { (font, None) } else { (face, face.synthetic_bold.then(|| (t.size() / 24.0).max(1.0) as i32)) };
+        for dx in std::iter::once(0).chain(passes) {
+            canvas.draw_zoomed(face, font, t, baseline, dx as f32, if plain { 0.0 } else { shear });
+        }
+        return;
+    }
     match t.style {
         TextStyle::Label => canvas.draw_glyphs(font, &t.text, 0..t.text.len(), t.x, baseline, t.px, t.color, &[], 0.0),
         TextStyle::Run => {
@@ -217,12 +225,12 @@ impl Painter<'_> {
     fn text(&mut self, t: &Text) {
         draw_glyphs(self.canvas, self.fonts, t, baseline_of(t));
         if let TextStyle::Span { underline, strikethrough } = t.style {
-            let thickness = (t.px / 14.0).max(1.0);
+            let thickness = (t.size() / 14.0).max(1.0);
             if underline {
                 self.canvas.fill_rounded_rect(t.x, t.top + t.ascent + thickness, t.width, thickness, [0.0; 4], t.color);
             }
             if strikethrough {
-                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.px * 0.28, t.width, thickness, [0.0; 4], t.color);
+                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.size() * 0.28, t.width, thickness, [0.0; 4], t.color);
             }
         }
     }
@@ -271,7 +279,7 @@ impl Painter<'_> {
         match i.status {
             ImageStatus::Ready => {
                 let canvas = &mut *self.canvas;
-                if rect.w > canvas.width as f32 || rect.h > canvas.height as f32 {
+                if i.zoomed || rect.w > canvas.width as f32 || rect.h > canvas.height as f32 {
                     pixel_core::image_cache::with_image(&i.src, &i.equal_to, |source| {
                         canvas.blit_scaled_rgba_rounded(rect.x, rect.y, rect.w, rect.h, source.data(), source.width(), source.height(), i.radius);
                     });
@@ -289,10 +297,7 @@ impl Painter<'_> {
     fn icon(&mut self, icon: &Icon) {
         let rect = icon.rect;
         let props = &icon.path;
-        let scale = match props.view_box {
-            Some(view_box) if view_box > 0.0 => rect.w.min(rect.h) / view_box,
-            _ => 1.0,
-        };
+        let scale = icon.scale();
         if scale <= 0.0 {
             return;
         }
