@@ -11,10 +11,11 @@ const ORANGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAKUlE
 const IMAGE = { col: 25, row: 6 };
 const LINKED_IMAGE = { col: 75, row: 6 };
 const CANVAS = { col: 25, row: 12 };
-const FRAME_IMAGE = { col: 58, row: 12 };
-const FRAME_PROTECTED_SVG = { col: 75, row: 12 };
-const FRAME_CANVAS = { col: 91, row: 12 };
-const FRAME_PROTECTED_SVG_AT = { x: 0.74, y: 0.4 };
+const FRAME_IMAGE = { col: 56, row: 12 };
+const FRAME_PROTECTED_SVG = { col: 69, row: 12 };
+const FRAME_PRIVATE_SVG = { col: 81, row: 12 };
+const FRAME_CANVAS = { col: 94, row: 12 };
+const FRAME_PROTECTED_SVG_AT = { x: 0.69, y: 0.4 };
 const WORD = { col: 3, row: 16 };
 const INPUT = { col: 75, row: 19 };
 const BLANK = { col: 25, row: 26 };
@@ -27,10 +28,11 @@ async function serve(imageName) {
       response.writeHead(200, { "content-type": "image/png", "content-disposition": `inline; filename="${imageName}"` }).end(ORANGE);
     } else if (request.url === "/frame.html") {
 const main = `http://127.0.0.1:${server.address().port}`;
-      html(`<style>body { margin: 0; display: flex } body > * { width: 33.3vw; height: 100vh }</style>
-        <img src="/orange.png"><img src="${main}/protected.svg"><canvas></canvas>`);
-    } else if (request.url === "/protected.svg") {
-      if (!request.headers.referer?.startsWith("http://localhost:")) return response.writeHead(403).end();
+      html(`<style>body { margin: 0; display: flex } body > * { width: 25vw; height: 100vh }</style>
+        <img src="/orange.png"><img src="${main}/protected.svg"><img src="${main}/private.svg" referrerpolicy="no-referrer"><canvas></canvas>`);
+    } else if (request.url === "/protected.svg" || request.url === "/private.svg") {
+      const named = request.headers.referer?.startsWith("http://localhost:") ?? false;
+      if (named !== (request.url === "/protected.svg")) return response.writeHead(403).end();
       response
         .writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" })
         .end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="24"><rect width="60" height="24" fill="#00aa44"/></svg>');
@@ -79,6 +81,7 @@ for (const [what, place, pasted] of [
   ["a canvas", CANVAS, "50x20 0,136,255"],
   ["an image in a frame from another site", FRAME_IMAGE, "40x30 255,136,0"],
   ["an SVG in a frame from another site, served only to that site,", FRAME_PROTECTED_SVG, "60x24 0,170,68"],
+  ["an SVG in a frame from another site that hides the site from the image's server", FRAME_PRIVATE_SVG, "60x24 0,170,68"],
 ]) {
   test(`Copy image on ${what} puts its full-size pixels on the clipboard, and Paste pastes them`, async ({ launch }) => {
     await browse(launch, async ({ term, screen, choose }) => {

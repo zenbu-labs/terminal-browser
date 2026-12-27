@@ -17,6 +17,10 @@ const LOAD_AS_PNG = `(async ({ src, referrerPolicy, timeout }) => {
   return canvas.toDataURL("image/png");
 })`;
 
+const IMAGE_REFERRER_POLICY = `((src) =>
+  [...document.images].find((image) => image.currentSrc === src && image.referrerPolicy)?.referrerPolicy ?? ""
+)`;
+
 function inSeparateProcess(contents: Electron.WebContents, frame: Electron.WebFrameMain | null): boolean {
   return frame !== null && frame.processId !== contents.mainFrame.processId;
 }
@@ -26,19 +30,25 @@ export function canCopyImage(contents: Electron.WebContents, params: Electron.Co
   return !inSeparateProcess(contents, params.frame) || /^(https?|file|data):/.test(params.srcURL);
 }
 
+async function referrerPolicyOf({ frame, srcURL, referrerPolicy }: Electron.ContextMenuParams): Promise<string> {
+  const own = await frame?.executeJavaScript(`${IMAGE_REFERRER_POLICY}(${JSON.stringify(srcURL)})`);
+  if (typeof own === "string" && own) return own;
+  const inherited = referrerPolicy as unknown as Electron.Referrer["policy"];
+  return inherited === "default" ? "" : inherited;
+}
+
 async function loadAsPng(contents: Electron.WebContents, params: Electron.ContextMenuParams): Promise<Buffer> {
+  const request = {
+    src: params.srcURL,
+    referrerPolicy: await referrerPolicyOf(params),
+    timeout: LOAD_TIMEOUT_MS,
+  };
   const window = new BrowserWindow({
     show: false,
     webPreferences: { session: contents.session, sandbox: true, webSecurity: false },
   });
   try {
     await window.loadURL("data:text/html,", { baseURLForDataURL: params.frameURL });
-    const policy = params.referrerPolicy as unknown as Electron.Referrer["policy"];
-    const request = {
-      src: params.srcURL,
-      referrerPolicy: policy === "default" ? "" : policy,
-      timeout: LOAD_TIMEOUT_MS,
-    };
     const dataUrl = (await window.webContents.executeJavaScript(`${LOAD_AS_PNG}(${JSON.stringify(request)})`)) as string;
     return Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
   } finally {
