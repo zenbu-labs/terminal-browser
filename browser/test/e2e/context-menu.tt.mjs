@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test, expect } from "testingterm";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { page, sandbox, until } from "./harness.mjs";
 
@@ -10,7 +11,10 @@ const ORANGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAKUlE
 const IMAGE = { col: 25, row: 6 };
 const LINKED_IMAGE = { col: 75, row: 6 };
 const CANVAS = { col: 25, row: 12 };
-const FRAME_IMAGE = { col: 75, row: 12 };
+const FRAME_IMAGE = { col: 58, row: 12 };
+const FRAME_PROTECTED_SVG = { col: 75, row: 12 };
+const FRAME_CANVAS = { col: 91, row: 12 };
+const FRAME_PROTECTED_SVG_AT = { x: 0.74, y: 0.4 };
 const WORD = { col: 3, row: 16 };
 const INPUT = { col: 75, row: 19 };
 const BLANK = { col: 25, row: 26 };
@@ -22,7 +26,14 @@ async function serve(imageName) {
     if (request.url === "/orange.png") {
       response.writeHead(200, { "content-type": "image/png", "content-disposition": `inline; filename="${imageName}"` }).end(ORANGE);
     } else if (request.url === "/frame.html") {
-      html(`<style>body { margin: 0 } img { width: 100vw; height: 100vh; display: block }</style><img src="/orange.png">`);
+const main = `http://127.0.0.1:${server.address().port}`;
+      html(`<style>body { margin: 0; display: flex } body > * { width: 33.3vw; height: 100vh }</style>
+        <img src="/orange.png"><img src="${main}/protected.svg"><canvas></canvas>`);
+    } else if (request.url === "/protected.svg") {
+      if (!request.headers.referer?.startsWith("http://localhost:")) return response.writeHead(403).end();
+      response
+        .writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-store" })
+        .end('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="24"><rect width="60" height="24" fill="#00aa44"/></svg>');
     } else if (request.url === "/linked.html") {
       html("<title>linked</title>");
     } else {
@@ -42,6 +53,7 @@ async function browse(launch, run) {
   try {
     const term = box.open(launch, [`${site.url}/`], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
     await expect(term).toHaveTitle(/^context menu$/, { timeout: 60000 });
+    await waitForColor(term, FRAME_PROTECTED_SVG_AT, "#00aa44");
     const { padding } = await term.info();
     const openMenu = async (place, item) => {
       await term.click(place, { button: "right" });
@@ -66,6 +78,7 @@ for (const [what, place, pasted] of [
   ["an image inside a link", LINKED_IMAGE, "40x30 255,136,0"],
   ["a canvas", CANVAS, "50x20 0,136,255"],
   ["an image in a frame from another site", FRAME_IMAGE, "40x30 255,136,0"],
+  ["an SVG in a frame from another site, served only to that site,", FRAME_PROTECTED_SVG, "60x24 0,170,68"],
 ]) {
   test(`Copy image on ${what} puts its full-size pixels on the clipboard, and Paste pastes them`, async ({ launch }) => {
     await browse(launch, async ({ term, screen, choose }) => {
@@ -83,7 +96,9 @@ test("an image's menu copies its address, saves it and opens it in a new tab", a
     // fixme: placeholder copy
     await until(async () => (await term.clipboard()) === `${site.url}/orange.png`, "the image's address on the clipboard");
 
-    const places = [term.home, os.userInfo().homedir].map((home) => path.join(home, "Downloads", imageName));
+    const places = [path.join(term.home, "Downloads"), term.home, path.join(os.userInfo().homedir, "Downloads")].map((folder) =>
+      path.join(folder, imageName),
+    );
     try {
       await choose(IMAGE, "Save image");
       await screen.waitForText(`${imageName} saved`);
@@ -116,6 +131,7 @@ test("each kind of target shows only the items that apply to it", async ({ launc
     expect(await shown(IMAGE, "Copy image")).toEqual(["Copy image", "Inspect"]);
     expect(await shown(LINKED_IMAGE, "Copy image")).toEqual(["Open link in new tab", "Save link", "Copy image", "Inspect"]);
     expect(await shown(LINK, "Save link")).toEqual(["Open link in new tab", "Save link", "Inspect"]);
+    expect(await shown(FRAME_CANVAS, "Back")).toEqual(["Back", "Inspect"]);
     expect(await shown(INPUT, "Cut")).toEqual(["Cut", "Inspect"]);
     await term.dblclick(WORD);
     expect(await shown(WORD, "Search Google for “pineapple”")).toEqual(["Search Google for “pineapple”", "Inspect"]);

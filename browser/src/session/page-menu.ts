@@ -3,6 +3,7 @@ import type { PageMenuItem } from "../ui/types";
 
 export interface PageMenuContext {
   searchEngine: string | null;
+  canCopyImage: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   shortcut(id: CommandId): string;
@@ -37,17 +38,17 @@ function linkItems(params: Electron.ContextMenuParams): PageMenuItem[] {
   ];
 }
 
-function mediaItems(params: Electron.ContextMenuParams): PageMenuItem[] {
+function mediaItems(params: Electron.ContextMenuParams, canCopyImage: boolean): PageMenuItem[] {
   const { mediaType, srcURL } = params;
   // fixme: placeholder copy
-  if (mediaType === "canvas") return [item("copy-image", "Copy image")];
+  if (mediaType === "canvas") return !canCopyImage ? [] : [item("copy-image", "Copy image")];
   if (mediaType !== "image" && mediaType !== "video" && mediaType !== "audio") return [];
   const local = srcURL.startsWith("blob:");
   const image = mediaType === "image";
   const addressable = srcURL !== "" && !local;
   // fixme: placeholder copy
   return [
-    ...(image ? [item("copy-image", "Copy image", params.hasImageContents)] : []),
+    ...(image ? [item("copy-image", "Copy image", canCopyImage)] : []),
     ...(addressable ? [item("copy-media-address", `Copy ${mediaType} address`)] : []),
     ...(addressable || (local && image) ? [item("save-media", `Save ${mediaType}`)] : []),
     ...(addressable ? [item("open-media-tab", `Open ${mediaType} in new tab`)] : []),
@@ -79,7 +80,7 @@ function navigationItems(context: PageMenuContext): PageMenuItem[] {
 }
 
 export function pageMenuGroups(params: Electron.ContextMenuParams, context: PageMenuContext): PageMenuItem[][] {
-  const media = mediaItems(params);
+  const media = mediaItems(params, context.canCopyImage);
   const text = media.length > 0 ? [] : textItems(params, context.searchEngine);
   const groups = [linkItems(params), media, text].filter((group) => group.length > 0);
   return groups.length > 0 ? groups : [navigationItems(context)];

@@ -1,27 +1,56 @@
-import { ClipboardItem, clipboard } from "electron";
+import { BrowserWindow, ClipboardItem, clipboard } from "electron";
 
-const TO_PNG = `(async (base64) => {
-  const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes]));
+const LOAD_TIMEOUT_MS = 15_000;
+
+const LOAD_AS_PNG = `(async ({ src, referrerPolicy, timeout }) => {
+  const image = new Image();
+  image.referrerPolicy = referrerPolicy;
+  image.src = src;
+  await Promise.race([
+    image.decode(),
+    new Promise((_, reject) => setTimeout(() => reject(new Error("timed out")), timeout)),
+  ]);
   const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext("2d").drawImage(bitmap, 0, 0);
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  canvas.getContext("2d").drawImage(image, 0, 0);
   return canvas.toDataURL("image/png");
 })`;
 
-async function copyFromFrame(contents: Electron.WebContents, frame: Electron.WebFrameMain, url: string) {
-  const response = await contents.session.fetch(url, { credentials: "include" });
-  // fixme: placeholder copy
-  if (!response.ok) throw new Error(`The image could not be loaded (${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
-  const dataUrl = (await frame.executeJavaScript(`${TO_PNG}("${bytes.toString("base64")}")`)) as string;
-  const png = Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
-  await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(png)], { type: "image/png" }) })]);
+function inSeparateProcess(contents: Electron.WebContents, frame: Electron.WebFrameMain | null): boolean {
+  return frame !== null && frame.processId !== contents.mainFrame.processId;
+}
+
+export function canCopyImage(contents: Electron.WebContents, params: Electron.ContextMenuParams): boolean {
+  if (params.mediaType === "image" && !params.hasImageContents) return false;
+  return !inSeparateProcess(contents, params.frame) || /^(https?|file|data):/.test(params.srcURL);
+}
+
+async function loadAsPng(contents: Electron.WebContents, params: Electron.ContextMenuParams): Promise<Buffer> {
+  const window = new BrowserWindow({
+    show: false,
+    webPreferences: { session: contents.session, sandbox: true, webSecurity: false },
+  });
+  try {
+    await window.loadURL("data:text/html,", { baseURLForDataURL: params.frameURL });
+    const policy = params.referrerPolicy as unknown as Electron.Referrer["policy"];
+    const request = {
+      src: params.srcURL,
+      referrerPolicy: policy === "default" ? "" : policy,
+      timeout: LOAD_TIMEOUT_MS,
+    };
+    const dataUrl = (await window.webContents.executeJavaScript(`${LOAD_AS_PNG}(${JSON.stringify(request)})`)) as string;
+    return Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+  } finally {
+    window.destroy();
+  }
 }
 
 export async function copyImage(contents: Electron.WebContents, params: Electron.ContextMenuParams): Promise<void> {
-  const { frame, srcURL, x, y } = params;
-  if (frame && frame.processId !== contents.mainFrame.processId) await copyFromFrame(contents, frame, srcURL);
-  else contents.copyImageAt(x, y);
+  if (!inSeparateProcess(contents, params.frame)) {
+    contents.copyImageAt(params.x, params.y);
+    return;
+  }
+  const png = await loadAsPng(contents, params);
+  await clipboard.write([new ClipboardItem({ "image/png": new Blob([new Uint8Array(png)], { type: "image/png" }) })]);
 }

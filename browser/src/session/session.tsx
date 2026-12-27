@@ -82,7 +82,7 @@ import type { ImportFailure, ImportSource } from "../import";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
 import { TabDialogs } from "./dialogs";
-import { copyImage } from "./copy-image";
+import { canCopyImage, copyImage } from "./copy-image";
 import { pageMenuGroups } from "./page-menu";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
@@ -352,6 +352,7 @@ class Session {
         x: number;
         y: number;
         params: Electron.ContextMenuParams;
+        canCopyImage: boolean;
       }
     | { kind: "toolbar" }
     | { kind: "tab"; tabId: number; x: number; y: number }
@@ -1681,7 +1682,8 @@ class Session {
   }
 
   private openPageMenu(params: Electron.ContextMenuParams) {
-    if (!this.surfaceLayout) return;
+    const contents = this.tabs.activeHandle?.webContents;
+    if (!this.surfaceLayout || !contents) return;
     if (this.modalOpen()) return;
     const scale = this.surfaceLayout.scale;
     this.pageMenu = {
@@ -1689,6 +1691,7 @@ class Session {
       x: this.surfaceLayout.x + params.x * scale,
       y: this.surfaceLayout.y + params.y * scale,
       params,
+      canCopyImage: canCopyImage(contents, params),
     };
     this.render();
   }
@@ -2179,6 +2182,7 @@ class Session {
     }
     const groups = pageMenuGroups(this.pageMenu.params, {
       searchEngine: this.searchEngineName(),
+      canCopyImage: this.pageMenu.canCopyImage,
       canGoBack: this.tabs.activeState?.canGoBack ?? false,
       canGoForward: this.tabs.activeState?.canGoForward ?? false,
       shortcut: (id) => this.keymap.label(id),
