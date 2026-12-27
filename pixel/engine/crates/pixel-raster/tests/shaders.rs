@@ -1018,3 +1018,117 @@ fn a_shader_with_its_own_fps_animates_at_that_rate_whatever_the_shared_cap() {
     let shared = frames_over(10.0, None);
     assert!(shared <= 7, "without its own fps a shader follows the shared cap, drew {shared}");
 }
+
+fn marked_line(shader: Option<ShaderProps>) -> Vec<u8> {
+    marked_line_with(shader, Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), ..Style::default() })
+}
+
+fn marked_line_with(shader: Option<ShaderProps>, widget: Style) -> Vec<u8> {
+    marked_line_holding(shader, widget, None)
+}
+
+fn marked_line_holding(shader: Option<ShaderProps>, widget: Style, inside: Option<Style>) -> Vec<u8> {
+    marked_line_around(shader, widget, inside.map(|style| pixel_core::Props { style, ..pixel_core::Props::default() }))
+}
+
+fn marked_line_around(shader: Option<ShaderProps>, widget: Style, inside: Option<pixel_core::Props>) -> Vec<u8> {
+    marked_line_of(shader, pixel_core::Props { style: widget, ..pixel_core::Props::default() }, inside)
+}
+
+fn marked_line_of(shader: Option<ShaderProps>, widget: pixel_core::Props, inside: Option<pixel_core::Props>) -> Vec<u8> {
+    let (mut engine, log) = engine();
+    let text = "\u{FFFC} copy me".to_string();
+    let tree = &mut engine.comp.views[0].tree;
+    let page = tree.create(pixel_core::Props { style: Style { width: Dimension::Px(WINDOW.0 as f32), height: Dimension::Px(WINDOW.1 as f32), ..Style::default() }, ..pixel_core::Props::default() });
+    tree.append(tree.root(), page);
+    let shaders = shader.into_iter().map(|shader| shaded(0, text.len(), shader)).collect();
+    let row = tree.create(pixel_core::Props { style: Style { width: Dimension::Px(300.0), color: Some(WHITE), ..Style::default() }, text: Some(text), marks: vec![(1, 0)], shaders, ..pixel_core::Props::default() });
+    tree.append(page, row);
+    let pill = tree.create(pixel_core::Props { mark: Some(1), ..widget });
+    tree.append(row, pill);
+    if let Some(props) = inside {
+        let child = tree.create(props);
+        tree.append(pill, child);
+    }
+    settle(&mut engine);
+    last(&log)
+}
+
+#[test]
+fn a_mark_inside_a_span_shader_s_range_is_part_of_its_source() {
+    let plain = marked_line(None);
+    let (x0, y0, x1, y1) = painted_area(&plain, RED).expect("the mark's widget is drawn");
+    assert!(x1 > x0 + 10 && y1 > y0 + 5);
+    let tinted = marked_line(Some(ShaderProps::new("g", program("pxs 1\nblocks { tint = #00ff00 }")).reading_cells().at(0.0)));
+    assert_eq!(painted_area(&tinted, RED), None, "the widget is drawn through the shader");
+    for (x, y) in [(x0 + 2, y0 + 2), ((x0 + x1) / 2, (y0 + y1) / 2), (x1 - 2, y1 - 2)] {
+        assert_eq!(at(&tinted, x, y), GREEN, "({x}, {y}) the widget takes the shader's tint");
+    }
+    let identity = marked_line(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)));
+    assert_eq!(differing(&plain, &identity), 0, "a shader that copies its source draws the widget where it was");
+    let ended = marked_line(Some(ShaderProps::new("burst", program(include_str!("../../pixel-shader/tests/programs/bomb.pxs"))).param("old", ShaderValue::Num(3.0)).reading_cells().at(380.0)));
+    assert_eq!(differing(&plain, &ended), 0, "once the shader ends the widget draws as before");
+}
+
+#[test]
+fn a_mark_that_reaches_past_its_line_or_has_its_own_mask_keeps_drawing_by_itself() {
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let fade = pixel_core::Mask { from: (0.0, 0.0), to: (1.0, 0.0), stops: vec![(pixel_core::StopAt::Fraction(0.0), 1.0), (pixel_core::StopAt::Fraction(1.0), 0.0)] };
+    let masked = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), mask: Some(fade), ..Style::default() };
+    for widget in [tall, masked] {
+        let plain = marked_line_with(None, widget.clone());
+        let identity = marked_line_with(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)), widget);
+        assert_eq!(differing(&plain, &identity), 0);
+    }
+}
+
+#[test]
+fn a_tall_mark_inside_an_ink_shader_s_margin_and_a_mark_that_crops_a_wider_child_are_part_of_the_source() {
+    let tint = || program("pxs 1\nblocks { tint = #00ff00 }");
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let plain = marked_line_with(None, tall.clone());
+    assert!(painted_area(&plain, RED).is_some());
+    let inked = marked_line_with(Some(ShaderProps::new("i", tint()).grown(32.0).at(0.0)), tall);
+    assert_eq!(painted_area(&inked, RED), None, "the tall widget is tinted with the text");
+    let cropping = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), overflow: Overflow::Hidden, ..Style::default() };
+    let wide = Style { width: Dimension::Px(40.0), height: Dimension::Px(10.0), flex_shrink: 0.0, background: Some(Paint::Solid(RED)), ..Style::default() };
+    let plain = marked_line_holding(None, cropping.clone(), Some(wide.clone()));
+    assert!(painted_area(&plain, RED).is_some());
+    let cells = marked_line_holding(Some(ShaderProps::new("c", tint()).reading_cells().at(0.0)), cropping, Some(wide));
+    assert_eq!(painted_area(&cells, RED), None, "the cropped child is tinted with the text");
+}
+
+#[test]
+fn a_mark_whose_label_paints_past_the_region_or_has_its_own_shader_keeps_drawing_by_itself() {
+    let identity = || Some(ShaderProps::new("i", program("pxs 1\nblocks { tint = sample(home) }")).grown(32.0).at(0.0));
+    let tall = Style { width: Dimension::Px(20.0), height: Dimension::Px(40.0), background: Some(Paint::Solid(RED)), ..Style::default() };
+    let label = || pixel_core::Props { style: Style { width: Dimension::Px(20.0), wrap: false, flex_shrink: 0.0, color: Some(WHITE), ..Style::default() }, text: Some("a label far wider than its box".into()), ..pixel_core::Props::default() };
+    let plain = marked_line_around(None, tall.clone(), Some(label()));
+    assert_eq!(differing(&plain, &marked_line_around(identity(), tall.clone(), Some(label()))), 0, "the overflowing label is drawn in full");
+    let pulse = ShaderProps::new("p", program("pxs 1\nblocks { tint = #00ff00 }")).at(0.0);
+    let shaded = || pixel_core::Props { shaders: vec![shaded(0, 7, pulse.clone())], ..label() };
+    let own = marked_line_around(None, tall.clone(), Some(shaded()));
+    assert!(differing(&own, &plain) > 0, "the label's own shader changes it");
+    assert_eq!(differing(&own, &marked_line_around(identity(), tall, Some(shaded()))), 0, "the label keeps its own effect");
+}
+
+#[test]
+fn a_bordered_mark_is_part_of_a_cells_source_and_a_blended_mark_keeps_drawing_by_itself() {
+    let tint = || Some(ShaderProps::new("g", program("pxs 1\nblocks { tint = #00ff00 }")).reading_cells().at(0.0));
+    let bordered = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), border: Some(pixel_core::Border::all(1.0, WHITE)), ..Style::default() };
+    assert!(painted_area(&marked_line_with(None, bordered.clone()), RED).is_some());
+    assert_eq!(painted_area(&marked_line_with(tint(), bordered), RED), None, "the bordered widget is tinted with the text");
+    let blended = Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), background: Some(Paint::Solid(RED)), background_blend: pixel_core::BlendMode::Multiply, ..Style::default() };
+    let identity = Some(ShaderProps::new("i", program("pxs 1\nblocks { tint = sample(home) }")).grown(8.0).at(0.0));
+    assert_eq!(differing(&marked_line_with(None, blended.clone()), &marked_line_with(identity, blended)), 0, "the blended widget still blends with what is under it");
+}
+
+#[test]
+fn a_mark_icon_whose_stroke_reaches_past_its_cell_keeps_drawing_by_itself() {
+    let stroke = pixel_core::ShapeStroke { width: 6.0, color: RED, cap: pixel_core::LineCap::Round, join: pixel_core::LineJoin::Round };
+    let icon = || pixel_core::Props { style: Style { width: Dimension::Px(20.0), height: Dimension::Px(10.0), ..Style::default() }, shape: Some(pixel_core::ShapeProps { cmds: pixel_core::parse_path_data("M 2 5 L 20 5"), stroke, view_box: None, glyph: None }), ..pixel_core::Props::default() };
+    let plain = marked_line_of(None, icon(), None);
+    assert!(painted_area(&plain, RED).is_some_and(|(_, _, x1, _)| x1 > 20), "the stroke's cap reaches past the widget");
+    let copied = marked_line_of(Some(ShaderProps::new("s", program("pxs 1\nblocks { tint = sample(home) }")).reading_cells().at(0.0)), icon(), None);
+    assert_eq!(differing(&plain, &copied), 0);
+}
