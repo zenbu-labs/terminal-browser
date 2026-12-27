@@ -99,14 +99,14 @@ async function scrolls(term, what) {
   const second = sandbox(configured);
   try {
     const a = first.open(launch, [LONG]);
-    await expect(a).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(a).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     // fixme: placeholder copy
     const [helper] = await until(() => sharedHelpers(socket).length === 1 && sharedHelpers(socket), "one helper for the first browser");
     await scrolls(a, "the first browser");
     expect(fs.existsSync(socket)).toBe(true);
 
     const b = second.open(launch, [LONG]);
-    await expect(b).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(b).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     await scrolls(b, "the second browser");
     expect(sharedHelpers(socket)).toEqual([helper]);
 
@@ -145,7 +145,7 @@ async function scrolls(term, what) {
   const started = [];
   try {
     const a = first.open(launch, [LONG]);
-    await expect(a).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(a).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     const [{ pid: daemonA }] = await first.browsers();
     // fixme: placeholder copy
     const [helperA] = await until(() => privateHelpersUnder(daemonA).length === 1 && privateHelpersUnder(daemonA), "one helper for the first browser");
@@ -155,7 +155,7 @@ async function scrolls(term, what) {
     await scrolls(a, "the first browser");
 
     const b = second.open(launch, [LONG]);
-    await expect(b).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(b).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     const [{ pid: daemonB }] = await second.browsers();
     expect(daemonB).not.toBe(daemonA);
     // fixme: placeholder copy
@@ -195,7 +195,7 @@ test(JOIN_NOBODY, async ({ launch }) => {
   const box = sandbox({ TERMINAL_BROWSER_CONFIG_DIR: config, NATIVE_SCROLL_HELPER_IGNORE_INPUT: "1" });
   try {
     const term = box.open(launch, [LONG]);
-    await expect(term).toHaveTitle(/^loaded loads:1 /, { timeout: 60000 });
+    await expect(term).toHaveTitle(/^(loaded|resized) loads:1 /, { timeout: 60000 });
     const [{ pid: daemon }] = await box.browsers();
     await until(async () => {
       await term.move({ x: 400, y: 300 });

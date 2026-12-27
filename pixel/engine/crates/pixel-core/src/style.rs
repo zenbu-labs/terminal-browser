@@ -336,6 +336,7 @@ pub struct Style {
     pub selection_mode: SelectionMode,
     pub pointer_shape: Option<String>,
     pub hit_testable: Option<bool>,
+    pub pinch_zoom: Option<f32>,
 }
 
 impl Default for Style {
@@ -387,6 +388,7 @@ impl Default for Style {
             selection_mode: SelectionMode::default(),
             pointer_shape: None,
             hit_testable: None,
+            pinch_zoom: None,
         }
     }
 }

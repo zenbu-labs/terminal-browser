@@ -1008,12 +1008,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       return bridge.engine.framesPresented?.() ?? 0;
     },
     stop() {
+      bridge.engine.stop();
       reconciler.flushSyncFromReconciler(() => {
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
       clearInterval(videoTimer);
-      bridge.engine.stop();
       stopRequeryingWhenShown();
       stopForwardingResize();
       stopRestoringOnExit();

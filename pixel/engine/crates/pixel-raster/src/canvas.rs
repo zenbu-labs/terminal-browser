@@ -122,9 +122,40 @@ fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
     metrics.advance_width = span;
 }
 
+const ZOOMED_GLYPH_BYTES: usize = 16 << 20;
+
+#[derive(Default)]
+struct ZoomedGlyphs {
+    glyphs: std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>,
+    bytes: usize,
+}
+
+impl ZoomedGlyphs {
+    fn get(&mut self, font: &pixel_core::fonts::Font, ch: char, px: f32, quarter: u8) -> std::rc::Rc<Glyph> {
+        let key = (glyph_key(font, ch, px), quarter);
+        if let Some(glyph) = self.glyphs.get(&key) {
+            return glyph.clone();
+        }
+        let glyph = match quarter {
+            0 => std::rc::Rc::new(rasterize_glyph(font, ch, px)),
+            _ => {
+                let whole = self.get(font, ch, px, 0);
+                if whole.color { whole } else { std::rc::Rc::new(shift_glyph(&whole, f32::from(quarter) / 4.0)) }
+            }
+        };
+        if self.bytes > ZOOMED_GLYPH_BYTES {
+            *self = Self::default();
+        }
+        self.bytes += glyph.pixels.len() + std::mem::size_of::<Glyph>();
+        self.glyphs.insert(key, glyph.clone());
+        glyph
+    }
+}
+
 type GlyphCache = std::collections::HashMap<GlyphKey, Glyph>;
 std::thread_local! {
     static GLYPH_CACHE: std::cell::RefCell<GlyphCache> = std::cell::RefCell::new(GlyphCache::new());
+    static ZOOMED_GLYPHS: std::cell::RefCell<ZoomedGlyphs> = std::cell::RefCell::new(ZoomedGlyphs::default());
     static SHIFTED_GLYPHS: std::cell::RefCell<std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>> = std::cell::RefCell::new(std::collections::HashMap::new());
     static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(usize, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
     static TO_WARM: std::cell::RefCell<Vec<(usize, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -778,6 +809,39 @@ impl Canvas {
                     );
                 }
                 pen_x += pixel_core::text_metrics::char_advance(font, ch, range.start + i, px, marks) + kern;
+            }
+        });
+    }
+
+    pub(crate) fn draw_zoomed(&mut self, face: &pixel_core::fonts::Font, layout: &pixel_core::fonts::Font, t: &pixel_core::scene::Text, baseline: i32, dx: f32, shear: f32) {
+        let (px, zoom, size) = (t.px, t.zoom, t.size());
+        let fitted = matches!(t.style, pixel_core::scene::TextStyle::Span { .. });
+        let spacing = if fitted { layout } else { face };
+        let (left, top, right, bottom) = self.clip_bounds();
+        let (left, top, right, bottom) = (left as f32 - size * 2.0, top as f32 - size * 2.0, right as f32 + size * 2.0, bottom as f32 + size * 2.0);
+        if (baseline as f32) < top || baseline as f32 > bottom {
+            return;
+        }
+        let mut pen = t.x + dx;
+        ZOOMED_GLYPHS.with_borrow_mut(|glyphs| {
+            for (i, ch) in t.text.char_indices() {
+                if pen > right {
+                    break;
+                }
+                let advance = pixel_core::text_metrics::advance_at(spacing, &t.text, ch, i, t.text.len(), px, &t.marks) * zoom;
+                if ch != MARK_CHAR && pen + advance >= left {
+                    let centered = if fitted { (char_advance(layout, ch, i, px, &t.marks) - char_advance(face, ch, i, px, &t.marks)) * zoom / 2.0 } else { 0.0 };
+                    let (whole, quarter) = quarter_pixel(pen + centered);
+                    let glyph = glyphs.get(face, ch, size, quarter);
+                    let metrics = glyph.metrics;
+                    let y = baseline - metrics.height as i32 - metrics.ymin;
+                    if glyph.color {
+                        self.blend_color((pen + centered).round() as i32 + metrics.xmin, y, metrics.width, &glyph.pixels, t.color[3]);
+                    } else {
+                        self.blend_mask(whole + metrics.xmin, y, metrics.width, metrics.height, &glyph.pixels, t.color, baseline, shear);
+                    }
+                }
+                pen += advance;
             }
         });
     }

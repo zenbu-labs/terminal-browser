@@ -100,6 +100,7 @@ pub struct Kitty {
     highlight_transmits: bool,
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
+    before_frame: Vec<u8>,
     ready_at: Option<Instant>,
     shm_pool: Option<shm_pool::ShmPool>,
     overlay: present::Overlay,
@@ -208,6 +209,7 @@ impl Kitty {
             highlight_transmits: false,
             force_tiles: None,
             present_at: None,
+            before_frame: Vec::new(),
             ready_at: None,
             shm_pool: None,
             overlay: present::Overlay::default(),
@@ -264,20 +266,16 @@ impl Kitty {
         }
     }
 
-    pub fn close(&mut self) {
+    pub fn close(&mut self, on_screen: bool) -> Vec<u8> {
         if self.embedded {
             if self.transport == FrameTransport::Host {
                 self.payloads.remove_all();
-                return;
+                return Vec::new();
             }
-            let _ = self.io.out().write_all(&crate::kitty::kitty_delete_one(self.image_id));
-            let _ = self.io.out().flush();
-            return;
+            return crate::kitty::kitty_delete_one(self.image_id);
         }
         self.payloads.remove_all();
-        let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
-        let _ = self.io.out().write_all(&delete);
-        let _ = self.io.out().flush();
+        if on_screen { crate::kitty::kitty_delete(self.image_id, self.wrapper) } else { Vec::new() }
     }
 
     fn probe_transport(&mut self, tty: &mut dyn Tty, env: &dyn Vars) -> io::Result<FrameTransport> {
@@ -445,6 +443,14 @@ impl Kitty {
 
     pub fn present_at(&mut self, at: Option<Instant>) {
         self.present_at = at;
+    }
+
+    pub fn write_before_frame(&mut self, bytes: Vec<u8>) {
+        self.before_frame = bytes;
+    }
+
+    pub fn take_unwritten(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.before_frame)
     }
 
     pub fn take_ready_at(&mut self) -> Option<Instant> {

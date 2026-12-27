@@ -90,11 +90,20 @@ impl Engine {
     }
 
     pub(super) fn draws_something(&self) -> bool {
-        self.comp.dirty
-            || self.backend.pending_present()
+        self.has_content()
+            && (self.comp.dirty
+                || self.backend.pending_present()
+                || self.comp.active_views().iter().any(|&i| {
+                    let view = &self.comp.views[i];
+                    view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                }))
+    }
+
+    fn has_content(&self) -> bool {
+        self.opened
             || self.comp.active_views().iter().any(|&i| {
-                let view = &self.comp.views[i];
-                view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                let tree = &self.comp.views[i].tree;
+                !tree.children(tree.root()).is_empty()
             })
     }
 
@@ -103,6 +112,10 @@ impl Engine {
         self.tick_shaders();
         if !self.host_visible {
             return self.keep_presenter_tidy_while_hidden();
+        }
+        self.opened = self.has_content();
+        if !self.opened {
+            return Ok(());
         }
         if let Some(until) = self.reveal_hold {
             if Instant::now() < until {
@@ -205,6 +218,8 @@ impl Engine {
                         None => everything = everything.or(Some("everything was invalidated")),
                     }
                 }
+                let window = crate::tree::PxRect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
+                view.zoomed.update(&view.scene, window, &mut parts, &mut shift, view.tree.any_zoomed());
                 let parts: Vec<Rect> = parts.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
                 let parts = crate::surfaces::merge_damage(parts);
                 let area: u64 = parts.iter().map(|r| r.area()).sum();
@@ -240,7 +255,7 @@ impl Engine {
                         Some((_, Some(parts), shift)) => (Damage::Parts(parts), shift.as_ref()),
                         None => (Damage::None, None),
                     };
-                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: &view.scene, damage, shift }
+                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: view.zoomed.scene().unwrap_or(&view.scene), damage, shift }
                 })
                 .collect();
             let frame = Frame {

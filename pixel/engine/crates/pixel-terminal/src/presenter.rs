@@ -132,8 +132,8 @@ impl Presenter for KittyPresenter {
         false
     }
 
-    fn close(&mut self, _term: &mut Terminal) {
-        self.kitty.close();
+    fn close(&mut self, term: &mut Terminal) {
+        term.write_on_leave(&self.kitty.close(term.on_screen()));
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
@@ -144,7 +144,9 @@ impl Presenter for KittyPresenter {
             host_surfaces: false,
         };
         let pixels = self.raster.render(&frame, options);
+        self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
+        term.write(&self.kitty.take_unwritten())?;
         self.relay(term);
         written
     }
@@ -174,6 +176,9 @@ impl Presenter for KittyPresenter {
     }
 
     fn before_frame(&mut self, term: &mut Terminal) -> io::Result<()> {
+        if !term.on_screen() {
+            return Ok(());
+        }
         self.kitty.sync(term);
         self.kitty.tick_highlights()?;
         self.kitty.draw_overlay()
@@ -304,11 +309,13 @@ impl Presenter for CellsPresenter {
     }
 
     fn close(&mut self, term: &mut Terminal) {
-        let _ = term.write(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        if term.on_screen() {
+            term.write_on_leave(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        }
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
-        let mut out = Vec::new();
+        let mut out = term.enter_screen();
         pixel_core::profiler::span("cells.encode", || self.cells.present(&frame, &mut out));
         term.write(&out)?;
         Ok(out.len())

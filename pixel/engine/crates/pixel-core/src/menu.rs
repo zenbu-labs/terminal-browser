@@ -230,6 +230,7 @@ impl MenuController {
         &mut self,
         tree: &mut Tree,
         view: usize,
+        local: (f32, f32),
         at: (f32, f32),
         size: (f32, f32),
         px: f32,
@@ -237,8 +238,8 @@ impl MenuController {
         include_inspect: bool,
         style: &MenuStyle,
     ) -> Option<NodeId> {
-        let target = tree.hit_any(at.0, at.1);
-        let MenuContents { entries, input } = menu_contents(tree, at, include_inspect);
+        let target = tree.hit_any(local.0, local.1);
+        let MenuContents { entries, input } = menu_contents(tree, local, include_inspect);
         if entries.is_empty() {
             return input;
         }

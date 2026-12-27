@@ -199,6 +199,9 @@ pub struct Terminal {
     color_query: Option<ColorQuery>,
     kitty_keyboard: bool,
     pixel_mouse: bool,
+    on_screen: bool,
+    on_leave: Vec<u8>,
+    key_event_types: bool,
 }
 
 #[derive(Default)]
@@ -392,16 +395,19 @@ impl Terminal {
 
         // would prefer if they weren't magic and linked to some known doc on the internet
         io.out().write_all(if pixel_mouse {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         } else {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         })?; // enable many reporting modes so we get info about mouse/keyboard
         io.out().flush()?;
 
         let mut terminal = Self::blank(io, saved, wrapper);
         terminal.pixel_mouse = pixel_mouse;
+        terminal.on_screen = false;
         terminal.kitty_keyboard = terminal.probe_kitty_keyboard()?;
         if !terminal.kitty_keyboard {
+            let enter = terminal.enter_screen();
+            terminal.io.out().write_all(&enter)?;
             terminal.io.out().write_all(b"\x1b[>4;2m")?;
             terminal.io.out().flush()?;
         }
@@ -464,7 +470,29 @@ impl Terminal {
             color_query: None,
             kitty_keyboard: false,
             pixel_mouse: false,
+            on_screen: true,
+            on_leave: Vec::new(),
+            key_event_types: false,
         }
+    }
+
+    pub fn on_screen(&self) -> bool {
+        self.on_screen
+    }
+
+    pub fn write_on_leave(&mut self, bytes: &[u8]) {
+        self.on_leave.extend_from_slice(bytes);
+    }
+
+    pub fn enter_screen(&mut self) -> Vec<u8> {
+        if std::mem::replace(&mut self.on_screen, true) {
+            return Vec::new();
+        }
+        [b"\x1b[<u\x1b[?1049h\x1b[?25l", self.key_flags()].concat()
+    }
+
+    fn key_flags(&self) -> &'static [u8] {
+        if self.key_event_types { b"\x1b[>27u" } else { b"\x1b[>1u" }
     }
 
     fn host_send(&mut self, message: serde_json::Value) -> io::Result<()> {
@@ -492,9 +520,10 @@ impl Terminal {
         if self.hosted.is_some() {
             return Ok(());
         }
+        self.key_event_types = enabled;
+        let flags = self.key_flags();
         self.io.out().write_all(b"\x1b[<u")?;
-        self.io.out()
-            .write_all(if enabled { b"\x1b[>27u" } else { b"\x1b[>1u" })?;
+        self.io.out().write_all(flags)?;
         self.io.out().flush()
     }
 
@@ -898,7 +927,8 @@ impl Terminal {
     }
 
     fn ask_mode(&mut self, mode: u16) -> io::Result<()> {
-        self.io.out().write_all(format!("\x1b[?{mode}$p\r\x1b[2K").as_bytes())?;
+        let erase = if self.on_screen { "\r\x1b[2K" } else { "" };
+        self.io.out().write_all(format!("\x1b[?{mode}$p{erase}").as_bytes())?;
         self.io.out().flush()
     }
 
@@ -1022,12 +1052,6 @@ impl Terminal {
         self.io.out()
             .write_all(format!("\x1b]22;{drawn}\x1b\\").as_bytes())?;
         self.io.out().flush()
-    }
-
-    fn restore_pointer_shape(&mut self) {
-        if self.pointer_shape_written {
-            let _ = self.io.out().write_all(b"\x1b]22;text\x1b\\");
-        }
     }
 
     pub fn set_title(&mut self, text: &str) -> io::Result<()> {
@@ -1295,28 +1319,31 @@ impl Drop for Terminal {
         if let Some(slot) = self.resize_slot.take() {
             RESIZE_WAKE_FDS[slot].store(-1, std::sync::atomic::Ordering::Release);
         }
+        let mut out = std::mem::take(&mut self.on_leave);
+        if self.pointer_shape_written {
+            out.extend_from_slice(b"\x1b]22;text\x1b\\");
+        }
         if self.is_embedded() {
-            self.restore_pointer_shape();
-            let _ = self.io.out().flush();
+            let _ = self.write(&out);
             return;
         }
         if !self.kitty_keyboard {
-            let _ = self.io.out().write_all(b"\x1b[>4;0m");
+            out.extend_from_slice(b"\x1b[>4;0m");
         }
         if self.color_scheme_updates {
-            let _ = self.io.out().write_all(b"\x1b[?2031l");
+            out.extend_from_slice(b"\x1b[?2031l");
         }
         if self.paste_events {
-            let _ = self.io.out().write_all(b"\x1b[?5522l");
+            out.extend_from_slice(b"\x1b[?5522l");
         }
-        self.restore_pointer_shape();
         if self.status_written {
-            let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
+            out.extend_from_slice(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
         }
-        let _ = self.io.out().write_all(
-            b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
-        );
-        let _ = self.io.out().flush();
+        out.extend_from_slice(b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h");
+        if self.on_screen {
+            out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
+        }
+        let _ = self.write(&out);
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
                 termios::tcsetattr(self.io.read_fd(), OptionalActions::Flush, saved)
@@ -2999,6 +3026,18 @@ mod tty_tests {
             b64(data),
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn a_terminal_that_answers_keeps_its_screen_until_the_first_frame() {
+        let (master, _slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        assert!(!term.on_screen());
+        term.set_key_event_types(true).unwrap();
+        assert_eq!(term.enter_screen(), b"\x1b[<u\x1b[?1049h\x1b[?25l\x1b[>27u");
+        assert!(term.on_screen());
+        assert_eq!(term.enter_screen(), b"");
     }
 
     #[test]

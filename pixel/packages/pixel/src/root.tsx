@@ -10,7 +10,7 @@ import { browserHost } from "./web/provider";
 
 import { debug } from "./debug";
 import { takeLaunchEnv } from "./launch";
-import type { RelaunchRequest } from "./relaunch";
+import { exitedLine, relaunchLine, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, createResumeReporter, parseResumeLauncher } from "./resume";
 import type { ResumeLauncher, ResumeResult } from "./resume";
 import { createRoot as createEngineRoot } from "./react";
@@ -76,6 +76,7 @@ function ownTty(): string | undefined {
 
 const liveRoots = new Set<{ stop(code: number, options: { terminalClosed: boolean }): void }>();
 let signalsInstalled = false;
+let reportsExit = false;
 
 function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
   registry.pageZoom = pageZoom;
@@ -272,7 +273,7 @@ export function createRoot(options: RootOptions = {}): Root {
     },
     relaunch: relaunchFd != null
       ? (request) => {
-          fs.writeSync(relaunchFd, JSON.stringify(request));
+          fs.writeSync(relaunchFd, relaunchLine(request));
           shutdown(0, true);
         }
       : null,
@@ -285,6 +286,14 @@ export function createRoot(options: RootOptions = {}): Root {
     if (hz > 0) engineRoot.setRender({ maxFps: hz });
   } catch {}
   liveRoots.add(root);
+  if (relaunchFd != null && !reportsExit) {
+    reportsExit = true;
+    process.on("exit", (code) => {
+      try {
+        fs.writeSync(relaunchFd, exitedLine(code));
+      } catch {}
+    });
+  }
   const screenSocket = launched[SCREEN_SOCKET_ENV];
   if (screenSocket) stopServingScreen = serveScreen(screenSocket, () => engineRoot.queryLayout());
   return root;
