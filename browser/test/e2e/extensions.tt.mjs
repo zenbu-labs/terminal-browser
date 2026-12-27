@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { CLI, MAC, sandbox, until } from "./harness.mjs";
+import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const STAMP = path.resolve(import.meta.dirname, "extensions/stamp");
@@ -20,24 +21,6 @@ const BANNER = { x: 0.5, y: 0.9 };
 const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 900);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
-
-async function colorBox(term, color) {
-  const shot = readPng((await term.screenshot({ name: "find" })).path);
-  let box = null;
-  for (let y = 0; y < shot.height; y += 2) {
-    for (let x = 0; x < shot.width; x += 2) {
-      if (!near(shot.hexAt(x, y), color)) continue;
-      box = box
-        ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
-        : { x0: x, y0: y, x1: x, y1: y };
-    }
-  }
-  return box && { ...box, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, w: box.x1 - box.x0, h: box.y1 - box.y0 };
-}
 
 function waitForColorBox(term, color, what, check = () => true, timeout = 15000) {
   return until(async () => {

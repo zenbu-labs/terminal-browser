@@ -1,11 +1,10 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
-import os from "node:os";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { alive, sandbox, until } from "./harness.mjs";
+import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SCRIPTER = path.resolve(import.meta.dirname, "extensions/scripter");
@@ -18,56 +17,8 @@ const AD_IMAGE = "https://ad.doubleclick.net/favicon.ico";
 const AD_LISTS = ["ublock-filters", "easylist", "easyprivacy", "pgl"];
 const AD_LIST_NAMES = ["EasyList", "EasyPrivacy", "Peter Lowe – Ads, trackers, and more", "uBlock filters – Ads, trackers, and more"];
 const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
-const APP = process.env.PIXEL_ELECTRON_APP ?? path.resolve(import.meta.dirname, "../../../pixel/packages/pixel/electron/dist/Electron.app");
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function electronExecutable(app) {
-  if (!app.endsWith(".app")) return app;
-  const info = spawnSync("plutil", ["-extract", "CFBundleExecutable", "raw", path.join(app, "Contents", "Info.plist")], { encoding: "utf8" });
-  return path.join(app, "Contents", "MacOS", info.stdout.trim());
-}
-
-function hasExtensionPatches() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tb-patch-check-"));
-  try {
-    const main = path.join(dir, "main.js");
-    fs.writeFileSync(
-      main,
-      `const { app, session } = require("electron");
-       app.whenReady().then(() => { console.log("setUserScriptsAllowed:" + typeof session.defaultSession.extensions.setUserScriptsAllowed); app.exit(0); });`,
-    );
-    const result = spawnSync(electronExecutable(APP), [main, `--user-data-dir=${path.join(dir, "data")}`], {
-      encoding: "utf8",
-      timeout: 60000,
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "" },
-    });
-    return (result.stdout ?? "").includes("setUserScriptsAllowed:function");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-const PATCHED = hasExtensionPatches();
-if (!PATCHED) console.log(`extensions-patches: ${APP} has no extension patches, skipping`);
-
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
-
-async function colorBox(term, color) {
-  const shot = readPng((await term.screenshot({ name: "find" })).path);
-  let box = null;
-  for (let y = 0; y < shot.height; y += 2) {
-    for (let x = 0; x < shot.width; x += 2) {
-      if (!near(shot.hexAt(x, y), color)) continue;
-      box = box
-        ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
-        : { x0: x, y0: y, x1: x, y1: y };
-    }
-  }
-  return box;
-}
 
 async function cdpTargets(port) {
   const response = await fetch(`http://127.0.0.1:${port}/json/list`);
@@ -271,7 +222,6 @@ async function expectTarget(browser, url, painted) {
 }
 
 test("chrome.userScripts only exists once Allow User Scripts is on, and its scripts run on pages", async ({ launch }) => {
-  if (!PATCHED) return;
   const server = await serve({ "/target": TARGET_PAGE });
   const target = `http://127.0.0.1:${server.address().port}/target`;
   const browser = new Browser(launch);
@@ -301,7 +251,7 @@ test("chrome.userScripts only exists once Allow User Scripts is on, and its scri
 
 test("uBlock Origin Lite's built-in lists block ads, and turning them off from its dashboard lasts across a restart", async ({ launch }) => {
   const dir = process.env.UBOL_DIR;
-  if (!PATCHED || !dir) return;
+  if (!dir) return;
   const server = await serve({ "/ads": ADS_PAGE });
   const ads = `http://127.0.0.1:${server.address().port}/ads`;
   const browser = new Browser(launch);
@@ -379,7 +329,7 @@ document.documentElement.dataset.userScript = "ran";
 
 test("Violentmonkey runs its user scripts once Allow User Scripts is on", async ({ launch }) => {
   const dir = process.env.VM_DIR;
-  if (!PATCHED || !dir) return;
+  if (!dir) return;
   const server = await serve({ "/target": TARGET_PAGE });
   const target = `http://127.0.0.1:${server.address().port}/target`;
   const browser = new Browser(launch);

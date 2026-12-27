@@ -2,9 +2,10 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { sandbox, until } from "./harness.mjs";
+import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const RELAY = path.resolve(import.meta.dirname, "extensions/relay");
@@ -17,34 +18,16 @@ const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
-
-async function colorBox(term, color, top = TOOLBAR_PX) {
-  const shot = readPng((await term.screenshot({ name: "find" })).path);
-  let box = null;
-  for (let y = top; y < shot.height; y += 2) {
-    for (let x = 0; x < shot.width; x += 2) {
-      if (!near(shot.hexAt(x, y), color)) continue;
-      box = box
-        ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
-        : { x0: x, y0: y, x1: x, y1: y };
-    }
-  }
-  return box && { ...box, w: box.x1 - box.x0, h: box.y1 - box.y0 };
-}
-
 function waitForColorBox(term, color, what, timeout = 15000) {
   return until(async () => {
-    const box = await colorBox(term, color);
+    const box = await colorBox(term, color, { top: TOOLBAR_PX });
     return box && box.w > 80 && box.h > 80 ? box : null;
   }, what, timeout);
 }
 
 function waitForNoColor(term, color, what, timeout = 15000) {
   return until(async () => {
-    const box = await colorBox(term, color);
+    const box = await colorBox(term, color, { top: TOOLBAR_PX });
     return !box || box.w < 80 || box.h < 80;
   }, what, timeout);
 }
@@ -166,7 +149,7 @@ test("the _execute_action shortcut opens the side panel, and getContexts reports
 
     await term.press("alt+shift+k");
     const panel = await waitForColorBox(term, PANEL, "the shortcut to open the side panel");
-    expect(panel.x0).toBeGreaterThan((await colorBox(term, MAGENTA)).x1);
+    expect(panel.x0).toBeGreaterThan((await colorBox(term, MAGENTA, { top: TOOLBAR_PX })).x1);
     await pause(PAUSE_MS * 2);
 
     await browser.clickInPage(panelUrl, "Contexts", { x: panel.x0, y: panel.y0 });
@@ -233,7 +216,7 @@ test("identity.launchWebAuthFlow signs in through an auth popup window, rejects 
 
     await browser.clickInPage(panelUrl, "Silent sign in", { x: panel.x0, y: panel.y0 });
     await browser.waitForPageText(panelUrl, `signed in: https://${id}.chromiumapp.org/done?code=silent-7`);
-    expect(await colorBox(term, AUTH)).toBe(null);
+    expect(await colorBox(term, AUTH, { top: TOOLBAR_PX })).toBe(null);
     await pause(PAUSE_MS * 2);
   } finally {
     auth.close();

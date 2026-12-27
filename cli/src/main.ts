@@ -193,6 +193,7 @@ function connectDaemon(): Promise<net.Socket> {
 }
 
 const DAEMON_START_LIMIT_MS = 120_000;
+const DAEMON_STOP_LIMIT_MS = 5_000;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -373,6 +374,18 @@ async function gone(pid: number, within: number): Promise<boolean> {
   return false;
 }
 
+async function daemonStopped(within: number): Promise<void> {
+  const deadline = Date.now() + within;
+  while (Date.now() < deadline) {
+    try {
+      (await connectDaemon()).destroy();
+    } catch {
+      return;
+    }
+    await sleep(50);
+  }
+}
+
 async function shutdownDaemon(): Promise<number> {
   let socket: net.Socket | null = null;
   try {
@@ -401,6 +414,7 @@ async function shutdownDaemon(): Promise<number> {
     if (pid === null) fail("the daemon did not answer and no browser names its process");
     return kill(pid, "it did not answer");
   }
+  await daemonStopped(DAEMON_STOP_LIMIT_MS);
   const browsers = answer.sessions ?? 0;
   process.stdout.write(
     browsers === 0 ? "daemon stopped\n" : `daemon stopped, with ${browsers} open\n`,

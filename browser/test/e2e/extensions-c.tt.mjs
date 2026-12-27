@@ -6,6 +6,7 @@ import { test, expect } from "testingterm";
 import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { CLI, sandbox, until } from "./harness.mjs";
+import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SECOND = path.resolve(import.meta.dirname, "pages/second.html");
@@ -25,35 +26,17 @@ const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
-
-async function colorBox(term, color, top = TOOLBAR_PX, bottom = Infinity, left = 0) {
-  const shot = readPng((await term.screenshot({ name: "find" })).path);
-  let box = null;
-  for (let y = top; y < Math.min(bottom, shot.height); y += 2) {
-    for (let x = left; x < shot.width; x += 2) {
-      if (!near(shot.hexAt(x, y), color)) continue;
-      box = box
-        ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
-        : { x0: x, y0: y, x1: x, y1: y };
-    }
-  }
-  return box && { ...box, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, w: box.x1 - box.x0, h: box.y1 - box.y0 };
-}
-
 function waitForColorBox(term, color, what, check = () => true, timeout = 15000, top = TOOLBAR_PX, bottom = Infinity, left = 0) {
   const small = top < TOOLBAR_PX;
   return until(async () => {
-    const box = await colorBox(term, color, top, bottom, left);
+    const box = await colorBox(term, color, { top, bottom, left });
     return box && (small || (box.w > 80 && box.h > 80)) && check(box) ? box : null;
   }, what, timeout);
 }
 
 function waitForNoColor(term, color, what, timeout = 15000) {
   return until(async () => {
-    const box = await colorBox(term, color);
+    const box = await colorBox(term, color, { top: TOOLBAR_PX });
     return !box || box.w < 80 || box.h < 80;
   }, what, timeout);
 }
@@ -102,7 +85,7 @@ function webServer() {
   const server = http.createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" });
     response.end(
-      `<!doctype html><title>web page</title><style>html,body{margin:0;height:100%;background:${request.url.includes("card") ? WEB_CARD : WEB_PAGE};font:20px sans-serif}</style><p>a web page at ${request.url}</p>`,
+      `<!doctype html><title>web page</title><style>html,body{margin:0;height:100%;background:${request.url.includes("card") ? WEB_CARD : WEB_PAGE};font:20px sans-serif}p{margin:0}</style><p>a web page at ${request.url}</p>`,
     );
   });
   return new Promise((resolve) => {
@@ -179,7 +162,7 @@ test("the side panel opens from the action, follows tabs, has tab-specific panel
 
     await browser.clickNode("dock");
     let panel = await waitForColorBox(term, PANEL, "the side panel");
-    const page = await colorBox(term, MAGENTA);
+    const page = await colorBox(term, MAGENTA, { top: TOOLBAR_PX });
     expect(panel.x0).toBeGreaterThan(page.x1);
     await screen.node("Dock");
     await browser.waitForPageText(panelUrl, "first");
@@ -322,7 +305,7 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     await screen.node(/^localhost/);
     await screen.node(":" + new URL(web.url("/")).port + "/card");
     await pause(PAUSE_MS * 2);
-    card = await colorBox(term, WEB_CARD);
+    card = await colorBox(term, WEB_CARD, { top: TOOLBAR_PX });
     await term.click({ x: card.x1 - 18, y: card.y0 - 22 });
     await waitForNoColor(term, WEB_CARD, "the card's close button to close it");
     await pause();

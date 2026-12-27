@@ -3,15 +3,17 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
+import { waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { CLI, sandbox, until } from "./harness.mjs";
+import { CLI, MAC, sandbox, until } from "./harness.mjs";
+import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const KIT = path.resolve(import.meta.dirname, "extensions/kit");
 const CLOSER = path.resolve(import.meta.dirname, "extensions/closer/closer.html");
 const ECHO_HOST = path.resolve(import.meta.dirname, "extensions/echo-host/host.mjs");
 const HOST_NAME = "com.terminal_browser.echo";
+const NEW_TAB_KEY = MAC ? "cmd+t" : "ctrl+t";
 const MAGENTA = "#ff00ff";
 const KIT_TEAL = "#0f4c5c";
 const KIT_LOG = "#08323d";
@@ -19,24 +21,6 @@ const CLOSER_PURPLE = "#6a4c93";
 const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
-
-async function colorBox(term, color) {
-  const shot = readPng((await term.screenshot({ name: "find" })).path);
-  let box = null;
-  for (let y = 0; y < shot.height; y += 2) {
-    for (let x = 0; x < shot.width; x += 2) {
-      if (!near(shot.hexAt(x, y), color)) continue;
-      box = box
-        ? { x0: Math.min(box.x0, x), y0: Math.min(box.y0, y), x1: Math.max(box.x1, x), y1: Math.max(box.y1, y) }
-        : { x0: x, y0: y, x1: x, y1: y };
-    }
-  }
-  return box;
-}
 
 async function cdpTargets(port) {
   const response = await fetch(`http://127.0.0.1:${port}/json/list`);
@@ -192,7 +176,7 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
     await pause();
     await browser.loadKit();
     await pause();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await expect(term).toHaveTitle(/^Kit new tab$/);
     await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
     await browser.waitForPageText(browser.newTab, "Kit new tab");
@@ -217,7 +201,7 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
 
     await browser.cli(["disable", browser.kitId]);
     await pause();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await pause();
     await term.type(FIRST);
     await pause();
@@ -258,7 +242,7 @@ test("chrome.notifications shows a toast whose button reaches the extension", as
   try {
     await browser.ready();
     await browser.loadKit();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Notify", KIT_TEAL);
@@ -284,7 +268,7 @@ test("native messaging: sendNativeMessage and connectNative talk to a registered
   try {
     await browser.ready();
     await browser.loadKit();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Native ping", KIT_TEAL);
@@ -316,7 +300,7 @@ test("chrome.tts speaks and reports its events", async ({ launch }) => {
   try {
     await browser.ready();
     await browser.loadKit();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Speak", KIT_TEAL);
@@ -355,7 +339,7 @@ test("webNavigation, cookies and topSites see the pages the user visits", async 
     await expect(term).toHaveTitle(/^Local \/first$/);
     await pause();
 
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Navigation log", KIT_TEAL);
@@ -395,7 +379,7 @@ test("a page that calls window.close() closes its tab, and the last tab shows th
     await expect(term).toHaveTitle(/^closer$/);
     await waitForColor(term, { x: 0.5, y: 0.2 }, CLOSER_PURPLE);
     await pause();
-    await term.press("cmd+t");
+    await term.press(NEW_TAB_KEY);
     await pause(400);
     await term.type(CLOSER);
     await term.press("Enter");
