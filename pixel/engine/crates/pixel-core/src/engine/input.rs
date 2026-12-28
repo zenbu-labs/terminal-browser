@@ -399,12 +399,14 @@ impl Engine {
         let margin = px * 1.1;
         let current = tree.scroll_state(scroller, crate::scroll::Axis::Y).map_or(0.0, |s| s.target);
         let max = tree.scroll_max(scroller, crate::scroll::Axis::Y);
+        let tree = &mut self.comp.views[view].tree;
         if let Some(target) = area.target_to_reveal(caret, current, margin).map(|target| target.clamp(0.0, max))
-            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
+            && let Some(state) = tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
         {
             state.reveal = false;
             state.set_target(target);
             state.position = state.target;
+            tree.invalidate(scroller, Invalidation::Place);
         }
     }
 }
