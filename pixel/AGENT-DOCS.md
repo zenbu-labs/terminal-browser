@@ -547,6 +547,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 | `focus()`, `blur()` | keyboard focus |
 | `zoom(1 \| -1 \| 0): number` | zoom in, out, reset; returns zoom level |
 | `find(text)`, `findNext(forward)`, `stopFind()` | find in page |
+| `copySelection()` | copies the selected text to the clipboard |
 | `cdp(method, params?)` | sends a Chrome DevTools Protocol command |
 | `openDevtools()`, `closeDevtools()` | Chrome DevTools |
 | `closePopup()` | closes the open popup |

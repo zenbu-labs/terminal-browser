@@ -4,14 +4,16 @@ import { test, expect } from "testingterm";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { MAC, sandbox, until } from "./harness.mjs";
 
+const LINUX_COPY_KEYS = ["alt+c", "ctrl+shift+c"];
+const BELOW_LOADING_BAR = 90;
 const KEYWORD = "#ff00ff";
 const ACCENT = "#00ffff";
 const theme = { base: "dark", palette: { 12: ACCENT, 13: KEYWORD } };
 
-async function findColor(term, color, top = 0) {
+async function findColor(term, color) {
   const wanted = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
   const { rgba, width } = await term.pixels();
-  for (let i = Math.floor(top) * width * 4; i < rgba.length; i += 4) {
+  for (let i = BELOW_LOADING_BAR * width * 4; i < rgba.length; i += 4) {
     if (wanted.every((value, channel) => rgba[i + channel] === value)) {
       return { x: (i / 4) % width, y: Math.floor(i / 4 / width) };
     }
@@ -27,9 +29,7 @@ function waitForColor(term, color) {
 async function clickLink(term) {
   await waitForColor(term, ACCENT);
   await term.waitForStable(300);
-  const link = await findColor(term, ACCENT);
-  await term.click(link);
-  return link;
+  await term.click(await findColor(term, ACCENT));
 }
 
 function project(files) {
@@ -53,13 +53,20 @@ test("a code file opens highlighted and copies without line numbers", async ({ l
     await term.press(MAC ? "cmd+a" : "ctrl+a");
     // fixme: placeholder copy
     await until(async () => !unselected.equals((await term.pixels()).rgba), "the selection to show");
-    await term.click(word, { button: "right" });
-    const item = await screen.settledNode("Copy");
     const { padding } = await term.info();
-    await term.click({ x: padding + item.x + item.w / 2, y: padding + item.y + item.h / 2 });
-    // fixme: placeholder copy
-    const copied = await until(() => term.clipboard(), "the copied code");
-    expect(copied).toBe(source.trimEnd());
+    const copyFromMenu = async () => {
+      await term.click(word, { button: "right" });
+      const item = await screen.settledNode("Copy");
+      await screen.node(MAC ? "cmd+c" : "alt+c");
+      await term.click({ x: padding + item.x + item.w / 2, y: padding + item.y + item.h / 2 });
+    };
+    const copies = [copyFromMenu, ...(MAC ? [] : LINUX_COPY_KEYS.map((key) => () => term.press(key)))];
+    for (const copy of copies) {
+      await term.setClipboard("");
+      await copy();
+      // fixme: placeholder copy
+      expect(await until(() => term.clipboard(), "the copied code")).toBe(source.trimEnd());
+    }
   } finally {
     screen.close();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
@@ -102,9 +109,9 @@ test("a markdown link to a very large code file opens it as text", async ({ laun
   try {
     const term = box.open(launch, [file("notes.md")], { theme });
     await expect(term).toHaveTitle(/^notes\.md$/, { timeout: 60000 });
-    const link = await clickLink(term);
+    await clickLink(term);
     // fixme: placeholder copy
-    await until(async () => !(await findColor(term, ACCENT, link.y)), "the text file in place of the page with the link", 15000);
+    await until(async () => !(await findColor(term, ACCENT)), "the text file in place of the page with the link", 15000);
   } finally {
     await box.cleanup();
   }

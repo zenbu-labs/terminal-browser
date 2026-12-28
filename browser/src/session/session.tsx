@@ -1344,6 +1344,10 @@ class Session {
       this.runCommand(command);
       return true;
     }
+    if (process.platform === "linux" && !sup && event.key === "c" && (ctrl ? shift && !alt : alt && !shift)) {
+      handle?.copySelection();
+      return true;
+    }
     return false;
   }
 
