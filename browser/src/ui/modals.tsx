@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { Box, Image, Input, Text } from "@zenbu-labs/pixel";
 import type { NodeHandle, Rgba } from "@zenbu-labs/pixel";
-import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import type { Theme } from "./theme";
@@ -161,49 +160,6 @@ export function PaletteCard({
   );
 }
 
-export function UrlCard({
-  state,
-  actions,
-  layout,
-  theme,
-}: {
-  state: WebViewState;
-  actions: ChromeActions;
-  layout: ChromeLayout;
-  theme: Theme;
-}) {
-  const rem = layout.rem;
-  const cardW = Math.min(rem * 38, layout.width - rem * 4);
-  const input = useRef<NodeHandle | null>(null);
-  useLayoutEffect(() => {
-    input.current?.focus();
-    input.current?.selectAll();
-  }, []);
-  return (
-    <ModalCard layout={layout} theme={theme} width={cardW} borderWidth={layout.stroke} onClose={actions.urlEditCancel}>
-      <Box
-        style={{
-          height: rem * 3.4,
-          alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
-        }}
-      >
-        <Icon icon="search" size={rem * 1.5} color={theme.muted} />
-        <Input
-          ref={input}
-          autoFocus
-          defaultValue={state.url === "about:blank" ? "" : state.url}
-          style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 1.35 }}
-          caretColor={theme.accent}
-          selectionColor={theme.selection}
-          onSubmit={(text) => actions.urlSubmit(text)}
-        />
-      </Box>
-    </ModalCard>
-  );
-}
-
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_INPUT = 3.4;
 const NEW_TAB_ROWS = 6;
@@ -215,13 +171,15 @@ function newTabRowsFit(layout: ChromeLayout, most: number): number {
   return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
 }
 
+const MENU_ICON = 1.05;
+const MENU_GAP = 0.8;
 const ICON_BLEED = 0.2;
 
-function ResultIcon({ icon, size, color }: { icon: IconName; size: number; color: Rgba }) {
+function MenuIcon({ icon, size, color, weight }: { icon: IconName; size: number; color: Rgba; weight: number }) {
   return (
     <Box style={{ width: size, height: size, flexShrink: 0 }}>
       <Box style={{ position: "absolute", inset: { top: -size * ICON_BLEED, left: -size * ICON_BLEED } }}>
-        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={1.8} />
+        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={weight} />
       </Box>
     </Box>
   );
@@ -241,12 +199,15 @@ export function NewTabCard({
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
   const rowH = rem * NEW_TAB_ROW;
+  const iconSize = Math.round(rem * MENU_ICON);
+  const gap = Math.round(rem * MENU_GAP);
   const charW = (size: number) => rem * size * 0.6;
   const fit = (text: string, chars: number) =>
     text.length > chars ? `${text.slice(0, Math.max(0, chars - 1)).trimEnd()}…` : text;
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
+    if (view.selectQuery) input.current?.selectAll();
   }, [view.browsing]);
   const list = useRef<NodeHandle | null>(null);
   const selectedRow = useRef<NodeHandle | null>(null);
@@ -270,12 +231,12 @@ export function NewTabCard({
         style={{
           height: rem * NEW_TAB_INPUT,
           alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
+          gap,
+          padding: { left: gap, right: gap },
           border: view.results.length || view.empty ? { bottom: [1, theme.hairline] } : undefined,
         }}
       >
-        <Icon icon={view.browsing ? "history" : "search"} size={rem * 1.5} color={theme.muted} />
+        <MenuIcon icon={view.browsing ? "history" : "search"} size={iconSize} color={theme.muted} weight={2.2} />
         <Input
           key={view.browsing ? "browsing" : "search"}
           ref={input}
@@ -293,7 +254,7 @@ export function NewTabCard({
         )}
       </Box>
       {view.empty && (
-        <Box style={{ height: rowH, alignItems: "center", padding: { left: rem * 1.1, right: rem * 1.1 } }}>
+        <Box style={{ height: rowH, alignItems: "center", padding: { left: gap, right: gap } }}>
           <Text style={{ fontSize: rem * 1.1, color: theme.disabled, wrap: false, selectable: false }}>{view.empty}</Text>
         </Box>
       )}
@@ -307,11 +268,9 @@ export function NewTabCard({
           }}
         >
           {view.results.map(({ text, favicon, icon }, i) => {
-            const iconSize = rem * 1.05;
-            const iconGap = rem * 0.8;
-            const fallback = icon && <ResultIcon icon={icon} size={iconSize} color={theme.disabled} />;
-            const iconRoom = favicon || icon ? iconSize + iconGap : 0;
-            const room = cardW - rem * 2.2 - iconRoom;
+            const fallback = icon && <MenuIcon icon={icon} size={iconSize} color={theme.disabled} weight={1.8} />;
+            const iconRoom = favicon || icon ? iconSize + gap : 0;
+            const room = cardW - gap * 2 - iconRoom;
             const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
@@ -322,8 +281,8 @@ export function NewTabCard({
                   height: rowH,
                   flexShrink: 0,
                   alignItems: "center",
-                  gap: iconGap,
-                  padding: { left: rem * 1.1, right: rem * 1.1 },
+                  gap,
+                  padding: { left: gap, right: gap },
                   background: selected ? theme.hover : undefined,
                   hoverBackground: theme.hover,
                 }}

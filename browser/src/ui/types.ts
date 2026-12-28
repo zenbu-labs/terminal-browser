@@ -63,6 +63,7 @@ export interface NewTabView {
   results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  selectQuery: boolean;
   browsing: boolean;
   query: string;
   empty: string | null;
@@ -183,8 +184,6 @@ export interface ChromeActions {
   forward(): void;
   reload(): void;
   urlEdit(): void;
-  urlEditCancel(): void;
-  urlSubmit(text: string): void;
   findChange(text: string): void;
   findNext(forward: boolean): void;
   findClose(): void;

@@ -128,6 +128,17 @@ test("local files match by file name and by path", () => {
   assert.deepEqual(rankRecent(entries, "eadme", NOW), []);
 });
 
+test("a file address being edited matches local files by path", () => {
+  const entries = [entry("file:///tmp/my%20reports/summary.html"), entry("terminal-browser-file://file/tmp/my%20reports/notes.md")];
+  assert.deepEqual(urls(rankRecent(entries, "file:///tmp/my%20reports/sum", NOW)), [entries[0].url]);
+  assert.deepEqual(urls(rankRecent(entries, "terminal-browser-file://file/tmp/my%20reports/no", NOW)), [entries[1].url]);
+  assert.equal(rankRecent(entries, "file:///tmp/my%20reports/sum", NOW)[0].confident, false);
+  assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html", NOW)[0].confident, true);
+  assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html#totals", NOW).some((match) => match.confident), false);
+  const printed = [entry("file:///tmp/report.html?mode=print")];
+  assert.equal(rankRecent(printed, "file:///tmp/report.html?mode=print", NOW)[0].confident, true);
+});
+
 test("history keywords find the tab history item", () => {
   assert.equal(historyMatch("recent"), "exact");
   assert.equal(historyMatch("History"), "exact");
