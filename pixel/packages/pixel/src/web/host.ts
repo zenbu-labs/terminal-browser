@@ -127,6 +127,7 @@ export class PageHost {
   onDownload: ((progress: DownloadProgress) => void) | null = null;
   onPermission: PermissionGate | null = null;
   onDialog: DialogHandler | null = null;
+  onMessage: ((channel: string, data: unknown) => void) | null = null;
   private readonly dialogs = new PageDialogs(() => this.onDialog);
   private unloadAction: UnloadAction | null = null;
   private leaving = false;
@@ -257,6 +258,9 @@ export class PageHost {
     });
     this.window.webContents.on("context-menu", (_event, params) => {
       this.onContextMenu?.(params);
+    });
+    this.window.webContents.on("ipc-message", (_event, channel, data) => {
+      if (!channel.startsWith("pixel:")) this.onMessage?.(channel, data);
     });
     this.window.webContents.on("found-in-page", (_event, result) => {
       this.updateState({
