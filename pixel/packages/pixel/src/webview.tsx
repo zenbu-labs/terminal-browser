@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 
+import type { ReactNode } from "react";
 import { ContextMenu } from "./context-menu";
 import type { MenuItem } from "./context-menu";
 import { debug } from "./debug";
@@ -29,12 +30,13 @@ import type {
   PointerEvent,
   PointerShape,
   Style,
-  Surface,
   SurfaceCapture,
   WheelEvent,
 } from "./react";
 import { RootContext, handleEntries, useRegistryColors, useTerminalVisible } from "./registry";
 import type { ViewEntry } from "./registry";
+import { SharedPage, laidOutScript } from "./shared-page";
+import type { PageSurfaces } from "./shared-page";
 import { makeTheme } from "./theme";
 import type {
   DownloadProgress,
@@ -47,7 +49,7 @@ import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from 
 import type { ProxySetting } from "./web/browser-session";
 import { connectHandlers, createPageHost } from "./page";
 import type { Page, PageHandlers } from "./page";
-import { initialWebViewState, snapToCssGrid } from "./web/types";
+import { frameFits, frameSizeFor, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
 
@@ -68,6 +70,8 @@ export type {
 
 export interface WebViewProps extends PageHandlers {
   src: string;
+  id?: string;
+  placeholder?: ReactNode;
   /** Shows a page made with createPage() instead of making one. Unmounting leaves the page running. */
   page?: Page;
   style?: Style;
@@ -145,6 +149,10 @@ function placeholderStyle(style: Style | undefined): Style | null {
 }
 
 export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(props, ref) {
+  return <PageView key={props.id} ref={ref} {...props} />;
+});
+
+const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props, ref) {
   const registry = useContext(RootContext);
   if (!registry) {
     throw new Error(
@@ -161,7 +169,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const rect = useNodeRect(boxRef, registry);
 
   const hostRef = useRef<ViewHost | null>(null);
-  const surfaces = useRef<{ page: Surface; popup: Surface; devtools: Surface } | null>(null);
+  const surfaces = useRef<PageSurfaces | null>(null);
+  const sharedRef = useRef<SharedPage | null>(null);
   const stateRef = useRef<WebViewState>(props.page?.state ?? initialWebViewState(props.src));
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -172,6 +181,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   const frameListeners = useRef(new Set<() => void>());
   const changeListeners = useRef(new Set<(state: WebViewState) => void>());
 
+  const [showing, setShowing] = useState(true);
+  const [fitted, setFitted] = useState(props.id == null || !!props.page);
   const [engine, setEngine] = useState<EngineStatus>("ready");
   const [popup, setPopup] = useState<PopupView | null>(null);
   const [pointerShapes, setPointerShapes] = useState<Record<"page" | "devtools" | "popup", PointerShape>>({
@@ -228,6 +239,32 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     ? { ...split.devtools, ...snapToCssGrid(split.devtools.width, split.devtools.height, scale) }
     : null;
 
+  const pageRect = useRef(page);
+  pageRect.current = page;
+  const laidOut = useRef(true);
+  const layoutAsked = useRef(0);
+  const checkFit = () => {
+    const shared = sharedRef.current;
+    const target = pageRect.current;
+    if (!shared || !hostRef.current || !target || !laidOut.current) return;
+    if (frameFits(shared.host.frameSize(), { ...target, scale }, shared.renderScale)) setFitted(true);
+  };
+  const waitForLayout = (host: ViewHost, layout: SurfaceLayout) => {
+    const shared = sharedRef.current;
+    if (!shared || fitted) return;
+    const asked = ++layoutAsked.current;
+    laidOut.current = true;
+    checkFit();
+    if (!host.frameSize() || host.currentState.loading || frameFits(host.frameSize(), layout, shared.renderScale)) return;
+    laidOut.current = false;
+    const size = frameSizeFor(layout, shared.renderScale);
+    void host.executeJavaScript(laidOutScript(size.width, size.height)).catch(() => {}).then(() => {
+      if (asked !== layoutAsked.current || hostRef.current !== host) return;
+      laidOut.current = true;
+      host.invalidate();
+    });
+  };
+
   const keepFrame = () => dragging.current || propsRef.current.keepFrame !== false;
 
   const syncCursor = () => {
@@ -257,89 +294,133 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   };
 
   useLayoutEffect(() => {
-    const created = {
+    registry.register(entry);
+    const initial = propsRef.current;
+    const adopted = initial.page ?? null;
+    const createSurfaces = (): PageSurfaces => ({
       page: registry.root.createSurface(),
       popup: registry.root.createSurface(),
       devtools: registry.root.createSurface(),
-    };
-    surfaces.current = created;
-    registry.register(entry);
-    const initial = propsRef.current;
-    const info = registry.root.info;
-    const adopted = initial.page ?? null;
-    const host =
-      adopted?.host ??
-      createPageHost(
-        { x: 0, y: 0, width: info.width, height: info.height, scale },
+    });
+    const rootLayout = () => ({ x: 0, y: 0, width: registry.root.info.width, height: registry.root.info.height, scale });
+    const createHost = (latest: () => WebViewProps) => {
+      const info = registry.root.info;
+      debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
+      return createPageHost(
+        rootLayout(),
         { ...initial, background: registry.background(), zoomFactor: registry.pageZoom },
         {
           theme: registry.theme(),
           navigationPrefix: initial.navigationPrefix,
-          onExternalNavigation: url => propsRef.current.onExternalNavigation?.(url),
-          onError: error => propsRef.current.onBrowserError?.(error),
+          onExternalNavigation: url => latest().onExternalNavigation?.(url),
+          onError: error => latest().onBrowserError?.(error),
         },
       );
-    hostRef.current = host;
-    entry.host = host;
-    debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
-    connectHandlers(host, () => propsRef.current, (state) => {
-      debug("state", state);
-      stateRef.current = state;
-      for (const listener of changeListeners.current) listener(state);
-    });
-    setEngine(host.engine ?? "ready");
-    host.onEngine = setEngine;
-    host.show({ page: created.page, popup: created.popup });
-    if (adopted) {
-      if (initial.hidden) host.blurContent();
-      void host.setBackground(registry.background());
-      setPopup(readPopup(host));
-    }
-    propsRef.current.onChange?.(host.currentState);
-    host.onCursorChange = () => syncCursor();
-    host.onPopupChange = () => {
-      setPopup(readPopup(host));
-      syncCursor();
     };
-    host.onDevtoolsChange = () => {
-      const open = !!host.devtools;
-      if (!open) entry.externalDevtools = false;
-      setDevtoolsOpen(open);
+    const attach = (host: ViewHost, held: PageSurfaces) => {
+      hostRef.current = host;
+      surfaces.current = held;
+      entry.host = host;
+      stateRef.current = host.currentState;
+      connectHandlers(host, () => propsRef.current, (state) => {
+        debug("state", state);
+        stateRef.current = state;
+        for (const listener of changeListeners.current) listener(state);
+      });
+      setShowing(true);
+      setEngine(host.engine ?? "ready");
+      setPopup(readPopup(host));
+      setDevtoolsOpen(!!host.devtools);
+      host.onEngine = setEngine;
+      host.onCursorChange = () => syncCursor();
+      host.onPopupChange = () => {
+        setPopup(readPopup(host));
+        syncCursor();
+      };
+      host.onDevtoolsChange = () => {
+        const open = !!host.devtools;
+        if (!open) entry.externalDevtools = false;
+        setDevtoolsOpen(open);
+        syncCursor();
+      };
+      host.onDevtoolsAction = (action) => {
+        if (entry.externalDevtools) {
+          entry.externalDevtoolsAction?.(action);
+          return;
+        }
+        if (action === "close") host.closeDevtools();
+        else setDock(action === "dock-bottom" ? "bottom" : "right");
+      };
+      host.onContextMenu = (params) => {
+        const custom = propsRef.current.onContextMenu;
+        if (custom) custom(params);
+        else openMenu(params);
+      };
+      host.onQuit = () => registry.quit(entry);
+      host.onFrameSubmitted = () => {
+        checkFit();
+        for (const listener of frameListeners.current) listener();
+      };
       syncCursor();
+      propsRef.current.onChange?.(host.currentState);
+      host.setVisible(!propsRef.current.hidden);
     };
-    host.onDevtoolsAction = (action) => {
+    const detach = () => {
       if (entry.externalDevtools) {
-        entry.externalDevtoolsAction?.(action);
-        return;
+        entry.externalDevtools = false;
+        entry.host?.closeDevtools();
       }
-      if (action === "close") host.closeDevtools();
-      else setDock(action === "dock-bottom" ? "bottom" : "right");
+      hostRef.current = null;
+      surfaces.current = null;
+      entry.host = null;
+      setMenu(null);
+      setShowing(false);
+      setFitted(false);
+      layoutAsked.current++;
     };
-    host.onContextMenu = (params) => {
-      const custom = propsRef.current.onContextMenu;
-      if (custom) custom(params);
-      else openMenu(params);
-    };
-    host.onQuit = () => registry.quit(entry);
-    host.onFrameSubmitted = () => {
-      for (const listener of frameListeners.current) listener();
-    };
-    host.setVisible(!initial.hidden);
-    if (!initial.hidden && (initial.autoFocus ?? registry.views.size === 1)) registry.focus(entry);
-    let released = false;
-    entry.release = () => {
-      if (released) return;
-      released = true;
-      if (adopted) adopted.leaveView();
-      else host.stop();
-    };
+
+    if (initial.id != null && !adopted) {
+      const id = initial.id;
+      let shared = registry.sharedPages.get(id);
+      if (!shared || shared.host.closed) {
+        const latest = { props: () => propsRef.current };
+        const host = createHost(() => latest.props());
+        const held = createSurfaces();
+        shared = new SharedPage(registry, id, host, held, renderScaleFor(rootLayout()), (props) => (latest.props = props));
+        registry.sharedPages.set(id, shared);
+        host.show({ page: held.page, popup: held.popup });
+      }
+      const page = shared;
+      const view = { entry, props: () => propsRef.current, attach, detach };
+      sharedRef.current = page;
+      page.join(view);
+      entry.release = () => page.leave(view);
+    } else {
+      const host = adopted?.host ?? createHost(() => propsRef.current);
+      const held = createSurfaces();
+      host.show({ page: held.page, popup: held.popup });
+      attach(host, held);
+      if (adopted) {
+        if (initial.hidden) host.blurContent();
+        void host.setBackground(registry.background());
+      }
+      let released = false;
+      entry.release = () => {
+        if (released) return;
+        released = true;
+        if (adopted) adopted.leaveView();
+        else host.stop();
+        held.popup.close();
+        held.devtools.close();
+      };
+    }
+    if (entry.host && registry.focused !== entry && !initial.hidden && (initial.autoFocus ?? registry.views.size === 1)) registry.focus(entry);
     return () => {
       entry.release();
       registry.unregister(entry);
       hostRef.current = null;
+      sharedRef.current = null;
       entry.host = null;
-      created.popup.close();
-      created.devtools.close();
       surfaces.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -348,18 +429,21 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   // A zero rect means an ancestor is hidden; keep the page at its last size.
   const collapsed = rect != null && (rect.width <= 0 || rect.height <= 0);
   useEffect(() => {
+    sharedRef.current?.settle();
+  }, [hidden]);
+  useEffect(() => {
     hostRef.current?.setVisible(!hidden && !collapsed);
     if ((hidden || collapsed) && registry.focused === entry) registry.blur(entry);
-  }, [hidden, collapsed]);
+  }, [hidden, collapsed, showing]);
 
   const backgroundThrottling = props.backgroundThrottling !== false;
   useEffect(() => {
     hostRef.current?.setBackgroundThrottling(backgroundThrottling);
-  }, [backgroundThrottling]);
+  }, [backgroundThrottling, showing]);
 
   useEffect(() => {
     hostRef.current?.setTerminalVisible(terminalVisible);
-  }, [terminalVisible]);
+  }, [terminalVisible, showing]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -368,6 +452,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     const resize = () => {
       debug("page resize", layout);
       sized.current = true;
+      waitForLayout(host, layout);
       host.resize(layout, { keepFrame: keepFrame() });
     };
     if (!hidden || !sized.current) {
@@ -376,7 +461,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     }
     const settled = setTimeout(resize, HIDDEN_RESIZE_MS);
     return () => clearTimeout(settled);
-  }, [page?.x, page?.y, page?.width, page?.height, scale, hidden]);
+  }, [page?.x, page?.y, page?.width, page?.height, scale, hidden, showing]);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -393,11 +478,11 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
       return;
     }
     host.devtools.resize(layout, { keepFrame: keepFrame() });
-  }, [dockOpen, devtoolsRect?.x, devtoolsRect?.y, devtoolsRect?.width, devtoolsRect?.height, scale]);
+  }, [dockOpen, devtoolsRect?.x, devtoolsRect?.y, devtoolsRect?.width, devtoolsRect?.height, scale, showing]);
 
   useEffect(() => {
     hostRef.current?.devtools?.setDock(dock);
-  }, [dock]);
+  }, [dock, showing]);
 
   const firstSrc = useRef(true);
   useEffect(() => {
@@ -515,8 +600,9 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   useImperativeHandle(
     ref,
     () => {
+      const openHost = () => hostRef.current ?? sharedRef.current?.host ?? null;
       const host = () => {
-        const current = hostRef.current;
+        const current = openHost();
         if (!current) {
           throw new Error("this WebView has already been unmounted]");
         }
@@ -531,7 +617,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         executeJavaScript: source => host().executeJavaScript(source),
         restartPainting: () => host().restartPainting(),
         get state() {
-          return stateRef.current;
+          return sharedRef.current?.host.currentState ?? stateRef.current;
         },
         onChange: (listener) => {
           changeListeners.current.add(listener);
@@ -540,7 +626,9 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
           };
         },
         loadURL: (url) => host().navigate(url),
-        focus: () => registry.focus(entry),
+        focus: () => {
+          if (entry.host) registry.focus(entry);
+        },
         blur: () => registry.blur(entry),
         back: () => host().back(),
         forward: () => host().forward(),
@@ -552,20 +640,20 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
         stopFind: () => host().stopFind(),
         cdp: (method, params) => host().cdp(method, params),
         openDevtools: () => setDevtoolsOpen(true),
-        closeDevtools: () => hostRef.current?.closeDevtools(),
-        closePopup: () => hostRef.current?.popup?.close(),
-        requestClose: () => hostRef.current?.requestClose() ?? Promise.resolve(true),
+        closeDevtools: () => openHost()?.closeDevtools(),
+        closePopup: () => openHost()?.popup?.close(),
+        requestClose: () => openHost()?.requestClose() ?? Promise.resolve(true),
         recording: {
-          start: (dir) => surfaces.current!.page.startCapture(dir),
+          start: (dir) => (surfaces.current ?? sharedRef.current!.surfaces).page.startCapture(dir),
           onFrame: (listener) => {
             frameListeners.current.add(listener);
             return () => {
               frameListeners.current.delete(listener);
             };
           },
-          frameSize: () => hostRef.current?.frameSize() ?? null,
+          frameSize: () => openHost()?.frameSize() ?? null,
           pinFrameRate: (pinned) => host().pinFrameRate(pinned),
-          invalidate: () => hostRef.current?.invalidate(),
+          invalidate: () => openHost()?.invalidate(),
         },
       };
       handleEntries.set(handle, entry);
@@ -590,6 +678,14 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   if (hidden) {
     const placeholder = placeholderStyle(props.style);
     return <Box ref={placeholder ? boxRef : undefined} style={placeholder ?? COLLAPSED} />;
+  }
+
+  if (!showing || (!fitted && engine === "ready")) {
+    return (
+      <Box ref={boxRef} style={{ ...props.style, overflow: "hidden" }}>
+        {showing ? props.placeholder : null}
+      </Box>
+    );
   }
 
   return (

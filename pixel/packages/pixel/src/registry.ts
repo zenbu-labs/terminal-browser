@@ -3,6 +3,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
+import type { SharedPage } from "./shared-page";
 import type { Page } from "./web/page";
 import { browserHost } from "./web/provider";
 import type { PageHost } from "./web/host";
@@ -27,6 +28,7 @@ export interface RegistryHooks {
 
 export class ViewRegistry {
   readonly views = new Set<ViewEntry>();
+  readonly sharedPages = new Map<string, SharedPage>();
   focused: ViewEntry | null = null;
   readonly rectWatchers = new Set<() => number | undefined>();
 

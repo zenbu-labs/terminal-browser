@@ -47,7 +47,7 @@ export interface RootOptions
   onExit?: (code: number) => void;
 }
 
-export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoFocus">;
+export type LoadOptions = Omit<WebViewProps, "id" | "src" | "style" | "hidden" | "autoFocus">;
 
 export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   readonly displayScale: number;
@@ -127,6 +127,11 @@ export function createRoot(options: RootOptions = {}): Root {
       for (const view of [...registry.views]) {
         try {
           view.release();
+        } catch {}
+      }
+      for (const page of [...registry.sharedPages.values()]) {
+        try {
+          page.close();
         } catch {}
       }
     }

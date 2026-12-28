@@ -1,0 +1,30 @@
+<!doctype html>
+<title>loading</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #205030; color: white; font: 20px sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+</style>
+<div id="load"></div>
+<div id="state"></div>
+<div id="time"></div>
+<script>
+  const load = Math.random().toString(36).slice(2, 8);
+  const started = performance.now();
+  let clicks = 0;
+  let keys = "";
+  function show() {
+    document.getElementById("load").textContent = `page ${load}`;
+    document.getElementById("state").textContent = `clicks ${clicks} keys ${keys}`;
+    document.title = `load:${load} clicks:${clicks} keys:${keys} width:${innerWidth}`;
+  }
+  addEventListener("click", () => { clicks++; show(); });
+  addEventListener("keydown", (event) => { keys += event.key; show(); });
+  let slow = 0;
+  addEventListener("resize", () => {
+    const until = performance.now() + slow;
+    while (performance.now() < until);
+    show();
+  });
+  show();
+  setInterval(() => (document.getElementById("time").textContent = ((performance.now() - started) / 1000).toFixed(1)), 100);
+</script>
