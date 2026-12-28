@@ -27,7 +27,7 @@ function showsRows(titles) {
     return texts
       .filter((node) => node.text === titles[0])
       .some((top) => {
-        const rows = texts.filter((node) => Math.abs(node.x - top.x) < 1 && node.y >= top.y);
+        const rows = texts.filter((node) => node.y >= top.y);
         return rows.length === titles.length && rows.every((row, i) => row.text === titles[i] && alone(row));
       });
   };

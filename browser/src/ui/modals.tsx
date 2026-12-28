@@ -277,12 +277,10 @@ export function NewTabCard({
         <Box style={{ flexDirection: "column" }}>
           {view.results.map(({ text, meta, favicon, icon }, i) => {
             const iconSize = rem * 1.05;
-            const fallback = icon ? (
-              <Icon icon={icon} size={iconSize} color={theme.disabled} />
-            ) : (
-              <Box style={{ width: iconSize, height: iconSize, flexShrink: 0 }} />
-            );
-            const room = cardW - rem * 4.05 - (meta ? charW(1) * (meta.length + 2) : 0);
+            const iconGap = rem * 0.8;
+            const fallback = icon && <Icon icon={icon} size={iconSize} color={theme.disabled} />;
+            const iconRoom = favicon || icon ? iconSize + iconGap : 0;
+            const room = cardW - rem * 2.2 - iconRoom - (meta ? charW(1) * (meta.length + 2) : 0);
             const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
@@ -291,7 +289,7 @@ export function NewTabCard({
                 style={{
                   height: rowH,
                   alignItems: "center",
-                  gap: rem * 0.8,
+                  gap: iconGap,
                   padding: { left: rem * 1.1, right: rem * 1.1 },
                   background: selected ? theme.hover : undefined,
                   hoverBackground: theme.hover,
