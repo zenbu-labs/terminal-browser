@@ -84,6 +84,7 @@ export interface WebViewProps extends PageHandlers {
   passWheel?: boolean | ((event: WheelEvent) => boolean);
   devtools?: boolean | DevtoolsDock;
   hidden?: boolean;
+  backgroundThrottling?: boolean;
   keepFrame?: boolean;
   onPointer?(event: PointerEvent): void;
   onContextMenu?(params: Electron.ContextMenuParams): void;
@@ -133,6 +134,15 @@ interface MenuState {
 }
 
 const DRAG_RESIZE_MS = 50;
+const HIDDEN_RESIZE_MS = 150;
+
+const COLLAPSED: Style = { position: "absolute", inset: { top: 0, left: 0 }, width: 0, height: 0 };
+
+function placeholderStyle(style: Style | undefined): Style | null {
+  if (style?.position !== "absolute") return null;
+  const { position, inset, width, height, minWidth, maxWidth, maxHeight, aspectRatio, margin } = style;
+  return { position, inset, width, height, minWidth, maxWidth, maxHeight, aspectRatio, margin, pointerEvents: "none" };
+}
 
 export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(props, ref) {
   const registry = useContext(RootContext);
@@ -157,6 +167,7 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   propsRef.current = props;
   const dragging = useRef(false);
   const lastDragResize = useRef(0);
+  const sized = useRef(false);
   const pendingInspect = useRef<{ x: number; y: number } | null>(null);
   const frameListeners = useRef(new Set<() => void>());
   const changeListeners = useRef(new Set<(state: WebViewState) => void>());
@@ -341,16 +352,30 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     if ((hidden || collapsed) && registry.focused === entry) registry.blur(entry);
   }, [hidden, collapsed]);
 
+  const backgroundThrottling = props.backgroundThrottling !== false;
+  useEffect(() => {
+    hostRef.current?.setBackgroundThrottling(backgroundThrottling);
+  }, [backgroundThrottling]);
+
   useEffect(() => {
     hostRef.current?.setTerminalVisible(terminalVisible);
   }, [terminalVisible]);
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !page || hidden || collapsed) return;
+    if (!host || !page || collapsed) return;
     const layout: SurfaceLayout = { ...page, scale };
-    debug("page resize", layout);
-    host.resize(layout, { keepFrame: keepFrame() });
+    const resize = () => {
+      debug("page resize", layout);
+      sized.current = true;
+      host.resize(layout, { keepFrame: keepFrame() });
+    };
+    if (!hidden || !sized.current) {
+      resize();
+      return;
+    }
+    const settled = setTimeout(resize, HIDDEN_RESIZE_MS);
+    return () => clearTimeout(settled);
   }, [page?.x, page?.y, page?.width, page?.height, scale, hidden]);
 
   useEffect(() => {
@@ -563,7 +588,8 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
   })();
 
   if (hidden) {
-    return <Box style={{ position: "absolute", inset: { top: 0, left: 0 }, width: 0, height: 0 }} />;
+    const placeholder = placeholderStyle(props.style);
+    return <Box ref={placeholder ? boxRef : undefined} style={placeholder ?? COLLAPSED} />;
   }
 
   return (

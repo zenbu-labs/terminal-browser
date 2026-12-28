@@ -89,7 +89,7 @@ import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
 
 const DEV_BUILD = !process.env.TERMINAL_BROWSER_DIST_ROOT;
-import type { DevtoolsPlacement, SurfaceLayout } from "./layout";
+import type { SessionLayout, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
@@ -334,6 +334,7 @@ class Session {
 
   private layout: ChromeLayout | null = null;
   private surfaceLayout: SurfaceLayout | null = null;
+  private tabRects: { plain: ChromeLayout["page"]; docked: ChromeLayout["page"] } | null = null;
 
   private shuttingDown = false;
   private resumeId = "";
@@ -593,6 +594,7 @@ class Session {
     this.finding = null;
     this.layout = null;
     this.surfaceLayout = null;
+    this.tabRects = null;
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;
@@ -845,6 +847,8 @@ class Session {
       ref: tab.ref,
       page: tab.page,
       active: tab.id === active?.id,
+      agentControlled: tab.agentControlAt != null,
+      rect: tab.devtools ? this.tabRects!.docked : this.tabRects!.plain,
       ...this.pageOptions(),
       transparent:
         tab.page === null &&
@@ -2494,14 +2498,24 @@ class Session {
     return this.paletteActions().filter((action) => action.label.toLowerCase().includes(query));
   }
 
-  private recalculateLayout(placement: DevtoolsPlacement | null = this.devtoolsPlacement()) {
+  private recalculateLayout() {
     if (!this.root) return;
     const reviewing = this.activeRecord()?.reviewing ?? false;
-    const info = { ...this.root.info, basePx: this.root.info.basePx * this.uiZoom };
-    const result = computeLayout(
+    const result = this.layoutWith(this.root, this.tabs.active?.devtools ?? false, reviewing);
+    this.layout = result.chrome;
+    this.surfaceLayout = result.surface;
+    this.tabRects = {
+      plain: this.layoutWith(this.root, false, false).chrome.page,
+      docked: this.layoutWith(this.root, true, false).chrome.page,
+    };
+  }
+
+  private layoutWith(root: Root, devtools: boolean, reviewing: boolean): SessionLayout {
+    const info = { ...root.info, basePx: root.info.basePx * this.uiZoom };
+    return computeLayout(
       info,
-      this.root.displayScale,
-      reviewing ? null : placement,
+      root.displayScale,
+      devtools && !reviewing ? { dock: this.devtoolsDockSide, fraction: this.devtoolsFraction } : null,
       reviewing ? recordBarHeight(info) : 0,
       {
         bare: this.view.env.TERMINAL_BROWSER_NO_CHROME === "1",
@@ -2511,14 +2525,6 @@ class Session {
         toolbar: reviewing || this.toolbarShown,
       },
     );
-    this.layout = result.chrome;
-    this.surfaceLayout = result.surface;
-  }
-
-  private devtoolsPlacement(): DevtoolsPlacement | null {
-    return this.tabs.active?.devtools
-      ? { dock: this.devtoolsDockSide, fraction: this.devtoolsFraction }
-      : null;
   }
 
   private resolveInput(text: string): string {
