@@ -66,6 +66,12 @@ impl InputGeometry {
         fonts: &[crate::fonts::Font],
     ) -> usize {
         let font = &fonts[self.font.min(fonts.len() - 1)];
+        let end = text.len();
+        let (_, caret_y) = caret_point(self.caret, text, end, font, self.px, self.max_width, self.height, marks);
+        let (_, text_y) = offset_to_point(text, end, font, self.px, self.max_width, marks);
+        if caret_y > text_y && point.1 - self.origin.1 >= caret_y {
+            return end;
+        }
         point_to_offset(
             text,
             point.0 - self.origin.0,
@@ -150,15 +156,17 @@ pub(crate) fn caret_point(
     let width = caret_width(shape, text, cursor, font, px, marks);
     let line = line_height(font, px);
     match wrap {
+        Some(room) if cursor >= text.len() && caret_leaves_row(shape, text, x, width, room) && y + 2.0 * line <= height + 0.5 => (0.0, y + line),
         Some(room) if shape == CaretShape::Bar => (x.min(room - crate::wrap::WRAP_SLACK - width).max(0.0), y),
-        Some(room) if x + width > room => {
-            if cursor >= text.len() && y + 2.0 * line <= height + 0.5 {
-                (0.0, y + line)
-            } else {
-                (x.min(room - width).max(0.0), y)
-            }
-        }
+        Some(room) if x + width > room => (x.min(room - width).max(0.0), y),
         _ => (x, y),
+    }
+}
+
+pub(crate) fn caret_leaves_row(shape: CaretShape, text: &str, end: f32, cell: f32, room: f32) -> bool {
+    match shape {
+        CaretShape::Bar => text.ends_with(' ') && end > room,
+        CaretShape::Block | CaretShape::Underscore => end + cell > room,
     }
 }
 
