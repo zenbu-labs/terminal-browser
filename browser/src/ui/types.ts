@@ -232,6 +232,8 @@ export interface ChromeLayout {
   width: number;
   height: number;
   toolbarHeight: number;
+  toolbarRow: number;
+  tabRow: boolean;
   recordBarHeight: number;
   contentHeight: number;
   page: { x: number; y: number; width: number; height: number };

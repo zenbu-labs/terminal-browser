@@ -128,7 +128,7 @@ test("localhost pages show their url in an inactive tab and in the pages visited
 
   try {
     await expect(term).toHaveTitle(/^local app$/, { timeout: 60000 });
-    await screen.node(local);
+    await screen.node(`localhost:${server.address().port}`);
 
     await term.press("ctrl+t");
     await term.type(SECOND);
@@ -190,11 +190,98 @@ test("clicking the corner of a tab's close button closes the tab, and clicking t
   }
 });
 
+test("tabs get their own row above the address once there are two, and one escape cancels editing the address", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const typed = `file://${FIRST}`;
+  const editing = (drawn) => drawn.nodes.some((node) => node.text === typed);
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    // fixme: placeholder copy
+    const alone = await screen.until(startOf(FIRST), "the page's address");
+    await screen.nodeGone("first");
+
+    await term.press(MAC ? "cmd+l" : "ctrl+l");
+    // fixme: placeholder copy
+    await screen.until(editing, "the address being edited");
+    await term.press("Escape");
+    // fixme: placeholder copy
+    await screen.until((drawn) => !editing(drawn), "the edit cancelled");
+
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+    const tab = await screen.settledNode("second");
+    // fixme: placeholder copy
+    const address = await screen.until(startOf(SECOND), "the second page's address");
+    expect(tab.y).toBe(alone.y);
+    expect(address.y).toBeGreaterThan(tab.y + tab.h);
+
+    await term.resize(100, 3);
+    // fixme: placeholder copy
+    await screen.until((drawn) => !startOf(SECOND)(drawn) && startOf("second")(drawn), "only the tabs in a pane too short for two rows");
+    await term.resize(100, 30);
+    // fixme: placeholder copy
+    await screen.until(startOf(SECOND), "the address back in a taller pane");
+
+    await term.press(CLOSE_TAB_KEY);
+    await expect(term).toHaveTitle(/^first$/);
+    await screen.nodeGone("first");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("clicking a close button again and again closes the next tab each time without moving the mouse", async ({ launch }) => {
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on" }));
+  const titles = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+  const files = titles.map((title) => path.join(home, `${title}.html`));
+  titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [files[0]], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle("alpha", { timeout: 60000 });
+    for (let i = 1; i < files.length; i++) {
+      await term.press("ctrl+t");
+      await term.type(files[i]);
+      await term.press("Enter");
+      await expect(term).toHaveTitle(titles[i]);
+    }
+    const start = await screen.settledNode("echo");
+    const spot = { x: padding + start.x - start.h * 0.8, y: padding + start.y + start.h / 2 };
+    await term.move(spot);
+    for (const [closed, next] of [["echo", "foxtrot"], ["foxtrot", "delta"], ["delta", "charlie"], ["charlie", "bravo"]]) {
+      await term.click(spot);
+      await screen.nodeGone(closed);
+      const node = await screen.settledNode(next);
+      expect(Math.abs(node.x - start.x)).toBeLessThan(2);
+    }
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("with scrollable tabs, narrowing the window keeps the selected tab in view, and renaming a cut off tab scrolls to it", async ({ launch }) => {
   const home = fs.mkdtempSync("/tmp/tbh-");
   const config = path.join(home, ".config", "terminal-browser");
   fs.mkdirSync(config, { recursive: true });
-  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on", "tabs.fullUrl": "off" }));
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on" }));
   const titles = ["alpha", "bravo", "charlie", "delta"];
   const files = titles.map((title) => path.join(home, `${title}.html`));
   titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
@@ -222,7 +309,8 @@ test("with scrollable tabs, narrowing the window keeps the selected tab in view,
     // fixme: placeholder copy
     await until(inside("delta"), "the selected tab inside the narrowed window");
 
-    await term.wheel(-40, { col: 20, row: 0 });
+    const delta = await screen.settledNode("delta");
+    await term.wheel(-40, { x: padding + delta.x, y: padding + delta.y + delta.h / 2 });
     // fixme: placeholder copy
     await until(inside("alpha"), "the tab strip scrolled back to the first tab");
     const alpha = await screen.settledNode("alpha");

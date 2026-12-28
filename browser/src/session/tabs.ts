@@ -296,16 +296,15 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  private showsUrl(tab: Tab, fullUrlWhenActive: boolean): boolean {
-    if (fullUrlWhenActive && tab.id === this.activeId) return true;
+  private showsUrl(tab: Tab): boolean {
     return tab.customTitle === null && isLocalhost(tab.state.url);
   }
 
-  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
+  view(renamingId: number | null): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive)
+        tab.id !== renamingId && this.showsUrl(tab)
           ? displayUrl(tab.state.url)
           : this.label(tab),
       renaming: tab.id === renamingId,

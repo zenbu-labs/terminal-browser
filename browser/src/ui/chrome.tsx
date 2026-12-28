@@ -19,6 +19,7 @@ import {
   RecordToolbarPill,
   ReviewToolbar,
 } from "./record-bar";
+import { AddressField, splitAddress } from "./address-field";
 import { TabStrip } from "./tab-strip";
 import { makeTheme, mix, veilExponentFor, withAlpha } from "./theme";
 import type { Theme } from "./theme";
@@ -337,74 +338,54 @@ function Toolbar({
 }) {
   const rem = layout.rem;
   const stopIcon = useStopIcon(state.loading);
-  const nav = state.canGoBack || state.canGoForward;
-  const stripWidth =
-    layout.width -
-    rem * 0.8 -
-    rem * 3.3 -
-    rem * 3.5 -
-    (nav ? rem * 3.5 : 0) -
-    (record ? rem * 7.25 : 0) -
-    (profiling ? rem * 6.5 : 0) -
-    safeRight;
+  const rowHeight = Math.min(layout.toolbarRow, layout.toolbarHeight);
+  const last = layout.devtools?.dock === "right" ? layout.devtools : layout.page;
+  const tabRowLeft = layout.page.x - layout.frame;
+  const tabRowRight = Math.max(safeRight, layout.width - last.x - last.width - layout.frame);
+  const strip = (
+    <TabStrip
+      tabs={tabs}
+      address={splitAddress(state.url)}
+      actions={actions}
+      rem={rem}
+      width={layout.width - tabRowLeft - tabRowRight}
+      theme={theme}
+      scroll={tabScroll}
+      stroke={layout.stroke}
+    />
+  );
   return (
-    <Box
-      style={{
-        height: layout.toolbarHeight,
-        flexShrink: 0,
-        alignItems: "center",
-        gap: rem * 0.25,
-        padding: { left: rem * 0.4, right: rem * 0.4 + safeRight },
-      }}
-    >
-      {(state.canGoBack || state.canGoForward) && (
-        <>
-          <ToolbarButton
-            icon="back"
-            enabled={state.canGoBack}
-            rem={rem}
-            theme={theme}
-            onClick={actions.back}
-          />
-          <ToolbarButton
-            icon="forward"
-            enabled={state.canGoForward}
-            rem={rem}
-            theme={theme}
-            onClick={actions.forward}
-          />
-        </>
+    <>
+      {layout.tabRow && (
+        <Box style={{ height: rowHeight, flexShrink: 0, padding: { left: tabRowLeft, right: tabRowRight } }}>{strip}</Box>
       )}
-      <ToolbarButton
-        icon={stopIcon ? "close" : "reload"}
-        enabled
-        rem={rem}
-        theme={theme}
-        onClick={actions.reload}
-      />
-      <TabStrip
-        tabs={tabs}
-        actions={actions}
-        rem={rem}
-        width={stripWidth}
-        theme={theme}
-        scroll={tabScroll}
-        stroke={layout.stroke}
-        frame={layout.frame}
-      />
-      <ToolbarButton
-        icon="select"
-        iconSize={rem * 0.95}
-        enabled
-        active={grabActive}
-        rem={rem}
-        theme={theme}
-        onClick={actions.grab}
-      />
-      <ToolbarButton icon="more" enabled rem={rem} theme={theme} onClick={actions.tabMenu} />
-      {record && <RecordToolbarPill view={record} actions={actions} rem={rem} theme={theme} />}
-      {profiling && <ProfilingPill actions={actions} rem={rem} theme={theme} />}
-    </Box>
+      <Box
+        style={{
+          height: rowHeight,
+          flexShrink: 0,
+          alignItems: "center",
+          gap: rem * 0.25,
+          padding: { left: rem * 0.4, right: rem * 0.4 + (layout.tabRow ? 0 : safeRight) },
+        }}
+      >
+        <ToolbarButton icon="back" enabled={state.canGoBack} rem={rem} theme={theme} onClick={actions.back} />
+        <ToolbarButton icon="forward" enabled={state.canGoForward} rem={rem} theme={theme} onClick={actions.forward} />
+        <ToolbarButton icon={stopIcon ? "close" : "reload"} enabled rem={rem} theme={theme} onClick={actions.reload} />
+        {layout.tabRow ? <AddressField url={state.url} actions={actions} rem={rem} theme={theme} /> : strip}
+        <ToolbarButton
+          icon="select"
+          iconSize={rem * 0.95}
+          enabled
+          active={grabActive}
+          rem={rem}
+          theme={theme}
+          onClick={actions.grab}
+        />
+        <ToolbarButton icon="more" enabled rem={rem} theme={theme} onClick={actions.tabMenu} />
+        {record && <RecordToolbarPill view={record} actions={actions} rem={rem} theme={theme} />}
+        {profiling && <ProfilingPill actions={actions} rem={rem} theme={theme} />}
+      </Box>
+    </>
   );
 }
 
