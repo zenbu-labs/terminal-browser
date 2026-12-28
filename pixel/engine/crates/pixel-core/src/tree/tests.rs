@@ -575,6 +575,35 @@ fn a_block_caret_at_the_end_of_a_full_row_stays_inside_a_padded_input() {
 }
 
 #[test]
+fn a_bar_caret_after_spaces_that_pass_a_full_row_starts_the_next_row() {
+    let fonts = [font()];
+    let line = line_height(&fonts[0], 16.0);
+    let advance = crate::text_metrics::measure_text(&fonts[0], "a", 16.0);
+    let laid_out = |text: &str| {
+        let mut desc = editor_with_caret(text, CaretShape::Bar);
+        desc[0].style.width = Dimension::Px(8.0 + (12.0 * advance).ceil());
+        desc[0].style.height = Dimension::Auto;
+        desc[0].style.flex_direction = FlexDirection::Column;
+        let tree = tree_of((400.0, 300.0), desc);
+        let id = tree.find("in").unwrap();
+        (tree.rect(id).unwrap(), tree.input_geometry(id).unwrap())
+    };
+    let full = "a".repeat(12);
+    let (row, geometry) = laid_out(&full);
+    assert_eq!(geometry.caret_rect(&full, &[], 12, &fonts).y, geometry.origin.1, "a full row keeps the caret");
+    for spaces in 1..=4 {
+        let text = format!("{full}{}", " ".repeat(spaces));
+        let (rect, geometry) = laid_out(&text);
+        let caret = geometry.caret_rect(&text, &[], text.len(), &fonts);
+        assert_eq!((caret.x, caret.y), (geometry.origin.0, geometry.origin.1 + line), "after {spaces} spaces");
+        assert!((rect.h - row.h - line).abs() < 1.5, "the input grows by one row: {rect:?} from {row:?}");
+        assert_eq!(geometry.offset_at(&text, &[], (caret.x + 1.0, caret.y + line / 2.0), &fonts), text.len(), "a click on the new row lands at the end");
+    }
+    let (rect, _) = laid_out(&format!("{full} b"));
+    assert!((rect.h - row.h - line).abs() < 1.5, "a letter after the space uses the same row");
+}
+
+#[test]
 fn a_block_caret_with_no_reserved_row_stays_at_the_end_of_its_row() {
     let fonts = [font()];
     let text = "aaaa";

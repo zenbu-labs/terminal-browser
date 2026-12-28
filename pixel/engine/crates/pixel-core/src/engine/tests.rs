@@ -462,6 +462,48 @@ fn every_new_line_in_a_tall_input_scrolls_its_caret_into_view() {
 }
 
 #[test]
+fn arrows_visit_every_row_when_the_caret_has_its_own_row_after_the_text() {
+    let mut engine = engine();
+    let advance = crate::text_metrics::measure_text(&engine.fonts[0], "a", engine.base_px);
+    let style = Style { width: Dimension::Px((12.0 * advance).ceil()), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let text = format!("{}{} ", "a".repeat(12), "b".repeat(12));
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, ..Style::default() }, input: Some(InputProps { initial: text.clone(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut press = |key: Key, shift: bool| {
+        let mods = crate::input::Mods { shift, ..Default::default() };
+        send(&mut engine, crate::backend::Event::Key(KeyEvent { mods, ..KeyEvent::plain(key) }));
+        let state = engine.comp.views[0].tree.input(input).unwrap();
+        (state.cursor(), state.selection())
+    };
+    let end = text.len();
+    press(Key::End, false);
+    assert_eq!(press(Key::Up, false).0, 12, "up lands on the last row of text");
+    assert_eq!(press(Key::Up, false).0, 0, "up again lands on the first row");
+    assert_eq!(press(Key::Down, false).0, 12);
+    assert_eq!(press(Key::Down, false).0, end, "down returns to the caret's own row");
+    assert_eq!(press(Key::Up, true).1, Some(12..end), "shift and up selects one row");
+}
+
+#[test]
+fn a_block_caret_on_an_empty_last_line_stays_there_in_an_input_narrower_than_a_character() {
+    let mut engine = engine();
+    let style = Style { width: Dimension::Px(3.0), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let props = InputProps { initial: "a\n".into(), caret_shape: crate::text_input::CaretShape::Block, ..InputProps::default() };
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, height: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() }, input: Some(props), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    send(&mut engine, crate::backend::Event::Key(KeyEvent { mods: crate::input::Mods { sup: true, ..Default::default() }, ..KeyEvent::plain(Key::Down) }));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 2);
+    let geometry = engine.comp.views[0].tree.input_geometry(input).unwrap();
+    assert_eq!(geometry.end_row("a\n", &[], &engine.fonts), None);
+    send(&mut engine, crate::backend::Event::Key(KeyEvent::plain(Key::Up)));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 0);
+}
+
+#[test]
 fn a_cancelable_key_handler_only_holds_the_keys_it_names() {
     let mut engine = engine();
     let form = add(&mut engine, None, Props {
