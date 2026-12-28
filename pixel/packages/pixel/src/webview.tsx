@@ -261,6 +261,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     void host.executeJavaScript(laidOutScript(size.width, size.height)).catch(() => {}).then(() => {
       if (asked !== layoutAsked.current || hostRef.current !== host) return;
       laidOut.current = true;
+      host.restartPainting();
       host.invalidate();
     });
   };
