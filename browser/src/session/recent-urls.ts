@@ -138,8 +138,9 @@ export function rankRecent(entries: Iterable<RecentEntry>, query: string, now = 
     const file = localPath(url);
     if (file) {
       const shown = homeRelative(file).toLowerCase();
+      const suffix = `${url.search}${url.hash}`.toLowerCase();
       const named =
-        shown.startsWith(typed) || file.toLowerCase().startsWith(typed) || path.basename(shown).startsWith(typed);
+        `${shown}${suffix}`.startsWith(typed) || `${file.toLowerCase()}${suffix}`.startsWith(typed) || path.basename(shown).startsWith(typed);
       if (!typingWords && named) {
         offer({ url: entry.url, favicon: entry.favicon, score: SITE * weight, confident: takes(entry.url) });
       } else if (weight >= MIN_LOOSE_FRECENCY && typed.length >= 3 && matchesWords(typed, entry, shown)) {

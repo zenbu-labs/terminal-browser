@@ -135,6 +135,8 @@ test("a file address being edited matches local files by path", () => {
   assert.equal(rankRecent(entries, "file:///tmp/my%20reports/sum", NOW)[0].confident, false);
   assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html", NOW)[0].confident, true);
   assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html#totals", NOW).some((match) => match.confident), false);
+  const printed = [entry("file:///tmp/report.html?mode=print")];
+  assert.equal(rankRecent(printed, "file:///tmp/report.html?mode=print", NOW)[0].confident, true);
 });
 
 test("history keywords find the tab history item", () => {
