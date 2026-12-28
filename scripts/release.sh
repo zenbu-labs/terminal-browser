@@ -47,6 +47,8 @@ cp "$AGENT_BROWSER_BIN" "$STAGE/agent-browser/bin/agent-browser"
 
 "$ROOT/scripts/bundle.sh" "$ROOT/cli/src/main.ts" "$STAGE/cli/dist/main.js"
 "$ROOT/scripts/bundle.sh" "$ROOT/browser/src/main.tsx" "$STAGE/browser/dist/main.js"
+"$ROOT/scripts/bundle.sh" "$ROOT/browser/src/pages/highlight-worker.ts" "$STAGE/browser/dist/highlight-worker.js"
+rm "$STAGE/browser/dist/highlight-worker.js.map"
 
 cp "$ROOT/scripts/apparmor.sh" "$STAGE/scripts/apparmor.sh"
 

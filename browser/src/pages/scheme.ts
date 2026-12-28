@@ -4,8 +4,11 @@ import { Readable } from "node:stream";
 
 import { protocol } from "electron";
 
-import { MARKDOWN_CSP, renderMarkdown } from "./markdown";
+import { renderCode } from "./code";
+import { codeLanguage } from "./languages";
+import { renderMarkdown } from "./markdown";
 import { renderStartPage } from "./start";
+import { DOCUMENT_CSP } from "./style";
 import type { Theme } from "../ui/theme";
 import { DOC_SCHEME } from "../url";
 
@@ -19,8 +22,6 @@ export interface PageContext {
   cwd: string;
   theme: Theme | null;
 }
-
-type Rgba = [number, number, number, number];
 
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -71,29 +72,35 @@ export function servePages(context: () => PageContext) {
   });
   protocol.handle(DOC_SCHEME, async (request) => {
     const url = new URL(request.url);
-    return serveDocument(decodeURIComponent(url.pathname), request.headers.get("range"), context().theme);
+    return serveDocument(decodeURIComponent(url.pathname), request.headers, context().theme);
   });
 }
 
 const DOC_CSP =
   "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-src https: http: data:; object-src 'none'";
 
-async function serveDocument(file: string, range: string | null, theme: Theme | null): Promise<Response> {
+async function serveDocument(file: string, request: Headers, theme: Theme | null): Promise<Response> {
   try {
     const stat = await fs.promises.stat(file);
     if (!stat.isFile()) return new Response("", { status: 404 });
     const extension = path.extname(file).toLowerCase();
     if (extension === ".md" || extension === ".markdown") {
       const source = await fs.promises.readFile(file, "utf8");
-      return new Response(await renderMarkdown(source, path.basename(file), theme), {
-        headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": MARKDOWN_CSP },
-      });
+      return page(await renderMarkdown(source, path.basename(file), theme));
+    }
+    const language = request.get("accept")?.includes("text/html") ? codeLanguage(file) : null;
+    if (language) {
+      const bytes = await fs.promises.readFile(file);
+      if (!bytes.subarray(0, 8192).includes(0)) {
+        return page(await renderCode(bytes.toString("utf8"), path.basename(file), language, theme));
+      }
     }
     const headers: Record<string, string> = {
       "content-security-policy": DOC_CSP,
       "content-type": CONTENT_TYPES[extension] ?? "application/octet-stream",
       "accept-ranges": "bytes",
     };
+    const range = request.get("range");
     const bytes = range ? byteRange(range, stat.size) : null;
     if (bytes === "unsatisfiable") {
       return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${stat.size}` } });
@@ -106,6 +113,12 @@ async function serveDocument(file: string, range: string | null, theme: Theme | 
   } catch {
     return new Response("", { status: 404 });
   }
+}
+
+function page(markup: string): Response {
+  return new Response(markup, {
+    headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": DOCUMENT_CSP },
+  });
 }
 
 function byteRange(header: string, size: number): [number, number] | "unsatisfiable" | null {
@@ -123,30 +136,4 @@ export function html(markup: string): Response {
 
 export function json(value: unknown): Response {
   return new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
-}
-
-function css(color: Rgba | undefined, fallback: string): string {
-  if (!color) return fallback;
-  const [r, g, b, a] = color;
-  return `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
-}
-
-export function escape(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
-}
-
-export function pageColors(theme: Theme | null) {
-  return {
-    bg: css(theme?.bg, "#1e1e1e"),
-    fg: css(theme?.fg, "#e6e6e6"),
-    muted: css(theme?.muted, "#8a8f98"),
-    accent: css(theme?.accent, "#6ea8ff"),
-    hairline: css(theme?.hairline, "rgba(255,255,255,0.12)"),
-    field: css(theme?.field, "rgba(255,255,255,0.06)"),
-    red: css(theme?.red, "#f2777a"),
-    green: css(theme?.green, "#99cc99"),
-    yellow: css(theme?.yellow, "#ffcc66"),
-    magenta: css(theme?.magenta, "#cc99cc"),
-    cyan: css(theme?.cyan, "#66cccc"),
-  };
 }
