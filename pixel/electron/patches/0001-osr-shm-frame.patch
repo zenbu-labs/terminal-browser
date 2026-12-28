@@ -97,7 +97,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
            offscreen_shared_texture_pixel_format_,
            offscreen_device_scale_factor_, base::DoNothing());
        create_params->view = view;
-@@ -4714,7 +4717,8 @@ bool WebContents::IsOffScreen() const {
+@@ -4764,7 +4767,8 @@ bool WebContents::IsOffScreen() const {
  
  void WebContents::OnPaint(const gfx::Rect& dirty_rect,
                            const SkBitmap& bitmap,
@@ -107,7 +107,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
    v8::Isolate* isolate = JavascriptEnvironment::GetIsolate();
    v8::HandleScope handle_scope(isolate);
  
-@@ -4724,10 +4728,18 @@ void WebContents::OnPaint(const gfx::Rect& dirty_rect,
+@@ -4774,10 +4778,18 @@ void WebContents::OnPaint(const gfx::Rect& dirty_rect,
        event->GetWrapper(isolate).ToLocalChecked();
    gin_helper::Dictionary dict(isolate, event_object);
  
@@ -130,7 +130,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
 diff --git a/shell/browser/api/electron_api_web_contents.h b/shell/browser/api/electron_api_web_contents.h
 --- a/shell/browser/api/electron_api_web_contents.h
 +++ b/shell/browser/api/electron_api_web_contents.h
-@@ -356,7 +356,8 @@ class WebContents final : public ExclusiveAccessContext,
+@@ -357,7 +357,8 @@ class WebContents final : public ExclusiveAccessContext,
    bool IsOffScreen() const;
    void OnPaint(const gfx::Rect& dirty_rect,
                 const SkBitmap& bitmap,
@@ -140,7 +140,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.h b/shell/browser/api/e
    void StartPainting();
    void StopPainting();
    bool IsPainting() const;
-@@ -947,6 +948,9 @@ class WebContents final : public ExclusiveAccessContext,
+@@ -949,6 +950,9 @@ class WebContents final : public ExclusiveAccessContext,
    bool offscreen_use_shared_texture_ = false;
    std::string offscreen_shared_texture_pixel_format_ = "argb";
  
@@ -201,7 +201,7 @@ diff --git a/shell/browser/osr/osr_paint_event.cc b/shell/browser/osr/osr_paint_
 diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_event.h
 --- a/shell/browser/osr/osr_paint_event.h
 +++ b/shell/browser/osr/osr_paint_event.h
-@@ -14,18 +14,20 @@
+@@ -15,18 +15,20 @@
  
  #include <cstdint>
  
@@ -224,7 +224,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
  
    OffscreenNativePixmapPlaneInfo() = delete;
    ~OffscreenNativePixmapPlaneInfo();
-@@ -43,10 +45,18 @@ struct OffscreenReleaserHolder {
+@@ -48,12 +50,20 @@ struct OffscreenReleaserHolder
        gfx::GpuMemoryBufferHandle gmb_handle,
        mojo::PendingRemote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>
            releaser);
@@ -232,6 +232,8 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
 +      base::ReadOnlySharedMemoryRegion shmem_region,
 +      mojo::PendingRemote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>
 +          releaser);
+   OffscreenReleaserHolder(const OffscreenReleaserHolder&) = delete;
+   OffscreenReleaserHolder& operator=(const OffscreenReleaserHolder&) = delete;
  
    // GpuMemoryBufferHandle, keep the scoped handle alive
    gfx::GpuMemoryBufferHandle gmb_handle;
@@ -243,7 +245,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
    // Releaser, hold this to prevent FrameSinkVideoCapturer recycle frame
    mojo::PendingRemote<viz::mojom::FrameSinkVideoConsumerFrameCallbacks>
        releaser;
-@@ -58,10 +68,10 @@ struct OffscreenSharedTextureValue {
+@@ -69,10 +79,10 @@ struct OffscreenSharedTextureValue {
    OffscreenSharedTextureValue(const OffscreenSharedTextureValue& other);
  
    // It is user's responsibility to compose popup widget textures.
@@ -256,7 +258,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
  
    // The full dimensions of the video frame data.
    gfx::Size coded_size;
-@@ -84,13 +94,13 @@ struct OffscreenSharedTextureValue {
+@@ -95,10 +105,10 @@ struct OffscreenSharedTextureValue {
    std::optional<gfx::Rect> region_capture_rect;
  
    // The capture timestamp, microseconds since capture start
@@ -268,12 +270,8 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
 +  int64_t frame_count = 0;
  
    // Releaser holder
--  raw_ptr<OffscreenReleaserHolder> releaser_holder;
-+  raw_ptr<OffscreenReleaserHolder> releaser_holder = nullptr;
- 
- #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
-   // On Windows it is a HANDLE to the shared D3D11 texture.
-@@ -105,8 +115,61 @@ struct OffscreenSharedTextureValue {
+   scoped_refptr<OffscreenReleaserHolder> releaser_holder;
+@@ -116,8 +126,61 @@ struct OffscreenSharedTextureValue {
  
  typedef std::optional<OffscreenSharedTextureValue> OffscreenSharedTexture;
  
@@ -319,7 +317,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
 +  std::optional<gfx::Size> source_size;
 +
 +  // Releaser holder
-+  raw_ptr<OffscreenReleaserHolder> releaser_holder = nullptr;
++  scoped_refptr<OffscreenReleaserHolder> releaser_holder;
 +
 +#if BUILDFLAG(IS_LINUX)
 +  // File descriptor of the shared memory region. Owned by releaser_holder,
@@ -422,16 +420,16 @@ diff --git a/shell/browser/osr/osr_render_widget_host_view.h b/shell/browser/osr
 diff --git a/shell/browser/osr/osr_video_consumer.cc b/shell/browser/osr/osr_video_consumer.cc
 --- a/shell/browser/osr/osr_video_consumer.cc
 +++ b/shell/browser/osr/osr_video_consumer.cc
-@@ -174,7 +174,7 @@ void OffScreenVideoConsumer::OnFrameCaptured(
-     texture.releaser_holder = new OffscreenReleaserHolder(std::move(gmb_handle),
-                                                           std::move(callbacks));
+@@ -175,7 +175,7 @@ void OffScreenVideoConsumer::OnFrameCaptured(
+     texture.releaser_holder = base::MakeRefCounted<OffscreenReleaserHolder>(
+         std::move(gmb_handle), std::move(callbacks));
  
 -    callback_.Run(content_rect, {}, std::move(texture));
 +    callback_.Run(content_rect, {}, std::move(texture), {});
      return;
    }
  
-@@ -224,6 +224,40 @@ void OffScreenVideoConsumer::OnFrameCaptured(
+@@ -225,6 +225,40 @@ void OffScreenVideoConsumer::OnFrameCaptured(
      return;
    }
  
@@ -455,8 +453,8 @@ diff --git a/shell/browser/osr/osr_video_consumer.cc b/shell/browser/osr/osr_vid
 +    base::ReadOnlySharedMemoryRegion region =
 +        std::move(data->get_read_only_shmem_region());
 +    frame.fd = region.GetPlatformHandle().fd;
-+    frame.releaser_holder =
-+        new OffscreenReleaserHolder(std::move(region), std::move(callbacks));
++    frame.releaser_holder = base::MakeRefCounted<OffscreenReleaserHolder>(
++        std::move(region), std::move(callbacks));
 +
 +    std::optional<gfx::Rect> shm_update_rect =
 +        info->metadata.capture_update_rect;
@@ -472,7 +470,7 @@ diff --git a/shell/browser/osr/osr_video_consumer.cc b/shell/browser/osr/osr_vid
    // The SkBitmap's pixels will be marked as immutable, but the installPixels()
    // API requires a non-const pointer. So, cast away the const.
    void* const pixels = const_cast<void*>(mapping.memory());
-@@ -256,7 +290,7 @@ void OffScreenVideoConsumer::OnFrameCaptured(
+@@ -257,7 +291,7 @@ void OffScreenVideoConsumer::OnFrameCaptured(
      update_rect = content_rect;
    }
  
@@ -538,7 +536,7 @@ diff --git a/shell/browser/osr/osr_web_contents_view.h b/shell/browser/osr/osr_w
 diff --git a/shell/common/gin_converters/osr_converter.cc b/shell/common/gin_converters/osr_converter.cc
 --- a/shell/common/gin_converters/osr_converter.cc
 +++ b/shell/common/gin_converters/osr_converter.cc
-@@ -195,4 +195,93 @@ v8::Local<v8::Value> Converter<electron::OffscreenSharedTextureValue>::ToV8(
+@@ -207,4 +207,94 @@ v8::Local<v8::Value> Converter<electron::OffscreenSharedTextureValue>::ToV8(
    return root_local;
  }
  
@@ -598,6 +596,7 @@ diff --git a/shell/common/gin_converters/osr_converter.cc b/shell/common/gin_con
 +      [](const v8::WeakCallbackInfo<OffscreenReleaseHolderMonitor>& data) {
 +        auto* monitor = data.GetParameter();
 +        if (!monitor->IsTextureReleased()) {
++          monitor->LeakUnreleasedTexture();
 +          // Emit a warning when user didn't properly manually release the
 +          // frame, output it in second pass callback.
 +          data.SetSecondPassCallback([](const v8::WeakCallbackInfo<
