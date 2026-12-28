@@ -216,6 +216,8 @@ struct ClipRead {
 const CLIP_READ_MAX_BYTES: usize = 64 * 1024 * 1024;
 const PASTE_EVENT_NAME: &str = "Paste event";
 
+const LEAVE_REPLY_TIMEOUT_MS: u64 = 500;
+
 const LONE_ESCAPE_WAIT: Duration = Duration::from_millis(50);
 
 const RESIZE_WAKE_SLOTS: usize = 64;
@@ -1343,7 +1345,14 @@ impl Drop for Terminal {
         if self.on_screen {
             out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
         }
-        let _ = self.write(&out);
+        if self.saved.is_some() {
+            out.extend_from_slice(b"\x1b[c");
+        }
+        let written = self.write(&out);
+        if self.saved.is_some() && written.is_ok() {
+            self.pending.clear();
+            let _ = self.read_report(LEAVE_REPLY_TIMEOUT_MS, parse_device_attributes);
+        }
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
                 termios::tcsetattr(self.io.read_fd(), OptionalActions::Flush, saved)
@@ -1953,6 +1962,19 @@ fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton
 }
 
 type Report<T> = Option<(T, std::ops::Range<usize>)>;
+
+fn parse_device_attributes(buf: &[u8]) -> Report<()> {
+    let mut at = 0;
+    while let Some(found) = buf[at..].windows(3).position(|w| w == b"\x1b[?") {
+        let params = at + found + 3;
+        let end = params + buf[params..].iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
+        if buf.get(end) == Some(&b'c') {
+            return Some(((), at + found..end + 1));
+        }
+        at = params;
+    }
+    None
+}
 
 fn parse_kitty_keyboard(buf: &[u8]) -> Report<bool> {
     let mut at = 0;
@@ -3002,6 +3024,11 @@ mod tty_tests {
                     Some(clip_reply("", ".", b"text/plain\n"))
                 } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;aW1hZ2UvcG5n\x1b\\") {
                     Some(clip_reply("", "image/png", b"png-bytes"))
+                } else if seen.ends_with(b"\x1b[?25h") {
+                    std::thread::sleep(Duration::from_millis(50));
+                    Some(b"\x1b[57442;1:3u\x1b[99;1:3u".to_vec())
+                } else if seen.ends_with(b"\x1b[c") {
+                    Some(b"\x1b[?62;22c".to_vec())
                 } else if seen.ends_with(b"\x1b[5n") {
                     Some(if pixels { b"\x1b[<0;485;329M".to_vec() } else { b"\x1b[<0;61;21M".to_vec() })
                 } else if seen.ends_with(b"\x1b\\") {
@@ -3038,6 +3065,20 @@ mod tty_tests {
         assert_eq!(term.enter_screen(), b"\x1b[<u\x1b[?1049h\x1b[?25l\x1b[>27u");
         assert!(term.on_screen());
         assert_eq!(term.enter_screen(), b"");
+    }
+
+    #[test]
+    fn keys_released_before_the_terminal_handles_the_exit_never_reach_the_shell() {
+        let (master, slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let term = open(&path, Wrapper::None);
+        drop(term);
+        let mut modes = termios::tcgetattr(&slave).unwrap();
+        assert!(modes.local_modes.contains(termios::LocalModes::ECHO), "the shell gets its terminal modes back");
+        modes.make_raw();
+        termios::tcsetattr(&slave, OptionalActions::Now, &modes).unwrap();
+        let [input] = pixel_core::backend::wait_readable([std::os::fd::AsFd::as_fd(&slave)], Some(Duration::from_millis(200))).unwrap();
+        assert!(!input, "the key releases were discarded");
     }
 
     #[test]
