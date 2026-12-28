@@ -1345,12 +1345,14 @@ impl Drop for Terminal {
         if self.on_screen {
             out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
         }
-        if self.saved.is_some() {
+        let answers = self.saved.is_some() && self.kitty_keyboard;
+        if answers {
             out.extend_from_slice(b"\x1b[c");
         }
         let written = self.write(&out);
-        if self.saved.is_some() && written.is_ok() {
+        if answers && written.is_ok() {
             self.pending.clear();
+            self.mouse_pixels_pending = false;
             let _ = self.read_report(LEAVE_REPLY_TIMEOUT_MS, parse_device_attributes);
         }
         if let Some(saved) = &self.saved {
@@ -3079,6 +3081,45 @@ mod tty_tests {
         termios::tcsetattr(&slave, OptionalActions::Now, &modes).unwrap();
         let [input] = pixel_core::backend::wait_readable([std::os::fd::AsFd::as_fd(&slave)], Some(Duration::from_millis(200))).unwrap();
         assert!(!input, "the key releases were discarded");
+    }
+
+    fn bytes_written_by_a_session(answer: impl Fn(&[u8]) -> Option<&'static [u8]> + Send + 'static) -> Vec<u8> {
+        let (mut master, slave, path) = open_pty();
+        let heard = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut byte = [0u8; 1];
+            while !seen.ends_with(b"end of session") && master.read_exact(&mut byte).is_ok() {
+                seen.push(byte[0]);
+                if let Some(reply) = answer(&seen) {
+                    master.write_all(reply).unwrap();
+                }
+            }
+            seen
+        });
+        drop(open(&path, Wrapper::None));
+        (&slave).write_all(b"end of session").unwrap();
+        heard.join().unwrap()
+    }
+
+    #[test]
+    fn a_mouse_reply_that_arrives_during_the_exit_leaves_pixel_reports_off() {
+        let written = bytes_written_by_a_session(|seen| {
+            if seen.ends_with(b"\x1b[?u") {
+                Some(b"\x1b[?0u")
+            } else if seen.ends_with(b"\x1b[c") {
+                Some(b"\x1b[?1016;1$y\x1b[?62;22c")
+            } else {
+                None
+            }
+        });
+        let last = |mode: &[u8]| written.windows(mode.len()).rposition(|w| w == mode).unwrap();
+        assert!(last(b"\x1b[?1016l") > last(b"\x1b[?1016h"), "{:?}", String::from_utf8_lossy(&written));
+    }
+
+    #[test]
+    fn a_terminal_that_answered_nothing_at_startup_is_not_asked_during_the_exit() {
+        let written = bytes_written_by_a_session(|_| None);
+        assert!(!written.windows(3).any(|w| w == b"\x1b[c"), "a late answer would be typed into the shell");
     }
 
     #[test]
