@@ -71,7 +71,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, hasScheme, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
@@ -2216,7 +2216,7 @@ class Session {
     const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
-    if ("search" in item.open) return this.actions.newTabSubmit(item.open.search);
+    if ("search" in item.open) return this.openFromMenu(session, this.searchUrl()(item.open.search));
     this.openFromMenu(session, item.open.url);
   }
 
@@ -2299,7 +2299,7 @@ class Session {
     session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
-    if (!text.trim() || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
+    if (!text.trim() || hasScheme(text) || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
       session.seq++;
       session.suggestions = [];
       this.render();

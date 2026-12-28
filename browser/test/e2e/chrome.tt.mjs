@@ -220,6 +220,54 @@ test("editing the address lists results once something is typed, and picking one
   }
 });
 
+test("an address being edited is never sent for suggestions, and picking a suggestion searches for it", async ({ launch }) => {
+  const asked = [];
+  const server = http.createServer((request, response) => {
+    const url = new URL(request.url, "http://localhost");
+    const query = url.searchParams.get("q");
+    if (url.pathname === "/suggest") {
+      asked.push(query);
+      response.end(JSON.stringify([query, ["node.js"]]));
+    } else response.writeHead(200, { "content-type": "text/html" }).end(`<title>searched ${query}</title>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  const settings = { "search.engine": `${origin}/search?q=%s`, "search.suggestions": `${origin}/suggest?q=%s` };
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify(settings));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [`${origin}/private`], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+
+  try {
+    await expect(term).toHaveTitle("searched null", { timeout: 60000 });
+    await term.press(MAC ? "cmd+l" : "ctrl+l");
+    await screen.node(`${origin}/private`);
+    await term.press("Right");
+    await term.type("/token");
+    await screen.node(`${origin}/private/token`);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(asked).toEqual([]);
+
+    for (let i = 0; i < `${origin}/private/token`.length; i++) await term.press("Backspace");
+    await term.type("nod");
+    await screen.node("node.js");
+    expect(asked.every((query) => "nod".startsWith(query))).toBe(true);
+    await term.press("Down");
+    await term.press("Enter");
+    await expect(term).toHaveTitle("searched node.js");
+  } finally {
+    screen.close();
+    server.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("localhost pages show their url in an inactive tab and in the pages visited last", async ({ launch }) => {
   const server = http.createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html" }).end("<title>local app</title>");

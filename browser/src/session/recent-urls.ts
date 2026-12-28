@@ -63,6 +63,8 @@ function addressOf(url: URL): { host: string; rest: string } {
 }
 
 function typedAddress(query: string): string {
+  const file = URL.canParse(query.trim()) ? localPath(new URL(query.trim())) : null;
+  if (file) return file.toLowerCase();
   return query
     .trim()
     .toLowerCase()
