@@ -125,7 +125,7 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
   }
 });
 
-test("a new tab lists the last 100 pages visited, and the wheel and arrow keys scroll through them", async ({ launch }) => {
+test("a new tab lists the last 100 pages visited and tab history lists them all, and the wheel and arrow keys scroll both", async ({ launch }) => {
   const box = sandbox();
   const profile = path.join(box.env.TERMINAL_BROWSER_APPDATA, APP_DIR_NAME);
   fs.mkdirSync(profile, { recursive: true });
@@ -166,6 +166,19 @@ test("a new tab lists the last 100 pages visited, and the wheel and arrow keys s
     await screen.node("page 12");
     await term.type("page 7");
     await screen.nodeGone("page 12");
+
+    await term.resize(100, 30);
+    for (let i = 0; i < 6; i++) await term.press("Backspace");
+    await term.type("history");
+    await screen.node("Tab history");
+    await term.press("Enter");
+    const newest = await screen.settledNode("page 3");
+    await screen.nodeGone("page 14");
+    await term.wheel(5, { x: padding + newest.x + newest.w / 2, y: padding + newest.y + newest.h / 2 });
+    await screen.node("page 12");
+    await screen.nodeGone("page 1");
+    await term.press("Up");
+    await screen.node("page 120");
   } finally {
     screen.close();
     await box.cleanup();

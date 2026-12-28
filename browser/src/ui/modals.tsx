@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { Box, Image, Input, Text } from "@zenbu-labs/pixel";
-import type { NodeHandle } from "@zenbu-labs/pixel";
+import type { NodeHandle, Rgba } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
+import type { IconName } from "./icons";
 import type { Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./types";
 
@@ -206,12 +207,24 @@ export function UrlCard({
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_INPUT = 3.4;
 const NEW_TAB_ROWS = 6;
-export const BROWSE_ROWS = 10;
+const BROWSE_ROWS = 10;
 
-export function newTabRowsFit(layout: ChromeLayout, most: number): number {
+function newTabRowsFit(layout: ChromeLayout, most: number): number {
   const top = layout.toolbarHeight + layout.rem * 1.2;
   const room = layout.height - top - layout.rem * (NEW_TAB_INPUT + 1.2);
   return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
+}
+
+const ICON_BLEED = 0.2;
+
+function ResultIcon({ icon, size, color }: { icon: IconName; size: number; color: Rgba }) {
+  return (
+    <Box style={{ width: size, height: size, flexShrink: 0 }}>
+      <Box style={{ position: "absolute", inset: { top: -size * ICON_BLEED, left: -size * ICON_BLEED } }}>
+        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={1.8} />
+      </Box>
+    </Box>
+  );
 }
 
 export function NewTabCard({
@@ -293,12 +306,12 @@ export function NewTabCard({
             overflow: "scroll",
           }}
         >
-          {view.results.map(({ text, meta, favicon, icon }, i) => {
+          {view.results.map(({ text, favicon, icon }, i) => {
             const iconSize = rem * 1.05;
             const iconGap = rem * 0.8;
-            const fallback = icon && <Icon icon={icon} size={iconSize} color={theme.disabled} />;
+            const fallback = icon && <ResultIcon icon={icon} size={iconSize} color={theme.disabled} />;
             const iconRoom = favicon || icon ? iconSize + iconGap : 0;
-            const room = cardW - rem * 2.2 - iconRoom - (meta ? charW(1) * (meta.length + 2) : 0);
+            const room = cardW - rem * 2.2 - iconRoom;
             const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
@@ -339,11 +352,6 @@ export function NewTabCard({
                 >
                   {title}
                 </Text>
-                {meta && (
-                  <Text style={{ fontSize: rem * 1, color: theme.disabled, wrap: false, selectable: false, flexShrink: 0 }}>
-                    {meta}
-                  </Text>
-                )}
               </Box>
             );
           })}

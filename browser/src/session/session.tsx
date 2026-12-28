@@ -56,7 +56,6 @@ import { RecordSession } from "../record/session";
 import type { RecordActions } from "../record/types";
 import { Registry } from "../registry";
 import { Chrome } from "../ui/chrome";
-import { BROWSE_ROWS, newTabRowsFit } from "../ui/modals";
 import type {
   ChromeActions,
   ChromeLayout,
@@ -207,7 +206,7 @@ interface NewTabState {
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
   openedWithoutTabs: boolean;
-  browsing: { filter: string; index: number; offset: number; direct: boolean } | null;
+  browsing: { filter: string; index: number; direct: boolean } | null;
 }
 
 const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
@@ -219,20 +218,11 @@ interface NewTabItem extends NewTabResult {
 
 const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
 const NEWEST_LIMIT = 100;
+const BROWSE_LIMIT = 1000;
 
-function ago(ms: number): string {
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h`;
-  return `${Math.round(hours / 24)}d`;
-}
-
-function visitedItem(entry: RecentEntry, meta: string | null): NewTabItem {
+function visitedItem(entry: RecentEntry): NewTabItem {
   return {
     text: isLocalhost(entry.url) || !entry.title ? displayUrl(entry.url) : entry.title,
-    meta,
     favicon: entry.favicon,
     icon: /^https?:/.test(entry.url) ? null : "file",
     open: { url: entry.url },
@@ -1069,7 +1059,7 @@ class Session {
       this.tabs.create(this.resolveInput(text));
       this.closeNewTabModal();
     },
-    newTabPick: (index) => this.pickNewTab(index + (this.newTab?.browsing?.offset ?? 0)),
+    newTabPick: (index) => this.pickNewTab(index),
     newTabCancel: () => this.dismissNewTabModal(),
     devtoolsDividerHover: (hovering) => {
       this.dividerHover = hovering;
@@ -1877,12 +1867,11 @@ class Session {
   private newTabResults(session: NewTabState): NewTabItem[] {
     if (!session.query.trim()) return this.lastVisited();
     const history: NewTabItem[] = session.history
-      ? [{ text: TAB_HISTORY_COPY.label, meta: null, favicon: null, icon: "history", open: "browse" }]
+      ? [{ text: TAB_HISTORY_COPY.label, favicon: null, icon: "history", open: "browse" }]
       : [];
     const recent = session.recent.map(
       (match): NewTabItem => ({
         text: displayUrl(match.url),
-        meta: null,
         favicon: match.favicon,
         icon: /^https?:/.test(match.url) ? null : "file",
         open: { url: match.url },
@@ -1891,7 +1880,7 @@ class Session {
     const shown = new Set(recent.map((result) => result.text.toLowerCase()));
     const searches = session.suggestions
       .filter((text) => !shown.has(text.toLowerCase()))
-      .map((text): NewTabItem => ({ text, meta: null, favicon: null, icon: "search", open: { search: text } }));
+      .map((text): NewTabItem => ({ text, favicon: null, icon: "search", open: { search: text } }));
     return [...history, ...recent, ...searches];
   }
 
@@ -2242,7 +2231,7 @@ class Session {
   private browseHistory(direct: boolean) {
     const session = this.newTab;
     if (!session) return;
-    session.browsing = { filter: "", index: 0, offset: 0, direct };
+    session.browsing = { filter: "", index: 0, direct };
     this.render();
   }
 
@@ -2259,17 +2248,17 @@ class Session {
     return this.recentUrls
       .newestFirst()
       .slice(0, NEWEST_LIMIT)
-      .map((entry) => withSavedFavicon(visitedItem(entry, null)));
+      .map((entry) => withSavedFavicon(visitedItem(entry)));
   }
 
   private browseRows(filter: string): NewTabItem[] {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-    const now = Date.now();
     return this.recentUrls
       .newestFirst()
       .map((entry) => ({ entry, shown: displayUrl(entry.url) }))
       .filter(({ entry, shown }) => words.every((word) => `${entry.title} ${shown}`.toLowerCase().includes(word)))
-      .map(({ entry }) => visitedItem(entry, ago(now - entry.lastVisit)));
+      .slice(0, BROWSE_LIMIT)
+      .map(({ entry }) => visitedItem(entry));
   }
 
   private newTabView(session: NewTabState): NewTabView {
@@ -2279,14 +2268,11 @@ class Session {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
     }
     const rows = this.browseRows(browsing.filter);
-    const fits = this.layout ? newTabRowsFit(this.layout, BROWSE_ROWS) : BROWSE_ROWS;
-    browsing.offset = Math.min(browsing.offset, browsing.index, Math.max(0, rows.length - fits));
-    browsing.offset = Math.max(browsing.offset, browsing.index - fits + 1);
     const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;
     return {
       ...base,
-      results: rows.slice(browsing.offset, browsing.offset + fits).map(withSavedFavicon),
-      index: browsing.index - browsing.offset,
+      results: rows.map(withSavedFavicon),
+      index: browsing.index,
       browsing: true,
       query: browsing.filter,
       empty,
@@ -2310,7 +2296,7 @@ class Session {
     const session = this.newTab;
     if (!session) return;
     if (session.browsing) {
-      session.browsing = { ...session.browsing, filter: text, index: 0, offset: 0 };
+      session.browsing = { ...session.browsing, filter: text, index: 0 };
       this.render();
       return;
     }
