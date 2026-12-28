@@ -69,20 +69,29 @@ exec "$APP/bin/terminal-browser" "\$@"
 EOF
 chmod +x "$BIN_HOME/terminal-browser"
 
-if [ "$(uname -s)" = Linux ]; then
-  missing="$(ldd "$APP/electron/pixel" 2>/dev/null | awk '/not found/{print $1}' | sort -u)"
-  if [ -n "$missing" ]; then
-    echo "warning: missing system libraries:" >&2
-    printf '  %s\n' $missing >&2
-    echo "sudo apt-get install libnss3 libgtk-3-0 libasound2t64 libgbm1" >&2
+TB="$BIN_HOME/tb"
+FOUND_TB="$(command -v tb || true)"
+short=1
+if [ "$(readlink "$TB" 2>/dev/null)" != terminal-browser ]; then
+  if [ -e "$TB" ] || [ -L "$TB" ] || [ -n "$FOUND_TB" ]; then
+    short=0
+  else
+    ln -s terminal-browser "$TB"
   fi
+elif [ -n "$FOUND_TB" ] && ! [ "$FOUND_TB" -ef "$TB" ]; then
+  short=0
 fi
 
 echo "installed terminal-browser $(cat "$APP/VERSION")${CHANNEL:+ ($CHANNEL)}"
 
+ready=1
 if [ -z "${TERMINAL_BROWSER_SKIP_SETUP:-}" ]; then
   echo
-  "$APP/bin/terminal-browser" setup || true
+  if ( : </dev/tty ) 2>/dev/null; then
+    "$APP/bin/terminal-browser" setup </dev/tty || ready=0
+  else
+    "$APP/bin/terminal-browser" setup </dev/null || ready=0
+  fi
 fi
 case ":$PATH:" in
   *":$BIN_HOME:"*) ;;
@@ -96,5 +105,12 @@ case ":$PATH:" in
     esac
     ;;
 esac
-echo
-echo "terminal-browser open terminal-browser.com"
+if [ "$ready" = 1 ]; then
+  echo
+  if [ "$short" = 1 ]; then
+    echo "Run terminal-browser or tb to start"
+  else
+    # fixme: placeholder copy
+    echo "Run terminal-browser to start"
+  fi
+fi

@@ -5,9 +5,9 @@ use pixel_core::backend::Event;
 use pixel_core::logging;
 use pixel_core::{Mods, Mouse, MouseKind};
 
-use super::NativeScroll;
+use super::{NativeScroll, TrackpadHelper};
 use super::Waker;
-use super::hover::{HoverOracle, Verdict};
+use super::hover::HoverOracle;
 use super::pairing::{Mark, NativePairing};
 
 const PINCH_HOVER_WINDOW: Duration = Duration::from_millis(2000);
@@ -35,8 +35,8 @@ impl Default for NativeInput {
 }
 
 impl NativeInput {
-    pub fn start(&mut self, waker: Option<Waker>) {
-        self.native = NativeScroll::spawn(waker);
+    pub fn start(&mut self, setting: &TrackpadHelper, waker: Option<Waker>) {
+        self.native = NativeScroll::spawn(setting, waker);
         self.use_native = self.native.is_some();
     }
 
@@ -89,16 +89,13 @@ impl NativeInput {
         queued: &mut VecDeque<Event>,
     ) {
         self.ingest_native(extent, pixel_mouse);
-        let (zoom, scrolls) = self.pairing.take();
-        let (pane, pad) = extent;
-        let pinch_here = match self.hover_oracle.verdict(Instant::now(), pane, pad) {
-            Verdict::Deliver => true,
-            Verdict::Discard => false,
-            Verdict::Unknown => last_pointer_activity
-                .is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW),
-        };
+        let (mut zoom, scrolls) = self.pairing.take();
+        let unsure_zoom = self.pairing.take_unsure_zoom();
+        if last_pointer_activity.is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW) {
+            zoom *= unsure_zoom;
+        }
         let magnification = zoom - 1.0;
-        if magnification != 0.0 && pinch_here {
+        if magnification != 0.0 {
             queued.push_back(Event::Pinch { at: pointer, magnification });
         }
         let mut marks: Vec<(usize, Option<Mark>)> = self.pairing.take_marks().into_iter().map(|(at, mark)| (at, Some(mark))).collect();
@@ -137,6 +134,15 @@ impl NativeInput {
         [self.pairing.settle_due(), rearm].into_iter().flatten().min()
     }
 
+    pub fn shown(&mut self, shown: bool, extent: Pane, pixel_mouse: bool) {
+        self.ingest_native(extent, pixel_mouse);
+        if shown {
+            self.pairing.on_shown();
+        } else {
+            self.pairing.on_maybe_hidden();
+        }
+    }
+
     pub fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
         if !(self.use_native && self.native.is_some()) {
             return false;
@@ -149,6 +155,7 @@ impl NativeInput {
         );
         self.pairing.on_pointer_report();
         self.ingest_native(extent, pixel_mouse);
+        self.pairing.on_pointer_report();
         let located = pixel_mouse.then_some(point);
         if scrolling && mouse.mods == Mods::default() {
             if self.pairing.on_wheel_tick(located, now, &mut self.hover_oracle) {
@@ -177,6 +184,12 @@ mod tests {
             input.hover_oracle.note_cursor((500.0, 500.0), now);
             input.hover_oracle.note_local((400.0, 300.0), now);
         }
+        input
+    }
+
+    fn on_screen() -> NativeInput {
+        let mut input = located();
+        input.pairing.on_pointer_report();
         input
     }
 
@@ -234,10 +247,9 @@ mod tests {
         assert_eq!(kinds, ["WheelUnconfirmed", "WheelBegan", "wheel 2", "WheelRejected", "WheelUnconfirmed", "WheelBegan", "wheel 1"]);
     }
 
-    // a pinch never produces a wheel report, so it stays gated by geometry alone
     #[test]
     fn a_pinch_over_a_located_pane_zooms_without_waiting_for_a_tick() {
-        let mut input = located();
+        let mut input = on_screen();
         feed(&mut input, vec![pinch((500.0, 500.0))]);
         assert_eq!(pinches(&mut input), 1);
 
@@ -246,8 +258,49 @@ mod tests {
     }
 
     #[test]
+    fn a_pinch_is_judged_where_it_happened_not_where_the_pointer_went_next() {
+        let mut input = on_screen();
+        feed(&mut input, vec![pinch((1400.0, 500.0)), NativeEvent::Cursor { point: (500.0, 500.0), at: Instant::now() }]);
+        assert_eq!(pinches(&mut input), 0, "it ended over the pane, but the pinch was elsewhere");
+
+        feed(&mut input, vec![
+            NativeEvent::Window { rect: Some((450.0, 450.0, 100.0, 100.0)) },
+            pinch((500.0, 500.0)),
+            NativeEvent::Window { rect: None },
+        ]);
+        assert_eq!(pinches(&mut input), 0, "another window was on top when it happened");
+    }
+
+    #[test]
+    fn a_pinch_waits_for_proof_that_a_pane_that_may_be_hidden_is_shown() {
+        let mut input = on_screen();
+        input.shown(false, PANE, true);
+        feed(&mut input, vec![pinch((500.0, 500.0))]);
+        assert_eq!(pinches(&mut input), 0, "it may be a background tab");
+
+        input.shown(true, PANE, true);
+        feed(&mut input, vec![pinch((500.0, 500.0))]);
+        assert_eq!(pinches(&mut input), 1, "it is on screen again");
+
+        input.shown(false, PANE, true);
+        input.pairing.on_pointer_report();
+        feed(&mut input, vec![pinch((500.0, 500.0))]);
+        assert_eq!(pinches(&mut input), 1, "an unfocused split the pointer moves over is on screen");
+    }
+
+    #[test]
+    fn a_sleeping_pane_that_missed_pointer_moves_ignores_the_pinch_that_wakes_it() {
+        let mut input = on_screen();
+        let at = Instant::now() - Duration::from_secs(1);
+        let mut events: Vec<_> = (0..3).map(|i| NativeEvent::Cursor { point: (500.0 + i as f32 * 10.0, 500.0), at }).collect();
+        events.push(pinch((500.0, 500.0)));
+        feed(&mut input, events);
+        assert_eq!(pinches(&mut input), 0);
+    }
+
+    #[test]
     fn a_pinch_right_after_an_unconfirmed_scroll_still_zooms() {
-        let mut input = located();
+        let mut input = on_screen();
         feed(&mut input, vec![scroll(30.0, PHASE_BEGAN), scroll(30.0, 0)]);
         feed(&mut input, vec![pinch((500.0, 500.0))]);
         assert_eq!(pinches(&mut input), 1);

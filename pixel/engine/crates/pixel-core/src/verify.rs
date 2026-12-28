@@ -45,7 +45,7 @@ pub fn report(line: &str, ok: bool) {
 }
 
 pub fn drifted(fresh: &Item, kept: &Item) -> Option<String> {
-    if fresh == kept {
+    if fresh == kept || without_clocks(fresh) == without_clocks(kept) {
         return None;
     }
     if fresh.children.len() == kept.children.len()
@@ -62,10 +62,20 @@ pub fn drifted(fresh: &Item, kept: &Item) -> Option<String> {
         ("layer", fresh.layer != kept.layer),
         ("fills", fresh.fills != kept.fills),
         ("children", fresh.children.len() != kept.children.len() || fresh.children.iter().zip(&kept.children).any(|(a, b)| a.node != b.node)),
-        ("look", (fresh.clips, fresh.opaque, fresh.radius, fresh.surface) != (kept.clips, kept.opaque, kept.radius, kept.surface)),
+        ("look", (fresh.clips, fresh.zoom, fresh.opaque, fresh.radius, fresh.surface) != (kept.clips, kept.zoom, kept.opaque, kept.radius, kept.surface)),
     ];
     let differ: Vec<&str> = parts.iter().filter(|(_, d)| *d).map(|(name, _)| *name).collect();
     Some(format!("node {} ({}): fresh {:?} kept {:?}", fresh.node, differ.join(", "), short(fresh), short(kept)))
+}
+
+// A running shader reads its clock when it is recorded, so two recordings of it differ only in time.
+fn without_clocks(item: &Item) -> Item {
+    let mut item = item.clone();
+    item.shader_runs_mut(&mut |run| {
+        run.t = 0.0;
+        run.start = None;
+    });
+    item
 }
 
 fn short(item: &Item) -> String {

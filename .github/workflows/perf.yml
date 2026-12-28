@@ -1,0 +1,241 @@
+name: perf
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+    inputs:
+      same:
+        description: Compare the commit with itself to calibrate noise
+        type: boolean
+        default: true
+
+concurrency:
+  group: perf-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: scope
+        env:
+          FULL: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf:full') || contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
+        run: |
+          if [ "$FULL" = true ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --name-only ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }})"
+          product="$(echo "$changed" | grep -E '^(pixel/engine/|pixel/packages/|pixel/electron/|native/|browser/|cli/|shared/|pnpm-lock\.yaml$)' | grep -vE '(^|/)tests?/|\.test\.|\.tt\.mjs$|^pixel/bench/' || true)"
+          if [ -n "$product" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
+          echo "$product"
+
+  perf:
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macOS
+          - os: ubuntu-24.04
+            platform: Linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CASES: ${{ contains(github.event.pull_request.labels.*.name, 'perf:full') && 'shm/patched,shm/full,shm/animation,inline/patched,inline/full,inline/animation' || 'shm/patched,inline/full' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - id: versions
+        run: echo "electron=$(node -p 'require("./pixel/packages/pixel/package.json").config.electron')" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4
+        with:
+          path: pixel/packages/pixel/electron
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../cargo-head
+          key: perf-cargo-head-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**') }}
+          restore-keys: perf-cargo-head-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: actions/cache@v4
+        if: github.event_name == 'pull_request'
+        with:
+          path: ${{ github.workspace }}/../cargo-base
+          key: perf-cargo-base-${{ runner.os }}-${{ runner.arch }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: perf-cargo-base-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        if: runner.os == 'Linux'
+
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
+        if: runner.os == 'Linux'
+
+      - run: command -v ffmpeg || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
+        if: runner.os == 'macOS'
+
+      - name: base
+        env:
+          SAME: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.same) || contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
+        run: |
+          if [ "$SAME" = true ]; then git worktree add --detach ../base HEAD
+          elif [ "${{ github.event_name }}" = pull_request ]; then git worktree add --detach ../base ${{ github.event.pull_request.base.sha }}
+          fi
+
+      - name: build
+        run: |
+          build() { (cd "$1" && export CARGO_TARGET_DIR="$2" && pnpm install --frozen-lockfile && pnpm --filter @zenbu-labs/pixel build:native -- --release && pnpm --filter @zenbu-labs/pixel build); }
+          build . "$GITHUB_WORKSPACE/../cargo-head"
+          if [ -d ../base ]; then build ../base "$GITHUB_WORKSPACE/../cargo-base"; fi
+
+      - name: sides
+        run: |
+          for dir in . ../base; do
+            [ -d "$dir" ] || continue
+            echo "### $dir"
+            echo "commit $(git -C "$dir" rev-parse HEAD)"
+            for file in "$dir"/pixel/packages/native/*/pixel.node; do echo "native $(shasum -a 256 "$file")"; done
+            find "$dir/pixel/packages/pixel/electron/dist" -maxdepth 7 -type f \( -name pixel -o -name "Electron Framework" \) -exec shasum -a 256 {} \;
+            echo "dist $(find "$dir/pixel/packages/pixel/dist" -type f -name '*.js' -print0 | sort -z | xargs -0 cat | shasum -a 256)"
+          done | tee out-sides.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - run: node pixel/bench/run.mjs --reps 3 --cases "$CASES" --out out/perf --machine "${{ matrix.os }}" $([ -d ../base ] && echo --base ../base)
+
+      - run: touch out/perf/succeeded
+
+      - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
+        if: always()
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-${{ matrix.platform }}
+          path: |
+            out/perf/report.md
+            out/perf/digest.json
+            out/perf/results.json
+            out/perf/run.json
+            out/perf/succeeded
+            out/perf/head
+            out/perf/base
+          retention-days: 14
+
+  clear:
+    needs: scope
+    if: needs.scope.outputs.run == 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pixel-bench -->"))) | .id'); do
+            gh api --method DELETE "repos/${{ github.repository }}/issues/comments/$id"
+          done
+
+  publish:
+    needs: [scope, perf]
+    if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      SAME: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.same) || contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: perf-*
+          path: artifacts
+
+      - name: calibrations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote="https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git"
+          if git fetch "$remote" perf-data; then git worktree add --detach ../perf-data FETCH_HEAD; else mkdir -p ../perf-data; fi
+
+      - name: score
+        run: |
+          for platform in macOS Linux; do
+            dir="artifacts/perf-$platform"
+            [ -f "$dir/run.json" ] || continue
+            extra=""
+            if [ "$SAME" = true ] && [ -f "$dir/succeeded" ]; then extra="--write-calibration ../calibration-$platform.json"; fi
+            node pixel/bench/run.mjs --report-only --out "$dir" --calibration "../perf-data/calibration/$platform" $extra > /dev/null || true
+          done
+          node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux
+
+      - run: cat out/perf/report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: comment
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id="$(gh api "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- pixel-bench -->"))) | .id' | tail -1)"
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/$id" -F body=@out/perf/comment.md > /dev/null
+          else
+            gh api --method POST "repos/${{ github.repository }}/issues/${{ github.event.pull_request.number }}/comments" -F body=@out/perf/comment.md > /dev/null
+          fi
+
+      - name: history
+        if: github.event_name != 'pull_request' || env.SAME == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote="https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }}.git"
+          stamp="$(date -u +%Y-%m-%dT%H-%M-%SZ)-$(git rev-parse --short HEAD)"
+          cd ../perf-data
+          [ -d .git ] || [ -f .git ] || { git init -q && git checkout -q --orphan perf-data; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for platform in macOS Linux; do
+            dir="$GITHUB_WORKSPACE/artifacts/perf-$platform"
+            if [ -f "$dir/succeeded" ] && [ -f "$dir/results.json" ] && [ "${{ github.event_name }}" != pull_request ]; then
+              mkdir -p "results/$platform" && cp "$dir/results.json" "results/$platform/$stamp.json"
+            fi
+            if [ -f "../calibration-$platform.json" ]; then
+              mkdir -p "calibration/$platform" && cp "../calibration-$platform.json" "calibration/$platform/$stamp.json"
+            fi
+          done
+          git add -A
+          if ! git diff --cached --quiet; then git commit -q -m "Perf data for $(git -C "$GITHUB_WORKSPACE" rev-parse --short HEAD)" && git push "$remote" HEAD:perf-data; fi

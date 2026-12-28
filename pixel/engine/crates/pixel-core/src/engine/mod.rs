@@ -1,3 +1,4 @@
+mod change_ack;
 mod clipboard;
 mod compositor;
 mod doc;
@@ -11,8 +12,11 @@ mod defaults;
 mod paste;
 mod pointer;
 mod scroll;
+mod shaders;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zoom_tests;
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -21,12 +25,13 @@ use clipboard::ClipboardFlows;
 use compositor::Compositor;
 use pointer::DragTarget;
 
+pub use change_ack::CHANGE_ACK_TIMEOUT;
 pub use key_ack::KEY_ACK_TIMEOUT;
 pub use overlay::HighlightArea;
 
 use crate::backend::{Backend, HostColors, Metrics};
 use crate::logging;
-use crate::menu::MenuController;
+use crate::menu::{MenuController, MenuEntry, MenuMode};
 use crate::profiler::ProfileData;
 use crate::scroll::ScrollProfile;
 use crate::style::Color;
@@ -80,6 +85,8 @@ pub enum EngineEvent {
         x: f32,
         y: f32,
         offset: Option<usize>,
+        character: Option<usize>,
+        token: u64,
     },
     ClickOutside {
         view: usize,
@@ -89,6 +96,7 @@ pub enum EngineEvent {
         y: f32,
     },
     RightClick {
+        offset: Option<usize>,
         view: usize,
         path: Vec<NodeId>,
         x: f32,
@@ -102,7 +110,10 @@ pub enum EngineEvent {
         marks: Vec<MarkRef>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
         source: ChangeSource,
+        change: u64,
+        token: u64,
     },
     Caret {
         view: usize,
@@ -110,12 +121,19 @@ pub enum EngineEvent {
         key: Option<String>,
         cursor: usize,
         caret: PxRect,
+        selection: Option<std::ops::Range<usize>>,
     },
     Lines {
         view: usize,
         node: NodeId,
         key: Option<String>,
         lines: Vec<std::ops::Range<usize>>,
+    },
+    ShaderEnd {
+        view: usize,
+        node: NodeId,
+        key: Option<String>,
+        shader: String,
     },
     Submit {
         view: usize,
@@ -132,6 +150,7 @@ pub enum EngineEvent {
         max: f32,
         offset_x: f32,
         max_x: f32,
+        following: bool,
     },
     Stick {
         view: usize,
@@ -145,9 +164,16 @@ pub enum EngineEvent {
         height: u32,
         cell: (u32, u32),
         base_px: f32,
+        display_scale: f32,
     },
     Colors {
         colors: HostColors,
+    },
+    Menu {
+        view: usize,
+        entries: Vec<MenuEntry>,
+        x: f32,
+        y: f32,
     },
     Inspect {
         view: usize,
@@ -206,6 +232,7 @@ pub enum EngineEvent {
     MouseMove {
         view: usize,
         path: Vec<NodeId>,
+        offset: Option<usize>,
         x: f32,
         y: f32,
     },
@@ -244,6 +271,7 @@ pub enum EngineEvent {
         x: f32,
         y: f32,
         mods: Mods,
+        offset: Option<usize>,
     },
     Selection {
         view: usize,
@@ -252,6 +280,12 @@ pub enum EngineEvent {
         text: String,
         rect: PxRect,
         parts: Vec<(String, usize, usize)>,
+    },
+    Copy {
+        view: usize,
+        path: Vec<NodeId>,
+        text: String,
+        parts: Vec<CopyPart>,
     },
     Log(logging::LogEntry),
     Profile(ProfileData),
@@ -277,6 +311,7 @@ pub struct Engine {
     cell_metrics_font: usize,
     pub cell: (u32, u32),
     pub base_px: f32,
+    pub display_scale: f32,
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
@@ -284,8 +319,13 @@ pub struct Engine {
     focus_view: usize,
     active_view: usize,
     host_focused: bool,
+    host_visible: bool,
+    reveal_hold: Option<Instant>,
+    opened: bool,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
-    default_menu: bool,
+    menu_mode: MenuMode,
+    copy_on_select: bool,
+    shader_fps: f32,
     menu: MenuController,
     inspect_mode: bool,
     inspect_view: usize,
@@ -311,7 +351,7 @@ pub struct Engine {
     select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
     latch: scroll::Latch,
-    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, scroll::Moved, f32)>>,
     reveal: bool,
     pub cpu_throttle: CpuThrottle,
     throttle_registered: bool,
@@ -320,9 +360,13 @@ pub struct Engine {
     clipboard: ClipboardFlows,
     defaults: defaults::Defaults,
     key_ack: key_ack::KeyAck,
+    change_ack: change_ack::ChangeAck,
     held_input: std::collections::VecDeque<Event>,
     focus_click: Option<(Instant, (f32, f32))>,
+    focus_click_enabled: bool,
+    unfocused_hover: Option<bool>,
     last_pointer_activity: Option<Instant>,
+    hover_started: Option<Instant>,
     last_pointer_click: Option<Instant>,
     next_pasted_mark: u64,
     pending: Vec<EngineEvent>,
@@ -336,14 +380,20 @@ pub struct Engine {
     frame_deferred: bool,
     max_fps: f32,
     frame_due: Option<Instant>,
+    paint_held_until: Option<Instant>,
     scroll_requests: Vec<(usize, scroll::ScrollRequest, bool, bool)>,
     pub stats: FrameStats,
     pub presented: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
+const FOCUS_CLICK_POINTER_WINDOW: Duration = Duration::from_millis(1000);
+const FOCUS_CLICK_DELAY: Duration = Duration::from_millis(75);
+// focus follows mouse focuses the pane the moment the pointer enters it, aiming then clicking takes longer
+const FOCUS_CLICK_MIN_HOVER: Duration = Duration::from_millis(150);
 const PRECISE_WAIT_TAIL: Duration = Duration::from_micros(1500);
 const PRECISE_WAIT_STEP: Duration = Duration::from_micros(250);
 const ROW_CATCH_UP_POLL: Duration = Duration::from_millis(8);
+const REVEAL_HOLD: Duration = Duration::from_millis(150);
 const ROW_CATCH_UP_BUDGET: Duration = Duration::from_millis(4);
 const ROW_CATCH_UP_MARGIN: Duration = Duration::from_millis(3);
 
@@ -358,6 +408,8 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
+        let display_scale = closest_scale(&backend.display_scales(), base_px);
+        fonts.set_pixels_per_point(display_scale);
         logging::info(
             "engine",
             format!(
@@ -372,14 +424,20 @@ impl Engine {
             cell_metrics_font: config.cell_metrics_font,
             cell,
             base_px,
+            display_scale,
             colors,
             device: info.device.clone(),
             cursor: None,
             focus_view: 0,
             active_view: 0,
             host_focused: true,
+            host_visible: true,
+            reveal_hold: None,
+            opened: false,
             profile: info.device.scroll.clone(),
-            default_menu: false,
+            menu_mode: MenuMode::Off,
+            copy_on_select: false,
+            shader_fps: 0.0,
             menu: MenuController::default(),
             inspect_mode: false,
             inspect_view: 0,
@@ -409,9 +467,13 @@ impl Engine {
             clipboard: ClipboardFlows::new(),
             defaults: defaults::Defaults::default(),
             key_ack: key_ack::KeyAck::default(),
+            change_ack: change_ack::ChangeAck::default(),
             held_input: std::collections::VecDeque::new(),
             focus_click: None,
+            focus_click_enabled: false,
+            unfocused_hover: None,
             last_pointer_activity: None,
+            hover_started: None,
             last_pointer_click: None,
             next_pasted_mark: 1 << 48,
             pending: Vec::new(),
@@ -425,6 +487,7 @@ impl Engine {
             frame_deferred: false,
             max_fps,
             frame_due: None,
+            paint_held_until: None,
             scroll_requests: Vec::new(),
             stats: FrameStats::default(),
             presented: Default::default(),
@@ -435,7 +498,7 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) {
+    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: crate::face::FontFace, source: &str) {
         if !self.fonts.add_face(family, weight, italic, face, source) {
             return;
         }
@@ -475,11 +538,43 @@ impl Engine {
         }
     }
 
-    pub fn set_default_menu(&mut self, enabled: bool) {
-        self.default_menu = enabled;
-        if !enabled {
+    pub fn set_menu_mode(&mut self, mode: MenuMode) {
+        self.menu_mode = mode;
+        if mode != MenuMode::Draw {
             self.close_menu();
         }
+        if mode != MenuMode::Delegate {
+            self.menu.dismiss_delegated();
+        }
+    }
+
+    pub fn set_focus_click(&mut self, enabled: bool) {
+        self.focus_click_enabled = enabled;
+        if !enabled {
+            self.focus_click = None;
+        }
+        self.drop_ignored_hover();
+    }
+
+    pub fn set_unfocused_hover(&mut self, enabled: Option<bool>) {
+        self.unfocused_hover = enabled;
+        self.drop_ignored_hover();
+    }
+
+    fn drop_ignored_hover(&mut self) {
+        if self.hover_ignored() {
+            let mut out = std::mem::take(&mut self.pending);
+            self.clear_hover(&mut out);
+            self.pending = out;
+        }
+    }
+
+    pub fn set_copy_on_select(&mut self, enabled: bool) {
+        self.copy_on_select = enabled;
+    }
+
+    pub fn set_shader_fps(&mut self, fps: f32) {
+        self.shader_fps = if fps.is_finite() { fps.max(0.0) } else { 0.0 };
     }
 
     pub fn set_inspect_mode(&mut self, enabled: bool) {
@@ -520,6 +615,7 @@ impl Engine {
                 height: size.1,
                 cell: self.cell,
                 base_px: self.base_px,
+                display_scale: self.display_scale,
             });
         }
     }
@@ -613,9 +709,12 @@ impl Engine {
     ) -> io::Result<Option<Event>> {
         self.frame()?;
         self.sync_pointer_shape();
+        self.emit_scroll_events(out);
         self.emit_input_lines(out);
-        let out_empty = out.is_empty();
-        let mut first_wait = if self.frame_deferred && let Some(due) = self.frame_due {
+        let out_empty = out.is_empty() && self.pending.is_empty();
+        let mut first_wait = if !self.host_visible {
+            if out_empty { wait } else { Some(Duration::ZERO) }
+        } else if self.frame_deferred && let Some(due) = self.frame_due {
             Some(due.saturating_duration_since(Instant::now()).max(Duration::from_millis(1)))
         } else if self.animating() || self.frame_deferred {
             Some(self.until_next_animation_frame())
@@ -628,8 +727,11 @@ impl Engine {
             self.clipboard.typed_paste_deadline(),
             self.defaults.deadline(),
             self.key_ack.deadline(),
+            self.change_ack.deadline(),
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
+            self.reveal_hold,
+            self.next_image_check(),
         ];
         for deadline in deadlines.into_iter().flatten() {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -691,6 +793,7 @@ impl Engine {
         }
         self.expire_default(&mut out)?;
         self.expire_key_ack(&mut out)?;
+        self.expire_change_ack();
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {
@@ -722,6 +825,7 @@ impl Engine {
         self.emit_scroll_events(&mut out);
         self.emit_input_lines(&mut out);
         self.drain_images();
+        self.replay_held_input(&mut out)?;
         out.append(&mut self.pending);
         if !input_pending || self.frame_slot.elapsed() >= self.paint_interval_with_input_pending() {
             self.frame()?;
@@ -736,7 +840,7 @@ impl Engine {
         Ok(out)
     }
 
-    fn drain_images(&mut self) {
+    pub fn drain_images(&mut self) {
         let drained = crate::image_cache::drain_completed();
         if drained.landed || drained.redraw {
             for view in &mut self.comp.views {
@@ -840,14 +944,26 @@ impl Engine {
             format!("resize {}x{} cell {}x{}", window.0, window.1, cell.0, cell.1)
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
+        if cell != self.cell {
+            let scales = self.backend.display_scales();
+            self.display_scale = match scales.contains(&self.display_scale) {
+                true => moved_scale(&scales, self.display_scale, Metrics { window: self.comp.window, cell: self.cell }, metrics),
+                false => closest_scale(&scales, base_px),
+            };
+        }
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;
+        if self.fonts.set_pixels_per_point(self.display_scale) {
+            for view in &mut self.comp.views {
+                view.tree.mark_layout();
+            }
+        }
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
-        if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::Wheel { .. }) {
+        if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();
         }
         if self.holds(&event) {
@@ -875,47 +991,89 @@ impl Engine {
                 crate::profiler::mark("paste", self.active_view as u32, || {
                     format!("paste ({} chars)", text.chars().count())
                 });
-                self.paste(text, out)?;
+                self.bracketed_paste(text, out)?;
             }
+            Event::ClipboardText(text) if !text.is_empty() => self.paste(text, out)?,
+            Event::ClipboardText(_) => {}
             Event::Focus(focused) => {
                 let gained = focused && !self.host_focused;
+                let hover_was_ignored = self.hover_ignored();
                 self.host_focused = focused;
                 if !focused {
                     self.focus_click = None;
-                } else if gained
-                    && let Some(at) = self.last_pointer_activity
-                    && at.elapsed() <= Duration::from_millis(1000)
-                    && self
-                        .last_pointer_click
-                        .is_none_or(|click| click.elapsed() > Duration::from_millis(1000))
-                    && let Some(point) = self.cursor
-                {
-                    self.focus_click = Some((Instant::now() + Duration::from_millis(75), point));
+                    self.hover_started = None;
+                    if self.hover_ignored() {
+                        self.clear_hover(out);
+                    }
+                } else if gained && let Some(point) = self.cursor {
+                    if focus_click_arms(
+                        self.focus_click_enabled,
+                        self.hover_started,
+                        self.last_pointer_activity,
+                        self.last_pointer_click,
+                        Instant::now(),
+                    ) {
+                        self.focus_click = Some((Instant::now() + FOCUS_CLICK_DELAY, point));
+                    }
+                    if hover_was_ignored {
+                        self.route_mouse(
+                            Mouse {
+                                kind: MouseKind::Move,
+                                button: MouseButton::None,
+                                mods: Mods::default(),
+                                x: point.0 as i32,
+                                y: point.1 as i32,
+                            },
+                            out,
+                        )?;
+                    }
                 }
                 out.push(EngineEvent::Focus { focused });
             }
             Event::Mouse(mouse) => crate::profiler::span("input.mouse", || self.handle_mouse(mouse, out))?,
             Event::ClipboardData { items, ok } => {
+                if let Some(text) = self.clipboard.handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    && !text.is_empty()
+                {
+                    self.paste(text, out)?;
+                }
+                self.replay_held_input(out)?;
+            }
+            Event::ClipboardPaste { mimes, password, primary } => {
+                let (view, node) = self
+                    .live_focus()
+                    .unwrap_or_else(|| (self.active_view, self.comp.views[self.active_view].tree.root()));
                 self.clipboard
-                    .handle_clipboard_data(self.backend.as_mut(), items, ok)
+                    .paste_from_terminal(self.backend.as_mut(), view, node, &mimes, password.as_deref(), primary);
             }
             Event::Colors(colors) => self.apply_colors(colors, out),
             Event::Device(device) => self.apply_device(device),
-            Event::Visible(visible) => out.push(EngineEvent::Visible { visible }),
+            Event::Visible(visible) => {
+                if visible != self.host_visible {
+                    self.host_visible = visible;
+                    self.reveal_hold = visible.then(|| Instant::now() + REVEAL_HOLD);
+                    logging::info("engine", if visible { "host visible, painting resumed" } else { "host hidden, painting paused" });
+                    crate::profiler::mark("visibility", 0, || if visible { "visible".into() } else { "hidden".into() });
+                }
+                out.push(EngineEvent::Visible { visible });
+            }
         }
         self.emit_selection_change(out);
         Ok(())
     }
 
     fn holds(&self, event: &Event) -> bool {
-        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_));
+        let input = matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_));
         let wheel = matches!(event, Event::Wheel { .. } | Event::Pinch { .. });
-        (self.key_ack.is_awaiting() && input) || (self.defaults.is_held() && (input || wheel))
+        (self.key_ack.is_awaiting() && input)
+            || (self.defaults.is_held() && (input || wheel))
+            || (self.clipboard.holds_input() && input)
     }
 
     fn replay_held_input(&mut self, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         while !self.defaults.is_held()
             && !self.key_ack.is_awaiting()
+            && !self.clipboard.holds_input()
             && let Some(event) = self.held_input.pop_front()
         {
             self.handle_event(event, out)?;
@@ -965,6 +1123,25 @@ impl Engine {
         Ok(())
     }
 
+    // Reports the text as written to the clipboard, without inline mark placeholders; parts keep the node's own offsets.
+    fn push_copy(&mut self, view: usize, from: NodeId, text: String, ranges: Vec<(NodeId, std::ops::Range<usize>)>) {
+        let text = text.chars().filter(|&c| c != crate::text_input::MARK_CHAR).collect();
+        let fonts = &mut self.fonts;
+        let base_px = self.base_px;
+        self.comp.views[view].tree.flush_layout(fonts, base_px);
+        let tree = &self.comp.views[view].tree;
+        let parts = ranges
+            .into_iter()
+            .filter_map(|(id, range)| {
+                let key = tree.key_of(id)?.to_string();
+                let rects = tree.range_rects(id, range.clone(), &self.fonts);
+                Some(CopyPart { key, start: range.start, end: range.end, rects })
+            })
+            .collect();
+        let path = std::iter::successors(Some(from), |&id| tree.parent(id)).collect();
+        self.pending.push(EngineEvent::Copy { view, path, text, parts });
+    }
+
     pub fn attach_rich_clipboard(&mut self, token: u64, marks: Vec<(usize, String)>) {
         self.clipboard.attach_rich(self.backend.as_mut(), token, marks);
     }
@@ -972,10 +1149,47 @@ impl Engine {
 }
 
 
+// A text node's share of a copy: its key, the copied byte range, and one rect per line it covers in view pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CopyPart {
+    pub key: String,
+    pub start: usize,
+    pub end: usize,
+    pub rects: Vec<PxRect>,
+}
+
+fn closest_scale(scales: &[f32], base_px: f32) -> f32 {
+    let distance = |scale: f32| (base_px / 14.0 / scale).ln().abs();
+    scales.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(1.0)
+}
+
+fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
+    let ratio = |from: u32, to: u32| to as f32 / from.max(1) as f32;
+    let near = |value: f32, target: f32, tolerance: f32| (value - target).abs() <= target * tolerance;
+    let grown = ratio(from.window.0, to.window.0);
+    if !near(ratio(from.window.1, to.window.1), grown, 0.05) || !near(ratio(from.cell.1, to.cell.1), grown, 0.1) {
+        return scale;
+    }
+    scales.iter().copied().find(|&other| near(other, scale * grown, 0.05)).unwrap_or(scale)
+}
+
 pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
-    let probe = font
-        .primary()
-        .horizontal_line_metrics(100.0)
-        .expect("font has horizontal metrics");
+    let probe = font.primary().line_metrics(100.0);
     (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
 }
+
+fn focus_click_arms(
+    enabled: bool,
+    hover_started: Option<Instant>,
+    last_pointer_activity: Option<Instant>,
+    last_pointer_click: Option<Instant>,
+    now: Instant,
+) -> bool {
+    enabled
+        && hover_started.is_some_and(|at| now.duration_since(at) >= FOCUS_CLICK_MIN_HOVER)
+        && last_pointer_activity
+            .is_some_and(|at| now.duration_since(at) <= FOCUS_CLICK_POINTER_WINDOW)
+        && last_pointer_click
+            .is_none_or(|click| now.duration_since(click) > FOCUS_CLICK_POINTER_WINDOW)
+}
+

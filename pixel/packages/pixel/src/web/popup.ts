@@ -1,6 +1,7 @@
+import type { SurfaceSink } from "../react/surface";
 import { nativeImage } from "electron";
 import type { BrowserWindow } from "electron";
-import type { PointerShape, Surface } from "../react";
+import type { PointerShape } from "../react";
 import { cursorShapeFor } from "./cursor";
 import { PageInput } from "./input";
 import { scaleZoom, stepZoom } from "./zoom";
@@ -19,18 +20,19 @@ export class PopupWindow {
   cursorShape: PointerShape = "default";
   onCursorChange: (() => void) | null = null;
   private readonly window: BrowserWindow;
-  private readonly surface: Surface;
+  private surface: SurfaceSink | null;
   private readonly onChange: () => void;
   private readonly renderScale: number;
   private stateValue: PopupState;
   private visible = true;
+  private terminalVisible = true;
   private focused = false;
   private cdpAttached = false;
   private destroyed = false;
 
   constructor(
     window: BrowserWindow,
-    surface: Surface,
+    surface: SurfaceSink | null,
     size: { width: number; height: number },
     renderScale: number,
     scale: () => number,
@@ -78,7 +80,7 @@ export class PopupWindow {
     );
     window.on("closed", () => {
       this.destroyed = true;
-      this.surface.clear();
+      this.surface?.clear();
       onClosed();
     });
     void this.startStreaming(size, renderScale).catch(() => {});
@@ -107,9 +109,34 @@ export class PopupWindow {
 
   setVisible(visible: boolean) {
     if (this.visible === visible || this.destroyed) return;
+    const streamed = this.streams();
     this.visible = visible;
-    void this.cdp(visible ? "Page.startScreencast" : "Page.stopScreencast", {
-      ...(visible ? this.screencastParams() : {}),
+    this.syncScreencast(streamed);
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.terminalVisible === visible || this.destroyed) return;
+    const streamed = this.streams();
+    this.terminalVisible = visible;
+    this.syncScreencast(streamed);
+  }
+
+  setSurface(surface: SurfaceSink | null) {
+    if (this.destroyed) return;
+    const streamed = this.streams();
+    this.surface = surface;
+    this.syncScreencast(streamed);
+  }
+
+  private streams(): boolean {
+    return this.visible && this.terminalVisible && this.surface !== null;
+  }
+
+  private syncScreencast(streamed: boolean) {
+    const streams = this.streams();
+    if (streams === streamed) return;
+    void this.cdp(streams ? "Page.startScreencast" : "Page.stopScreencast", {
+      ...(streams ? this.screencastParams() : {}),
     }).catch(() => {});
   }
 
@@ -128,11 +155,11 @@ export class PopupWindow {
       if (method !== "Page.screencastFrame") return;
       const frame = params as { data: string; sessionId: number };
       void this.cdp("Page.screencastFrameAck", { sessionId: frame.sessionId }).catch(() => {});
-      if (!this.visible || this.destroyed) return;
+      if (!this.streams() || this.destroyed) return;
       const image = nativeImage.createFromBuffer(Buffer.from(frame.data, "base64"));
       if (image.isEmpty()) return;
       const dims = image.getSize();
-      this.surface.present({ bgra: image.toBitmap(), width: dims.width, height: dims.height });
+      this.surface?.present({ bgra: image.toBitmap(), width: dims.width, height: dims.height });
     });
     await this.cdp("Page.enable");
     await this.cdp("Emulation.setDeviceMetricsOverride", {
@@ -141,7 +168,7 @@ export class PopupWindow {
       deviceScaleFactor: renderScale,
       mobile: false,
     });
-    await this.cdp("Page.startScreencast", this.screencastParams());
+    if (this.streams()) await this.cdp("Page.startScreencast", this.screencastParams());
   }
 
   private focus(): Promise<void> | undefined {

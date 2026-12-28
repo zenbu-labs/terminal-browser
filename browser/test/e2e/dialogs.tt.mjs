@@ -75,6 +75,7 @@ async function withBrowser(launch, startPath, run) {
 }
 
 async function ask(term, screen, site, text) {
+  await screen.waitForGone(text);
   await term.click(PAGE);
   await expect(term).toHaveTitle(/^asking$/);
   await screen.waitForText(`${site.host} says`);
@@ -241,7 +242,7 @@ test("a dialog from a background tab waits for that tab without taking focus", a
 }, { timeout: 90000 });
 
 test("closing a background tab that guards against leaving brings it forward to ask, and leaving returns to the tab being viewed", async ({ launch }) => {
-  await withBrowser(launch, "/dialog?leave", async ({ term, screen, padding, openTab, tabTitles }) => {
+  await withBrowser(launch, "/dialog?leave", async ({ term, screen, site, padding, openTab, tabTitles }) => {
     await term.click(PAGE);
     await expect(term).toHaveTitle(/^guarded$/);
     await openTab("/docs");
@@ -250,11 +251,18 @@ test("closing a background tab that guards against leaving brings it forward to 
     await expect(term).toHaveTitle(/^inbox$/);
 
     const closeGuardedTab = async () => {
-      const title = await screen.settledNode("guarded");
-      const y = padding + title.y + title.h / 2;
+      const title = await screen.settledNode(`${new URL(site.url).host}/dialog?leave`);
+      const y = Math.round(padding + title.y + title.h / 2);
+      const x = Math.round(padding + title.x - title.h * 0.95);
+      const reach = Math.round(title.h / 2);
+      const closeButtonDrawn = async () => {
+        const slot = await term.pixels({ region: { x: x - reach, y: y - reach, w: reach * 2, h: reach * 2 } });
+        return slot.at(x, y).slice(0, 3).join() !== slot.at(x - reach, y - reach).slice(0, 3).join();
+      };
       await term.move({ x: padding + title.x + title.w / 2, y });
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await term.click({ x: padding + title.x - title.h * 0.775, y });
+      // fixme: placeholder copy
+      await until(closeButtonDrawn, "the close button on the hovered tab", 15000);
+      await term.click({ x, y });
     };
 
     await closeGuardedTab();

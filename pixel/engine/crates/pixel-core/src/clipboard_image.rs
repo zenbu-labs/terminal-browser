@@ -21,6 +21,11 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn temp_path(ext: &str) -> PathBuf {
     let dir = std::env::temp_dir().join("pixel-attachments");
     let _ = std::fs::create_dir_all(&dir);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
     let n = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     dir.join(format!("paste-{}-{n}.{ext}", std::process::id()))
 }

@@ -10,7 +10,9 @@ export const RENDERER_ENV = "PIXEL_RENDERER";
 
 const PROBE_ID = 4207;
 
-const PROBE_TIMEOUT_MS = 500;
+const UNANSWERED_PROBE_TIMEOUT_MS = 3000;
+
+const PANE_PIXELS_TIMEOUT_MS = 500;
 
 function passthrough(seq: string): string {
   return `\x1bPtmux;${seq.replaceAll("\x1b", "\x1b\x1b")}\x1b\\`;
@@ -24,10 +26,14 @@ function probeSequence(wrap: boolean): string {
 function graphicsReply(buffer: string): boolean | null {
   const needle = `Gi=${PROBE_ID};`;
   const at = buffer.indexOf(needle);
-  if (at < 0) return /\x1b\[\?[\d;]*c/.test(buffer) ? false : null;
+  if (at < 0) return null;
   const rest = buffer.slice(at + needle.length);
   if (rest.length < 2) return null;
   return rest.startsWith("OK");
+}
+
+function deviceAttributesReply(buffer: string): boolean {
+  return /\x1b\[\?[\d;]*c/.test(buffer);
 }
 
 const SAVE_CURSOR = "\x1b7";
@@ -67,8 +73,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
 
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
-      const reply = graphicsReply(buffer);
-      if (reply !== null) return finish(reply ? "supported" : "unsupported");
+      if (deviceAttributesReply(buffer)) return finish(graphicsReply(buffer) ? "supported" : "unsupported");
       if (buffer.length > 1024) finish("unknown");
     };
 
@@ -80,7 +85,11 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     stdin.resume();
     stdin.on("data", onData);
 
-    timer = setTimeout(() => finish(terminal?.wrapper ? "unsupported" : "unknown"), PROBE_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      const reply = graphicsReply(buffer);
+      if (reply !== null) return finish(reply ? "supported" : "unsupported");
+      finish(terminal?.wrapper ? "unsupported" : "unknown");
+    }, UNANSWERED_PROBE_TIMEOUT_MS);
 
     try {
       fs.writeSync(1, `${SAVE_CURSOR}${probeSequence(terminal?.wrapper === "tmux")}`);
@@ -125,7 +134,7 @@ export function panePixels(): Promise<{ width: number; height: number } | null> 
     }
     stdin.resume();
     stdin.on("data", onData);
-    timer = setTimeout(() => finish(null), PROBE_TIMEOUT_MS);
+    timer = setTimeout(() => finish(null), PANE_PIXELS_TIMEOUT_MS);
 
     try {
       fs.writeSync(1, "\x1b[14t");

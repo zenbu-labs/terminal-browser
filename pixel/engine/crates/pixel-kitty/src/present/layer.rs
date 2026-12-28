@@ -163,6 +163,18 @@ impl Layer {
         self
     }
 
+    pub(super) fn same_columns(&self, area: Rect) -> bool {
+        (self.area.x, self.area.w) == (area.x, area.w)
+    }
+
+    pub(super) fn shown_in(mut self, area: Rect) -> Self {
+        if self.area != area {
+            self.area = area;
+            self.compared = None;
+        }
+        self
+    }
+
     pub(super) fn watch_see_through_over(&mut self, others: Vec<Rect>) {
         self.see_through_over = others;
     }
@@ -947,7 +959,7 @@ mod tests {
         let out = draw(&mut kitty, &content(64, area.h, scrolled.origin_y), &scrolled);
         assert_eq!(out.matches("a=t,").count(), 1, "only the stripe scrolled into view is uploaded");
         let (first_id, second_id) = (STRIP_IDS.start, STRIP_IDS.start + 1);
-        assert!(out.contains(&format!("\x1b[1;1H\x1b_Ga=p,i={second_id},p=1,C=1,q=2")), "the second stripe moves to the top");
+        assert!(out.contains(&format!("\x1b[1;1H\x1b_Ga=p,i={second_id},p=1,C=1,z={},q=2", crate::kitty::below_text(0))), "the second stripe moves to the top");
         assert!(out.contains(&format!("a=d,d=i,i={first_id},p=1")), "the stripe scrolled out of view is hidden but kept");
     }
 
@@ -1006,7 +1018,7 @@ mod tests {
         let (canvas, layers) = frame(0, 0);
         let out = draw_stack(&mut kitty, &canvas, &layers);
         assert_eq!(out.matches("a=t,").count(), 4, "two stripes per list");
-        assert!(out.contains(&format!("z={DEPTH_Z}")), "the second list sits a whole layer above the first");
+        assert!(out.contains(&format!("z={}", crate::kitty::below_text(DEPTH_Z))), "the second list sits a whole layer above the first");
 
         let stride = -i64::from(STRIPE_PX);
         let (canvas, layers) = frame(0, stride);
@@ -1052,7 +1064,7 @@ mod tests {
         let out = draw_stack(&mut kitty, &canvas, &layers);
         let overlay_id = kitty.patches.layers[0].overlays[0].id;
         assert!(ids(&out, "a=t").contains(&overlay_id));
-        assert!(out.contains(&format!("i={overlay_id},p=1,C=1,z={OVERLAY_Z}")), "the modal sits over the big list");
+        assert!(out.contains(&format!("i={overlay_id},p=1,C=1,z={}", crate::kitty::below_text(OVERLAY_Z))), "the modal sits over the big list");
         let big_ids: HashSet<u32> = stripe_ids(&kitty.patches.layers[0]).into_iter().chain([overlay_id]).collect();
 
         let mut uploads = 0;
@@ -1089,7 +1101,7 @@ mod tests {
         let out = String::from_utf8(out).unwrap() + &draw_stack(&mut kitty, &canvas, std::slice::from_ref(&layer));
         assert_eq!(out.matches("a=t,").count(), 0, "its pixels are already in the terminal");
         assert_eq!(out.matches("a=p,").count(), 1);
-        assert!(!out.contains("z="), "it is placed again at the bottom of the stack");
+        assert!(out.contains(&format!("z={}", crate::kitty::below_text(0))), "it is placed again at the bottom of the stack");
     }
 
     #[test]

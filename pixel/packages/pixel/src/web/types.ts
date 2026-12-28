@@ -54,6 +54,11 @@ export interface SurfaceLayout {
   scale: number;
 }
 
+export interface ScreenSize {
+  width: number;
+  height: number;
+}
+
 export function cssSize(width: number, height: number, scale: number) {
   return {
     width: Math.max(1, Math.floor(width / scale)),
@@ -61,9 +66,40 @@ export function cssSize(width: number, height: number, scale: number) {
   };
 }
 
+// The smallest size in device pixels that cssSize turns back into this many CSS pixels
+export function deviceSize(cssWidth: number, cssHeight: number, scale: number) {
+  const side = (css: number) => {
+    const device = Math.ceil(css * scale);
+    return Math.floor(device / scale) < css ? device + 1 : device;
+  };
+  return { width: side(cssWidth), height: side(cssHeight) };
+}
+
 export function snapToCssGrid(width: number, height: number, scale: number) {
   const css = cssSize(width, height, scale);
   return { width: Math.round(css.width * scale), height: Math.round(css.height * scale) };
+}
+
+export function renderScaleFor(layout: SurfaceLayout) {
+  const explicit = Number(process.env.PIXEL_RENDER_SCALE);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.max(0.5, Math.min(layout.scale, explicit));
+  }
+  const maxPixels = Number(process.env.PIXEL_MAX_PIXELS ?? 0);
+  if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
+  const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
+  return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
+}
+
+export function frameSizeFor(layout: SurfaceLayout, renderScale: number) {
+  const css = cssSize(layout.width, layout.height, layout.scale);
+  return { width: css.width * renderScale, height: css.height * renderScale };
+}
+
+export function frameFits(frame: { width: number; height: number } | null, layout: SurfaceLayout, renderScale: number) {
+  if (!frame) return false;
+  const size = frameSizeFor(layout, renderScale);
+  return Math.abs(frame.width - size.width) <= 1 && Math.abs(frame.height - size.height) <= 1;
 }
 
 export function damageOf(info: TextureInfo) {

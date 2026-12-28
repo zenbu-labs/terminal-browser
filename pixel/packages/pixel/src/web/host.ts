@@ -1,5 +1,6 @@
+import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
-import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, Surface, WheelEvent } from "../react";
+import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, WheelEvent } from "../react";
 import {
   allowClipboardRead,
   onDownloadFor,
@@ -20,15 +21,13 @@ import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
-import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
-import type { DevtoolsDock, SurfaceLayout, WebViewState } from "./types";
+import { colorSchemeFor, cssSize, initialWebViewState, renderScaleFor } from "./types";
+import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
 
-export const QUIT_URL = "pixel://quit";
-
-export type OpenWindowDecision = "popup" | "deny" | "navigate";
-export type OpenWindowPolicy = OpenWindowDecision | ((details: Electron.HandlerDetails) => OpenWindowDecision);
+import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
+export type { OpenWindowDecision, OpenWindowPolicy } from "./policy";
 
 type UnloadAction =
   | { kind: "navigate"; url: string }
@@ -36,15 +35,6 @@ type UnloadAction =
   | { kind: "forward" }
   | { kind: "reload" }
   | { kind: "close" };
-
-export function defaultOpenWindow(details: Electron.HandlerDetails): OpenWindowDecision {
-  return details.disposition === "new-window" ? "popup" : "navigate";
-}
-
-export function decideOpenWindow(policy: OpenWindowPolicy | undefined, details: Electron.HandlerDetails) {
-  if (typeof policy === "function") return policy(details);
-  return policy ?? defaultOpenWindow(details);
-}
 
 type ReservedWindowOptions = "width" | "height" | "useContentSize" | "show" | "paintWhenInitiallyHidden" | "webPreferences";
 type ReservedWebPreferences = "offscreen" | "disableDialogs" | "backgroundThrottling";
@@ -84,6 +74,13 @@ function windowOptions(
   };
 }
 
+const FRAME_WAIT_MS = 1000;
+
+export interface PageSurfaces {
+  page: SurfaceSink;
+  popup: SurfaceSink;
+}
+
 export interface HostOptions {
   url: string;
   background: string;
@@ -93,11 +90,10 @@ export interface HostOptions {
 }
 
 export class PageHost {
-  readonly surface: Surface;
-  private readonly popupSurface: Surface;
+  private surfaces: PageSurfaces | null = null;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
-  private readonly onState: (state: WebViewState) => void;
+  onState: ((state: WebViewState) => void) | null = null;
   private renderScale: number;
   private layout: SurfaceLayout;
   private state: WebViewState;
@@ -119,9 +115,15 @@ export class PageHost {
     this.applyFrameRate();
   };
   private visible = true;
+  private terminalVisible = true;
   private framePinned = false;
+  private asleep = false;
+  private focusEmulated = false;
+  private throttled = true;
+  private frameWait: ReturnType<typeof setTimeout> | null = null;
   private wholeSurfaceNext = true;
-  private readonly bitmaps: BitmapPresenter;
+  private bitmaps: BitmapPresenter | null = null;
+  private screenSize: ScreenSize | null = null;
   private lastFrameSize: { width: number; height: number } | null = null;
   onFrameSubmitted: (() => void) | null = null;
   cursorShape: PointerShape = "default";
@@ -131,6 +133,7 @@ export class PageHost {
   onDownload: ((progress: DownloadProgress) => void) | null = null;
   onPermission: PermissionGate | null = null;
   onDialog: DialogHandler | null = null;
+  onMessage: ((channel: string, data: unknown) => void) | null = null;
   private readonly dialogs = new PageDialogs(() => this.onDialog);
   private unloadAction: UnloadAction | null = null;
   private leaving = false;
@@ -148,21 +151,11 @@ export class PageHost {
   onContextMenu: ((params: Electron.ContextMenuParams) => void) | null = null;
   onClosed: (() => void) | null = null;
 
-  constructor(
-    surface: Surface,
-    popupSurface: Surface,
-    layout: SurfaceLayout,
-    options: HostOptions,
-    onState: (state: WebViewState) => void,
-  ) {
+  constructor(layout: SurfaceLayout, options: HostOptions) {
     this.clipboardRead = options.clipboardRead;
     this.browserWindowOptions = options.browserWindowOptions;
-    this.surface = surface;
-    this.bitmaps = new BitmapPresenter(surface);
-    this.popupSurface = popupSurface;
     this.background = options.background;
     this.layout = layout;
-    this.onState = onState;
     this.renderScale = renderScaleFor(layout);
     this.state = initialWebViewState(options.url);
     const size = this.contentSize(layout);
@@ -198,6 +191,11 @@ export class PageHost {
     screen.on("display-metrics-changed", this.onDisplayChange);
     this.window.webContents.on("paint", (event, dirtyRect, image) => {
       const shmFrame = event.softwareFrame;
+      if (!this.surfaces || !this.bitmaps) {
+        event.texture?.release();
+        shmFrame?.release();
+        return;
+      }
       const size = event.texture
         ? {
             width: event.texture.textureInfo.codedSize.width,
@@ -212,7 +210,7 @@ export class PageHost {
       const presented =
         event.texture || shmFrame
           ? presentPaint(
-              this.surface,
+              this.surfaces.page,
               event.texture,
               shmFrame,
               image,
@@ -223,6 +221,7 @@ export class PageHost {
       if (!presented) return;
       this.wholeSurfaceNext = false;
       this.lastFrameSize = size;
+      if (this.frameWait && this.fillsPage(size)) this.endFrameWait();
       this.onFrameSubmitted?.();
     });
     this.window.webContents.on(
@@ -267,6 +266,9 @@ export class PageHost {
     this.window.webContents.on("context-menu", (_event, params) => {
       this.onContextMenu?.(params);
     });
+    this.window.webContents.on("ipc-message", (_event, channel, data) => {
+      if (!channel.startsWith("pixel:")) this.onMessage?.(channel, data);
+    });
     this.window.webContents.on("found-in-page", (_event, result) => {
       this.updateState({
         findMatches: { active: result.activeMatchOrdinal, total: result.matches },
@@ -285,11 +287,75 @@ export class PageHost {
       });
     }
     else void this.window.loadURL(options.url);
-    this.onState(this.state);
+  }
+
+  get closed(): boolean {
+    return this.stopped;
+  }
+
+  get currentState(): WebViewState {
+    return this.state;
+  }
+
+  show(surfaces: PageSurfaces) {
+    if (this.stopped) return;
+    this.surfaces = surfaces;
+    this.bitmaps = new BitmapPresenter(surfaces.page);
+    this.wholeSurfaceNext = true;
+    this.lastFrameSize = null;
+    for (const popup of this.popups) popup.setSurface(surfaces.popup);
+    void this.emulateScreen(null);
+    this.window.webContents.startPainting();
+    this.awaitFrame();
+    this.window.webContents.invalidate();
+  }
+
+  /** The page keeps running without a view: it stops painting, but stays visible and focused. */
+  hide(screenSize: ScreenSize | null) {
+    if (this.stopped) return;
+    this.devtools?.close();
+    for (const popup of this.popups) popup.setSurface(null);
+    this.surfaces?.page.close();
+    this.surfaces = null;
+    this.bitmaps = null;
+    this.window.webContents.stopPainting();
+    this.framePinned = false;
+    this.setTerminalVisible(true);
+    this.setVisible(true);
+    this.applyFrameRate();
+    void this.focusContent();
+    void this.emulateScreen(screenSize);
+  }
+
+  private async emulateScreen(size: ScreenSize | null) {
+    if (this.screenSize === size) return;
+    this.screenSize = size;
+    await this.attachCdp().catch(() => {});
+    if (this.stopped || this.screenSize !== size) return;
+    const applied = size
+      ? this.cdp("Emulation.setDeviceMetricsOverride", {
+          width: 0,
+          height: 0,
+          deviceScaleFactor: 0,
+          mobile: false,
+          screenWidth: size.width,
+          screenHeight: size.height,
+        })
+      : this.cdp("Emulation.clearDeviceMetricsOverride");
+    await applied.catch(() => {});
   }
 
   get webContents(): Electron.WebContents {
     return this.window.webContents;
+  }
+
+  executeJavaScript(source: string) {
+    return this.webContents.executeJavaScript(source);
+  }
+
+  restartPainting() {
+    this.webContents.stopPainting();
+    this.webContents.startPainting();
   }
 
   setAudioMuted(muted: boolean) {
@@ -316,8 +382,9 @@ export class PageHost {
     this.layout = layout;
     this.renderScale = renderScaleFor(layout);
     if (!sizeChanged) return;
-    if (!options?.keepFrame) this.surface.clear();
+    if (!options?.keepFrame) this.surfaces?.page.clear();
     const size = this.contentSize(layout);
+    this.awaitFrame();
     this.window.setContentSize(size.width, size.height, false);
   }
 
@@ -470,8 +537,75 @@ export class PageHost {
     else this.cdpEventHandlers.delete(method);
   }
 
+  private get seen(): boolean {
+    return this.visible && this.terminalVisible;
+  }
+
+  private get kept(): boolean {
+    return this.seen || this.framePinned || !this.throttled;
+  }
+
   private applyFrameRate() {
-    this.window.webContents.setFrameRate(this.visible || this.framePinned ? frameRate() : 4);
+    const full = this.seen || this.framePinned || this.frameWait;
+    this.window.webContents.setFrameRate(full ? frameRate() : 4);
+    void this.applyFocusEmulation();
+    this.applySleep();
+  }
+
+  private async applyFocusEmulation() {
+    const enabled = this.contentFocused && this.kept;
+    if (this.focusEmulated === enabled) return;
+    this.focusEmulated = enabled;
+    await this.setFocusEmulation(enabled).catch(() => {});
+  }
+
+  private applySleep() {
+    const asleep = !this.kept && !this.frameWait && !this.state.loading;
+    if (this.asleep === asleep) return;
+    this.asleep = asleep;
+    const contents = this.window.webContents;
+    if (asleep) {
+      contents.setBackgroundThrottling(true);
+      contents.setHidden(true);
+    } else {
+      contents.setHidden(false);
+      contents.setBackgroundThrottling(false);
+    }
+  }
+
+  private awaitFrame() {
+    if (this.frameWait) clearTimeout(this.frameWait);
+    this.frameWait = setTimeout(() => this.endFrameWait(), FRAME_WAIT_MS);
+    this.applyFrameRate();
+  }
+
+  private endFrameWait() {
+    if (this.frameWait) clearTimeout(this.frameWait);
+    this.frameWait = null;
+    if (!this.stopped) this.applyFrameRate();
+  }
+
+  private fillsPage(frame: { width: number; height: number }): boolean {
+    const page = this.contentSize(this.layout);
+    return (
+      Math.abs(frame.width - page.width * this.renderScale) <= 2 &&
+      Math.abs(frame.height - page.height * this.renderScale) <= 2
+    );
+  }
+
+  setBackgroundThrottling(allowed: boolean) {
+    if (this.stopped || this.throttled === allowed) return;
+    this.throttled = allowed;
+    this.applyFrameRate();
+  }
+
+  setTerminalVisible(visible: boolean) {
+    if (this.stopped || this.terminalVisible === visible) return;
+    this.terminalVisible = visible;
+    this.applyFrameRate();
+    if (visible) this.window.webContents.invalidate();
+    for (const popup of this.popups) popup.setTerminalVisible(visible);
+    this.devtools?.setTerminalVisible(visible);
   }
 
   pinFrameRate(pinned: boolean) {
@@ -511,10 +645,10 @@ export class PageHost {
     this.window.focus();
     this.window.webContents.focus();
     this.contentFocused = true;
-    return this.setFocusEmulation(true).catch(() => {});
+    return this.applyFocusEmulation();
   }
 
-  openDevtools(surface: Surface, layout: SurfaceLayout, dock: DevtoolsDock) {
+  openDevtools(surface: SurfaceSink, layout: SurfaceLayout, dock: DevtoolsDock) {
     if (this.devtools || this.stopped) return;
     const devtools = new DevtoolsWindow(
       this.window.webContents,
@@ -532,6 +666,7 @@ export class PageHost {
       },
     );
     devtools.onCursorChange = () => this.onCursorChange?.(devtools.cursorShape);
+    devtools.setTerminalVisible(this.terminalVisible);
     devtools.setVisible(this.visible);
     this.devtools = devtools;
     this.onDevtoolsChange?.();
@@ -567,7 +702,7 @@ export class PageHost {
     this.input.releaseKeys();
     this.window.blurWebView();
     this.contentFocused = false;
-    void this.setFocusEmulation(false).catch(() => {});
+    void this.applyFocusEmulation();
   }
 
   private async setFocusEmulation(enabled: boolean) {
@@ -624,6 +759,8 @@ export class PageHost {
   }
 
   private teardown() {
+    if (this.frameWait) clearTimeout(this.frameWait);
+    this.frameWait = null;
     this.dialogs.dismiss();
     this.resolveClose?.(true);
     this.resolveClose = null;
@@ -634,7 +771,7 @@ export class PageHost {
     screen.off("display-added", this.onDisplayChange);
     screen.off("display-removed", this.onDisplayChange);
     screen.off("display-metrics-changed", this.onDisplayChange);
-    this.surface.close();
+    this.surfaces?.page.close();
   }
 
   private readonly onWindowClosed = () => {
@@ -683,8 +820,15 @@ export class PageHost {
   }
 
   private updateState(update: Partial<WebViewState>) {
+    const wasLoading = this.state.loading;
     this.state = { ...this.state, ...update };
-    this.onState(this.state);
+    if (this.state.loading !== wasLoading && !this.stopped) {
+      if (wasLoading) {
+        this.awaitFrame();
+        this.window.webContents.invalidate();
+      } else this.applyFrameRate();
+    }
+    this.onState?.(this.state);
   }
 
   private quitLink(url: string): boolean {
@@ -736,7 +880,7 @@ export class PageHost {
     child.webContents.on("did-create-window", (grandchild) => this.adoptPopup(grandchild));
     const popup = new PopupWindow(
       child,
-      this.popupSurface,
+      this.surfaces?.popup ?? null,
       size,
       this.renderScale,
       () => this.layout.scale,
@@ -751,6 +895,7 @@ export class PageHost {
       },
       (details) => this.handleWindowOpen(details, child.webContents),
     );
+    popup.setTerminalVisible(this.terminalVisible);
     popup.onCursorChange = () => {
       if (this.popup === popup) this.onCursorChange?.(popup.cursorShape);
     };
@@ -780,17 +925,6 @@ export class PageHost {
       height: clamp(requested("height"), Math.round(content.height * 0.68), Math.round(content.height * 0.8)),
     };
   }
-}
-
-function renderScaleFor(layout: SurfaceLayout) {
-  const explicit = Number(process.env.PIXEL_RENDER_SCALE);
-  if (Number.isFinite(explicit) && explicit > 0) {
-    return Math.max(0.5, Math.min(layout.scale, explicit));
-  }
-  const maxPixels = Number(process.env.PIXEL_MAX_PIXELS ?? 0);
-  if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
-  const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
-  return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
 }
 
 function urlOrigin(url: string): string {

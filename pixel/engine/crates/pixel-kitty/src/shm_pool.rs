@@ -9,7 +9,8 @@ const SMALLEST_CLASS: usize = 64 * 1024;
 
 pub(super) struct ShmPool {
     ready: Arc<Mutex<HashMap<usize, VecDeque<Region>>>>,
-    wanted: Sender<usize>,
+    wanted: Option<Sender<usize>>,
+    refill: Option<std::thread::JoinHandle<()>>,
 }
 
 pub(super) struct Region {
@@ -40,8 +41,8 @@ impl ShmPool {
         let ready = Arc::new(Mutex::new(HashMap::new()));
         let (wanted, requests) = channel();
         let filled = ready.clone();
-        std::thread::Builder::new().name("shm-pool".into()).spawn(move || refill(prefix, requests, filled)).ok();
-        Self { ready, wanted }
+        let refill = std::thread::Builder::new().name("shm-pool".into()).spawn(move || refill(prefix, requests, filled)).ok();
+        Self { ready, wanted: Some(wanted), refill }
     }
 
     pub(super) fn has_ready(&self, len: usize) -> bool {
@@ -52,13 +53,19 @@ impl ShmPool {
     pub(super) fn take(&self, len: usize) -> Option<Region> {
         let class = len.next_power_of_two().max(SMALLEST_CLASS);
         let region = self.ready.lock().ok()?.get_mut(&class).and_then(VecDeque::pop_front);
-        let _ = self.wanted.send(class);
+        if let Some(wanted) = &self.wanted {
+            let _ = wanted.send(class);
+        }
         region
     }
 }
 
 impl Drop for ShmPool {
     fn drop(&mut self) {
+        drop(self.wanted.take());
+        if let Some(refill) = self.refill.take() {
+            let _ = refill.join();
+        }
         if let Ok(mut ready) = self.ready.lock() {
             for region in ready.drain().flat_map(|(_, regions)| regions) {
                 let _ = rustix::shm::unlink(&region.name);
@@ -112,4 +119,23 @@ fn create(name: &str, len: usize) -> io::Result<Region> {
         page[0] = 0;
     }
     Ok(region)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_the_pool_right_after_asking_for_regions_leaves_no_shared_memory_behind() {
+        let prefix = format!("/px-pool-test-{}", std::process::id());
+        let pool = ShmPool::new(prefix.clone());
+        pool.take(SMALLEST_CLASS);
+        pool.take(SMALLEST_CLASS * 4);
+        drop(pool);
+        let left: Vec<String> = (1..=4 * READY_PER_SIZE as u64)
+            .map(|seq| format!("{prefix}-p{seq}"))
+            .filter(|name| rustix::shm::open(name.as_str(), rustix::shm::OFlags::RDONLY, rustix::fs::Mode::empty()).is_ok())
+            .collect();
+        assert_eq!(left, Vec::<String>::new());
+    }
 }

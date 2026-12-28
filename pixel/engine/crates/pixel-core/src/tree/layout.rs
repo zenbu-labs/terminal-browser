@@ -1,7 +1,7 @@
 
 use crate::text_metrics::measure_marked;
 use crate::style::{Align, Dimension, Edges, FlexDirection, InsetValue, Justify, Overflow, Position, Style};
-use crate::text_input::Mark;
+use crate::text_input::{CaretShape, Mark, caret_leaves_row};
 use crate::wrap::wrap_lines;
 
 #[derive(PartialEq)]
@@ -10,10 +10,10 @@ pub(crate) enum MeasureCtx {
         text: String,
         px: f32,
         font: usize,
-        font_id: usize,
+        font_id: u64,
         wrap: bool,
         marks: Vec<Mark>,
-        cell_caret: bool,
+        caret: Option<CaretShape>,
     },
     Image {
         src: String,
@@ -37,17 +37,16 @@ pub(super) fn measure(
             font,
             wrap,
             marks,
-            cell_caret,
+            caret,
             ..
         }) => measure_wrapped_text(
-            known,
             available,
             text,
             *px,
             *font,
             *wrap,
             marks,
-            *cell_caret,
+            *caret,
             fonts,
         ),
     }
@@ -93,31 +92,28 @@ fn measure_image(
 
 #[allow(clippy::too_many_arguments)]
 fn measure_wrapped_text(
-    known: taffy::Size<Option<f32>>,
     available: taffy::Size<taffy::AvailableSpace>,
     text: &str,
     px: f32,
     font: usize,
     wrap: bool,
     marks: &[Mark],
-    cell_caret: bool,
+    caret: Option<CaretShape>,
     fonts: &[crate::fonts::Font],
 ) -> taffy::Size<f32> {
     let font = &fonts[font.min(fonts.len() - 1)];
-    let line = font
-        .horizontal_line_metrics(px)
-        .map_or(px, |m| m.new_line_size);
+    let line = font.horizontal_line_metrics(px).new_line_size;
     let max_width = if wrap {
-        match (known.width, available.width) {
-            (Some(w), _) => Some(w),
-            (None, taffy::AvailableSpace::Definite(w)) => Some(w),
-            (None, taffy::AvailableSpace::MinContent) => Some(0.0),
-            (None, taffy::AvailableSpace::MaxContent) => None,
+        match available.width {
+            taffy::AvailableSpace::Definite(w) => Some(w),
+            taffy::AvailableSpace::MinContent => Some(0.0),
+            taffy::AvailableSpace::MaxContent => None,
         }
     } else {
         None
     };
-    let lines = wrap_lines(text, font, px, max_width, marks);
+    let cell_caret = caret.is_some_and(|shape| shape != CaretShape::Bar);
+    let lines = wrap_lines(text, font, px, max_width.map(|w| w + crate::wrap::WRAP_SLACK), marks);
     let widest = lines
         .iter()
         .map(|r| {
@@ -130,11 +126,10 @@ fn measure_wrapped_text(
             measure_marked(font, text, r.start..r.start + visible_len, px, marks)
         })
         .fold(0.0f32, f32::max);
-    let caret_line = cell_caret
-        && max_width.zip(lines.last()).is_some_and(|(width, last)| {
-            let end = measure_marked(font, text, last.clone(), px, marks);
-            end + crate::text_metrics::measure_text(font, " ", px) > width + crate::wrap::WRAP_SLACK
-        });
+    let caret_line = caret.zip(max_width).zip(lines.last()).is_some_and(|((shape, width), last)| {
+        let end = measure_marked(font, text, last.clone(), px, marks);
+        caret_leaves_row(shape, text, end, crate::text_metrics::measure_text(font, " ", px), width + crate::wrap::WRAP_SLACK)
+    });
     taffy::Size {
         width: widest.ceil(),
         height: line * (lines.len() + usize::from(caret_line)) as f32,

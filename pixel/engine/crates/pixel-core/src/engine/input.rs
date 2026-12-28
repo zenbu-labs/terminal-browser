@@ -68,6 +68,7 @@ impl Engine {
         view: usize,
         id: NodeId,
         mouse: &Mouse,
+        at: (f32, f32),
         out: &mut Vec<EngineEvent>,
     ) -> io::Result<()> {
         let Some(geometry) = self.comp.views[view].tree.input_geometry(id) else {
@@ -77,7 +78,7 @@ impl Engine {
         let Some(input) = self.comp.views[view].tree.input_mut(id) else {
             return Ok(());
         };
-        let reply = input.handle_mouse(mouse, geometry, fonts);
+        let reply = input.handle_mouse(mouse, at, geometry, fonts);
         if reply != InputReply::None {
             self.finish_reply(view, id, reply, ChangeSource::Edit, out)?;
         }
@@ -111,20 +112,30 @@ impl Engine {
             }
             InputReply::Copy(text, marks) => {
                 let marks = marks.iter().map(|m| (id, m.clone())).collect();
-                self.begin_rich_capture(view, text, marks)?;
+                self.begin_rich_capture(view, text.clone(), marks)?;
+                let start = self.comp.views[view].tree.input(id).and_then(|input| input.selection()).map_or(0, |s| s.start);
+                self.push_input_copy(view, id, text, start);
             }
             InputReply::Cut(text, marks) => {
                 let marks = marks.iter().map(|m| (id, m.clone())).collect();
-                self.begin_rich_capture(view, text, marks)?;
+                self.begin_rich_capture(view, text.clone(), marks)?;
+                let start = self.comp.views[view].tree.input(id).map_or(0, |input| input.cursor());
+                self.push_input_copy(view, id, text, start);
                 self.comp.views[view].tree.sync_input_text(id);
                 self.reveal = true;
                 self.push_change(view, id, source, out);
             }
-            InputReply::RequestPaste => {
-                self.clipboard.request_paste(self.backend.as_ref(), view, id);
-            }
+            InputReply::RequestPaste => match self.copied_non_image_files() {
+                Some(files) => self.paste_files(&files, out)?,
+                None => self.clipboard.request_paste(self.backend.as_ref(), view, id),
+            },
         }
         Ok(())
+    }
+
+    fn push_input_copy(&mut self, view: usize, id: NodeId, text: String, start: usize) {
+        let end = start + text.len();
+        self.push_copy(view, id, text, vec![(id, start..end)]);
     }
 
     pub(super) fn push_paste_image(
@@ -221,13 +232,15 @@ impl Engine {
         source: ChangeSource,
         out: &mut Vec<EngineEvent>,
     ) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         let Some(text) = self.comp.views[view].tree.input_text(id) else {
             return;
         };
         let text = text.to_string();
+        let change = self.comp.views[view].tree.count_input_change(id);
+        let token = self.hold_paint_for_change();
         out.push(EngineEvent::Change {
             view,
             node: id,
@@ -236,11 +249,17 @@ impl Engine {
             marks: self.input_marks(view, id),
             cursor,
             caret,
+            selection,
             source,
+            change,
+            token,
         });
     }
 
     pub(super) fn emit_input_lines(&mut self, out: &mut Vec<EngineEvent>) {
+        if !self.host_visible {
+            return;
+        }
         for view in self.comp.active_views() {
             if !self.comp.views[view].tree.has_line_inputs() {
                 continue;
@@ -257,7 +276,7 @@ impl Engine {
     }
 
     fn push_caret(&mut self, view: usize, id: NodeId, out: &mut Vec<EngineEvent>) {
-        let Some((cursor, caret)) = self.caret_state(view, id) else {
+        let Some((cursor, caret, selection)) = self.caret_state(view, id) else {
             return;
         };
         out.push(EngineEvent::Caret {
@@ -266,10 +285,11 @@ impl Engine {
             key: self.comp.views[view].tree.key_of(id).map(str::to_string),
             cursor,
             caret,
+            selection,
         });
     }
 
-    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect)> {
+    fn caret_state(&mut self, view: usize, id: NodeId) -> Option<(usize, PxRect, Option<std::ops::Range<usize>>)> {
         let fonts = &mut self.fonts;
         let base_px = self.base_px;
         self.comp.views[view].tree.flush_layout(fonts, base_px);
@@ -280,6 +300,7 @@ impl Engine {
         Some((
             cursor,
             geometry.caret_rect(input.text(), input.marks(), cursor, fonts),
+            input.selection(),
         ))
     }
 
@@ -377,12 +398,15 @@ impl Engine {
         let caret = geometry.caret_rect(&text, &marks, cursor, &self.fonts);
         let margin = px * 1.1;
         let current = tree.scroll_state(scroller, crate::scroll::Axis::Y).map_or(0.0, |s| s.target);
-        if let Some(target) = area.target_to_reveal(caret, current, margin)
-            && let Some(state) = self.comp.views[view].tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
+        let max = tree.scroll_max(scroller, crate::scroll::Axis::Y);
+        let tree = &mut self.comp.views[view].tree;
+        if let Some(target) = area.target_to_reveal(caret, current, margin).map(|target| target.clamp(0.0, max))
+            && let Some(state) = tree.scroll_state_mut(scroller, crate::scroll::Axis::Y)
         {
             state.reveal = false;
             state.set_target(target);
             state.position = state.target;
+            tree.invalidate(scroller, Invalidation::Place);
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::tree::Tree;
 const DIVIDER_W: u32 = 6;
 const DIVIDER_GRAB: f32 = 5.0;
 const MIN_PANE: u32 = 160;
+const PENDING_DAMAGE_FOLD_AT: usize = 64;
 
 
 pub struct View {
@@ -14,7 +15,13 @@ pub struct View {
     pub size: (u32, u32),
     pub damage_parts: Vec<Rect>,
     pub scene: crate::scene::Scene,
+    pub zoomed: crate::zoom::Zoomed,
     pub scene_size: (u32, u32),
+    pub shaders: bool,
+    pub shaders_running: bool,
+    // A running shader needs its next frame worked out even when nothing under it changed; the raster decides what
+    // to repaint from what the shader draws.
+    pub shader_pass: bool,
 }
 
 impl View {
@@ -26,12 +33,19 @@ impl View {
             size: window,
             damage_parts: Vec::new(),
             scene: crate::scene::Scene::default(),
+            zoomed: crate::zoom::Zoomed::default(),
             scene_size: (0, 0),
+            shaders: false,
+            shaders_running: false,
+            shader_pass: false,
         }
     }
 
     pub(crate) fn add_damage(&mut self, rect: Rect) {
         self.damage_parts.push(rect);
+        if self.damage_parts.len() > PENDING_DAMAGE_FOLD_AT {
+            self.damage_parts = crate::surfaces::merge_damage(std::mem::take(&mut self.damage_parts));
+        }
     }
 
     fn contains(&self, x: f32) -> bool {
@@ -110,8 +124,12 @@ impl Compositor {
         }
     }
 
-    pub(crate) fn to_local(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
+    pub(crate) fn in_view(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
         (point.0 - self.views[view].origin_x as f32, point.1)
+    }
+
+    pub(crate) fn to_local(&self, view: usize, point: (f32, f32)) -> (f32, f32) {
+        self.views[view].tree.aimed(self.in_view(view, point))
     }
 
     pub(crate) fn divider_x(&self) -> Option<u32> {
@@ -175,5 +193,23 @@ impl Compositor {
 
     pub(crate) fn divider(&self) -> Option<crate::scene::Divider> {
         self.divider_x().map(|x| crate::scene::Divider { x, width: DIVIDER_W, engaged: self.divider_hover || self.divider_drag })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pending_damage_stays_bounded_and_still_covers_every_change() {
+        let mut view = View::new((800, 600));
+        let changes: Vec<Rect> = (0..18_000).map(|i| Rect { x: (i % 40) * 20, y: (i % 30) * 20, w: 8, h: 8 }).collect();
+        for &rect in &changes {
+            view.add_damage(rect);
+        }
+        assert!(view.damage_parts.len() <= PENDING_DAMAGE_FOLD_AT, "{} pending rects", view.damage_parts.len());
+        for rect in changes {
+            assert!(view.damage_parts.iter().any(|part| part.contains(rect)), "{rect:?} was dropped");
+        }
     }
 }

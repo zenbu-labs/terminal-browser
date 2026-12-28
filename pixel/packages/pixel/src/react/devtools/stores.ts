@@ -82,6 +82,7 @@ export interface ProfileSession {
   frames: TimeSpan[];
   counters: CounterSample[];
   marks: TimeSpan[];
+  setup: Record<string, string>;
 }
 
 export interface ProfilerState {

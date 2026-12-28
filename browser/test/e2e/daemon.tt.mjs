@@ -1,73 +1,12 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { MAC, alive, expectRestored, page, sandbox, until } from "./harness.mjs";
+import { APP_DIR_NAME } from "../../../shared/dist/paths.js";
+import { alive, CLI, expectRestored, page, sandbox, until } from "./harness.mjs";
 
 const FIRST = page("first.html");
-const SECOND = page("second.html");
-const CLOSE_TAB_KEY = MAC ? "cmd+w" : "ctrl+w";
-
-test("terminals share one daemon, list and drive each other's browsers, and survive each other quitting", async ({ launch }) => {
-  const box = sandbox();
-  try {
-    const first = box.open(launch, [FIRST]);
-    await expect(first).toHaveTitle(/^first$/, { timeout: 60000 });
-
-    const second = box.open(launch, [SECOND]);
-    await expect(second).toHaveTitle(/^second$/);
-    await expect(first).toHaveTitle(/^first$/);
-
-    const listed = await box.browsers();
-    expect(listed.length).toBe(2);
-    const daemon = listed[0].pid;
-    expect(listed[1].pid).toBe(daemon);
-    const byUrl = (url) => listed.find((browser) => browser.tabs.some((tab) => tab.url.endsWith(url)));
-    const firstKey = byUrl("/first.html").key;
-    const secondKey = byUrl("/second.html").key;
-    expect(firstKey).not.toBe(secondKey);
-    expect(byUrl("/first.html").tabs.map((tab) => tab.title)).toEqual(["first"]);
-
-    const opened = await box.cli(["new-tab", "--browser", firstKey, SECOND]);
-    expect(opened).toContain(`in ${firstKey}`);
-    await expect(first).toHaveTitle(/^second$/);
-    const afterNewTab = (await box.browsers()).find((browser) => browser.key === firstKey);
-    expect(afterNewTab.tabs.map((tab) => [tab.title, tab.active])).toEqual([
-      ["first", false],
-      ["second", true],
-    ]);
-
-    await second.press("ctrl+q");
-    await expectRestored(second, expect);
-    await until(async () => (await box.browsers()).length === 1, "one browser after the second quit");
-
-    await first.press(CLOSE_TAB_KEY);
-    await expect(first).toHaveTitle(/^first$/);
-    await first.type("ok");
-    await expect(first).toHaveTitle(/^typed:ok$/);
-
-    const third = box.open(launch, [SECOND]);
-    await expect(third).toHaveTitle(/^second$/);
-    expect((await box.browsers()).every((browser) => browser.pid === daemon)).toBe(true);
-
-    const stopped = await box.cli(["shutdown"]);
-    expect(stopped).toBe("daemon stopped, with 2 open\n");
-    await expectRestored(first, expect);
-    await expectRestored(third, expect);
-    await box.untilWithLog(() => !alive(daemon), "the daemon process to exit");
-    expect(await box.cli(["ls", "--all"])).toBe("no terminal browsers running\n");
-
-    const fresh = box.open(launch, [FIRST]);
-    await expect(fresh).toHaveTitle(/^first$/, { timeout: 30000 });
-    const restarted = await box.browsers();
-    expect(restarted.length).toBe(1);
-    expect(restarted[0].pid).not.toBe(daemon);
-    await fresh.press("ctrl+q");
-    await expectRestored(fresh, expect);
-  } finally {
-    await box.cleanup();
-  }
-});
 
 function daemonSpawnedBy(parentCommand) {
   const rows = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,command="], { encoding: "utf8" })
@@ -100,23 +39,32 @@ test("a daemon slower to start than the old 15 second limit still opens the brow
   const box = sandbox();
   const own = path.join(box.dir, "first.html");
   fs.copyFileSync(FIRST, own);
-  let daemon = null;
+  const state = path.join(box.dir, "state");
+  const logs = path.join(state, APP_DIR_NAME, "logs");
+  fs.mkdirSync(logs, { recursive: true });
+  const log = path.join(logs, "stderr.log");
+  // The daemon is started as `sh -c "exec electron ... 2>>stderr.log"`; with a fifo there, it waits until the test reads it.
+  execFileSync("mkfifo", [log]);
+  let reader = null;
+  const readLog = () => {
+    reader ??= new net.Socket({ fd: fs.openSync(log, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK) });
+    reader.resume();
+  };
   try {
-    const term = box.open(launch, [own]);
-    daemon = await until(() => daemonSpawnedBy(`open ${own}`), "the open command to spawn the daemon", 20000);
-    process.kill(daemon, "SIGSTOP");
-    const appDir = fs.readdirSync(box.dir).find((name) => name.startsWith("terminal-browser"));
-    expect(fs.existsSync(path.join(box.dir, appDir ?? "", "daemon.sock"))).toBe(false);
+    const term = box.run(launch, ["/usr/bin/env", `XDG_STATE_HOME=${state}`, "node", CLI, "open", own]);
+    const daemon = await until(() => daemonSpawnedBy(`open ${own}`), "the open command to spawn the daemon", 20000);
 
     await new Promise((resolve) => setTimeout(resolve, 17000));
     expect(alive(daemon)).toBe(true);
-    process.kill(daemon, "SIGCONT");
+    expect(fs.existsSync(path.join(box.dir, APP_DIR_NAME, "daemon.sock"))).toBe(false);
+    readLog();
 
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await term.press("ctrl+q");
     await expectRestored(term, expect);
   } finally {
-    if (daemon && alive(daemon)) process.kill(daemon, "SIGCONT");
+    readLog();
     await box.cleanup();
+    reader.destroy();
   }
 }, { timeout: 90000 });

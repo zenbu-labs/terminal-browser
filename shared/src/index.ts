@@ -5,13 +5,14 @@ export {
   RESUME_DIR,
   FAVICONS_DIR,
   INSTANCES_DIR,
-  AGENT_SOCKETS_DIR,
+  SOCKETS_DIR,
   agentBrowserSession,
   DAEMON_SOCKET,
   DB_FILE,
   CONFIG_DIR,
   SETTINGS_FILE,
   SHORTCUTS_FILE,
+  ensureSocketsDir,
   ensureDataDir,
 } from "./paths";
 export { openStore, store } from "./client";
@@ -31,6 +32,7 @@ export {
   setLastSeenVersion,
 } from "./app-state";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
+export { splitLineAnchor } from "./line-anchor";
 export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
 export type { LatestRelease } from "./release";
 export * from "./config/commands";

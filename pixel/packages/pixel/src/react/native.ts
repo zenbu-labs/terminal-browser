@@ -18,6 +18,8 @@ export interface SurfaceShm {
 export interface NativeEngine {
   info(): string;
   applyOps(ops: string): void;
+  measure?(ops: string, view: number, ids: number[]): { layout: string; moved: boolean } | null;
+  renderNode?(view: number, id: number): Buffer | null;
   updateSurface(
     id: number,
     bgra: Buffer,
@@ -51,6 +53,8 @@ export interface NativeEngine {
   captureFrame(captureId: number, index: number): Buffer;
   releaseCapture(captureId: number): void;
   setKeyEventTypes(enabled: boolean): void;
+  setFocusClick(enabled: boolean): void;
+  setUnfocusedHover(enabled: boolean): void;
   start(callback: (err: unknown, event: string) => void): void;
   stop(): void;
 }
@@ -72,8 +76,10 @@ export interface EngineInfo {
   cellWidth: number;
   cellHeight: number;
   basePx: number;
+  displayScale: number;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";
+  terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";
   kittyKeyboard: boolean;
   hosted: boolean;
   colors: TerminalColors;
@@ -101,6 +107,28 @@ export interface TerminalStream {
   heightPx?: number;
 }
 
+export type TrackpadHelper =
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to a trackpad helper that another app already serves at this socket path.
+       * This app never starts a helper and never serves trackpad input to other apps.
+       * If nothing answers, scrolling falls back to plain wheel ticks.
+       */
+      join: string;
+      joinOrHost?: never;
+    }
+  | {
+      // fixme: placeholder copy
+      /**
+       * Connect to the trackpad helper at this socket path, or start one there if nothing answers.
+       * Other apps run by the same user that use this path will receive the trackpad input
+       * from the helper this app starts, even after this app quits, until the last of them disconnects.
+       */
+      joinOrHost: string;
+      join?: never;
+    };
+
 export interface HighlightSpan {
   start: number;
   end: number;
@@ -118,9 +146,16 @@ export interface MarkdownSpan {
   incompleteLink: boolean;
 }
 
+export interface MarkdownImage {
+  src: string;
+  alt: string;
+  at: number;
+}
+
 export interface MarkdownCell {
   text: string;
   spans: MarkdownSpan[];
+  images: MarkdownImage[];
 }
 
 export interface MarkdownRow {
@@ -167,6 +202,7 @@ export function createNativeEngine(
   sessionEnv?: NodeJS.ProcessEnv,
   host?: HostOptions,
   stream?: TerminalStream,
+  trackpadHelper?: TrackpadHelper,
 ): NativeEngine {
   const env = sessionEnv
     ? Object.fromEntries(
@@ -175,7 +211,7 @@ export function createNativeEngine(
         ),
       )
     : undefined;
-  const pixelEngine = new (requireBinding().PixelEngine)(tty, wrapper, env, host, stream);
+  const pixelEngine = new (requireBinding().PixelEngine)(tty, wrapper, env, host, stream, trackpadHelper);
 
   return pixelEngine
 }

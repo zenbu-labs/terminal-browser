@@ -111,6 +111,12 @@ const GLOSSARY = {
     "'cpu.frame_thread_us' / 'cpu.frame_process_us' = CPU time the engine thread / the whole " +
     "process burned during that frame (spans record wall time on one thread and miss worker " +
     "threads and kernel time); 'cpu.convert_thread_us' = the same for one surface compare.",
+  // fixme: placeholder copy
+  setup_note:
+    "meta.setup = how the engine delivered frames to the terminal when the profile stopped: " +
+    "'frames.transport' (inline, shared, file or host), 'frames.present' (full, patched or " +
+    "animation), 'frames.hosted' (whether a host app drew the frames) and " +
+    "'terminal.identity' (the terminal the engine detected).",
   cpuThrottle_note:
     "meta.cpuThrottle > 1 means the engine and JS threads were duty-cycle suspended to " +
     "simulate a CPU that many times slower; durations are inflated accordingly. Throttle " +
@@ -206,6 +212,7 @@ export function exportProfile(): string | null {
       exportedAt: new Date().toISOString(),
       startEpochMs: round(session.start),
       cpuThrottle: devtoolsStore.get().cpuRate,
+      setup: session.setup,
       // A daemon can outlive many rebuilds, so every export says which process
       // produced it and when that process started.
       pid: process.pid,

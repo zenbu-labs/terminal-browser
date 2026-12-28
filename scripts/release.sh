@@ -47,6 +47,8 @@ cp "$AGENT_BROWSER_BIN" "$STAGE/agent-browser/bin/agent-browser"
 
 "$ROOT/scripts/bundle.sh" "$ROOT/cli/src/main.ts" "$STAGE/cli/dist/main.js"
 "$ROOT/scripts/bundle.sh" "$ROOT/browser/src/main.tsx" "$STAGE/browser/dist/main.js"
+"$ROOT/scripts/bundle.sh" "$ROOT/browser/src/pages/highlight-worker.ts" "$STAGE/browser/dist/highlight-worker.js"
+rm "$STAGE/browser/dist/highlight-worker.js.map"
 
 cp "$ROOT/scripts/apparmor.sh" "$STAGE/scripts/apparmor.sh"
 
@@ -75,7 +77,7 @@ FRAMEWORK_BINARY="$ELECTRON_DIST/Electron.app/Contents/Frameworks/Electron Frame
 if [ -n "$DARWIN_ARCH" ] && [ -e "$FRAMEWORK_BINARY" ] && [ ! -L "$FRAMEWORK_BINARY" ]; then
   echo "electron bundle lost its symlinks; re-extracting" >&2
   rm -rf "$ELECTRON_DIST"
-  node "$(dirname "$ELECTRON_DIST")/../scripts/postinstall.mjs"
+  node "$(dirname "$ELECTRON_DIST")/../scripts/download-engine.mjs"
   if [ ! -L "$FRAMEWORK_BINARY" ]; then
     echo "refusing to build: electron framework is still not a proper bundle after re-extraction" >&2
     exit 1
@@ -85,7 +87,7 @@ if [ -n "$DARWIN_ARCH" ]; then
   APP="$STAGE/electron/terminal-browser.app"
   "$ROOT/scripts/brand-app.sh" "$ELECTRON_DIST/Electron.app" "$APP" dev.zenbu.terminal-browser
   ELECTRON_EXE="electron/terminal-browser.app/Contents/MacOS/terminal-browser"
-  NATIVE_SCROLL='export NATIVE_SCROLL_HELPER="${NATIVE_SCROLL_HELPER:-$ROOT/bin/native-scroll-helper}"'
+  NATIVE_SCROLL='export NATIVE_SCROLL_HELPER="$ROOT/bin/native-scroll-helper"'
   FUSE_TARGET="$APP"
 else
   cp -a "$ELECTRON_DIST/." "$STAGE/electron/"
@@ -105,6 +107,20 @@ NO_COLOR=1 "$FUSES" read --app "$FUSE_TARGET" | sed $'s/\x1b\[[0-9;]*m//g' | tee
 grep -q "EnableCookieEncryption is Enabled" "$OUT/fuses.txt"
 grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
 
+CLI_RUNTIME="export ELECTRON_RUN_AS_NODE=1"
+STAY_UNDER_ROOT_PARENT="if [ \"\$(ps -o uid= -p \"\$PPID\" | tr -d ' ')\" = 0 ]; then
+  \"\$ROOT/$ELECTRON_EXE\" \"\$ROOT/cli/dist/main.js\" \"\$@\"
+  exit \$?
+fi"
+if [[ "$TARGET" == linux-* ]]; then
+  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "node-$TARGET@26.12.0")
+  cp "$TOOLS/node_modules/node-$TARGET/bin/node" "$STAGE/bin/node"
+  cp "$TOOLS/node_modules/node-$TARGET/LICENSE" "$STAGE/bin/node.LICENSE"
+  ELECTRON_EXE="bin/node"
+  CLI_RUNTIME=""
+  STAY_UNDER_ROOT_PARENT=""
+fi
+
 cat > "$STAGE/bin/terminal-browser" <<EOF
 #!/bin/sh
 case "\$0" in
@@ -121,8 +137,9 @@ while [ -L "\$SELF" ]; do
 done
 ROOT="\$(CDPATH= cd -- "\$(dirname -- "\$SELF")/.." && pwd -P)"
 export TERMINAL_BROWSER_DIST_ROOT="\$ROOT"
-export ELECTRON_RUN_AS_NODE=1
+$CLI_RUNTIME
 $NATIVE_SCROLL
+$STAY_UNDER_ROOT_PARENT
 exec "\$ROOT/$ELECTRON_EXE" "\$ROOT/cli/dist/main.js" "\$@"
 EOF
 chmod +x "$STAGE/bin/terminal-browser"

@@ -17,7 +17,7 @@ fn host() -> HostColors {
 }
 
 fn fonts() -> FontRegistry {
-    let face = |bytes: &[u8]| pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -96,6 +96,31 @@ fn thin_rules_become_line_glyphs() {
     let spacer = Desc { style: Style { height: Dimension::Px(20.0), ..Style::default() }, ..Desc::default() };
     show(&mut engine, column(vec![spacer, rule]));
     assert_eq!(handle.snapshot(), "\n──────\n\n", "a 1px rule takes its own row and draws a line across it");
+}
+
+#[test]
+fn a_copy_blended_box_hides_the_text_under_it() {
+    let cover = |blend: pixel_core::BlendMode| Desc {
+        style: Style {
+            position: pixel_core::Position::Absolute,
+            inset: pixel_core::Inset { top: Some(pixel_core::InsetValue::Px(0.0)), left: Some(pixel_core::InsetValue::Px(0.0)), ..Default::default() },
+            width: Dimension::Px(80.0),
+            height: Dimension::Px(20.0),
+            background: Some(Paint::Solid([60, 60, 60, 100])),
+            background_blend: blend,
+            ..Style::default()
+        },
+        ..Desc::default()
+    };
+    let (mut engine, handle) = engine(8, 2, ColorTier::TrueColor);
+    show(&mut engine, column(vec![text("under"), text("beside"), cover(pixel_core::BlendMode::SourceOver)]));
+    assert_eq!(handle.snapshot(), "under\nbeside\n", "a translucent fill keeps the text under it");
+    show(&mut engine, column(vec![text("under"), text("beside"), cover(pixel_core::BlendMode::Source)]));
+    assert_eq!(handle.snapshot(), "\nbeside\n");
+    let mut fade = cover(pixel_core::BlendMode::Source);
+    fade.style.background = Some(Paint::Gradient(pixel_core::LinearGradient { from: (0.0, 0.0), to: (1.0, 0.0), stops: vec![(0.0, [60, 60, 60, 100]), (1.0, [60, 60, 60, 0])] }));
+    show(&mut engine, column(vec![text("under"), text("beside"), fade]));
+    assert_eq!(handle.snapshot(), "\nbeside\n", "a gradient hides the text even where it fades to nothing");
 }
 
 #[test]
@@ -216,7 +241,7 @@ fn wheel_scrolling_a_list_lets_the_terminal_move_its_rows() {
         y: 30,
     }));
     settle(&mut engine);
-    let shown: Vec<String> = handle.snapshot().lines().map(|l| l.trim_end_matches([' ', '▐']).to_string()).collect();
+    let shown: Vec<String> = handle.snapshot().lines().map(|l| l.trim_end().to_string()).collect();
     let expected: Vec<String> = ["title".to_string()].into_iter().chain((3..9).map(line)).chain(["footer".to_string()]).collect();
     assert_eq!(shown[..8], expected[..]);
     let text = String::from_utf8_lossy(&handle.frames()[before..].concat()).into_owned();
@@ -227,6 +252,65 @@ fn wheel_scrolling_a_list_lets_the_terminal_move_its_rows() {
     for uncovered in 6..9 {
         assert!(text.contains(&line(uncovered)), "uncovered row {uncovered} is written: {text:?}");
     }
+}
+
+fn scrolled_list(tier: ColorTier) -> (String, String) {
+    scrolled(tier, None)
+}
+
+fn scrolled(tier: ColorTier, border: Option<Border>) -> (String, String) {
+    let (mut engine, handle) = engine(12, 6, tier);
+    let list = Desc {
+        key: Some("list".into()),
+        style: Style {
+            width: Dimension::Px(120.0),
+            height: Dimension::Px(120.0),
+            overflow: pixel_core::Overflow::Scroll,
+            flex_direction: FlexDirection::Column,
+            border,
+            ..Style::default()
+        },
+        children: (0..12).map(|i| text(&format!("row {i}"))).collect(),
+        ..Desc::default()
+    };
+    show(&mut engine, list);
+    let before = handle.frames().len();
+    handle.send(Event::Mouse(pixel_core::Mouse {
+        kind: pixel_core::MouseKind::ScrollDown,
+        button: pixel_core::MouseButton::Middle,
+        mods: pixel_core::Mods::default(),
+        x: 15,
+        y: 30,
+    }));
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(16));
+        settle(&mut engine);
+    }
+    (handle.snapshot(), String::from_utf8_lossy(&handle.frames()[before..].concat()).into_owned())
+}
+
+#[test]
+fn a_scrollbar_fills_its_cells_so_no_gap_shows_between_rows() {
+    let (shown, written) = scrolled_list(ColorTier::TrueColor);
+    assert!(!shown.contains('▐'), "{shown}");
+    let background = |[r, g, b, _]: Color| format!("48;2;{r};{g};{b}");
+    assert!(written.split("48;2;").skip(1).any(|rest| !format!("48;2;{rest}").starts_with(&background(BG))), "{written:?}");
+}
+
+#[test]
+fn a_scrollbar_with_few_colors_is_drawn_with_a_glyph() {
+    for tier in [ColorTier::Mono, ColorTier::Ansi16] {
+        let (shown, _) = scrolled_list(tier);
+        assert!(shown.contains('▐'), "{shown}");
+    }
+}
+
+#[test]
+fn a_scrollbar_leaves_the_border_of_its_list_whole() {
+    let (shown, _) = scrolled(ColorTier::TrueColor, Some(Border::hairline(FG)));
+    let rows: Vec<&str> = shown.lines().collect();
+    assert!(!shown.contains("row 0"), "the list scrolled: {shown}");
+    assert!(rows[1..5].iter().all(|row| row.starts_with('│') && row.ends_with('│')), "{shown}");
 }
 
 #[test]
@@ -352,4 +436,44 @@ fn a_drag_released_past_the_left_edge_ends_there() {
     handle.send(mouse(MouseKind::Move, MouseButton::Left, 30));
     handle.send(mouse(MouseKind::Cancel, MouseButton::Left, 30));
     assert_eq!(drags(&mut engine), vec![(DragPhase::Start, 5.0), (DragPhase::Move, 30.0), (DragPhase::End, 30.0)]);
+}
+
+#[test]
+fn a_link_drag_only_text_drags_from_its_links_and_selects_elsewhere() {
+    let (mut engine, handle) = engine(20, 2, ColorTier::TrueColor);
+    show(&mut engine, column(vec![]));
+    let tree = &mut engine.comp.views[0].tree;
+    let line = tree.create(pixel_core::Props {
+        key: Some("line".into()),
+        text: Some("go to link now".into()),
+        links: vec![pixel_core::TextLink { start: 6, end: 10, target: "https://example.com".into() }],
+        drag_events: true,
+        link_drag_only: true,
+        ..pixel_core::Props::default()
+    });
+    let root = tree.root();
+    tree.append(root, line);
+    settle(&mut engine);
+    let mouse = |kind, x| Event::Mouse(pixel_core::Mouse { kind, button: pixel_core::MouseButton::Left, mods: Default::default(), x, y: 5 });
+    let drags = |engine: &mut Engine| -> Vec<(pixel_core::DragPhase, Option<usize>)> {
+        (0..4)
+            .flat_map(|_| engine.pump(Some(Duration::ZERO)).unwrap())
+            .filter_map(|event| match event {
+                pixel_core::EngineEvent::Drag { phase, offset, .. } => Some((phase, offset)),
+                _ => None,
+            })
+            .collect()
+    };
+    use pixel_core::{DragPhase, MouseKind};
+
+    handle.send(mouse(MouseKind::Down, 65));
+    handle.send(mouse(MouseKind::Move, 120));
+    handle.send(mouse(MouseKind::Up, 120));
+    assert_eq!(drags(&mut engine), vec![(DragPhase::Start, Some(6)), (DragPhase::Move, None), (DragPhase::End, None)]);
+
+    handle.send(mouse(MouseKind::Down, 15));
+    handle.send(mouse(MouseKind::Move, 120));
+    handle.send(mouse(MouseKind::Up, 120));
+    assert_eq!(drags(&mut engine), vec![]);
+    assert!(engine.comp.views[0].tree.doc_selection().is_some_and(|selection| !selection.is_collapsed()));
 }

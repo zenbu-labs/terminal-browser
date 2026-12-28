@@ -2,7 +2,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub type Face = ttf_parser::Face<'static>;
+use skrifa::raw::{FileRef, TableProvider};
+use skrifa::string::StringId;
+use skrifa::MetadataProvider;
+
+use crate::face::FontFace;
 
 #[derive(Clone)]
 enum FaceIn {
@@ -15,13 +19,13 @@ enum FaceIn {
 #[derive(Default)]
 struct Store {
     files: HashMap<PathBuf, Option<&'static [u8]>>,
-    faces: HashMap<(PathBuf, u32), &'static Face>,
-    by_char: HashMap<char, Option<&'static Face>>,
+    faces: HashMap<(PathBuf, u32), &'static FontFace>,
+    by_char: HashMap<char, Option<&'static FontFace>>,
 }
 
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
-pub fn face_for(ch: char) -> Option<&'static Face> {
+pub fn face_for(ch: char) -> Option<&'static FontFace> {
     let mut guard = STORE.lock().unwrap();
     let store = guard.get_or_insert_with(Store::default);
     if let Some(found) = store.by_char.get(&ch) {
@@ -29,21 +33,24 @@ pub fn face_for(ch: char) -> Option<&'static Face> {
     }
     let found = candidates(ch)
         .filter_map(|(path, which)| store.load(&path, which, ch))
-        .find(|face| face.glyph_index(ch).is_some() && drawable(face));
+        .find(|face| face.glyph_index(ch) != 0 && drawable(face));
     store.by_char.insert(ch, found);
     found
 }
 
 impl Store {
-    fn load(&mut self, path: &Path, which: FaceIn, ch: char) -> Option<&'static Face> {
+    fn load(&mut self, path: &Path, which: FaceIn, ch: char) -> Option<&'static FontFace> {
         let data = *self
             .files
             .entry(path.to_path_buf())
             .or_insert_with(|| map_file(path))
             .as_ref()?;
-        let count = ttf_parser::fonts_in_collection(data).unwrap_or(1);
-        let face_where = |test: &dyn Fn(&Face) -> bool| {
-            (0..count).find(|&i| ttf_parser::Face::parse(data, i).is_ok_and(|face| test(&face)))
+        let count = match FileRef::new(data).ok()? {
+            FileRef::Collection(fonts) => fonts.len(),
+            FileRef::Font(_) => 1,
+        };
+        let face_where = |test: &dyn Fn(&FontFace) -> bool| {
+            (0..count).find(|&i| FontFace::parse_at(data, i).is_ok_and(|face| test(&face)))
         };
         let index = match which {
             FaceIn::Index(index) => index,
@@ -52,35 +59,25 @@ impl Store {
             // the file is called, so take the first face that has the character instead.
             FaceIn::PostScriptName(name) => {
                 face_where(&|face| postscript_name(face).as_deref() == Some(name.as_str()))
-                    .or_else(|| face_where(&|face| face.glyph_index(ch).is_some()))?
+                    .or_else(|| face_where(&|face| face.glyph_index(ch) != 0))?
             }
         };
         if let Some(face) = self.faces.get(&(path.to_path_buf(), index)) {
             return Some(face);
         }
-        let face: &'static Face = Box::leak(Box::new(ttf_parser::Face::parse(data, index).ok()?));
+        let face: &'static FontFace = Box::leak(Box::new(FontFace::parse_at(data, index).ok()?));
         self.faces.insert((path.to_path_buf(), index), face);
         Some(face)
     }
 }
 
-fn drawable(face: &Face) -> bool {
-    let tables = face.tables();
-    tables.glyf.is_some()
-        || tables.cff.is_some()
-        || tables.cff2.is_some()
-        || tables.sbix.is_some()
-        || tables.cbdt.is_some()
+fn drawable(face: &FontFace) -> bool {
+    let font = face.font();
+    font.glyf().is_ok() || font.cff().is_ok() || font.cff2().is_ok() || font.sbix().is_ok() || font.cbdt().is_ok()
 }
 
-fn postscript_name(face: &Face) -> Option<String> {
-    face.names()
-        .into_iter()
-        .filter(|name| name.name_id == ttf_parser::name_id::POST_SCRIPT_NAME)
-        .find_map(|name| {
-            name.to_string()
-                .or_else(|| String::from_utf8(name.name.to_vec()).ok())
-        })
+fn postscript_name(face: &FontFace) -> Option<String> {
+    face.font().localized_strings(StringId::POSTSCRIPT_NAME).english_or_first().map(|name| name.to_string())
 }
 
 // Font files stay mapped for the life of the process; the system shares their pages
@@ -109,9 +106,7 @@ fn map_file(path: &Path) -> Option<&'static [u8]> {
 }
 
 pub fn advance(ch: char, px: f32) -> Option<f32> {
-    let face = face_for(ch)?;
-    let id = face.glyph_index(ch)?;
-    Some(f32::from(face.glyph_hor_advance(id).unwrap_or(0)) * px / f32::from(face.units_per_em()))
+    Some(face_for(ch)?.advance(ch, px, px))
 }
 
 #[cfg(target_os = "macos")]

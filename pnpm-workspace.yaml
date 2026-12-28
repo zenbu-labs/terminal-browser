@@ -7,6 +7,7 @@ packages:
   - pixel/packages/*
   - pixel/packages/create-pixel/template
   - pixel/packages/native/*
+  - pixel/bench
   - pixel/examples/*
 linkWorkspacePackages: true
 onlyBuiltDependencies:

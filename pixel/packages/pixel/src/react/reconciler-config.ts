@@ -1,21 +1,26 @@
+import { createContext } from "react";
 import Reconciler from "react-reconciler";
-import { DefaultEventPriority } from "react-reconciler/constants";
+import { DefaultEventPriority, NoEventPriority } from "react-reconciler/constants";
 
-import { createNativeEngine, HostOptions, NativeEngine } from "./native";
+import { createNativeEngine, HostOptions, NativeEngine, type TrackpadHelper } from "./native";
 import { Color, parseColor, serializeStyle, Style } from "./styles";
+import { serializeShader, type ShaderUse } from "./shader";
 import { Surface, surfaceId } from "./surface";
 import { cancelKeys, isCancelable, PropagatingEvent } from "./events";
 
 export const APP_VIEW = 0;
+const MEASURE_PASSES = 4;
 export const DEVTOOLS_VIEW = 1;
 
 export interface ClickEvent extends PropagatingEvent {
   x: number;
   y: number;
   offset?: number;
+  character?: number;
 }
 
 export interface ContextMenuEvent extends PropagatingEvent {
+  offset?: number;
   x: number;
   y: number;
 }
@@ -25,9 +30,11 @@ export interface ScrollEvent {
   max: number;
   offsetX: number;
   maxX: number;
+  following: boolean;
 }
 
 export type ScrollAxis = "x" | "y";
+export type ScrollAlign = "start" | "nearest";
 
 export interface EventMods {
   shift: boolean;
@@ -62,12 +69,14 @@ export interface DragEvent extends PropagatingEvent {
   phase: "start" | "move" | "end";
   x: number;
   y: number;
+  offset?: number;
   mods: EventMods;
 }
 
 export interface MouseMoveEvent extends PropagatingEvent {
   x: number;
   y: number;
+  offset?: number;
 }
 
 export interface MouseDownEvent extends PropagatingEvent {
@@ -88,6 +97,15 @@ export interface SelectionPart {
   key: string;
   start: number;
   end: number;
+}
+
+export interface CopyPart extends SelectionPart {
+  rects: { x: number; y: number; w: number; h: number }[];
+}
+
+export interface CopyEvent extends PropagatingEvent {
+  text: string;
+  parts: CopyPart[];
 }
 
 export interface ContainerSelection {
@@ -124,11 +142,14 @@ export interface BoxProps extends PointerHandlers {
   style?: Style;
   id?: string;
   hidden?: boolean;
+  shader?: ShaderUse;
+  onShaderEnd?: (id: string) => void;
   onClickOutside?: (event: ClickEvent) => void;
   modal?: boolean;
   onScroll?: (event: ScrollEvent) => void;
   onStick?: (stuck: boolean) => void;
   onSelection?: (selection: ContainerSelection) => void;
+  onCopy?: (event: CopyEvent) => void;
   contentHeight?: number;
   surface?: Surface;
   children?: React.ReactNode;
@@ -139,6 +160,7 @@ export interface ShapeStroke {
   color: Color;
   cap?: "butt" | "round" | "square";
   join?: "miter" | "round" | "bevel";
+  dash?: number[];
 }
 
 export interface PathProps extends PointerHandlers {
@@ -146,7 +168,8 @@ export interface PathProps extends PointerHandlers {
   id?: string;
   hidden?: boolean;
   d: string;
-  stroke: ShapeStroke;
+  stroke?: ShapeStroke;
+  fill?: Color;
   viewBox?: number;
   glyph?: string;
 }
@@ -154,18 +177,22 @@ export interface PathProps extends PointerHandlers {
 export interface TextSpan {
   start: number;
   end: number;
-  color: Color;
+  color?: Color;
   background?: Color;
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
   strikethrough?: boolean;
   link?: string;
+  shader?: ShaderUse;
 }
 
 export interface TextProps extends PointerHandlers {
+  linkMenuOnly?: boolean;
+  linkDragOnly?: boolean;
   style?: Style;
   id?: string;
+  onShaderEnd?: (id: string) => void;
   spans?: TextSpan[];
   children?: React.ReactNode;
 }
@@ -209,6 +236,7 @@ export interface CaretInfo {
   y: number;
   w: number;
   h: number;
+  selection: { start: number; end: number } | null;
 }
 
 export interface InputLine {
@@ -233,6 +261,7 @@ export interface InputGutter {
 export interface InputProps extends PointerHandlers {
   style?: Style;
   id?: string;
+  onShaderEnd?: (id: string) => void;
   defaultValue?: string;
   value?: string;
   defaultMarks?: MarkRef[];
@@ -253,6 +282,8 @@ export interface InputProps extends PointerHandlers {
 }
 
 export interface MarkedTextProps {
+  linkMenuOnly?: boolean;
+  linkDragOnly?: boolean;
   style?: Style;
   id?: string;
   text: string;
@@ -315,18 +346,25 @@ export interface FlushSample {
   ops: number;
   start: number;
   dur: number;
+  measured: boolean;
 }
 
 export class Bridge {
   engine: NativeEngine;
   propsById: Array<Map<number, AnyProps>> = [new Map(), new Map()];
+  seenChanges: Array<Map<number, number>> = [new Map(), new Map()];
   containers: Array<Container | null> = [null, null];
   onFlush: ((sample: FlushSample) => void) | null = null;
   onTreeMutation: ((view: number) => void) | null = null;
   afterCommit: ((view: number) => void) | null = null;
+  layoutIds: () => number[] = () => [];
+  onMeasured: ((layout: string) => void) | null = null;
   private queues: Op[][] = [[], []];
   private nextId = 1;
   private seq = 0;
+  private measureWaiters: Array<() => void> = [];
+  private measurePasses = 0;
+  private committedSinceMeasure = false;
 
   constructor(engine: NativeEngine) {
     this.engine = engine;
@@ -341,27 +379,67 @@ export class Bridge {
     this.queues[view].push(op);
   }
 
+  measureBeforePaint(done: () => void) {
+    this.measureWaiters.push(done);
+  }
+
+  renderNode(view: number, id: number): Buffer | null {
+    this.flush();
+    return this.engine.renderNode?.(view, id) ?? null;
+  }
+
+  wantsMeasure(): boolean {
+    const settling = this.measurePasses > 0 && this.committedSinceMeasure;
+    return this.engine.measure != null && (this.measureWaiters.length > 0 || settling);
+  }
+
+  commit(view: number) {
+    if (view === APP_VIEW) this.committedSinceMeasure = true;
+    if (this.afterCommit) this.afterCommit(view);
+    else this.flush();
+  }
+
   flush() {
+    const measuring = this.wantsMeasure();
+    const waiters = this.measureWaiters.splice(0);
     for (let view = 0; view < this.queues.length; view++) {
       const ops = this.queues[view];
-      if (ops.length === 0) continue;
+      const app = view === APP_VIEW;
+      if (ops.length === 0 && !(app && measuring)) continue;
       this.queues[view] = [];
       const seq = ++this.seq;
       const payload = JSON.stringify({ view, seq, ops });
       const start = performance.timeOrigin + performance.now();
-      this.engine.applyOps(payload);
+      if (app && measuring) this.measure(payload);
+      else this.engine.applyOps(payload);
       if (this.onFlush) {
         const dur = performance.timeOrigin + performance.now() - start;
-        this.onFlush({ seq, view, ops: ops.length, start, dur });
+        this.onFlush({ seq, view, ops: ops.length, start, dur, measured: app && measuring });
       }
     }
+    if (measuring) for (const done of waiters) done();
+  }
+
+  private measure(payload: string) {
+    this.committedSinceMeasure = false;
+    const ids = this.layoutIds();
+    const measured = this.engine.measure!(payload, APP_VIEW, ids);
+    if (measured == null) return this.stopMeasuring([{ op: "queryLayout", ids }]);
+    this.onMeasured?.(measured.layout);
+    this.measurePasses = measured.moved ? this.measurePasses + 1 : 0;
+    if (this.measurePasses >= MEASURE_PASSES) this.stopMeasuring([]);
+  }
+
+  private stopMeasuring(ops: Op[]) {
+    this.measurePasses = 0;
+    this.engine.applyOps(JSON.stringify({ view: APP_VIEW, seq: ++this.seq, ops: [...ops, { op: "releasePaint" }] }));
   }
 }
 
 let defaultBridge: Bridge | null = null;
 
-export function getBridge(wrapper?: string): Bridge {
-  if (!defaultBridge) defaultBridge = new Bridge(createNativeEngine(undefined, wrapper));
+export function getBridge(wrapper?: string, trackpadHelper?: TrackpadHelper): Bridge {
+  if (!defaultBridge) defaultBridge = new Bridge(createNativeEngine(undefined, wrapper, undefined, undefined, undefined, trackpadHelper));
   return defaultBridge;
 }
 
@@ -422,6 +500,8 @@ function serializeProps(
     hoverEvents: !!(props.onMouseEnter || props.onMouseLeave),
     outsideClickEvents: !!props.onClickOutside,
     contextMenuEvents: listens(props, "onContextMenu"),
+    linkMenuOnly: "linkMenuOnly" in props && props.linkMenuOnly,
+    linkDragOnly: "linkDragOnly" in props && props.linkDragOnly,
     modal: !!props.modal,
     dragEvents: listens(props, "onDrag"),
     selectionEvents: !!props.onSelection,
@@ -436,10 +516,10 @@ function serializeProps(
     surface: props.surface ? surfaceId(props.surface) : undefined,
   };
   if ((type === "text" || type === "input" || type === "marked-text") && props.spans?.length) {
-    base.spans = props.spans.map((s) => ({
+    base.spans = props.spans.filter((s) => s.color != null).map((s) => ({
       start: s.start,
       end: s.end,
-      color: parseColor(s.color),
+      color: parseColor(s.color!),
       background: s.background && parseColor(s.background),
       bold: s.bold,
       italic: s.italic,
@@ -447,17 +527,22 @@ function serializeProps(
       strikethrough: s.strikethrough,
       link: s.link,
     }));
+    const shaded = props.spans.filter((s) => s.shader);
+    if (shaded.length) base.shaders = shaded.map((s) => ({ start: s.start, end: s.end, ...serializeShader(s.shader!) }));
   }
-  if (type === "shape-path" && props.stroke) {
+  if (type === "box" && props.shader) base.shader = serializeShader(props.shader);
+  if (type === "shape-path" && (props.stroke || props.fill)) {
     base.shape = {
       d: props.d ?? "",
       viewBox: props.viewBox,
       glyph: props.glyph,
-      stroke: {
+      fill: props.fill && parseColor(props.fill),
+      stroke: props.stroke && {
         width: props.stroke.width,
         color: parseColor(props.stroke.color),
         cap: props.stroke.cap,
         join: props.stroke.join,
+        dash: props.stroke.dash,
       },
     };
   }
@@ -504,6 +589,8 @@ function pushPropsIfChanged(
   instance: Instance,
   serialized: Record<string, unknown>
 ): boolean {
+  const input = serialized.input as { value?: string; seenChange?: number } | undefined;
+  if (input?.value !== undefined) input.seenChange = instance.bridge.seenChanges[instance.view].get(instance.id) ?? 0;
   const json = JSON.stringify(serialized);
   if (json === instance.lastSent) return false;
   instance.lastSent = json;
@@ -575,7 +662,14 @@ function remove(child: Instance) {
 
 const CONTAINER_NODE_ID = 0;
 
+let currentUpdatePriority: number = NoEventPriority;
+
+type HostContext = Record<string, never>;
+const HOST_CONTEXT: HostContext = {};
+
 const hostConfig = {
+  rendererPackageName: "pixel-react",
+  rendererVersion: "19.2.0",
   supportsMutation: true,
   supportsPersistence: false,
   supportsHydration: false,
@@ -617,20 +711,11 @@ const hostConfig = {
     return false;
   },
 
-  prepareUpdate(
-    _instance: Instance,
-    _type: string,
-    _oldProps: AnyProps,
-    newProps: AnyProps
-  ): AnyProps {
-    return newProps;
-  },
-
   commitUpdate(
     instance: Instance,
-    newProps: AnyProps,
     _type: string,
-    oldProps: AnyProps
+    oldProps: AnyProps,
+    newProps: AnyProps
   ) {
     const b = instance.bridge;
     const prevProps = instance.props;
@@ -680,6 +765,7 @@ const hostConfig = {
   detachDeletedInstance(instance: Instance) {
     const b = instance.bridge;
     b.propsById[instance.view].delete(instance.id);
+    b.seenChanges[instance.view].delete(instance.id);
     b.push(instance.view, { op: "forget", id: instance.id });
   },
 
@@ -707,11 +793,11 @@ const hostConfig = {
   resetTextContent() {},
   commitMount() {},
 
-  getRootHostContext(): null {
-    return null;
+  getRootHostContext(): HostContext {
+    return HOST_CONTEXT;
   },
 
-  getChildHostContext(parentContext: null): null {
+  getChildHostContext(parentContext: HostContext): HostContext {
     return parentContext;
   },
 
@@ -741,9 +827,9 @@ const hostConfig = {
         b.push(instance.view, { op: "scrollBy", id: instance.id, delta, reveal, axis });
         b.flush();
       },
-      scrollIntoView: (smooth = false, reveal = false) => {
+      scrollIntoView: (smooth = false, reveal = false, align: ScrollAlign = "start") => {
         const b = instance.bridge;
-        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal });
+        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal, align });
         b.flush();
       },
       splice: (start: number, end: number, text: string) => {
@@ -770,6 +856,7 @@ const hostConfig = {
         b.push(instance.view, { op: "removeMark", id: instance.id, mark });
         b.flush();
       },
+      toImage: () => instance.bridge.renderNode(instance.view, instance.id),
     };
   },
 
@@ -778,8 +865,7 @@ const hostConfig = {
   },
 
   resetAfterCommit(container: Container) {
-    container.bridge.flush();
-    container.bridge.afterCommit?.(container.view);
+    container.bridge.commit(container.view);
   },
 
   preparePortalMount() {},
@@ -789,9 +875,63 @@ const hostConfig = {
   supportsMicrotasks: true,
   scheduleMicrotask: queueMicrotask,
 
-  getCurrentEventPriority(): number {
-    return DefaultEventPriority;
+  setCurrentUpdatePriority(priority: number) {
+    currentUpdatePriority = priority;
   },
+
+  getCurrentUpdatePriority(): number {
+    return currentUpdatePriority;
+  },
+
+  resolveUpdatePriority(): number {
+    return currentUpdatePriority === NoEventPriority ? DefaultEventPriority : currentUpdatePriority;
+  },
+
+  shouldAttemptEagerTransition(): boolean {
+    return false;
+  },
+
+  trackSchedulerEvent() {},
+
+  resolveEventType(): null {
+    return null;
+  },
+
+  resolveEventTimeStamp(): number {
+    return -1.1;
+  },
+
+  requestPostPaintCallback() {},
+
+  maySuspendCommit(): boolean {
+    return false;
+  },
+
+  maySuspendCommitOnUpdate(): boolean {
+    return false;
+  },
+
+  maySuspendCommitInSyncRender(): boolean {
+    return false;
+  },
+
+  preloadInstance(): boolean {
+    return true;
+  },
+
+  startSuspendingCommit() {},
+
+  suspendInstance() {},
+
+  waitForCommitToBeReady(): null {
+    return null;
+  },
+
+  NotPendingTransition: null,
+
+  HostTransitionContext: createContext<unknown>(null),
+
+  resetFormInstance() {},
 
   getInstanceFromNode(): null {
     return null;

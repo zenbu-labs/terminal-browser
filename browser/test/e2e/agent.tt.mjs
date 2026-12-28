@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -6,27 +5,16 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { alive, page, sandbox, until } from "./harness.mjs";
+import { AGENT, alive, page, sandbox, until } from "./harness.mjs";
 
 const AGENT_PAGE = page("agent.html");
 const SECOND = page("second.html");
 const GRAB_PAGE = page("grab.html");
 const BUTTON = { col: 50, row: 25 };
-const REF_SCRIPT = path.resolve(import.meta.dirname, "../../../scripts/agent-browser.sh");
-
-function agentBrowser() {
-  if (process.env.TERMINAL_BROWSER_AGENT) return process.env.TERMINAL_BROWSER_AGENT;
-  const ref = execFileSync(REF_SCRIPT, ["--ref"], { encoding: "utf8" }).trim();
-  const cache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
-  const built = path.join(cache, "terminal-browser", "agent-browser", ref, "bin", "agent-browser");
-  return fs.existsSync(built) ? built : null;
-}
-
-const AGENT = agentBrowser();
 
 function agentDaemon(box, key) {
   const appDir = fs.readdirSync(box.dir).find((name) => name.startsWith("terminal-browser"));
-  return Number(fs.readFileSync(path.join(box.dir, appDir, "agent-browser", `terminal-browser-${key}.pid`), "utf8"));
+  return Number(fs.readFileSync(path.join(box.dir, appDir, `tb-${key}.pid`), "utf8"));
 }
 
 // fixme: placeholder copy
@@ -87,6 +75,49 @@ const SKIPPED = `${NAME} (skipped: no agent-browser; run scripts/agent-browser.s
     await box.cleanup();
   }
 });
+
+const FALLBACK_PREFIX = `tb-${os.userInfo().uid}-`;
+const fallbackDirs = () => new Set(fs.readdirSync("/tmp").filter((name) => name.startsWith(FALLBACK_PREFIX)));
+
+const LONG_HOMES = [
+  { home: "someone-long", usesTmp: false, name: "action works for a user whose home path is too long to hold agent-browser's socket" },
+  {
+    home: "someone-with-a-long-home",
+    usesTmp: true,
+    name: "a user whose home path is too long for any socket opens a browser and drives it, with every socket kept in /tmp",
+  },
+];
+
+for (const { home: homeName, usesTmp, name } of LONG_HOMES) {
+  (AGENT ? test : test.skip)(name, async ({ launch }) => {
+    const dir = fs.mkdtempSync("/tmp/tb-home-");
+    const home = path.join(dir, homeName);
+    fs.mkdirSync(home, { recursive: true });
+    const box = sandbox({ XDG_RUNTIME_DIR: undefined }, { home });
+    const before = fallbackDirs();
+    const created = () => [...fallbackDirs()].filter((entry) => !before.has(entry));
+    try {
+      const term = box.open(launch, [AGENT_PAGE]);
+      await expect(term).toHaveTitle(/^agent$/, { timeout: 60000 });
+      const [{ key }] = await box.browsers();
+      const action = (...args) => box.cli(["action", "--browser", key, "--", ...args], { TERMINAL_BROWSER_AGENT: AGENT });
+
+      await action("fill", "#name", "Rob");
+      await expect(term).toHaveTitle(/^name:Rob$/);
+      await action("click", "button");
+      await expect(term).toHaveTitle(/^hello Rob$/);
+      expect((await action("get", "text", "#greeting")).trim()).toBe("hello Rob");
+      expect(created().some((entry) => fs.existsSync(path.join("/tmp", entry, "daemon.sock")))).toBe(usesTmp);
+
+      await term.press("ctrl+q");
+      await expect(term).toHaveExited({ code: 0 });
+    } finally {
+      await box.cleanup();
+      for (const entry of created()) fs.rmSync(path.join("/tmp", entry), { recursive: true, force: true });
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, { timeout: 90000 });
+}
 
 // fixme: placeholder copy
 const LIFETIME = "agent-browser stops when the daemon shuts down, and a killed daemon's agent-browser is stopped by the next daemon";

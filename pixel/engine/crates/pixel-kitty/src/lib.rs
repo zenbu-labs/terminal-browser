@@ -100,6 +100,8 @@ pub struct Kitty {
     highlight_transmits: bool,
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
+    before_frame: Vec<u8>,
+    caret: Option<pixel_core::PxRect>,
     ready_at: Option<Instant>,
     shm_pool: Option<shm_pool::ShmPool>,
     overlay: present::Overlay,
@@ -167,7 +169,16 @@ impl Kitty {
                 kitty.present = kitty.choose_present(tty, env)?;
             }
         }
+        kitty.describe_setup();
         Ok(kitty)
+    }
+
+    fn describe_setup(&self) {
+        let named = |value: &dyn std::fmt::Debug| format!("{value:?}").to_lowercase();
+        pixel_core::profiler::describe("frames.transport", named(&self.transport));
+        pixel_core::profiler::describe("frames.present", named(&self.present));
+        pixel_core::profiler::describe("frames.hosted", self.hosted.to_string());
+        pixel_core::profiler::describe("terminal.identity", format!("{:?}", self.identity));
     }
 
     fn blank(io: Output, wrapper: Wrapper, herdr_target: Option<HerdrTarget>) -> Self {
@@ -199,6 +210,8 @@ impl Kitty {
             highlight_transmits: false,
             force_tiles: None,
             present_at: None,
+            before_frame: Vec::new(),
+            caret: None,
             ready_at: None,
             shm_pool: None,
             overlay: present::Overlay::default(),
@@ -243,6 +256,10 @@ impl Kitty {
         self.native.wake_due()
     }
 
+    pub fn terminal(&self) -> &'static str {
+        self.identity.name()
+    }
+
     pub fn pointer_shape<'a>(&self, shape: &'a str) -> &'a str {
         if cfg!(target_os = "macos") && self.identity.is_ghostty() {
             nearest_shape_ghostty_macos_draws(shape)
@@ -251,20 +268,16 @@ impl Kitty {
         }
     }
 
-    pub fn close(&mut self) {
+    pub fn close(&mut self, on_screen: bool) -> Vec<u8> {
         if self.embedded {
             if self.transport == FrameTransport::Host {
                 self.payloads.remove_all();
-                return;
+                return Vec::new();
             }
-            let _ = self.io.out().write_all(&crate::kitty::kitty_delete_one(self.image_id));
-            let _ = self.io.out().flush();
-            return;
+            return crate::kitty::kitty_delete_one(self.image_id);
         }
         self.payloads.remove_all();
-        let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
-        let _ = self.io.out().write_all(&delete);
-        let _ = self.io.out().flush();
+        if on_screen { crate::kitty::kitty_delete(self.image_id, self.wrapper) } else { Vec::new() }
     }
 
     fn probe_transport(&mut self, tty: &mut dyn Tty, env: &dyn Vars) -> io::Result<FrameTransport> {
@@ -329,6 +342,7 @@ impl Kitty {
         self.transport_retry = match self.probe_frames(tty)? {
             FrameProbe::Accepted(transport) => {
                 self.transport = transport;
+                self.describe_setup();
                 TransportRetry::Settled
             }
             FrameProbe::Unanswered if !client_present => {
@@ -349,20 +363,9 @@ impl Kitty {
             return Ok(Some(false));
         }
         let name = path.to_string_lossy().into_owned();
-        self.io.out().write_all(&crate::kitty::kitty_query_medium(
-            FILE_PROBE_ID,
-            &name,
-            crate::kitty::Medium::File,
-            1,
-            1,
-            self.wrapper,
-        ))?;
-        self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), |buf| {
-            parse_probe_reply(buf, b"Gi=300;")
-        })?;
+        let reply = self.ask_medium(tty, FILE_PROBE_ID, &name, crate::kitty::Medium::File, b"Gi=300;");
         let _ = std::fs::remove_file(&path);
-        Ok(reply)
+        reply
     }
 
     fn probe_shared_memory(&mut self, tty: &mut dyn Tty) -> io::Result<Option<bool>> {
@@ -370,20 +373,24 @@ impl Kitty {
         if write_shm(&name, &[0, 0, 0, 255]).is_err() {
             return Ok(Some(false));
         }
-        self.io.out().write_all(&crate::kitty::kitty_query_medium(
-            SHM_PROBE_ID,
-            &name,
-            crate::kitty::Medium::Shared,
-            1,
-            1,
-            self.wrapper,
-        ))?;
-        self.io.out().flush()?;
-        let reply = ask(tty, self.frame_probe_ms(), |buf| {
-            parse_probe_reply(buf, b"Gi=299;")
-        })?;
+        let reply = self.ask_medium(tty, SHM_PROBE_ID, &name, crate::kitty::Medium::Shared, b"Gi=299;");
         let _ = rustix::shm::unlink(&name);
-        Ok(reply)
+        reply
+    }
+
+    fn ask_medium(
+        &mut self,
+        tty: &mut dyn Tty,
+        id: u32,
+        name: &str,
+        medium: crate::kitty::Medium,
+        reply_prefix: &[u8],
+    ) -> io::Result<Option<bool>> {
+        self.io
+            .out()
+            .write_all(&crate::kitty::kitty_query_medium(id, name, medium, 1, 1, self.wrapper))?;
+        self.io.out().flush()?;
+        ask(tty, self.frame_probe_ms(), |buf| parse_probe_reply(buf, reply_prefix))
     }
 
 
@@ -438,6 +445,22 @@ impl Kitty {
 
     pub fn present_at(&mut self, at: Option<Instant>) {
         self.present_at = at;
+    }
+
+    pub fn keep_cursor_at(&mut self, caret: Option<pixel_core::PxRect>) {
+        self.caret = caret.or(self.caret);
+    }
+
+    pub fn cursor_for_herdr(&self) -> Vec<u8> {
+        if self.herdr.is_some() && !self.hosted { self.caret_position() } else { Vec::new() }
+    }
+
+    pub fn write_before_frame(&mut self, bytes: Vec<u8>) {
+        self.before_frame = bytes;
+    }
+
+    pub fn take_unwritten(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.before_frame)
     }
 
     pub fn take_ready_at(&mut self) -> Option<Instant> {

@@ -39,7 +39,7 @@ export function Scrubber({
   rem,
   theme,
 }: {
-  video: RefObject<VideoHandle>;
+  video: RefObject<VideoHandle | null>;
   src: string;
   range: VideoRange | null;
   rem: number;

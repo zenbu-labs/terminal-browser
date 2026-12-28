@@ -1,5 +1,7 @@
 pub type Color = [u8; 4];
 
+pub use tiny_skia::BlendMode;
+
 pub const DEFAULT_SELECTION_COLOR: Color = [90, 90, 140, 255];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -97,6 +99,13 @@ pub enum ScrollAnchor {
     End,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum ScrollFollow {
+    #[default]
+    Snap,
+    Smooth(f32),
+}
+
 /**
  * hm, not sure if we want an explicit inset api
  */
@@ -166,6 +175,7 @@ pub struct ScrollbarStyle {
     pub hover_width: f32,
     pub margin: f32,
     pub min_thumb: f32,
+    pub radius: Option<f32>,
     pub thumb_color: Color,
     pub thumb_hover_color: Color,
     pub track_color: Color,
@@ -178,6 +188,7 @@ impl ScrollbarStyle {
             hover_width: (rem * 0.55).max(6.0),
             margin: (rem * 0.15).max(2.0),
             min_thumb: rem * 1.5,
+            radius: None,
             thumb_color: [150, 150, 150, 140],
             thumb_hover_color: [175, 175, 175, 210],
             track_color: [128, 128, 128, 40],
@@ -294,14 +305,17 @@ pub struct Style {
     pub margin: Edges,
     pub gap: f32,
     pub position: Position,
+    pub z_index: i32,
     pub inset: Inset,
     pub overflow: Overflow,
     pub overflow_x: Overflow,
     pub layout: Layout,
     pub scroll_anchor: ScrollAnchor,
+    pub scroll_follow: ScrollFollow,
     pub justify_content: Option<Justify>,
     pub align_items: Option<Align>,
     pub background: Option<Paint>,
+    pub background_blend: BlendMode,
     pub mask: Option<Mask>,
     pub backdrop_filter: Vec<Filter>,
     pub corner_radius: [f32; 4], // i dont love this, maybe deconstruct into sepearte api's
@@ -322,6 +336,7 @@ pub struct Style {
     pub selection_mode: SelectionMode,
     pub pointer_shape: Option<String>,
     pub hit_testable: Option<bool>,
+    pub pinch_zoom: Option<f32>,
 }
 
 impl Default for Style {
@@ -342,14 +357,17 @@ impl Default for Style {
             margin: Edges::default(),
             gap: 0.0,
             position: Position::default(),
+            z_index: 0,
             inset: Inset::default(),
             overflow: Overflow::default(),
             overflow_x: Overflow::default(),
             layout: Layout::default(),
             scroll_anchor: ScrollAnchor::default(),
+            scroll_follow: ScrollFollow::default(),
             justify_content: None,
             align_items: None,
             background: None,
+            background_blend: BlendMode::SourceOver,
             mask: None,
             backdrop_filter: Vec::new(),
             corner_radius: [0.0; 4],
@@ -370,6 +388,7 @@ impl Default for Style {
             selection_mode: SelectionMode::default(),
             pointer_shape: None,
             hit_testable: None,
+            pinch_zoom: None,
         }
     }
 }

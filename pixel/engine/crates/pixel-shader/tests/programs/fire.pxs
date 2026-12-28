@@ -1,0 +1,27 @@
+pxs 1
+
+param speed = 2
+
+block = max(1, round(font / 7))
+dur = 780 / speed
+
+let u = block / 2
+let ms = t * speed
+let flight = if ms < 120 { #7a1c08 } else if ms < 240 { #c32d0a } else if ms < 370 { #ff8c1a } else { #ffd166 }
+let landed = if ms < 500 { flight } else if ms < 560 { #e9cfa6 } else { #00000000 }
+
+blocks {
+  let age = ms - rand(1) * 220
+  let life = 240 + rand(2) * 160
+  let k = clamp(age / life, 0, 1)
+  let ease = 1 - (1 - k) * (1 - k) * (1 - k)
+  let angle = rand(3) * 2 * pi
+  let reach = 3 + fract(rand(2) * 7) * 7
+  let start = home / u + vec2(cos(angle) * reach, abs(sin(angle)) * reach + 3)
+  let land = clamp((age - life) / 120, 0, 1)
+  let big = src.a > 0.2
+  pos = if k >= 1 { home } else { snap(mix(start, home / u, ease) * u, block) }
+  tint = if land > 0 { landed } else { flight }
+  solid = if big { 1 - land } else { 0 }
+  alpha = if age < 0 { 0 } else if big { 1 } else { land }
+}

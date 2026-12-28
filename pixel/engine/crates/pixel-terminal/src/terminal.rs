@@ -21,6 +21,7 @@ pub enum Event {
     Key(KeyEvent),
     Mouse(Mouse),
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     Visible(bool),
     WindowSize(WindowSize),
@@ -28,6 +29,11 @@ pub enum Event {
     ClipboardData {
         items: Vec<(String, Vec<u8>)>,
         ok: bool,
+    },
+    ClipboardPaste {
+        mimes: Vec<String>,
+        password: Option<String>,
+        primary: bool,
     },
     ColorSchemeChanged,
     Colors(HostColors),
@@ -170,6 +176,7 @@ pub struct Terminal {
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
     mouse_held: Option<(MouseButton, (i32, i32))>,
+    motion_after_cancel: Option<Mouse>,
     focused: bool,
     cell: Option<(u32, u32)>,
     pending: Vec<u8>,
@@ -183,21 +190,35 @@ pub struct Terminal {
     // if the terminal supports https://sw.kovidgoyal.net/kitty/clipboard/
     clipboard_data: bool,
     clip_read: Option<ClipRead>,
+    clip_requested: bool,
+    clipboard_probe_pending: bool,
+    paste_events: bool,
+    paste_read: bool,
     // if the terminal tells us when its palette changes (DEC private mode 2031)
     color_scheme_updates: bool,
     color_query: Option<ColorQuery>,
     kitty_keyboard: bool,
+    asked_at: Option<Instant>,
+    answers_in_time: bool,
     pixel_mouse: bool,
+    on_screen: bool,
+    on_leave: Vec<u8>,
+    key_event_types: bool,
 }
 
 #[derive(Default)]
 struct ClipRead {
+    password: Option<String>,
+    primary: bool,
     items: Vec<(String, Vec<u8>)>,
     total: usize,
     overflow: bool,
 }
 
 const CLIP_READ_MAX_BYTES: usize = 64 * 1024 * 1024;
+const PASTE_EVENT_NAME: &str = "Paste event";
+
+const LEAVE_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 
 const LONE_ESCAPE_WAIT: Duration = Duration::from_millis(50);
 
@@ -245,7 +266,7 @@ impl Waker {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionEnv {
     session: Option<std::collections::HashMap<String, String>>,
 }
@@ -378,16 +399,19 @@ impl Terminal {
 
         // would prefer if they weren't magic and linked to some known doc on the internet
         io.out().write_all(if pixel_mouse {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         } else {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         })?; // enable many reporting modes so we get info about mouse/keyboard
         io.out().flush()?;
 
         let mut terminal = Self::blank(io, saved, wrapper);
         terminal.pixel_mouse = pixel_mouse;
+        terminal.on_screen = false;
         terminal.kitty_keyboard = terminal.probe_kitty_keyboard()?;
         if !terminal.kitty_keyboard {
+            let enter = terminal.enter_screen();
+            terminal.io.out().write_all(&enter)?;
             terminal.io.out().write_all(b"\x1b[>4;2m")?;
             terminal.io.out().flush()?;
         }
@@ -402,12 +426,19 @@ impl Terminal {
             terminal.io.out().write_all(b"\x1b[?1016l\x1b[?1006h")?;
             terminal.io.out().flush()?;
         }
-        terminal.clipboard_data = !wrapper.relayed() && terminal.probe_clipboard_data()?;
+        if !wrapper.relayed() {
+            match terminal.probe_clipboard_data()? {
+                Some(true) => terminal.enable_paste_events()?,
+                Some(false) => {}
+                None => terminal.clipboard_probe_pending = true,
+            }
+        }
         terminal.color_scheme_updates = terminal.probe_color_scheme()?;
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
-            terminal.io.out().flush()?;
         }
+        terminal.io.out().write_all(b"\x1b[?2033h")?;
+        terminal.io.out().flush()?;
         Ok(terminal)
     }
 
@@ -422,6 +453,7 @@ impl Terminal {
             mouse_pixels: false,
             mouse_pixels_pending: false,
             mouse_held: None,
+            motion_after_cancel: None,
             focused: true,
             cell: None,
             pending: Vec::new(),
@@ -434,11 +466,39 @@ impl Terminal {
             resize_slot: None,
             clipboard_data: false,
             clip_read: None,
+            clip_requested: false,
+            clipboard_probe_pending: false,
+            paste_events: false,
+            paste_read: false,
             color_scheme_updates: false,
             color_query: None,
             kitty_keyboard: false,
+            asked_at: None,
+            answers_in_time: false,
             pixel_mouse: false,
+            on_screen: true,
+            on_leave: Vec::new(),
+            key_event_types: false,
         }
+    }
+
+    pub fn on_screen(&self) -> bool {
+        self.on_screen
+    }
+
+    pub fn write_on_leave(&mut self, bytes: &[u8]) {
+        self.on_leave.extend_from_slice(bytes);
+    }
+
+    pub fn enter_screen(&mut self) -> Vec<u8> {
+        if std::mem::replace(&mut self.on_screen, true) {
+            return Vec::new();
+        }
+        [b"\x1b[<u\x1b[?1049h\x1b[?25l", self.key_flags()].concat()
+    }
+
+    fn key_flags(&self) -> &'static [u8] {
+        if self.key_event_types { b"\x1b[>27u" } else { b"\x1b[>1u" }
     }
 
     fn host_send(&mut self, message: serde_json::Value) -> io::Result<()> {
@@ -466,9 +526,10 @@ impl Terminal {
         if self.hosted.is_some() {
             return Ok(());
         }
+        self.key_event_types = enabled;
+        let flags = self.key_flags();
         self.io.out().write_all(b"\x1b[<u")?;
-        self.io.out()
-            .write_all(if enabled { b"\x1b[>27u" } else { b"\x1b[>1u" })?;
+        self.io.out().write_all(flags)?;
         self.io.out().flush()
     }
 
@@ -483,6 +544,9 @@ impl Terminal {
             self.wait_for_wake(timeout)?;
             return Ok(None);
         }
+        if let Some(motion) = self.motion_after_cancel.take() {
+            return Ok(Some(Event::Mouse(motion)));
+        }
         let deadline = timeout.map(|t| Instant::now() + t);
         loop {
             if let Some((raw, used)) = parse_event_kitty(&self.pending, self.kitty_keyboard) {
@@ -492,6 +556,7 @@ impl Terminal {
                 return Ok(Some(match raw {
                     RawEvent::Key(key) => Event::Key(key),
                     RawEvent::Paste(text) => Event::Paste(text),
+                    RawEvent::ClipboardText(text) => Event::ClipboardText(text),
                     RawEvent::Focus(focused) => {
                         self.focused = focused;
                         Event::Focus(focused)
@@ -509,10 +574,21 @@ impl Terminal {
                         self.cell = Some(cell);
                         Event::CellSize(cell)
                     }
+                    RawEvent::LateReply => {
+                        self.note_answer();
+                        continue;
+                    }
                     RawEvent::MousePixels(pixels) => {
                         if pixels && self.mouse_pixels_pending {
                             self.enable_mouse_pixels()?;
                         }
+                        continue;
+                    }
+                    RawEvent::ClipboardMode(supported) => {
+                        if supported && self.clipboard_probe_pending {
+                            self.enable_paste_events()?;
+                        }
+                        self.clipboard_probe_pending = false;
                         continue;
                     }
                     RawEvent::Mouse(kind, button, mods, x, y) => {
@@ -534,22 +610,21 @@ impl Terminal {
                             ),
                             None => self.mouse_position_px(x, y),
                         };
-                        Event::Mouse(cancel_unreleased(
-                            &mut self.mouse_held,
-                            Mouse {
-                                kind,
-                                button,
-                                mods,
-                                x,
-                                y,
-                            },
-                        ))
+                        let mouse = Mouse { kind, button, mods, x, y };
+                        match cancel_unreleased(&mut self.mouse_held, mouse) {
+                            Some(cancel) => {
+                                self.motion_after_cancel = Some(mouse);
+                                Event::Mouse(cancel)
+                            }
+                            None => Event::Mouse(mouse),
+                        }
                     }
                     RawEvent::Clip(packet) => match self.apply_clip_packet(packet) {
                         Some(event) => event,
                         None => continue,
                     },
                     RawEvent::ColorSchemeChanged => Event::ColorSchemeChanged,
+                    RawEvent::Visible(visible) => Event::Visible(visible),
                     RawEvent::Color(slot, rgba) => match self.collect_color(slot, rgba) {
                         Some(colors) => Event::Colors(colors),
                         None => continue,
@@ -710,40 +785,18 @@ impl Terminal {
         if blocking && std::mem::take(&mut self.wake_missed_by_blocking_wait) {
             return Ok(false);
         }
-        let timeout = match wait {
-            Some(w) => Some(
-                rustix::event::Timespec::try_from(w)
-                    .map_err(|_| io::Error::other("timeout out of range"))?,
-            ),
-            None => None,
-        };
-        let poll = |fds: &mut [rustix::event::PollFd<'_>]| match rustix::event::poll(
-            fds,
-            timeout.as_ref(),
-        ) {
-            Ok(n) => Ok(n),
-            Err(rustix::io::Errno::INTR) => Ok(0),
-            Err(e) => Err(io::Error::from(e)),
-        };
-        let stdin_borrow = self.io.read_fd();
-        let stdin_fd = rustix::event::PollFd::new(&stdin_borrow, rustix::event::PollFlags::IN);
+        let stdin = self.io.read_fd();
         match &self.wake_rx {
             None => {
-                let mut fds = [stdin_fd];
-                Ok(poll(&mut fds)? > 0)
+                let [input] = pixel_core::backend::wait_readable([stdin], wait)?;
+                Ok(input)
             }
             Some(wake) => {
-                let mut fds = [
-                    stdin_fd,
-                    rustix::event::PollFd::new(wake, rustix::event::PollFlags::IN),
-                ];
-                poll(&mut fds)?;
-                let woken = fds[1].revents().contains(rustix::event::PollFlags::IN);
+                let [input, woken] = pixel_core::backend::wait_readable([stdin, std::os::fd::AsFd::as_fd(wake)], wait)?;
                 if woken {
                     let mut sink = [0u8; 64];
                     while matches!(rustix::io::read(wake, &mut sink), Ok(n) if n > 0) {}
                 }
-                let input = fds[0].revents().contains(rustix::event::PollFlags::IN);
                 self.wake_missed_by_blocking_wait = woken && !blocking;
                 Ok(input)
             }
@@ -882,27 +935,52 @@ impl Terminal {
         Ok(take_color_replies(&mut self.pending, start))
     }
 
+    fn ask_mode(&mut self, mode: u16) -> io::Result<()> {
+        let erase = if self.on_screen { "\r\x1b[2K" } else { "" };
+        self.io.out().write_all(format!("\x1b[?{mode}$p{erase}").as_bytes())?;
+        self.io.out().flush()
+    }
+
     fn probe_kitty_keyboard(&mut self) -> io::Result<bool> {
         self.io.out().write_all(b"\x1b[?u")?;
         self.io.out().flush()?;
+        self.asked_at = Some(Instant::now());
         Ok(self.read_report(150, parse_kitty_keyboard)?.unwrap_or(false))
     }
 
+    fn note_answer(&mut self) {
+        if self.asked_at.is_some_and(|at| at.elapsed() < LEAVE_REPLY_TIMEOUT) {
+            self.answers_in_time = true;
+        }
+    }
+
     fn probe_mouse_pixels(&mut self) -> io::Result<Option<bool>> {
-        self.io.out().write_all(b"\x1b[?1016$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(1016)?;
         self.read_report(150, parse_decrqm_1016)
     }
 
-    fn probe_clipboard_data(&mut self) -> io::Result<bool> {
-        self.io.out().write_all(b"\x1b[?5522$p")?;
-        self.io.out().flush()?;
-        Ok(self.read_report(150, parse_decrqm_5522)?.unwrap_or(false))
+    fn probe_clipboard_data(&mut self) -> io::Result<Option<bool>> {
+        self.ask_mode(5522)?;
+        self.read_report(150, parse_decrqm_5522)
+    }
+
+    fn enable_paste_events(&mut self) -> io::Result<()> {
+        self.clipboard_data = true;
+        self.paste_events = true;
+        self.io.out().write_all(b"\x1b[?5522h")?;
+        self.io.out().flush()
+    }
+
+    // A terminal that refuses the read behind a paste would swallow every paste, so go back to plain pastes.
+    fn disable_paste_events(&mut self) {
+        if std::mem::take(&mut self.paste_events) {
+            let _ = self.io.out().write_all(b"\x1b[?5522l");
+            let _ = self.io.out().flush();
+        }
     }
 
     fn probe_color_scheme(&mut self) -> io::Result<bool> {
-        self.io.out().write_all(b"\x1b[?2031$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(2031)?;
         Ok(self.read_report(150, parse_decrqm_2031)?.unwrap_or(false))
     }
 
@@ -970,6 +1048,9 @@ impl Terminal {
                 return Ok(None);
             }
             self.pending.extend_from_slice(&chunk[..n]);
+            if parse_kitty_keyboard(&self.pending).is_some() {
+                self.note_answer();
+            }
             if self.mouse_pixels_pending && parse_decrqm_1016(&self.pending[start..]).is_some_and(|(on, _)| on) {
                 self.enable_mouse_pixels()?;
             }
@@ -990,12 +1071,6 @@ impl Terminal {
         self.io.out()
             .write_all(format!("\x1b]22;{drawn}\x1b\\").as_bytes())?;
         self.io.out().flush()
-    }
-
-    fn restore_pointer_shape(&mut self) {
-        if self.pointer_shape_written {
-            let _ = self.io.out().write_all(b"\x1b]22;text\x1b\\");
-        }
     }
 
     pub fn set_title(&mut self, text: &str) -> io::Result<()> {
@@ -1056,33 +1131,42 @@ impl Terminal {
     }
 
     pub fn request_clipboard_types(&mut self) -> io::Result<()> {
-        self.request_clipboard_mimes(".")
+        self.request_clipboard_mimes(".", None, false)
     }
 
-    pub fn request_clipboard_data(&mut self, mime: &str) -> io::Result<()> {
-        self.request_clipboard_mimes(mime)
+    pub fn request_clipboard_data(&mut self, mime: &str, password: Option<&str>, primary: bool) -> io::Result<()> {
+        self.request_clipboard_mimes(mime, password, primary)
     }
 
-    fn request_clipboard_mimes(&mut self, mimes: &str) -> io::Result<()> {
+    fn request_clipboard_mimes(&mut self, mimes: &str, password: Option<&str>, primary: bool) -> io::Result<()> {
         if self.hosted.is_some() {
             return Ok(());
         }
         use base64::Engine as _;
+        let encode = |value: &str| base64::engine::general_purpose::STANDARD.encode(value);
         self.clip_read = None;
-        let payload = base64::engine::general_purpose::STANDARD.encode(mimes);
+        self.clip_requested = true;
+        self.paste_read = password.is_some() && !primary;
+        let place = if primary { ":loc=primary" } else { "" };
+        let grant = password
+            .map(|password| format!(":pw={}:name={}", encode(password), encode(PASTE_EVENT_NAME)))
+            .unwrap_or_default();
         self.io.out()
-            .write_all(format!("\x1b]5522;type=read;{payload}\x1b\\").as_bytes())?;
+            .write_all(format!("\x1b]5522;type=read{place}{grant};{}\x1b\\", encode(mimes)).as_bytes())?;
         self.io.out().flush()
     }
 
     fn apply_clip_packet(&mut self, packet: ClipPacket) -> Option<Event> {
         match packet.status {
             ClipStatus::Ok => {
-                self.clip_read = Some(ClipRead::default());
+                self.clip_read = Some(ClipRead { password: packet.password, primary: packet.primary, ..ClipRead::default() });
                 None
             }
             ClipStatus::Data => {
                 let read = self.clip_read.get_or_insert_with(ClipRead::default);
+                if read.password.is_none() {
+                    read.password = packet.password;
+                }
                 if read.total + packet.payload.len() > CLIP_READ_MAX_BYTES {
                     read.overflow = true;
                     return None;
@@ -1097,6 +1181,18 @@ impl Terminal {
             }
             ClipStatus::Done => {
                 let read = self.clip_read.take().unwrap_or_default();
+                let password = read.password.or(packet.password);
+                let listing = read.items.iter().all(|(mime, _)| mime == ".");
+                if listing && (password.is_some() || !self.clip_requested) {
+                    let mimes = read
+                        .items
+                        .iter()
+                        .flat_map(|(_, data)| String::from_utf8_lossy(data).split_whitespace().map(str::to_string).collect::<Vec<_>>())
+                        .collect();
+                    return Some(Event::ClipboardPaste { mimes, password, primary: read.primary });
+                }
+                self.clip_requested = false;
+                self.paste_read = false;
                 Some(Event::ClipboardData {
                     items: read.items,
                     ok: !read.overflow,
@@ -1104,6 +1200,10 @@ impl Terminal {
             }
             ClipStatus::Error => {
                 self.clip_read = None;
+                self.clip_requested = false;
+                if std::mem::take(&mut self.paste_read) {
+                    self.disable_paste_events();
+                }
                 Some(Event::ClipboardData {
                     items: Vec::new(),
                     ok: false,
@@ -1238,25 +1338,40 @@ impl Drop for Terminal {
         if let Some(slot) = self.resize_slot.take() {
             RESIZE_WAKE_FDS[slot].store(-1, std::sync::atomic::Ordering::Release);
         }
+        let mut out = std::mem::take(&mut self.on_leave);
+        if self.pointer_shape_written {
+            out.extend_from_slice(b"\x1b]22;text\x1b\\");
+        }
         if self.is_embedded() {
-            self.restore_pointer_shape();
-            let _ = self.io.out().flush();
+            let _ = self.write(&out);
             return;
         }
         if !self.kitty_keyboard {
-            let _ = self.io.out().write_all(b"\x1b[>4;0m");
+            out.extend_from_slice(b"\x1b[>4;0m");
         }
         if self.color_scheme_updates {
-            let _ = self.io.out().write_all(b"\x1b[?2031l");
+            out.extend_from_slice(b"\x1b[?2031l");
         }
-        self.restore_pointer_shape();
+        if self.paste_events {
+            out.extend_from_slice(b"\x1b[?5522l");
+        }
         if self.status_written {
-            let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
+            out.extend_from_slice(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
         }
-        let _ = self.io.out().write_all(
-            b"\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
-        );
-        let _ = self.io.out().flush();
+        out.extend_from_slice(b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h");
+        if self.on_screen {
+            out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
+        }
+        let answers = self.saved.is_some() && self.answers_in_time;
+        if answers {
+            out.extend_from_slice(b"\x1b[c");
+        }
+        let written = self.write(&out);
+        if answers && written.is_ok() {
+            self.pending.clear();
+            self.mouse_pixels_pending = false;
+            let _ = self.read_report(LEAVE_REPLY_TIMEOUT.as_millis() as u64, parse_device_attributes);
+        }
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
                 termios::tcsetattr(self.io.read_fd(), OptionalActions::Flush, saved)
@@ -1270,13 +1385,17 @@ enum RawEvent {
     Key(KeyEvent),
     Mouse(MouseKind, MouseButton, Mods, i32, i32),
     Paste(String),
+    ClipboardText(String),
     Focus(bool),
     WindowSize(WindowSize),
     CellSize((u32, u32)),
     Clip(ClipPacket),
     Color(ColorSlot, [u8; 4]),
     ColorSchemeChanged,
+    Visible(bool),
     MousePixels(bool),
+    ClipboardMode(bool),
+    LateReply,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1291,6 +1410,8 @@ enum ClipStatus {
 struct ClipPacket {
     status: ClipStatus,
     mime: Option<String>,
+    password: Option<String>,
+    primary: bool,
     payload: Vec<u8>,
 }
 
@@ -1315,6 +1436,8 @@ fn parse_clip_packet(seq: &[u8]) -> Option<ClipPacket> {
     };
     let mut status = None;
     let mut mime = None;
+    let mut password = None;
+    let mut primary = false;
     for field in meta.split(|&b| b == b':') {
         let eq = field.iter().position(|&b| b == b'=')?;
         let (key, value) = (&field[..eq], &field[eq + 1..]);
@@ -1330,12 +1453,18 @@ fn parse_clip_packet(seq: &[u8]) -> Option<ClipPacket> {
             b"mime" => {
                 mime = decode_b64(value).map(|m| String::from_utf8_lossy(&m).into_owned());
             }
+            b"pw" => {
+                password = decode_b64(value).map(|p| String::from_utf8_lossy(&p).into_owned());
+            }
+            b"loc" => primary = value == b"primary",
             _ => {}
         }
     }
     Some(ClipPacket {
         status: status?,
         mime,
+        password,
+        primary,
         payload: if payload.is_empty() {
             Vec::new()
         } else {
@@ -1363,10 +1492,10 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
                 return Some((RawEvent::Clip(packet), end));
             }
             consume_string_sequence(buf).map(|end| match parse_osc52_reply(&buf[..end]) {
-                Some(text) => (RawEvent::Paste(text), end),
+                Some(text) => (RawEvent::ClipboardText(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
                     Some((slot, rgba)) => (RawEvent::Color(slot, rgba), end),
-                    None => (RawEvent::Key(KeyEvent::plain(Key::Unknown)), end),
+                    None => (RawEvent::LateReply, end),
                 },
             })
         }
@@ -1559,6 +1688,7 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
             kind,
             text: None,
         }),
+        b'u' if params.starts_with(b"?") => RawEvent::LateReply,
         b'u' => RawEvent::Key(parse_kitty_key(params)),
         b'~' => {
             let key = match param(params, 0) {
@@ -1607,16 +1737,25 @@ fn parse_csi(buf: &[u8]) -> Option<(RawEvent, usize)> {
         b't' => match (parse_resize_report(params), parse_cell_report(params)) {
             (Some(ws), _) => RawEvent::WindowSize(ws),
             (None, Some(cell)) => RawEvent::CellSize(cell),
-            (None, None) => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
+            (None, None) => RawEvent::LateReply,
         },
         b'y' if params.starts_with(b"?1016;") => {
             RawEvent::MousePixels(parse_decrqm_1016(&buf[..end]).is_some_and(|(on, _)| on))
         }
+        b'y' if params.starts_with(b"?5522;") => {
+            RawEvent::ClipboardMode(parse_decrqm_5522(&buf[..end]).is_some_and(|(supported, _)| supported))
+        }
         // `CSI ? 997 ; 1 n` — the terminal's palette changed under us.
         b'n' if params.starts_with(b"?997") => RawEvent::ColorSchemeChanged,
+        b'n' if params.starts_with(b"?999;") => RawEvent::Visible(&params[5..] != b"2"),
+        _ if is_query_reply(params) => RawEvent::LateReply,
         _ => RawEvent::Key(KeyEvent::plain(Key::Unknown)),
     };
     Some((event, end))
+}
+
+fn is_query_reply(params: &[u8]) -> bool {
+    params.first().is_some_and(|b| b"?>=".contains(b)) || params.contains(&b'$')
 }
 
 fn parse_resize_report(params: &[u8]) -> Option<WindowSize> {
@@ -1715,7 +1854,7 @@ fn parse_osc52_reply(seq: &[u8]) -> Option<String> {
         .position(|&b| b == 0x07 || b == 0x1b)
         .unwrap_or(payload.len());
     let payload = &payload[..end];
-    if payload == b"?" {
+    if payload == b"?" || payload.is_empty() {
         return None;
     }
     let bytes = base64::engine::general_purpose::STANDARD
@@ -1787,21 +1926,21 @@ fn consume_string_sequence(buf: &[u8]) -> Option<usize> {
     }
 }
 
-fn cancel_unreleased(held: &mut Option<(MouseButton, (i32, i32))>, mouse: Mouse) -> Mouse {
+fn cancel_unreleased(held: &mut Option<(MouseButton, (i32, i32))>, mouse: Mouse) -> Option<Mouse> {
     match mouse.kind {
         MouseKind::Down => *held = Some((mouse.button, (mouse.x, mouse.y))),
         MouseKind::Up => *held = None,
         MouseKind::Move => match *held {
             Some((button, (x, y))) if mouse.button == MouseButton::None => {
                 *held = None;
-                return Mouse { kind: MouseKind::Cancel, button, x, y, ..mouse };
+                return Some(Mouse { kind: MouseKind::Cancel, button, x, y, ..mouse });
             }
             Some((button, _)) => *held = Some((button, (mouse.x, mouse.y))),
             None => {}
         },
         _ => {}
     }
-    mouse
+    None
 }
 
 fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton, Mods, i32, i32)> {
@@ -1842,6 +1981,19 @@ fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton
 }
 
 type Report<T> = Option<(T, std::ops::Range<usize>)>;
+
+fn parse_device_attributes(buf: &[u8]) -> Report<()> {
+    let mut at = 0;
+    while let Some(found) = buf[at..].windows(3).position(|w| w == b"\x1b[?") {
+        let params = at + found + 3;
+        let end = params + buf[params..].iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
+        if buf.get(end) == Some(&b'c') {
+            return Some(((), at + found..end + 1));
+        }
+        at = params;
+    }
+    None
+}
 
 fn parse_kitty_keyboard(buf: &[u8]) -> Report<bool> {
     let mut at = 0;
@@ -2099,23 +2251,17 @@ mod tests {
     fn motion_without_a_button_cancels_a_press_the_terminal_never_released() {
         let at = |kind, button, x, y| Mouse { kind, button, mods: Mods::default(), x, y };
         let mut held = None;
-        cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
-        cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::Left, 40, 12));
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10)), None);
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::Left, 40, 12)), None);
         assert_eq!(
             cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 90, 30)),
-            at(MouseKind::Cancel, MouseButton::Left, 40, 12)
+            Some(at(MouseKind::Cancel, MouseButton::Left, 40, 12))
         );
-        assert_eq!(
-            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 95, 30)),
-            at(MouseKind::Move, MouseButton::None, 95, 30)
-        );
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 95, 30)), None);
 
         cancel_unreleased(&mut held, at(MouseKind::Down, MouseButton::Left, 10, 10));
         cancel_unreleased(&mut held, at(MouseKind::Up, MouseButton::Left, -36, 10));
-        assert_eq!(
-            cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 20, 10)),
-            at(MouseKind::Move, MouseButton::None, 20, 10)
-        );
+        assert_eq!(cancel_unreleased(&mut held, at(MouseKind::Move, MouseButton::None, 20, 10)), None);
     }
 
     #[test]
@@ -2358,6 +2504,12 @@ mod tests {
     }
 
     #[test]
+    fn a_late_5522_mode_report_is_read_from_the_input_stream() {
+        assert_eq!(parse_event(b"\x1b[?5522;2$yx"), Some((RawEvent::ClipboardMode(true), 11)));
+        assert_eq!(parse_event(b"\x1b[?5522;0$y"), Some((RawEvent::ClipboardMode(false), 11)));
+    }
+
+    #[test]
     fn a_late_1016_mode_report_is_read_from_the_input_stream() {
         assert_eq!(
             parse_event(b"\x1b[?1016;1$yx"),
@@ -2374,7 +2526,7 @@ mod tests {
         // xterm.js < May 2026 replies OK to every transmission despite q=2.
         assert_eq!(
             parse_event(b"\x1b_Gi=1;OK\x1b\\"),
-            Some((key(Key::Unknown), 11))
+            Some((RawEvent::LateReply, 11))
         );
         assert_eq!(parse_event(b"\x1b_Gi=1;OK"), None, "reply mid-arrival");
         assert_eq!(
@@ -2384,8 +2536,25 @@ mod tests {
         );
         assert_eq!(
             parse_event(b"\x1bP1$r0m\x1b\\"),
-            Some((key(Key::Unknown), 9))
+            Some((RawEvent::LateReply, 9))
         );
+    }
+
+    #[test]
+    fn replies_to_startup_queries_that_arrive_late_are_not_keystrokes() {
+        for reply in [
+            b"\x1b[?62;22c".as_slice(),
+            b"\x1b[>1;10;0c",
+            b"\x1b[?1u",
+            b"\x1b[?2031;2$y",
+            b"\x1b[2;1$y",
+            b"\x1b[4;1020;1600t",
+            b"\x1bP>|ghostty 1.3.2-dev\x1b\\",
+        ] {
+            assert_eq!(parse_event(reply), Some((RawEvent::LateReply, reply.len())), "{reply:?}");
+        }
+        assert_eq!(parse_event(b"\x1b[97;5u"), Some((RawEvent::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('a')) }), 7)));
+        assert_eq!(parse_event(b"\x1b[1;5R"), Some((RawEvent::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Function(3)) }), 6)));
     }
 
     #[test]
@@ -2414,6 +2583,13 @@ mod tests {
     fn reads_the_color_scheme_notification() {
         assert_eq!(parse_event(b"\x1b[?997;1n"), Some((RawEvent::ColorSchemeChanged, 9)));
         assert_eq!(parse_event(b"\x1b[?997;2n"), Some((RawEvent::ColorSchemeChanged, 9)));
+    }
+
+    #[test]
+    fn visibility_reports_parse_and_unknown_values_count_as_visible() {
+        assert_eq!(parse_event(b"\x1b[?999;1n"), Some((RawEvent::Visible(true), 9)));
+        assert_eq!(parse_event(b"\x1b[?999;2n"), Some((RawEvent::Visible(false), 9)));
+        assert_eq!(parse_event(b"\x1b[?999;7n"), Some((RawEvent::Visible(true), 9)));
     }
 
     #[test]
@@ -2575,26 +2751,31 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_read_replies_become_paste_events() {
+    fn clipboard_read_replies_become_clipboard_text_events() {
         assert_eq!(
             parse_event(b"\x1b]52;c;aGkNdGhlcmU=\x1b\\"),
-            Some((RawEvent::Paste("hi\nthere".into()), 21)),
+            Some((RawEvent::ClipboardText("hi\nthere".into()), 21)),
             "base64 decoded, newlines normalized"
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;aGVsbG8=\x07x"),
-            Some((RawEvent::Paste("hello".into()), 16)),
+            Some((RawEvent::ClipboardText("hello".into()), 16)),
             "BEL-terminated"
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;?\x1b\\"),
-            Some((key(Key::Unknown), 10)),
+            Some((RawEvent::LateReply, 10)),
             "a query echo is not clipboard data"
         );
         assert_eq!(
             parse_event(b"\x1b]52;c;!!!\x1b\\"),
-            Some((key(Key::Unknown), 12)),
+            Some((RawEvent::LateReply, 12)),
             "garbage payload swallowed silently"
+        );
+        assert_eq!(
+            parse_event(b"\x1b]52;c;\x1b\\"),
+            Some((RawEvent::LateReply, 9)),
+            "an empty clipboard is not a paste"
         );
     }
 
@@ -2651,6 +2832,8 @@ mod tests {
         assert_eq!(done.status, ClipStatus::Done);
         let denied = parse_clip_packet(b"\x1b]5522;type=read:status=EPERM\x1b\\").unwrap();
         assert_eq!(denied.status, ClipStatus::Error);
+        let offered = parse_clip_packet(b"\x1b]5522;type=read:status=OK:pw=c2VjcmV0MTIz\x1b\\").unwrap();
+        assert_eq!(offered.password.as_deref(), Some("secret123"));
         assert!(parse_clip_packet(b"\x1b]52;c;?\x1b\\").is_none(), "osc52 untouched");
     }
 
@@ -2750,6 +2933,27 @@ mod tty_tests {
         );
     }
 
+    #[test]
+    fn motion_after_a_lost_release_cancels_the_press_and_still_moves() {
+        let (mut master, _slave, path) = open_pty();
+        let _terminal = fake_terminal_answering_1016(&master, Some(b"\x1b[?1016;1$y"), Duration::ZERO);
+        let mut term = open(&path, Wrapper::None);
+        term.cell = Some((8, 16));
+        master.write_all(b"\x1b[<0;11;11M\x1b[<35;201;101M").unwrap();
+        let mut events = Vec::new();
+        while events.len() < 3 {
+            match term.poll_event(Some(Duration::from_millis(500))).unwrap() {
+                Some(Event::Mouse(mouse)) => events.push((mouse.kind, mouse.x, mouse.y)),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        assert_eq!(
+            events,
+            [(MouseKind::Down, 10, 10), (MouseKind::Cancel, 10, 10), (MouseKind::Move, 200, 100)]
+        );
+    }
+
     fn open_pty() -> (std::fs::File, std::fs::File, String) {
         let mut master: libc::c_int = 0;
         let mut slave: libc::c_int = 0;
@@ -2787,6 +2991,15 @@ mod tty_tests {
         mode_1016: Option<&'static [u8]>,
         mode_1016_delay: Duration,
     ) -> std::thread::JoinHandle<()> {
+        fake_terminal_answering(master, mode_1016, mode_1016_delay, Some(b"\x1b[?5522;0$y"))
+    }
+
+    fn fake_terminal_answering(
+        master: &std::fs::File,
+        mode_1016: Option<&'static [u8]>,
+        mode_1016_delay: Duration,
+        mode_5522: Option<&'static [u8]>,
+    ) -> std::thread::JoinHandle<()> {
         let mut master = master.try_clone().unwrap();
         std::thread::spawn(move || {
             let mut seen = Vec::new();
@@ -2813,11 +3026,28 @@ mod tty_tests {
                 } else if seen.ends_with(b"\x1b[?1016$p") {
                     mode_1016.map(<[u8]>::to_vec)
                 } else if seen.ends_with(b"\x1b[?5522$p") {
-                    Some(b"\x1b[?5522;0$y".to_vec())
+                    mode_5522.map(<[u8]>::to_vec)
+                } else if seen.ends_with(b"\x1b[?5522h") {
+                    Some(b"\x1b[<0;5522;1M".to_vec())
+                } else if seen.ends_with(b"\x1b[?5522l") {
+                    Some(b"\x1b[<0;5523;1M".to_vec())
+                } else if seen.ends_with(b"\x1b]5522;type=read:loc=primary:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\x1b\\") {
+                    Some(b"\x1b]5522;type=read:status=EPERM\x1b\\".to_vec())
+                } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==\x1b\\") {
+                    Some(b"\x1b]5522;type=read:status=EPERM\x1b\\".to_vec())
                 } else if seen.ends_with(b"\x1b[?2031$p") {
                     Some(b"\x1b[?2031;0$y".to_vec())
                 } else if seen.ends_with(b"\x1b[>0q") {
                     Some(b"\x1bP>|fake 0.0\x1b\\".to_vec())
+                } else if seen.ends_with(b"\x1b]5522;type=read;Lg==\x1b\\") {
+                    Some(clip_reply("", ".", b"text/plain\n"))
+                } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;aW1hZ2UvcG5n\x1b\\") {
+                    Some(clip_reply("", "image/png", b"png-bytes"))
+                } else if seen.ends_with(b"\x1b[?25h") {
+                    std::thread::sleep(Duration::from_millis(50));
+                    Some(b"\x1b[57442;1:3u\x1b[99;1:3u".to_vec())
+                } else if seen.ends_with(b"\x1b[c") {
+                    Some(b"\x1b[?62;22c".to_vec())
                 } else if seen.ends_with(b"\x1b[5n") {
                     Some(if pixels { b"\x1b[<0;485;329M".to_vec() } else { b"\x1b[<0;61;21M".to_vec() })
                 } else if seen.ends_with(b"\x1b\\") {
@@ -2831,6 +3061,212 @@ mod tty_tests {
                 }
             }
         })
+    }
+
+    fn clip_reply(grant: &str, mime: &str, data: &[u8]) -> Vec<u8> {
+        use base64::Engine as _;
+        let b64 = |value: &[u8]| base64::engine::general_purpose::STANDARD.encode(value);
+        format!(
+            "\x1b]5522;type=read:status=OK{grant}\x1b\\\x1b]5522;type=read:status=DATA:mime={}{grant};{}\x1b\\\x1b]5522;type=read:status=DONE{grant}\x1b\\",
+            b64(mime.as_bytes()),
+            b64(data),
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_terminal_that_answers_keeps_its_screen_until_the_first_frame() {
+        let (master, _slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        assert!(!term.on_screen());
+        term.set_key_event_types(true).unwrap();
+        assert_eq!(term.enter_screen(), b"\x1b[<u\x1b[?1049h\x1b[?25l\x1b[>27u");
+        assert!(term.on_screen());
+        assert_eq!(term.enter_screen(), b"");
+    }
+
+    #[test]
+    fn keys_released_before_the_terminal_handles_the_exit_never_reach_the_shell() {
+        let (master, slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let term = open(&path, Wrapper::None);
+        drop(term);
+        let mut modes = termios::tcgetattr(&slave).unwrap();
+        assert!(modes.local_modes.contains(termios::LocalModes::ECHO), "the shell gets its terminal modes back");
+        modes.make_raw();
+        termios::tcsetattr(&slave, OptionalActions::Now, &modes).unwrap();
+        let [input] = pixel_core::backend::wait_readable([std::os::fd::AsFd::as_fd(&slave)], Some(Duration::from_millis(200))).unwrap();
+        assert!(!input, "the key releases were discarded");
+    }
+
+    fn bytes_written_by_a_session(delay: Duration, answer: impl Fn(&[u8]) -> Option<&'static [u8]> + Send + 'static) -> Vec<u8> {
+        let (mut master, slave, path) = open_pty();
+        let heard = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut byte = [0u8; 1];
+            while !seen.ends_with(b"end of session") && master.read_exact(&mut byte).is_ok() {
+                seen.push(byte[0]);
+                if let Some(reply) = answer(&seen) {
+                    let mut late = master.try_clone().unwrap();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        late.write_all(reply).unwrap();
+                    });
+                }
+            }
+            seen
+        });
+        let mut term = open(&path, Wrapper::None);
+        while term.asked_at.unwrap().elapsed() < Duration::from_millis(800) {
+            term.poll_event(Some(Duration::from_millis(20))).unwrap();
+        }
+        drop(term);
+        (&slave).write_all(b"end of session").unwrap();
+        heard.join().unwrap()
+    }
+
+    #[test]
+    fn a_mouse_reply_that_arrives_during_the_exit_leaves_pixel_reports_off() {
+        let written = bytes_written_by_a_session(Duration::ZERO, |seen| {
+            if seen.ends_with(b"\x1b[?u") {
+                Some(b"\x1b[?0u")
+            } else if seen.ends_with(b"\x1b[c") {
+                Some(b"\x1b[?1016;1$y\x1b[?62;22c")
+            } else {
+                None
+            }
+        });
+        let last = |mode: &[u8]| written.windows(mode.len()).rposition(|w| w == mode).unwrap();
+        assert!(last(b"\x1b[?1016l") > last(b"\x1b[?1016h"), "{:?}", String::from_utf8_lossy(&written));
+    }
+
+    #[test]
+    fn only_a_terminal_that_can_answer_before_the_exit_ends_is_asked() {
+        let kitty = |seen: &[u8]| seen.ends_with(b"\x1b[?u").then_some(b"\x1b[?0u".as_slice());
+        for (delay, asked) in [(200, true), (650, false)] {
+            let written = bytes_written_by_a_session(Duration::from_millis(delay), kitty);
+            assert_eq!(written.windows(3).any(|w| w == b"\x1b[c"), asked, "a reply after {delay} ms");
+        }
+    }
+
+    #[test]
+    fn a_terminal_that_answered_nothing_at_startup_is_not_asked_during_the_exit() {
+        let written = bytes_written_by_a_session(Duration::ZERO, |_| None);
+        assert!(!written.windows(3).any(|w| w == b"\x1b[c"), "a late answer would be typed into the shell");
+    }
+
+    #[test]
+    fn a_terminal_that_ignores_mode_queries_is_left_with_a_blank_screen() {
+        let (master, _slave, path) = open_pty();
+        let mut reader = master.try_clone().unwrap();
+        let (sent, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 256];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 || sent.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let _term = open(&path, Wrapper::None);
+        let mut written = Vec::new();
+        while let Ok(chunk) = heard.recv_timeout(Duration::from_millis(100)) {
+            written.extend_from_slice(&chunk);
+        }
+
+        let queries: Vec<usize> = written.windows(2).enumerate().filter(|(_, w)| w == b"$p").map(|(at, _)| at + 2).collect();
+        assert_eq!(queries.len(), 3, "{:?}", String::from_utf8_lossy(&written));
+        for after in queries {
+            assert!(
+                written[after..].starts_with(b"\r\x1b[2K"),
+                "a terminal without DECRQM prints the query's last letter, so the row must be erased right after it: {:?}",
+                String::from_utf8_lossy(&written[after..])
+            );
+        }
+    }
+
+    #[test]
+    fn a_paste_event_lists_the_clipboard_and_its_password_unlocks_the_read() {
+        let (mut master, _slave, path) = open_pty();
+        let _terminal = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        let wait = Some(Duration::from_millis(500));
+
+        master.write_all(&clip_reply(":pw=c2VjcmV0MTIz", ".", b"image/png text/plain\n")).unwrap();
+        let pasted = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&pasted, Some(Event::ClipboardPaste { mimes, password, primary: false })
+                if mimes == &["image/png", "text/plain"] && password.as_deref() == Some("secret123")),
+            "{pasted:?}"
+        );
+
+        term.request_clipboard_data("image/png", Some("secret123"), false).unwrap();
+        let read = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&read, Some(Event::ClipboardData { items, ok: true })
+                if items == &[("image/png".to_string(), b"png-bytes".to_vec())]),
+            "{read:?}"
+        );
+
+        term.request_clipboard_types().unwrap();
+        let listed = term.poll_event(wait).unwrap();
+        assert!(
+            matches!(&listed, Some(Event::ClipboardData { items, ok: true })
+                if items == &[(".".to_string(), b"text/plain\n".to_vec())]),
+            "a listing the program asked for is not a paste: {listed:?}"
+        );
+    }
+
+    fn mode_5522_switch(term: &mut Terminal) -> Option<Event> {
+        term.poll_event(Some(Duration::from_millis(500))).unwrap()
+    }
+
+    fn switched_at(event: &Option<Event>) -> i32 {
+        match event {
+            Some(Event::Mouse(mouse)) => mouse.x,
+            other => panic!("the terminal was not told to switch paste events: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn paste_events_turn_on_when_the_terminal_supports_them_even_if_it_answers_late() {
+        let (master, _slave, path) = open_pty();
+        let _terminal = fake_terminal_answering(&master, Some(b"\x1b[?1016;0$y"), Duration::ZERO, Some(b"\x1b[?5522;2$y"));
+        let mut term = open(&path, Wrapper::None);
+        switched_at(&mode_5522_switch(&mut term));
+        drop(term);
+
+        let (mut late, _slave, path) = open_pty();
+        let _terminal = fake_terminal_answering(&late, Some(b"\x1b[?1016;0$y"), Duration::ZERO, None);
+        let mut term = open(&path, Wrapper::None);
+        assert!(!term.clipboard_data_supported());
+        late.write_all(b"\x1b[?5522;2$y").unwrap();
+        switched_at(&mode_5522_switch(&mut term));
+        assert!(term.clipboard_data_supported());
+    }
+
+    #[test]
+    fn a_refused_clipboard_read_behind_a_paste_goes_back_to_plain_pastes() {
+        let (mut master, _slave, path) = open_pty();
+        let _terminal = fake_terminal_answering(&master, Some(b"\x1b[?1016;0$y"), Duration::ZERO, Some(b"\x1b[?5522;2$y"));
+        let mut term = open(&path, Wrapper::None);
+        let on = switched_at(&mode_5522_switch(&mut term));
+
+        let event = String::from_utf8(clip_reply(":pw=c2VjcmV0MTIz", ".", b"text/plain\n")).unwrap();
+        master.write_all(event.replacen("status=OK", "status=OK:loc=primary", 1).as_bytes()).unwrap();
+        let pasted = mode_5522_switch(&mut term);
+        assert!(matches!(&pasted, Some(Event::ClipboardPaste { primary: true, .. })), "{pasted:?}");
+
+        term.request_clipboard_data("text/plain", Some("secret123"), true).unwrap();
+        let refused = mode_5522_switch(&mut term);
+        assert!(matches!(&refused, Some(Event::ClipboardData { ok: false, .. })), "{refused:?}");
+
+        term.request_clipboard_data("text/plain", Some("secret123"), false).unwrap();
+        let refused = mode_5522_switch(&mut term);
+        assert!(matches!(&refused, Some(Event::ClipboardData { ok: false, .. })), "a refused primary selection keeps paste events on: {refused:?}");
+        let off = switched_at(&mode_5522_switch(&mut term));
+        assert!(off > on, "paste events were turned on again instead of off");
     }
 
     fn graphics_error(seen: &[u8]) -> Option<Vec<u8>> {

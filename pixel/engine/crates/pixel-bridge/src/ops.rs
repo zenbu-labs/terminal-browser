@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 
 use pixel_core::{
-    Align, Axis, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
+    Align, Axis, ScrollAlign, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
-    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
-    Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MenuMode, NodeId, Paint, StopAt,
+    Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
 use serde::Deserialize;
@@ -101,6 +101,8 @@ enum Op {
     ScrollIntoView {
         id: u32,
         #[serde(default)]
+        align: AlignDto,
+        #[serde(default)]
         smooth: bool,
         #[serde(default)]
         reveal: bool,
@@ -140,8 +142,23 @@ enum Op {
         #[serde(default)]
         view: usize,
     },
-    SetDefaultMenu {
+    SetMenuMode {
+        mode: MenuModeOp,
+    },
+    ChooseMenuItem {
+        key: Option<String>,
+    },
+    SetFocusClick {
         on: bool,
+    },
+    SetUnfocusedHover {
+        on: Option<bool>,
+    },
+    SetCopyOnSelect {
+        on: bool,
+    },
+    SetShaderFps {
+        fps: f32,
     },
     Highlight {
         view: usize,
@@ -156,6 +173,7 @@ enum Op {
     RequestIdle {
         request: u64,
     },
+    ReleasePaint {},
     ProfileStart {},
     ProfileStop {},
     SetLogCapture {
@@ -236,6 +254,10 @@ enum Op {
     AckKey {
         token: u64,
     },
+    AckChange {
+        token: u64,
+    },
+    Shown {},
     RequestClipboardImage {},
     SetClipboard {
         text: String,
@@ -250,10 +272,7 @@ struct RichClipMarkDto {
 }
 
 fn register_font(engine: &mut Engine, request: u64, family: &str, path: &str, weight: u16, italic: bool) -> String {
-    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| {
-        pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default())
-            .map_err(str::to_string)
-    });
+    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(pixel_core::face::FontFace::parse);
     match loaded {
         Ok(font) => {
             engine.add_font_face(family, weight, italic, font, path);
@@ -331,6 +350,8 @@ struct PropsDto {
     hover_events: bool,
     outside_click_events: bool,
     context_menu_events: bool,
+    link_menu_only: bool,
+    link_drag_only: bool,
     drag_events: bool,
     selection_events: bool,
     move_events: bool,
@@ -341,6 +362,64 @@ struct PropsDto {
     cancel_keys: Vec<String>,
     mouse_down_cancel: bool,
     spans: Vec<SpanDto>,
+    shaders: Vec<SpanShaderDto>,
+    shader: Option<ShaderDto>,
+}
+
+#[derive(Deserialize)]
+struct ShaderDto {
+    id: String,
+    program: u32,
+    #[serde(default)]
+    params: Vec<serde_json::Value>,
+    #[serde(default)]
+    time: Option<f32>,
+    #[serde(default)]
+    fps: Option<f32>,
+    #[serde(default)]
+    overflow: Option<String>,
+    #[serde(default)]
+    source: Option<String>,
+    #[serde(default)]
+    margin: Option<f32>,
+}
+
+#[derive(Deserialize)]
+struct SpanShaderDto {
+    start: usize,
+    end: usize,
+    #[serde(flatten)]
+    shader: ShaderDto,
+}
+
+impl ShaderDto {
+    fn into_props(self) -> Option<pixel_core::shader::ShaderProps> {
+        use pixel_core::shader::{ShaderProps, ShaderValue, shader_program};
+        let program = shader_program(self.program)?;
+        let numbers = |v: &serde_json::Value| v.as_array().map(|a| a.iter().map(|n| n.as_f64().unwrap_or(0.0) as f32).collect::<Vec<_>>());
+        let params = program
+            .0
+            .params()
+            .iter()
+            .enumerate()
+            .map(|(k, param)| {
+                let given = self.params.get(k);
+                match (param.default, given) {
+                    (ShaderValue::Num(_), Some(v)) if v.is_number() => ShaderValue::Num(v.as_f64().unwrap_or(0.0) as f32),
+                    (ShaderValue::Vec2(_), Some(v)) => match numbers(v).as_deref() {
+                        Some(&[x, y]) => ShaderValue::Vec2([x, y]),
+                        _ => param.default,
+                    },
+                    (ShaderValue::Color(_), Some(v)) => match numbers(v).as_deref() {
+                        Some(&[r, g, b, a]) => ShaderValue::Color([r / 255.0, g / 255.0, b / 255.0, a / 255.0]),
+                        _ => param.default,
+                    },
+                    _ => param.default,
+                }
+            })
+            .collect();
+        Some(ShaderProps { id: self.id, program, params, time: self.time, fps: self.fps.filter(|f| f.is_finite()).map(|f| f.max(0.0)), unclipped: self.overflow.as_deref() == Some("visible"), source: if self.source.as_deref() == Some("cells") { pixel_core::shader::ShaderSource::Cells } else { pixel_core::shader::ShaderSource::Ink }, margin: self.margin.filter(|m| m.is_finite()).unwrap_or(0.0) })
+    }
 }
 
 #[derive(Deserialize)]
@@ -352,13 +431,18 @@ struct StrokeDto {
     cap: Option<String>,
     #[serde(default)]
     join: Option<String>,
+    #[serde(default)]
+    dash: Vec<f32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ShapeDto {
     d: String,
-    stroke: StrokeDto,
+    #[serde(default)]
+    stroke: Option<StrokeDto>,
+    #[serde(default)]
+    fill: Option<Color>,
     #[serde(default)]
     view_box: Option<f32>,
     #[serde(default)]
@@ -371,20 +455,22 @@ impl ShapeDto {
             cmds: parse_path_data(&self.d),
             view_box: self.view_box,
             glyph: self.glyph,
-            stroke: ShapeStroke {
-                width: self.stroke.width,
-                color: self.stroke.color,
-                cap: match self.stroke.cap.as_deref() {
+            fill: self.fill,
+            stroke: self.stroke.map(|stroke| ShapeStroke {
+                width: stroke.width,
+                color: stroke.color,
+                cap: match stroke.cap.as_deref() {
                     Some("butt") => LineCap::Butt,
                     Some("square") => LineCap::Square,
                     _ => LineCap::Round,
                 },
-                join: match self.stroke.join.as_deref() {
+                join: match stroke.join.as_deref() {
                     Some("miter") => LineJoin::Miter,
                     Some("bevel") => LineJoin::Bevel,
                     _ => LineJoin::Round,
                 },
-            },
+                dash: stroke.dash,
+            }),
         }
     }
 }
@@ -424,6 +510,7 @@ struct ImageDto {
 struct InputDto {
     initial: String,
     value: Option<String>,
+    seen_change: u64,
     marks: Vec<MarkInitDto>,
     caret_color: Option<Color>,
     caret_shape: CaretShapeDto,
@@ -538,6 +625,7 @@ struct ScrollbarDto {
     hover_width: Option<f32>,
     margin: Option<f32>,
     min_thumb: Option<f32>,
+    radius: Option<f32>,
     thumb_color: Option<Color>,
     thumb_hover_color: Option<Color>,
     track_color: Option<Color>,
@@ -551,6 +639,7 @@ impl ScrollbarDto {
             hover_width: self.hover_width.unwrap_or(defaults.hover_width),
             margin: self.margin.unwrap_or(defaults.margin),
             min_thumb: self.min_thumb.unwrap_or(defaults.min_thumb),
+            radius: self.radius,
             thumb_color: self.thumb_color.unwrap_or(defaults.thumb_color),
             thumb_hover_color: self.thumb_hover_color.unwrap_or(defaults.thumb_hover_color),
             track_color: self.track_color.unwrap_or(defaults.track_color),
@@ -691,6 +780,37 @@ impl CornerRadiusDto {
     }
 }
 
+fn blend_mode(name: &str) -> BlendMode {
+    match name {
+        "copy" => BlendMode::Source,
+        "source-in" => BlendMode::SourceIn,
+        "source-out" => BlendMode::SourceOut,
+        "source-atop" => BlendMode::SourceAtop,
+        "destination-over" => BlendMode::DestinationOver,
+        "destination-in" => BlendMode::DestinationIn,
+        "destination-out" => BlendMode::DestinationOut,
+        "destination-atop" => BlendMode::DestinationAtop,
+        "xor" => BlendMode::Xor,
+        "lighter" => BlendMode::Plus,
+        "multiply" => BlendMode::Multiply,
+        "screen" => BlendMode::Screen,
+        "overlay" => BlendMode::Overlay,
+        "darken" => BlendMode::Darken,
+        "lighten" => BlendMode::Lighten,
+        "color-dodge" => BlendMode::ColorDodge,
+        "color-burn" => BlendMode::ColorBurn,
+        "hard-light" => BlendMode::HardLight,
+        "soft-light" => BlendMode::SoftLight,
+        "difference" => BlendMode::Difference,
+        "exclusion" => BlendMode::Exclusion,
+        "hue" => BlendMode::Hue,
+        "saturation" => BlendMode::Saturation,
+        "color" => BlendMode::Color,
+        "luminosity" => BlendMode::Luminosity,
+        _ => BlendMode::SourceOver,
+    }
+}
+
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct StyleDto {
@@ -709,14 +829,17 @@ struct StyleDto {
     margin: Option<EdgesDto>,
     gap: Option<f32>,
     position: Option<String>,
+    z_index: Option<f64>,
     inset: Option<InsetDto>,
     overflow: Option<String>,
     overflow_x: Option<String>,
     layout: Option<String>,
     scroll_anchor: Option<String>,
+    scroll_follow: Option<f32>,
     justify_content: Option<String>,
     align_items: Option<String>,
     background: Option<PaintDto>,
+    background_blend: Option<String>,
     mask: Option<MaskDto>,
     backdrop_filter: Option<Vec<FilterDto>>,
     corner_radius: Option<CornerRadiusDto>,
@@ -737,6 +860,7 @@ struct StyleDto {
     selection_mode: Option<String>,
     pointer_shape: Option<String>,
     pointer_events: Option<String>,
+    pinch_zoom: Option<f32>,
 }
 
 fn dimension(dto: Option<DimensionDto>) -> Dimension {
@@ -788,12 +912,47 @@ fn overflow(value: Option<&str>) -> Overflow {
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MenuModeOp {
+    Off,
+    Draw,
+    Delegate,
+}
+
+impl From<MenuModeOp> for MenuMode {
+    fn from(mode: MenuModeOp) -> Self {
+        match mode {
+            MenuModeOp::Off => MenuMode::Off,
+            MenuModeOp::Draw => MenuMode::Draw,
+            MenuModeOp::Delegate => MenuMode::Delegate,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AlignDto {
+    #[default]
+    Start,
+    Nearest,
+}
+
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum AxisDto {
     X,
     #[default]
     Y,
+}
+
+impl From<AlignDto> for ScrollAlign {
+    fn from(align: AlignDto) -> Self {
+        match align {
+            AlignDto::Start => ScrollAlign::Start,
+            AlignDto::Nearest => ScrollAlign::Nearest,
+        }
+    }
 }
 
 impl From<AxisDto> for Axis {
@@ -830,6 +989,7 @@ impl StyleDto {
                 Some("sticky") => Position::Sticky,
                 _ => Position::Flow,
             },
+            z_index: self.z_index.filter(|z| z.is_finite()).map_or(0, |z| z as i32),
             inset: self.inset.map_or(Inset::default(), |i| Inset {
                 left: inset_value(i.left),
                 top: inset_value(i.top),
@@ -846,6 +1006,7 @@ impl StyleDto {
                 Some("end") => ScrollAnchor::End,
                 _ => ScrollAnchor::Auto,
             },
+            scroll_follow: self.scroll_follow.map_or(ScrollFollow::Snap, |ms| ScrollFollow::Smooth(ms.max(1.0) / 1000.0)),
             justify_content: self.justify_content.as_deref().and_then(|j| match j {
                 "start" => Some(Justify::Start),
                 "center" => Some(Justify::Center),
@@ -861,6 +1022,7 @@ impl StyleDto {
                 _ => None,
             }),
             background: self.background.map(PaintDto::into_paint),
+            background_blend: self.background_blend.as_deref().map_or(BlendMode::SourceOver, blend_mode),
             mask: self.mask.map(MaskDto::into_mask),
             backdrop_filter: self.backdrop_filter.unwrap_or_default().into_iter().filter_map(FilterDto::into_filter).collect(),
             corner_radius: self.corner_radius.map_or([0.0; 4], CornerRadiusDto::into_radii),
@@ -887,6 +1049,7 @@ impl StyleDto {
             },
             pointer_shape: self.pointer_shape,
             hit_testable: self.pointer_events.map(|value| value != "none"),
+            pinch_zoom: self.pinch_zoom.filter(|max| max.is_finite() && *max > 1.0),
         }
     }
 }
@@ -905,6 +1068,7 @@ impl PropsDto {
                 InputProps {
                     initial: i.initial,
                     value: i.value,
+                    seen_change: i.seen_change,
                     marks: i.marks.iter().map(|m| (m.id, m.offset)).collect(),
                     caret_color: i.caret_color.unwrap_or(defaults.caret_color),
                     caret_shape: match i.caret_shape {
@@ -947,6 +1111,8 @@ impl PropsDto {
             hover_events: self.hover_events,
             outside_click_events: self.outside_click_events,
             context_menu_events: self.context_menu_events,
+            link_menu_only: self.link_menu_only,
+            link_drag_only: self.link_drag_only,
             drag_events: self.drag_events,
             selection_events: self.selection_events,
             move_events: self.move_events,
@@ -975,6 +1141,12 @@ impl PropsDto {
                     strikethrough: s.strikethrough,
                 })
                 .collect(),
+            shaders: self
+                .shaders
+                .into_iter()
+                .filter_map(|s| Some(pixel_core::shader::SpanShader { start: s.start, end: s.end, shader: s.shader.into_props()? }))
+                .collect(),
+            shader: self.shader.and_then(ShaderDto::into_props),
         }
     }
 }
@@ -987,11 +1159,20 @@ pub struct OpOutcome {
 }
 
 pub struct LayoutQuery {
-    view: usize,
-    only: Option<Vec<u32>>,
+    pub view: usize,
+    pub only: Option<Vec<u32>>,
 }
 
-pub fn answer_layout_query(engine: &mut Engine, ids: &[IdMap], query: LayoutQuery) -> String {
+pub fn measured_rects(engine: &Engine, ids: &[IdMap], query: &LayoutQuery) -> Vec<(u32, [f32; 4])> {
+    let Some(tree) = engine.comp.views.get(query.view).map(|view| &view.tree) else {
+        return Vec::new();
+    };
+    let map = &ids[query.view];
+    let rect = |ext: u32| tree.rect(map.node(ext)?).map(|rect| (ext, [rect.x, rect.y, rect.w, rect.h]));
+    query.only.iter().flatten().filter_map(|&ext| rect(ext)).collect()
+}
+
+pub fn answer_layout_query(engine: &mut Engine, ids: &[IdMap], query: &LayoutQuery) -> String {
     engine.flush_view_layout(query.view);
     layout_json(engine, &ids[query.view], query.view, query.only.as_deref())
 }
@@ -1101,9 +1282,9 @@ fn apply_op(
                 engine.scroll_by(view, node, axis.into(), delta, reveal);
             }
         }
-        Op::ScrollIntoView { id, smooth, reveal } => {
+        Op::ScrollIntoView { id, align, smooth, reveal } => {
             if let Some(node) = map.live(tree, id) {
-                engine.scroll_into_view(view, node, smooth, reveal);
+                engine.scroll_into_view(view, node, align.into(), smooth, reveal);
             }
         }
         Op::SetClearColor { color } => engine.set_clear_color(view, color),
@@ -1114,7 +1295,14 @@ fn apply_op(
             engine.set_inspect_view(view);
             engine.set_inspect_mode(on);
         }
-        Op::SetDefaultMenu { on } => engine.set_default_menu(on),
+        Op::SetMenuMode { mode } => engine.set_menu_mode(mode.into()),
+        Op::ChooseMenuItem { key } => {
+            let _ = engine.choose_menu_item(key.as_deref());
+        }
+        Op::SetFocusClick { on } => engine.set_focus_click(on),
+        Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
+        Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),
+        Op::SetShaderFps { fps } => engine.set_shader_fps(fps),
         Op::Highlight {
             view: target_view,
             id,
@@ -1135,6 +1323,7 @@ fn apply_op(
             engine.set_highlight(target);
         }
         Op::QueryLayout { ids: only } => layout_queries.push(LayoutQuery { view, only }),
+        Op::ReleasePaint {} => engine.release_paint(),
         Op::ProfileStart {} => engine.profile_start(),
         Op::ProfileStop {} => engine.profile_stop(),
         Op::SetLogCapture { on } => engine.set_log_capture(on),
@@ -1186,6 +1375,8 @@ fn apply_op(
         }
         Op::ResolveEvent { token, prevented } => engine.resolve_event(token, prevented),
         Op::AckKey { token } => engine.ack_key(token),
+        Op::AckChange { token } => engine.ack_change(token),
+        Op::Shown {} => engine.shown(),
         Op::RequestClipboardImage {} => engine.request_clipboard_image(view),
         Op::SetClipboard { text } => engine.set_clipboard(&text),
     }
@@ -1340,7 +1531,7 @@ mod set_render_tests {
 mod removed_subtree_tests {
     use super::{IdMap, Op, apply_tree_op};
     use pixel_core::fonts::FontRegistry;
-    use pixel_core::{Tree, fontdue};
+    use pixel_core::Tree;
 
     #[test]
     fn ops_on_nodes_inside_a_removed_subtree_are_ignored() {
@@ -1348,7 +1539,7 @@ mod removed_subtree_tests {
         let mut map = IdMap::new(tree.root());
         let face = || {
             let bytes = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-            fontdue::Font::from_bytes(&bytes[..], fontdue::FontSettings::default()).unwrap()
+            pixel_core::face::FontFace::parse(&bytes[..]).unwrap()
         };
         let mut fonts = FontRegistry::new(face(), face());
         let ops = [
@@ -1431,12 +1622,12 @@ mod paste_tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use pixel_core::backend::{Frame, HostInfo, Metrics};
-    use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
+    use pixel_core::backend::{ClipboardImage, Frame, HostInfo, Metrics, SystemClipboard};
+    use pixel_core::{Backend, ChangeSource, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Mods, Waker};
 
     use super::{IdMap, NoHostOps, apply_ops};
 
-    struct Scripted(Arc<Mutex<VecDeque<Event>>>);
+    struct Scripted(Arc<Mutex<VecDeque<Event>>>, Option<Arc<dyn SystemClipboard>>);
 
     impl Backend for Scripted {
         fn start(&mut self) -> io::Result<HostInfo> {
@@ -1451,6 +1642,20 @@ mod paste_tests {
         fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
             Ok(0)
         }
+        fn system_clipboard(&self) -> Option<Arc<dyn SystemClipboard>> {
+            self.1.clone()
+        }
+    }
+
+    struct RedPixel;
+
+    impl SystemClipboard for RedPixel {
+        fn files(&self) -> Vec<std::path::PathBuf> {
+            Vec::new()
+        }
+        fn image(&self) -> Option<ClipboardImage> {
+            Some(ClipboardImage { width: 1, height: 1, rgba: vec![255, 0, 0, 255] })
+        }
     }
 
     struct Prompt {
@@ -1461,8 +1666,12 @@ mod paste_tests {
 
     impl Prompt {
         fn new(handles_pastes: bool) -> Self {
+            Self::with_clipboard(handles_pastes, None)
+        }
+
+        fn with_clipboard(handles_pastes: bool, clipboard: Option<Arc<dyn SystemClipboard>>) -> Self {
             let host = Arc::new(Mutex::new(VecDeque::new()));
-            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone())) }).unwrap();
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(Scripted(host.clone(), clipboard)) }).unwrap();
             let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
             let mut prompt = Self { engine, ids, host };
             prompt.ops(&format!(r#"{{"op":"create","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"pastes":{handles_pastes},"pasteCancel":{handles_pastes}}}}}}},{{"op":"insertBefore","parent":0,"child":1}},{{"op":"focus","id":1}}"#));
@@ -1497,11 +1706,116 @@ mod paste_tests {
         Event::Key(KeyEvent::plain(Key::Char(c)))
     }
 
+    fn right_click() -> Event {
+        Event::Mouse(pixel_core::Mouse { kind: pixel_core::MouseKind::Down, button: pixel_core::MouseButton::Right, mods: Mods::default(), x: 10, y: 10 })
+    }
+
+    fn handed_off_items(events: &[EngineEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Menu { entries, .. } => Some(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            pixel_core::MenuEntry::Item(item) => Some((item.key.clone(), item.enabled)),
+                            pixel_core::MenuEntry::Separator => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .expect("a menu handed to the app")
+    }
+
+    #[test]
+    fn a_handed_off_menu_keeps_a_backward_selection_backward() {
+        let mut prompt = Prompt::new(false);
+        let arrow = |key, shift| Event::Key(KeyEvent { mods: Mods { shift, ..Mods::default() }, ..KeyEvent::plain(key) });
+        prompt.send("abcde".chars().map(typed).collect());
+        prompt.send(vec![arrow(Key::Left, false), arrow(Key::Left, true), arrow(Key::Left, true)]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+        handed_off_items(&prompt.send(vec![right_click()]));
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:copy"}"#);
+        prompt.pump();
+
+        prompt.send(vec![arrow(Key::Right, true)]);
+        let node = prompt.ids[0].node(1).unwrap();
+        assert_eq!(prompt.engine.comp.views[0].tree.input(node).unwrap().selection(), Some(3..4));
+    }
+
+    #[test]
+    fn a_handed_off_menu_runs_the_chosen_item_on_the_input() {
+        let mut prompt = Prompt::new(false);
+        prompt.send(vec![typed('h'), typed('i')]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), false)), "{items:?}");
+        assert!(items.contains(&("menu:select-all".into(), true)), "{items:?}");
+        assert!(prompt.engine.comp.views[0].tree.find(pixel_core::CONTEXT_MENU_KEY).is_none(), "the engine draws nothing");
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:select-all"}"#);
+        prompt.pump();
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), true)), "{items:?}");
+        let press = |kind| Event::Mouse(pixel_core::Mouse { kind, button: pixel_core::MouseButton::Left, mods: Mods::default(), x: 10, y: 10 });
+        prompt.send(vec![press(pixel_core::MouseKind::Down), press(pixel_core::MouseKind::Up)]);
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:cut"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "the selection from when the menu opened is cut, even after a click collapsed it");
+
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:undo"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "a choice after the menu was used does nothing");
+    }
+
     fn paste_token(events: &[EngineEvent]) -> Option<u64> {
         events.iter().find_map(|event| match event {
             EngineEvent::Paste { token, .. } => *token,
             _ => None,
         })
+    }
+
+    fn changes(events: &[EngineEvent]) -> Vec<(String, u64)> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                EngineEvent::Change { text, change, .. } => Some((text.clone(), *change)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn type_and_ack(prompt: &mut Prompt, text: &str) -> Vec<(String, u64)> {
+        let mut seen = Vec::new();
+        for c in text.chars() {
+            let events = prompt.send(vec![typed(c)]);
+            for event in &events {
+                if let EngineEvent::Key { token: Some(token), .. } = event {
+                    prompt.ops(&format!(r#"{{"op":"ackKey","token":{token}}}"#));
+                }
+            }
+            seen.extend(changes(&events));
+            seen.extend(changes(&prompt.pump()));
+        }
+        seen
+    }
+
+    fn set_value(prompt: &mut Prompt, value: &str, seen: u64) {
+        prompt.ops(&format!(r#"{{"op":"update","id":1,"props":{{"style":{{"width":300,"height":20}},"input":{{"value":"{value}","seenChange":{seen}}}}}}}"#));
+        prompt.pump();
+    }
+
+    #[test]
+    fn a_value_worked_out_before_the_latest_edits_does_not_undo_them() {
+        let mut prompt = Prompt::new(false);
+        let seen = type_and_ack(&mut prompt, "abc");
+        assert_eq!(seen.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["a", "ab", "abc"]);
+        set_value(&mut prompt, "a", seen[0].1);
+        assert_eq!(prompt.text(), "abc");
+        set_value(&mut prompt, "ABC", seen[2].1);
+        assert_eq!(prompt.text(), "ABC");
     }
 
     #[test]
@@ -1568,6 +1882,150 @@ mod paste_tests {
             _ => None,
         });
         assert_eq!(path.as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn an_empty_paste_pastes_the_clipboard_image_into_the_focused_input() {
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(RedPixel)));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(paste_token(&events), None, "an empty paste has no text for the app to answer about");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let image = loop {
+            if let Some(image) = events.iter().find_map(|event| match event {
+                EngineEvent::PasteImage { width, height, .. } => Some((*width, *height)),
+                _ => None,
+            }) {
+                break image;
+            }
+            assert!(std::time::Instant::now() < deadline, "the clipboard image never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+            events = prompt.pump();
+        };
+        assert_eq!(image, (1, 1));
+        assert_eq!(prompt.text(), "");
+    }
+
+    struct CopiedFile(Vec<std::path::PathBuf>);
+
+    impl SystemClipboard for CopiedFile {
+        fn files(&self) -> Vec<std::path::PathBuf> {
+            self.0.clone()
+        }
+        fn image(&self) -> Option<ClipboardImage> {
+            None
+        }
+    }
+
+    fn copied_file(dir: &str, name: &str, contents: &[u8]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pixel-copied-{}-{dir}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(name);
+        std::fs::write(&file, contents).unwrap();
+        file
+    }
+
+    fn copied_video(dir: &str) -> std::path::PathBuf {
+        copied_file(dir, "my clip.mp4", b"frames")
+    }
+
+    const ONE_PIXEL_PNG: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 218, 99, 100, 96, 248, 95, 15, 0, 2, 135, 1, 128, 235, 71, 186, 146, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+    fn pasted_paths(events: &[EngineEvent]) -> Vec<String> {
+        events.iter().filter_map(|event| match event {
+            EngineEvent::Paste { path, .. } => path.clone(),
+            _ => None,
+        }).collect()
+    }
+
+    fn pasted_path(events: &[EngineEvent]) -> Option<String> {
+        events.iter().find_map(|event| match event {
+            EngineEvent::Paste { path, .. } => path.clone(),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn an_empty_paste_with_a_copied_video_pastes_its_path() {
+        let file = copied_video("empty");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let events = prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn a_paste_of_the_copied_video_name_pastes_its_path() {
+        let file = copied_video("named");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let events = prompt.send(vec![Event::Paste("my clip.mp4".into())]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn ctrl_v_with_a_copied_video_pastes_its_path() {
+        let file = copied_video("ctrl-v");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
+        let ctrl_v = Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
+        let events = prompt.send(vec![ctrl_v]);
+        assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
+    }
+
+    #[test]
+    fn other_text_pastes_as_typed_while_a_file_is_copied() {
+        let file = copied_video("other");
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![file]))));
+        prompt.send(vec![Event::Paste("hello".into())]);
+        assert_eq!(prompt.text(), "hello");
+    }
+
+    #[test]
+    fn two_copied_videos_paste_one_path_each() {
+        let first = copied_video("two-first");
+        let second = copied_video("two-second");
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![first.clone(), second.clone()]))));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        let mut paths = Vec::new();
+        while let Some(token) = paste_token(&events) {
+            paths.extend(pasted_paths(&events));
+            prompt.ops(&format!(r#"{{"op":"resolveEvent","token":{token},"prevented":false}}"#));
+            events = prompt.pump();
+        }
+        assert_eq!(paths, [first.to_string_lossy(), second.to_string_lossy()]);
+        let escaped = |file: &std::path::Path| file.to_string_lossy().replace(' ', "\\ ");
+        assert_eq!(prompt.text(), format!("{} {}", escaped(&first), escaped(&second)));
+    }
+
+    #[test]
+    fn a_copied_image_without_an_extension_is_read_as_an_image() {
+        let file = copied_file("no-extension", "Screenshot", ONE_PIXEL_PNG);
+        let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file]))));
+        let mut events = prompt.send(vec![Event::Paste(String::new())]);
+        assert!(pasted_paths(&events).is_empty(), "an image is not pasted as a path");
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !events.iter().any(|event| matches!(event, EngineEvent::PasteImage { .. })) {
+            assert!(std::time::Instant::now() < deadline, "the copied image never arrived");
+            std::thread::sleep(Duration::from_millis(10));
+            events = prompt.pump();
+        }
+    }
+
+    #[test]
+    fn a_copied_named_pipe_pastes_its_path_without_opening_it() {
+        let dir = std::env::temp_dir().join(format!("pixel-copied-{}-pipe", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("build-output");
+        let _ = std::fs::remove_file(&pipe);
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![pipe.clone()]))));
+        prompt.send(vec![Event::Paste(String::new())]);
+        assert_eq!(prompt.text(), pipe.to_string_lossy());
+    }
+
+    #[test]
+    fn clipboard_text_from_the_terminal_pastes_as_text_even_when_it_names_a_copied_file() {
+        let file = copied_file("reply", "broken.png", b"not an image");
+        let mut prompt = Prompt::with_clipboard(false, Some(Arc::new(CopiedFile(vec![file]))));
+        prompt.send(vec![Event::ClipboardText("broken.png".into())]);
+        assert_eq!(prompt.text(), "broken.png");
     }
 }
 
@@ -1791,6 +2249,26 @@ mod key_ack_tests {
     }
 
     #[test]
+    fn keys_typed_right_after_a_click_wait_for_the_app_to_handle_the_click() {
+        let mut page = Page::with_unfocused_input();
+        page.ops(r#"{"op":"create","id":2,"props":{"style":{"width":400,"height":180},"clickable":true}},{"op":"insertBefore","parent":0,"child":2},{"op":"focus","id":1}"#);
+        page.send(vec![typed('a'), typed('b')]);
+        assert_eq!(page.text(), "ab");
+        let events = page.send(vec![click(MouseKind::Down), click(MouseKind::Up), typed('z')]);
+        let token = events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Click { token, .. } => Some(*token),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the click reaches the app with a token: {events:?}"));
+        assert_eq!(page.text(), "ab", "the key waits for the click to be handled");
+        page.ops(&format!(r#"{{"op":"focus","id":1}},{{"op":"inputSplice","id":1,"start":0,"end":0,"text":""}},{{"op":"ackKey","token":{token}}}"#));
+        page.pump();
+        assert_eq!(page.text(), "zab", "the key lands where the click handler put the caret");
+    }
+
+    #[test]
     fn after_a_timeout_keys_stop_waiting_until_the_app_acks_again() {
         let mut page = Page::with_unfocused_input();
         page.send(vec![ctrl('l')]);
@@ -1810,13 +2288,188 @@ mod key_ack_tests {
 }
 
 #[cfg(test)]
+mod change_ack_tests {
+    use std::collections::VecDeque;
+    use std::io;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use pixel_core::backend::{Frame, HostInfo, Metrics};
+    use pixel_core::{Backend, CHANGE_ACK_TIMEOUT, Engine, EngineConfig, EngineEvent, Event, HostColors, Key, KeyEvent, Waker};
+
+    use super::{IdMap, NoHostOps, apply_ops};
+
+    struct Counted(Arc<Mutex<VecDeque<Event>>>, Arc<AtomicUsize>);
+
+    impl Backend for Counted {
+        fn start(&mut self) -> io::Result<HostInfo> {
+            Ok(HostInfo { metrics: Metrics { window: (400, 200), cell: (10, 20) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        }
+        fn waker(&mut self) -> io::Result<Waker> {
+            Ok(Waker::new(|| {}))
+        }
+        fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
+            Ok(self.0.lock().unwrap().pop_front())
+        }
+        fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+            self.1.fetch_add(1, Ordering::Relaxed);
+            Ok(0)
+        }
+    }
+
+    struct Field {
+        engine: Engine,
+        ids: Vec<IdMap>,
+        host: Arc<Mutex<VecDeque<Event>>>,
+        presents: Arc<AtomicUsize>,
+    }
+
+    impl Field {
+        fn focused() -> Self {
+            let host = Arc::new(Mutex::new(VecDeque::new()));
+            let presents = Arc::new(AtomicUsize::new(0));
+            let backend = Counted(host.clone(), presents.clone());
+            let engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend: Box::new(backend) }).unwrap();
+            let ids = vec![IdMap::new(engine.comp.views[0].tree.root())];
+            let mut field = Self { engine, ids, host, presents };
+            field.ops(r#"{"op":"create","id":1,"props":{"style":{"width":300,"height":20},"input":{}}},{"op":"insertBefore","parent":0,"child":1},{"op":"focus","id":1}"#);
+            field.pump();
+            field
+        }
+
+        fn ops(&mut self, ops: &str) {
+            let outcome = apply_ops(&mut self.engine, &mut self.ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        }
+
+        fn ack(&mut self, token: u64) {
+            self.ops(&format!(r#"{{"op":"ackChange","token":{token}}}"#));
+        }
+
+        fn pump(&mut self) -> Vec<EngineEvent> {
+            let mut out = Vec::new();
+            for _ in 0..4 {
+                out.extend(self.engine.pump(Some(Duration::ZERO)).unwrap());
+            }
+            out
+        }
+
+        fn type_text(&mut self, text: &str) -> Vec<u64> {
+            self.host.lock().unwrap().extend(text.chars().map(|c| Event::Key(KeyEvent::plain(Key::Char(c)))));
+            self.pump()
+                .iter()
+                .filter_map(|event| match event {
+                    EngineEvent::Change { token, .. } => Some(*token),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn painted_since(&self, before: usize) -> bool {
+            self.presents.load(Ordering::Relaxed) > before
+        }
+
+        fn presents(&self) -> usize {
+            self.presents.load(Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn a_typed_edit_is_painted_only_after_the_app_acks_its_change() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        assert!(!field.painted_since(before), "the edit waits for the app");
+
+        field.ack(token);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn only_the_ack_for_the_latest_change_releases_painting() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [first, latest] = field.type_text("ab")[..] else {
+            panic!("two keys send two changes");
+        };
+        field.ack(first);
+        field.pump();
+        assert!(!field.painted_since(before), "an older change's ack leaves the hold in place");
+
+        field.ack(latest);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn an_unacked_change_is_painted_after_the_time_limit_and_later_changes_stop_waiting() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        field.type_text("a");
+        assert!(!field.painted_since(before));
+
+        std::thread::sleep(CHANGE_ACK_TIMEOUT);
+        field.pump();
+        assert!(field.painted_since(before), "a slow app never freezes typing");
+
+        let before = field.presents();
+        let [late] = field.type_text("b")[..] else {
+            panic!("typing sends one change");
+        };
+        assert!(field.painted_since(before), "after a timeout, edits paint without waiting");
+
+        field.ack(late);
+        let before = field.presents();
+        field.type_text("c");
+        assert!(!field.painted_since(before), "once the app acks again, edits wait for it");
+    }
+
+    #[test]
+    fn releasing_the_layout_hold_does_not_end_a_change_hold() {
+        let mut field = Field::focused();
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        field.ops(r#"{"op":"releasePaint"}"#);
+        field.pump();
+        assert!(!field.painted_since(before));
+
+        field.ack(token);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+
+    #[test]
+    fn acking_a_change_does_not_end_a_layout_hold() {
+        let mut field = Field::focused();
+        field.engine.hold_paint(Duration::from_secs(5));
+        let before = field.presents();
+        let [token] = field.type_text("a")[..] else {
+            panic!("typing sends one change");
+        };
+        field.ack(token);
+        field.pump();
+        assert!(!field.painted_since(before));
+
+        field.ops(r#"{"op":"releasePaint"}"#);
+        field.pump();
+        assert!(field.painted_since(before));
+    }
+}
+
+#[cfg(test)]
 mod effect_style_tests {
     use super::StyleDto;
-    use pixel_core::{CutAt, Ellipsis, Filter, StopAt};
+    use pixel_core::{BlendMode, CutAt, Ellipsis, Filter, StopAt};
 
     #[test]
     fn mask_stops_read_fractions_and_pixel_distances_and_backdrop_filters_drop_empty_blurs() {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         let mut fonts = pixel_core::fonts::FontRegistry::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -1826,6 +2479,10 @@ mod effect_style_tests {
         let mask = style.mask.unwrap();
         assert_eq!(mask.stops, vec![(StopAt::Fraction(0.0), 0.0), (StopAt::Px(48.0), 1.0)]);
         assert_eq!(style.backdrop_filter, vec![Filter::Blur(6.0)]);
+        let mut blend = |json: &str| serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts).background_blend;
+        assert_eq!(blend(r#"{"backgroundBlend":"copy"}"#), BlendMode::Source);
+        assert_eq!(blend(r#"{"backgroundBlend":"destination-out"}"#), BlendMode::DestinationOut);
+        assert_eq!(blend("{}"), BlendMode::SourceOver);
         let mut ellipsis = |json: &str| serde_json::from_str::<StyleDto>(json).unwrap().into_style(16.0, &mut fonts).ellipsis;
         assert_eq!(ellipsis(r#"{"ellipsis":false}"#), None);
         assert_eq!(ellipsis(r#"{"ellipsis":true}"#), Some(Ellipsis::default()));
@@ -1838,6 +2495,7 @@ mod effect_style_tests {
 
 #[cfg(test)]
 mod frame_damage_tests {
+    use std::collections::VecDeque;
     use std::io;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1848,7 +2506,7 @@ mod frame_damage_tests {
 
     use super::{IdMap, NoHostOps, apply_ops};
 
-    struct Recording(Arc<Mutex<Vec<Option<u64>>>>);
+    struct Recording(Arc<Mutex<Vec<Option<u64>>>>, Arc<Mutex<VecDeque<Event>>>);
 
     impl Backend for Recording {
         fn start(&mut self) -> io::Result<HostInfo> {
@@ -1858,7 +2516,7 @@ mod frame_damage_tests {
             Ok(Waker::new(|| {}))
         }
         fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<Event>> {
-            Ok(None)
+            Ok(self.1.lock().unwrap().pop_front())
         }
         fn present(&mut self, frame: Frame<'_>) -> io::Result<usize> {
             let painted = match frame.views[0].damage {
@@ -1874,7 +2532,7 @@ mod frame_damage_tests {
     #[test]
     fn a_small_change_after_the_first_frame_damages_only_what_changed() {
         let frames = Arc::new(Mutex::new(Vec::new()));
-        let backend = Box::new(Recording(frames.clone()));
+        let backend = Box::new(Recording(frames.clone(), Default::default()));
         let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
         let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
         let mut run = |engine: &mut Engine, ops: &str| {
@@ -1887,5 +2545,64 @@ mod frame_damage_tests {
         run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"help!","style":{"width":100,"height":20}}}"#);
         let painted = frames.lock().unwrap().last().copied().flatten().expect("a text change is not a whole repaint");
         assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
+    }
+
+    #[test]
+    fn changes_made_while_hidden_reach_the_terminal_as_one_partial_frame_on_return() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let backend = Box::new(Recording(frames.clone(), events.clone()));
+        let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
+        let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
+        let mut run = |engine: &mut Engine, ops: &str| {
+            let outcome = apply_ops(engine, &mut ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            engine.pump(Some(Duration::ZERO)).unwrap();
+        };
+        run(&mut engine, r#"{"op":"create","id":1,"props":{"text":"hello","style":{"width":100,"height":20}}},{"op":"insertBefore","parent":0,"child":1}"#);
+        let shown = frames.lock().unwrap().len();
+
+        events.lock().unwrap().push_back(Event::Visible(false));
+        run(&mut engine, "");
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"help!","style":{"width":100,"height":20}}}"#);
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"howdy","style":{"width":100,"height":20}}}"#);
+        assert_eq!(frames.lock().unwrap().len(), shown, "nothing is presented while hidden");
+        assert!(engine.idle(), "a hidden engine has nothing it is about to paint");
+
+        events.lock().unwrap().push_back(Event::Visible(true));
+        run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown, "nothing is presented until the app has caught up");
+        run(&mut engine, r#"{"op":"shown"}"#);
+        run(&mut engine, "");
+        let frames = frames.lock().unwrap();
+        assert_eq!(frames.len(), shown + 1, "the return is a single frame");
+        let painted = frames.last().copied().flatten().expect("returning is not a whole repaint");
+        assert!(painted > 0 && painted < 400 * 200 / 10, "painted {painted}px for one word");
+    }
+
+    #[test]
+    fn a_shown_terminal_paints_on_its_own_when_the_app_never_catches_up() {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let events = Arc::new(Mutex::new(VecDeque::new()));
+        let backend = Box::new(Recording(frames.clone(), events.clone()));
+        let mut engine = Engine::new(EngineConfig { fonts: crate::default_fonts(), cell_metrics_font: 0, backend }).unwrap();
+        let mut ids: Vec<IdMap> = vec![IdMap::new(engine.comp.views[0].tree.root())];
+        let mut run = |engine: &mut Engine, ops: &str| {
+            let outcome = apply_ops(engine, &mut ids, &format!(r#"{{"view":0,"ops":[{ops}]}}"#), &mut NoHostOps);
+            assert!(outcome.error.is_none(), "{:?}", outcome.error);
+            engine.pump(Some(Duration::ZERO)).unwrap();
+        };
+        run(&mut engine, r#"{"op":"create","id":1,"props":{"text":"hello","style":{"width":100,"height":20}}},{"op":"insertBefore","parent":0,"child":1}"#);
+        events.lock().unwrap().push_back(Event::Visible(false));
+        run(&mut engine, "");
+        run(&mut engine, r#"{"op":"update","id":1,"props":{"text":"howdy","style":{"width":100,"height":20}}}"#);
+        let shown = frames.lock().unwrap().len();
+
+        events.lock().unwrap().push_back(Event::Visible(true));
+        run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown);
+        std::thread::sleep(Duration::from_millis(200));
+        run(&mut engine, "");
+        assert_eq!(frames.lock().unwrap().len(), shown + 1, "the held frame goes out once the hold runs out");
     }
 }

@@ -2,12 +2,11 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { callerTty } from "@zenbu-labs/pixel/terminal";
 import { removeInstance, upsertInstance } from "shared";
 import type { InstanceRow } from "shared";
 
 import type { WebViewState } from "@zenbu-labs/pixel";
-import { INSTANCES_DIR } from "shared";
+import { INSTANCES_DIR, ensureSocketsDir } from "shared";
 import { BROWSING_DATA_KINDS, isBrowsingDataKind } from "./session/browsing-data";
 import type { BrowsingDataKind } from "./session/browsing-data";
 
@@ -15,11 +14,13 @@ export interface Where {
   terminal: string | null;
   tab: string | null;
   pane: string | null;
+  headless: boolean;
+  attached: boolean;
 }
 
 export interface ControlHost {
   key: string;
-  tty: string | null;
+  tty(): string | null;
   where(): Promise<Where>;
   splitDir: InstanceRow["splitDir"];
   parentTty: string | null;
@@ -33,6 +34,8 @@ export interface ControlHost {
   targets(): Promise<unknown>;
   viewport(): { width: number; height: number } | null;
   clearBrowsingData(kinds: BrowsingDataKind[]): Promise<void>;
+  used(): void;
+  close(): void;
 }
 
 interface ControlRequest {
@@ -45,10 +48,11 @@ interface ControlRequest {
   kinds?: unknown;
 }
 
+const READS = new Set(["state", "where", "targets"]);
+
 export class Registry {
   private readonly host: ControlHost;
   readonly socketPath: string;
-  private readonly tty: string | null;
   private readonly startedAt = Date.now();
   private cdpPort: number | null = null;
   private server: net.Server | null = null;
@@ -56,8 +60,8 @@ export class Registry {
 
   constructor(host: ControlHost) {
     this.host = host;
-    this.tty = host.tty ?? callerTty().path;
     this.socketPath = path.join(INSTANCES_DIR, `${host.key}.sock`);
+    ensureSocketsDir();
     fs.mkdirSync(INSTANCES_DIR, { recursive: true });
     fs.rmSync(this.socketPath, { force: true });
     this.server = net.createServer((connection) => this.serve(connection));
@@ -82,7 +86,7 @@ export class Registry {
       viewport: this.host.viewport(),
       pid: process.pid,
       key: this.host.key,
-      tty: this.tty,
+      tty: this.host.tty(),
       splitDir: this.host.splitDir,
       parentTty: this.host.parentTty,
       socket: this.socketPath,
@@ -138,6 +142,7 @@ export class Registry {
   }
 
   private async handle(request: ControlRequest): Promise<unknown> {
+    if (!READS.has(request.cmd)) this.host.used();
     switch (request.cmd) {
       case "state":
         return this.record();
@@ -169,6 +174,9 @@ export class Registry {
         this.host.agentRelease();
         return { ...this.record(), tabs: await this.host.targets() };
       }
+      case "close":
+        setImmediate(() => this.host.close());
+        return { closed: this.host.key };
       case "clear-browsing-data": {
         const kinds = request.kinds ?? BROWSING_DATA_KINDS;
         if (!Array.isArray(kinds) || kinds.length === 0 || !kinds.every(isBrowsingDataKind)) {

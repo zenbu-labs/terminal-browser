@@ -8,8 +8,9 @@ import { z } from "zod";
 
 import type { Theme } from "../ui/theme";
 import { documentUrl } from "../url";
-import { escape, html, json, pageColors } from "./scheme";
+import { html, json } from "./scheme";
 import type { PageContext } from "./scheme";
+import { escape, pageColors } from "./style";
 
 
 

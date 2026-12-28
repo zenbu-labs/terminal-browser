@@ -1,5 +1,5 @@
 use pixel_core::{
-    Engine, EngineEvent, Key, KeyEvent, KeyKind, MarkRef, Mods, MouseButton, MouseKind, NodeId,
+    Engine, EngineEvent, Key, KeyEvent, KeyKind, MarkRef, MenuEntry, Mods, MouseButton, MouseKind, NodeId,
     ProfileData, PxRect,
 };
 use serde_json::json;
@@ -15,6 +15,10 @@ fn mods_json(mods: &Mods) -> serde_json::Value {
 
 fn caret_json(caret: &PxRect) -> serde_json::Value {
     json!({ "x": caret.x, "y": caret.y, "w": caret.w, "h": caret.h })
+}
+
+fn selection_json(selection: &Option<std::ops::Range<usize>>) -> serde_json::Value {
+    selection.as_ref().map_or(serde_json::Value::Null, |range| json!({ "start": range.start, "end": range.end }))
 }
 
 fn marks_json(marks: &[MarkRef]) -> serde_json::Value {
@@ -76,13 +80,15 @@ fn origins_json(engine: &Engine, ids: &IdMap, view: usize, path: &[NodeId]) -> s
 
 pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option<String> {
     let value = match event {
-        EngineEvent::Click { view, path, x, y, offset } => json!({
+        EngineEvent::Click { view, path, x, y, offset, character, token } => json!({
             "type": "click",
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
             "x": x,
             "y": y,
             "offset": offset,
+            "character": character,
+            "token": token,
         }),
         EngineEvent::ClickOutside {
             view,
@@ -98,8 +104,9 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
         }),
-        EngineEvent::RightClick { view, path, x, y } => json!({
+        EngineEvent::RightClick { view, path, x, y, offset } => json!({
             "type": "rightClick",
+            "offset": offset,
             "view": view,
             "targets": ids.get(*view)?.exts(path),
             "x": x,
@@ -113,7 +120,10 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             marks,
             cursor,
             caret,
+            selection,
             source,
+            change,
+            token,
         } => json!({
             "type": "change",
             "view": view,
@@ -123,7 +133,10 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "marks": marks_json(marks),
             "cursor": cursor,
             "caret": caret_json(caret),
+            "selection": selection_json(selection),
             "source": source.as_str(),
+            "change": change,
+            "token": token,
         }),
         EngineEvent::Caret {
             view,
@@ -131,6 +144,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             key,
             cursor,
             caret,
+            selection,
         } => json!({
             "type": "caret",
             "view": view,
@@ -138,6 +152,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "key": key,
             "cursor": cursor,
             "caret": caret_json(caret),
+            "selection": selection_json(selection),
         }),
         EngineEvent::Lines {
             view,
@@ -150,6 +165,13 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "node": ids.get(*view)?.ext(*node)?,
             "key": key,
             "lines": lines.iter().map(|line| json!({ "start": line.start, "end": line.end })).collect::<Vec<_>>(),
+        }),
+        EngineEvent::ShaderEnd { view, node, key, shader } => json!({
+            "type": "shaderEnd",
+            "view": view,
+            "node": ids.get(*view)?.ext(*node)?,
+            "key": key,
+            "shader": shader,
         }),
         EngineEvent::Submit {
             view,
@@ -173,6 +195,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             max,
             offset_x,
             max_x,
+            following,
         } => json!({
             "type": "scroll",
             "view": view,
@@ -182,6 +205,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "max": max,
             "offsetX": offset_x,
             "maxX": max_x,
+            "following": following,
         }),
         EngineEvent::Stick {
             view,
@@ -201,6 +225,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             height,
             cell,
             base_px,
+            display_scale,
         } => json!({
             "type": "resize",
             "view": view,
@@ -209,6 +234,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "cellWidth": cell.0,
             "cellHeight": cell.1,
             "basePx": base_px,
+            "displayScale": display_scale,
         }),
         EngineEvent::Colors { colors } => json!({
             "type": "colors",
@@ -217,6 +243,24 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
         EngineEvent::HostClosed => json!({ "type": "hostClosed" }),
         EngineEvent::Visible { visible } => json!({ "type": "visible", "visible": *visible }),
         EngineEvent::Message(message) => message.clone(),
+        EngineEvent::Menu { view, entries, x, y } => json!({
+            "type": "menu",
+            "view": view,
+            "x": x,
+            "y": y,
+            "items": entries
+                .iter()
+                .map(|entry| match entry {
+                    MenuEntry::Item(item) => json!({
+                        "key": item.key,
+                        "label": item.label,
+                        "shortcut": item.shortcut,
+                        "enabled": item.enabled,
+                    }),
+                    MenuEntry::Separator => json!({ "separator": true }),
+                })
+                .collect::<Vec<_>>(),
+        }),
         EngineEvent::Inspect {
             view,
             node,
@@ -244,10 +288,11 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "precise": precise,
             "mods": mods_json(mods),
         }),
-        EngineEvent::MouseMove { view, path, x, y } => json!({
+        EngineEvent::MouseMove { view, path, offset, x, y } => json!({
             "type": "mouseMove",
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
+            "offset": offset,
             "x": x,
             "y": y,
         }),
@@ -334,8 +379,9 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "node": ids.get(*view)?.ext(*node)?,
             "key": key,
         }),
-        EngineEvent::Drag { view, path, phase, x, y, mods } => json!({
+        EngineEvent::Drag { view, path, phase, x, y, mods, offset } => json!({
             "type": "drag",
+            "offset": offset,
             "view": view,
             "targets": nodes_json(ids.get(*view)?, path)?,
             "phase": match phase {
@@ -346,6 +392,21 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "x": x,
             "y": y,
             "mods": mods_json(mods),
+        }),
+        EngineEvent::Copy { view, path, text, parts } => json!({
+            "type": "copy",
+            "view": view,
+            "targets": nodes_json(ids.get(*view)?, path)?,
+            "text": text,
+            "parts": parts
+                .iter()
+                .map(|part| json!({
+                    "key": part.key,
+                    "start": part.start,
+                    "end": part.end,
+                    "rects": part.rects.iter().map(|r| json!({ "x": r.x, "y": r.y, "w": r.w, "h": r.h })).collect::<Vec<_>>(),
+                }))
+                .collect::<Vec<_>>(),
         }),
         EngineEvent::Selection {
             view,
@@ -445,6 +506,7 @@ fn profile_json(data: &ProfileData) -> serde_json::Value {
         "spans": spans,
         "counters": counters,
         "marks": marks,
+        "setup": data.setup,
     })
 }
 

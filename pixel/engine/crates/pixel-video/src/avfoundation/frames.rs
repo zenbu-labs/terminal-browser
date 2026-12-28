@@ -22,16 +22,23 @@ use crate::Still;
 struct Reading {
     reader: Retained<AVAssetReader>,
     output: Retained<AVAssetReaderTrackOutput>,
-    track: Retained<AVAssetTrack>,
     rotation: u32,
 }
 
-fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
-    let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) };
-    let track: Retained<AVAssetTrack> = unsafe { AVMediaTypeVideo }
+fn open_asset(path: &Path) -> Retained<AVURLAsset> {
+    unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) }
+}
+
+fn video_track(asset: &AVURLAsset, path: &Path) -> Result<Retained<AVAssetTrack>, String> {
+    unsafe { AVMediaTypeVideo }
         .and_then(|kind| unsafe { asset.tracksWithMediaType(kind) }.firstObject())
         // fixme: placeholder copy
-        .ok_or_else(|| format!("{} has no video track", path.display()))?;
+        .ok_or_else(|| format!("{} has no video track", path.display()))
+}
+
+fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
+    let asset = open_asset(path);
+    let track = video_track(&asset, path)?;
     let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(&asset) }
         .map_err(|error| error.localizedDescription().to_string())?;
     let settings = decode.then(|| {
@@ -55,7 +62,7 @@ fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
     }
     let transform = unsafe { track.preferredTransform() };
     let rotation = (transform.b.atan2(transform.a).to_degrees().round() as i32).rem_euclid(360) as u32;
-    Ok(Reading { reader, output, track, rotation })
+    Ok(Reading { reader, output, rotation })
 }
 
 fn failure(reader: &AVAssetReader) -> String {
@@ -84,15 +91,37 @@ fn shown_at(sample: &CMSampleBuffer) -> f64 {
     ms_of(unsafe { sample.presentation_time_stamp() })
 }
 
-pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
-    let reading = start(path, false, 0.0)?;
-    let mut media_times = Vec::new();
-    while let Some(sample) = reading.next_sample()? {
-        media_times.push(shown_at(&sample));
+fn indexed_times(track: &AVAssetTrack) -> Option<Vec<f64>> {
+    if !unsafe { track.canProvideSampleCursors() } {
+        return None;
     }
+    let cursor = unsafe { track.makeSampleCursorAtFirstSampleInDecodeOrder() }?;
+    let mut times = vec![ms_of(unsafe { cursor.presentationTimeStamp() })];
+    while unsafe { cursor.stepInDecodeOrderByCount(1) } == 1 {
+        times.push(ms_of(unsafe { cursor.presentationTimeStamp() }));
+    }
+    Some(times)
+}
+
+fn read_times(path: &Path) -> Result<Vec<f64>, String> {
+    let reading = start(path, false, 0.0)?;
+    let mut times = Vec::new();
+    while let Some(sample) = reading.next_sample()? {
+        times.push(shown_at(&sample));
+    }
+    Ok(times)
+}
+
+pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
+    let asset = open_asset(path);
+    let track = video_track(&asset, path)?;
+    let mut media_times = match indexed_times(&track) {
+        Some(times) => times,
+        None => read_times(path)?,
+    };
     media_times.sort_by(f64::total_cmp);
     media_times.dedup();
-    let edits: Vec<Edit> = unsafe { reading.track.segments() }
+    let edits: Vec<Edit> = unsafe { track.segments() }
         .iter()
         .filter(|segment| !unsafe { segment.isEmpty() })
         .map(|segment| {

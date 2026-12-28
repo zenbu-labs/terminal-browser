@@ -1,0 +1,56 @@
+pxs 1
+
+param speed = 2
+param old = 0
+param falling = 0
+
+block = max(1, round(font / 7))
+dur = (if falling > 0 { 480 } else { 880 }) / speed
+
+let u = block / 2
+let ms = t * speed
+let hit = cell(if falling > 0 { n } else { min(old, n - 1) }) / u
+let hop = ms / 480
+let above = 17 + 70 * hop - 87 * hop * hop
+let flight = if ms < 140 { #5b2a86 } else if ms < 420 { #ff8c1a } else { #a855f7 }
+let landed = if ms < 620 { flight } else if ms < 690 { #c9b8e0 } else { #00000000 }
+
+sprite pumpkin {
+  o = #ff8c1a
+  k = #1a1020
+  g = #3ddc84
+  "...gg..." ".oooooo." "oooooooo" "okkookko" "oooooooo" "okokokko" ".oooooo."
+}
+
+sprite bat {
+  p = #c084fc
+  "p.p.p" "ppppp" ".p.p.",
+  "....." "ppppp" "p.p.p"
+}
+
+blocks {
+  let age = ms - rand(1) * 260
+  let life = 300 + rand(2) * 160
+  let k = clamp(age / life, 0, 1)
+  let ease = 1 - (1 - k) * (1 - k) * (1 - k)
+  let wobble = sin((ms + 480) / 90 + rand(3) * 6.28) * 2 * (1 - ease)
+  let start = home / u + vec2((rand(3) - 0.5) * 8, 5 + rand(2) * 7)
+  let land = clamp((age - life) / 120, 0, 1)
+  let big = src.a > 0.2
+  pos = if falling > 0 || k >= 1 { home } else { snap((mix(start, home / u, ease) + vec2(wobble, 0)) * u, block) }
+  tint = if falling > 0 { #00000000 } else if land > 0 { landed } else { flight }
+  solid = if falling > 0 || !big { 0 } else { 1 - land }
+  alpha = if falling > 0 { 1 } else if age < 0 { 0 } else if big { 1 } else { land }
+}
+
+emit 8 {
+  let j = i - 1
+  let s = ms / 1000
+  let life = 700 + hash(j, 5) * 700
+  let fly = vec2((hash(j, 1) - 0.5) * 260 * s, (-50 - hash(j, 2) * 120) * s + sin(s * 9 + j) * 5)
+  pos = if i > 0 { snap((hit + fly - vec2(5, 3)) * u + block / 2, block) } else { snap((hit - vec2(8, above + 7)) * u + block / 2, block) }
+  shape = if i > 0 { bat } else { pumpkin }
+  frame = floor(ms / 90 + j)
+  tint = if i > 0 { mix(#c084fc, #3b1d5e, ms / life) } else { #00000000 }
+  alpha = if i < 1 { falling } else if falling > 0 || ms > life { 0 } else { 1 }
+}

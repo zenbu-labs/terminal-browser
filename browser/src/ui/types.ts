@@ -11,6 +11,7 @@ import type {
   PermissionCheckAnswer,
   PermissionRequest,
   PointerEvent,
+  Page,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
@@ -52,10 +53,19 @@ export interface PaletteView {
   items: { id: string; label: string; shortcut: string }[];
 }
 
+export interface NewTabResult {
+  text: string;
+  favicon: string | null;
+  icon: "search" | "file" | "history" | null;
+}
+
 export interface NewTabView {
-  suggestions: string[];
+  results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  browsing: boolean;
+  query: string;
+  empty: string | null;
 }
 
 export interface TabRow {
@@ -101,7 +111,7 @@ export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
-  items: PageMenuItem[];
+  groups: PageMenuItem[][];
 }
 
 import type { SettingGroup } from "shared";
@@ -221,6 +231,8 @@ export interface ChromeLayout {
   width: number;
   height: number;
   toolbarHeight: number;
+  toolbarRow: number;
+  tabRow: boolean;
   recordBarHeight: number;
   contentHeight: number;
   page: { x: number; y: number; width: number; height: number };
@@ -240,9 +252,11 @@ export interface ChromeLayout {
 export interface TabView {
   id: number;
   url: string;
-  ref: RefObject<WebViewHandle>;
+  ref: RefObject<WebViewHandle | null>;
+  page: Page | null;
   active: boolean;
-  hidden: boolean;
+  agentControlled: boolean;
+  rect: ChromeLayout["page"];
   partition: string | null;
   proxy: string | null;
   preload: string | null;

@@ -1,9 +1,10 @@
 use std::time::{Duration, Instant};
 
 use super::{Engine, EngineEvent};
+use crate::fonts::FontRegistry;
 use crate::input::Mods;
-use crate::scroll::{Axis, ScrollProfile};
-use crate::tree::{Invalidation, NodeId, Tree};
+use crate::scroll::{Axis, ScrollAlign, ScrollProfile};
+use crate::tree::{Invalidation, NodeId, PxRect, Tree};
 
 const PINCH_WHEEL_SCALE: f32 = 100.0;
 const GESTURE_GAP: Duration = Duration::from_millis(150);
@@ -91,7 +92,7 @@ fn along(axis: Axis, point: (f32, f32)) -> f32 {
     }
 }
 
-fn along_rect(axis: Axis, rect: crate::tree::PxRect) -> (f32, f32) {
+fn along_rect(axis: Axis, rect: PxRect) -> (f32, f32) {
     match axis {
         Axis::X => (rect.x, rect.w),
         Axis::Y => (rect.y, rect.h),
@@ -100,6 +101,25 @@ fn along_rect(axis: Axis, rect: crate::tree::PxRect) -> (f32, f32) {
 
 fn scrolling(tree: &Tree, id: NodeId, axis: Axis) -> bool {
     tree.scrolls(id, axis) && tree.scroll_state(id, axis).is_some_and(|s| !s.settled())
+}
+
+fn scroll_room(tree: &Tree, id: NodeId, axis: Axis) -> (f32, f32) {
+    let at = tree.scroll_state(id, axis).map_or(0.0, |state| state.target);
+    (at.max(0.0), (tree.scroll_max(id, axis) - at).max(0.0))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Moved {
+    Scroll,
+    Pan,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Panned {
+    zoomed: NodeId,
+    inside: f32,
+    rest: f32,
+    scrolls_first: Option<NodeId>,
 }
 
 impl Engine {
@@ -111,14 +131,20 @@ impl Engine {
                 .any(|&id| Axis::BOTH.iter().any(|&axis| scrolling(tree, id, axis)))
         });
         scrolling
+            || self.shaders_running()
             || self.select_scrolling()
+            || self.panning()
             || self.bars_animating()
             || self.backend.animating()
             || self.backend.pending_present()
     }
 
+    fn panning(&self) -> bool {
+        self.comp.active_views().into_iter().any(|view| self.comp.views[view].tree.panning())
+    }
+
     pub(super) fn moving(&self) -> bool {
-        self.comp.active_views().into_iter().any(|view| {
+        self.panning() || self.comp.active_views().into_iter().any(|view| {
             let tree = &self.comp.views[view].tree;
             tree.scroll_nodes().iter().any(|&id| {
                 Axis::BOTH.iter().any(|&axis| {
@@ -131,12 +157,15 @@ impl Engine {
 
     pub(super) fn bar_at(&self, view: usize, point: (f32, f32)) -> Option<(NodeId, Axis)> {
         let tree = &self.comp.views[view].tree;
-        tree.scroll_nodes().into_iter().rev().filter(|&id| !tree.inert(id)).find_map(|id| {
+        tree.scrollers_topmost_first().into_iter().filter(|&id| !tree.inert(id)).find_map(|id| {
             Axis::BOTH.into_iter().find(|&axis| {
                 tree.bar_opacity(id, axis) > 0.1
                     && tree
                         .scrollbar_rects(id, axis)
-                        .is_some_and(|r| r.zone.contains(point.0, point.1))
+                        .is_some_and(|r| {
+                            let (x, y) = tree.inside(id, point);
+                            r.zone.contains(x, y) && tree.over(id, point)
+                        })
             }).map(|axis| (id, axis))
         })
     }
@@ -149,7 +178,7 @@ impl Engine {
             return false;
         };
         let (thumb_start, thumb_len) = along_rect(axis, rects.thumb);
-        let at = along(axis, point);
+        let at = along(axis, self.comp.views[view].tree.inside(id, point));
         let grab = if at >= thumb_start && at < thumb_start + thumb_len {
             at - thumb_start
         } else {
@@ -164,7 +193,8 @@ impl Engine {
 
     pub(super) fn drag_bar_with(&mut self, view: usize, point: (f32, f32)) {
         if let Some((_, id, axis, grab)) = self.bar_drag {
-            self.drag_bar_to(view, id, axis, along(axis, point) - grab);
+            let at = along(axis, self.comp.views[view].tree.inside(id, point));
+            self.drag_bar_to(view, id, axis, at - grab);
         }
     }
 
@@ -265,13 +295,14 @@ impl Engine {
                     max: emit.max,
                     offset_x: emit.offset_x,
                     max_x: emit.max_x,
+                    following: emit.following,
                 });
             }
         }
     }
 
-    pub fn scroll_into_view(&mut self, view: usize, id: NodeId, smooth: bool, reveal: bool) {
-        self.scroll_requests.push((view, ScrollRequest::IntoView(id), smooth, reveal));
+    pub fn scroll_into_view(&mut self, view: usize, id: NodeId, align: ScrollAlign, smooth: bool, reveal: bool) {
+        self.scroll_requests.push((view, ScrollRequest::IntoView(id, align), smooth, reveal));
     }
 
     pub fn scroll_to(&mut self, view: usize, id: NodeId, axis: Axis, offset: f32, smooth: bool, reveal: bool) {
@@ -292,14 +323,12 @@ impl Engine {
             let tree = &mut self.comp.views[view].tree;
             tree.flush_layout(fonts, base_px);
             match request {
-                ScrollRequest::IntoView(id) => {
-                    for axis in Axis::BOTH {
-                        if let Some((ancestor, at)) = scroll_ancestor_offset(tree, id, axis) {
-                            set_scroll(tree, ancestor, axis, at - base_px * 0.5, smooth, reveal);
-                        }
-                    }
+                ScrollRequest::IntoView(id, align) => {
+                    scroll_into_view(tree, fonts, base_px, id, align, smooth, reveal);
+                    tree.flush_layout(fonts, base_px);
+                    pan_into_view(tree, id, align, base_px * 0.5);
                 }
-                ScrollRequest::To(id, axis, offset) => set_scroll(tree, id, axis, offset, smooth, reveal),
+                ScrollRequest::To(id, axis, offset) => scroll_to(tree, fonts, base_px, id, axis, offset, smooth, reveal),
                 ScrollRequest::By(id, axis, delta) => scroll_by(tree, id, axis, delta, reveal),
             }
         }
@@ -310,8 +339,9 @@ impl Engine {
         let point = self.pointer_or_center(at);
         let view = self.comp.view_at(point.0);
         self.mark_scroll(view);
+        self.aim(point);
         let local = self.comp.to_local(view, point);
-        self.dispatch_wheel(
+        let zooms = self.dispatch_wheel(
             crate::backend::Event::Pinch { at, magnification },
             view,
             local,
@@ -324,6 +354,18 @@ impl Engine {
             },
             out,
         );
+        if zooms {
+            self.zoom(view, point, 1.0 + magnification);
+        }
+    }
+
+    pub(super) fn zoom(&mut self, view: usize, point: (f32, f32), factor: f32) -> bool {
+        let at = self.comp.in_view(view, point);
+        let local = self.comp.to_local(view, point);
+        let tree = &mut self.comp.views[view].tree;
+        let Some(zoomable) = tree.zoomable_at(local) else { return false };
+        tree.zoom_about(zoomable, at, factor);
+        true
     }
 
     pub(super) fn wheel_steps(
@@ -340,10 +382,14 @@ impl Engine {
         let point = self.pointer_or_center(at);
         let view = self.comp.view_at(point.0);
         self.mark_scroll(view);
+        self.aim(point);
         let local = self.comp.to_local(view, point);
         let delta = steps.iter().fold((0.0, 0.0), |sum, step| (sum.0 + step.0, sum.1 + step.1));
         let event = crate::backend::Event::Wheel { at, steps: steps.to_vec(), mods };
         if !self.dispatch_wheel(event, view, local, delta.0, delta.1, true, mods, out) {
+            return;
+        }
+        if mods.ctrl && delta.1 != 0.0 && self.zoom(view, point, (-delta.1 / PINCH_WHEEL_SCALE).exp()) {
             return;
         }
         let now = Instant::now();
@@ -353,17 +399,20 @@ impl Engine {
             if deltas.is_empty() {
                 continue;
             }
-            let Some(node) = self.latch.target(&self.comp.views[view].tree, view, None, local, axis, now) else {
-                continue;
+            let node = self.latch.target(&self.comp.views[view].tree, view, None, local, axis, now);
+            let deltas = match self.panned_first(view, node, axis) {
+                Some(plan) => vec![self.pan_first(view, plan, axis, deltas.iter().sum())],
+                None => deltas,
             };
+            let Some(node) = node else { continue };
             let tree = &mut self.comp.views[view].tree;
             let max = tree.scroll_max(node, axis);
             let mut moved = false;
             if let Some(started) = &mut self.unconfirmed_scroll
-                && !started.iter().any(|&(v, n, a, _)| (v, n, a) == (view, node, axis))
+                && !started.iter().any(|&(v, n, a, m, _)| (v, n, a, m) == (view, node, axis, Moved::Scroll))
                 && let Some(state) = tree.scroll_state(node, axis)
             {
-                started.push((view, node, axis, state.position));
+                started.push((view, node, axis, Moved::Scroll, state.position));
             }
             if let Some(state) = tree.scroll_state_mut(node, axis) {
                 for delta in deltas {
@@ -382,10 +431,55 @@ impl Engine {
         }
     }
 
+    fn panned_first(&self, view: usize, scroller: Option<NodeId>, axis: Axis) -> Option<Panned> {
+        let tree = &self.comp.views[view].tree;
+        let zoomed = tree.aimed_box()?;
+        let inside = tree.lens_inside(zoomed).scale;
+        let Some(node) = scroller else {
+            return Some(Panned { zoomed, inside, rest: 1.0, scrolls_first: None });
+        };
+        if tree.within(zoomed, node) && node != zoomed {
+            return Some(Panned { zoomed, inside, rest: inside / tree.lens_of(node).scale, scrolls_first: None });
+        }
+        if !tree.within(node, zoomed) {
+            return None;
+        }
+        let size = |rect: PxRect| along_rect(axis, rect).1;
+        let fits = node != zoomed && tree.rect(node).is_some_and(|rect| size(rect) <= size(tree.window_of(zoomed)));
+        Some(Panned { zoomed, inside, rest: 1.0, scrolls_first: fits.then_some(node) })
+    }
+
+    fn pan_first(&mut self, view: usize, plan: Panned, axis: Axis, delta: f32) -> f32 {
+        let tree = &mut self.comp.views[view].tree;
+        let (at, _) = tree.pan_room(plan.zoomed, axis);
+        if let Some(started) = &mut self.unconfirmed_scroll
+            && !started.iter().any(|&(v, n, a, m, _)| (v, n, a, m) == (view, plan.zoomed, axis, Moved::Pan))
+        {
+            started.push((view, plan.zoomed, axis, Moved::Pan, at));
+        }
+        let delta = delta / plan.inside;
+        match plan.scrolls_first {
+            Some(node) => {
+                let (back, ahead) = scroll_room(tree, node, axis);
+                let scrolled = delta.clamp(-back, ahead);
+                tree.pan_by(plan.zoomed, axis, delta - scrolled);
+                scrolled
+            }
+            None => tree.pan_by(plan.zoomed, axis, delta) * plan.rest,
+        }
+    }
+
     pub(super) fn undo_unconfirmed_scroll(&mut self) {
         let Some(started) = self.unconfirmed_scroll.take() else { return };
-        for (view, node, axis, position) in started {
+        for (view, node, axis, moved, position) in started {
             let Some(tree) = self.comp.views.get_mut(view).map(|v| &mut v.tree) else { continue };
+            if moved == Moved::Pan {
+                if tree.get(node).is_some() {
+                    let (at, _) = tree.pan_room(node, axis);
+                    tree.pan_by(node, axis, position - at);
+                }
+                continue;
+            }
             let max = tree.scroll_max(node, axis);
             if let Some(state) = tree.scroll_state_mut(node, axis) {
                 let back = position.clamp(0.0, max);
@@ -397,12 +491,27 @@ impl Engine {
     }
 
     pub(super) fn wheel_tick(&mut self, view: usize, point: (f32, f32), local: (f32, f32), axis: Axis, delta: f32) {
-        let Some(node) = self.latch.target(&self.comp.views[view].tree, view, Some(point), local, axis, Instant::now()) else {
-            return;
-        };
-        let tree = &mut self.comp.views[view].tree;
+        let node = self.latch.target(&self.comp.views[view].tree, view, Some(point), local, axis, Instant::now());
         let profile = self.profile.clone();
-        tick_scroll(tree, node, axis, profile.as_ref(), delta);
+        let plan = self.panned_first(view, node, axis);
+        let tree = &mut self.comp.views[view].tree;
+        let delta = match plan {
+            Some(plan) => {
+                let delta = delta / plan.inside;
+                let scrolls_first = plan.scrolls_first.is_some_and(|node| {
+                    let (back, ahead) = scroll_room(tree, node, axis);
+                    if delta < 0.0 { back > 0.0 } else { ahead > 0.0 }
+                });
+                if !scrolls_first && tree.tick_pan(plan.zoomed, axis, profile.as_ref(), delta) {
+                    return;
+                }
+                delta * plan.rest
+            }
+            None => delta,
+        };
+        if let Some(node) = node {
+            tick_scroll(tree, node, axis, profile.as_ref(), delta);
+        }
     }
 
     fn pointer_or_center(&self, at: Option<(f32, f32)>) -> (f32, f32) {
@@ -416,6 +525,7 @@ impl Engine {
         let profile = self.profile.clone();
         for view in self.comp.active_views() {
             let tree = &mut self.comp.views[view].tree;
+            tree.step_pans(profile.as_ref(), dt);
             for id in tree.scroll_nodes() {
                 for axis in Axis::BOTH {
                     if !tree.scrolls(id, axis) {
@@ -439,9 +549,74 @@ impl Engine {
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ScrollRequest {
-    IntoView(NodeId),
+    IntoView(NodeId, ScrollAlign),
     To(NodeId, Axis, f32),
     By(NodeId, Axis, f32),
+}
+
+fn scroll_into_view(tree: &mut Tree, fonts: &mut FontRegistry, base_px: f32, id: NodeId, align: ScrollAlign, smooth: bool, reveal: bool) {
+    let mut row = id;
+    while let Some(list) = tree.parent(row) {
+        if tree.measure_rows_around(list, row, fonts) {
+            tree.flush_layout(fonts, base_px);
+        }
+        row = list;
+    }
+    for axis in Axis::BOTH {
+        let Some((ancestor, at)) = scroll_ancestor_offset(tree, id, axis) else { continue };
+        let offset = match align {
+            ScrollAlign::Start => at - base_px * 0.5,
+            ScrollAlign::Nearest => {
+                let (view, size) = (along(axis, tree.laid_out_size(ancestor)), along(axis, tree.laid_out_size(id)));
+                let from = tree.scroll_state(ancestor, axis).map_or(0.0, |state| state.target);
+                if at < from || size > view { at } else { from.max(at + size - view) }
+            }
+        };
+        set_scroll(tree, ancestor, axis, offset, smooth, reveal);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scroll_to(tree: &mut Tree, fonts: &mut FontRegistry, base_px: f32, id: NodeId, axis: Axis, offset: f32, smooth: bool, reveal: bool) {
+    let to_end = axis == Axis::Y && offset >= tree.scroll_max(id, axis);
+    if to_end
+        && let Some(last) = tree.last_row(id)
+        && tree.measure_rows_around(id, last, fonts)
+    {
+        tree.flush_layout(fonts, base_px);
+    }
+    let offset = if to_end { tree.scroll_max(id, axis) } else { offset };
+    set_scroll(tree, id, axis, offset, smooth, reveal);
+    if to_end && let Some(zoomed) = tree.zoom_box_of(id) {
+        tree.pan_by(zoomed, axis, f32::MAX);
+    }
+}
+
+fn pan_into_view(tree: &mut Tree, id: NodeId, align: ScrollAlign, margin: f32) {
+    let mut inner = id;
+    while let Some(zoomed) = tree.parent(inner).and_then(|parent| tree.zoom_box_of(parent)) {
+        let Some(rect) = tree.rect(id) else { return };
+        for axis in Axis::BOTH {
+            let still_to_scroll: f32 = tree
+                .ancestry(id)
+                .into_iter()
+                .skip(1)
+                .take_while(|&at| at != zoomed)
+                .filter(|&at| tree.scrolls(at, axis))
+                .filter_map(|at| tree.scroll_state(at, axis).map(|state| state.target - state.position))
+                .sum();
+            let (start, size) = along_rect(axis, rect);
+            let start = start - still_to_scroll;
+            let (from, shown) = along_rect(axis, tree.window_of(zoomed));
+            let delta = match (axis, align) {
+                (Axis::Y, ScrollAlign::Start) => start - margin / tree.lens_inside(zoomed).scale - from,
+                _ if start < from || size > shown => if axis == Axis::X && size > shown { 0.0 } else { start - from },
+                _ => (start + size - from - shown).max(0.0),
+            };
+            tree.pan_by(zoomed, axis, delta);
+        }
+        inner = zoomed;
+    }
 }
 
 fn scroll_ancestor_offset(tree: &Tree, id: NodeId, axis: Axis) -> Option<(NodeId, f32)> {
@@ -471,6 +646,10 @@ fn tick_scroll(tree: &mut Tree, id: NodeId, axis: Axis, profile: &dyn ScrollProf
 }
 
 fn scroll_by(tree: &mut Tree, id: NodeId, axis: Axis, delta: f32, reveal: bool) {
+    let delta = match tree.zoom_box_of(id) {
+        Some(zoomed) => tree.pan_by(zoomed, axis, delta),
+        None => delta,
+    };
     if let Some(position) = tree.scroll_state(id, axis).map(|state| state.position) {
         set_scroll(tree, id, axis, position + delta, false, reveal);
     }
@@ -506,6 +685,83 @@ mod tests {
     use crate::desc::Desc;
     use crate::style::{Dimension, Inset, Layout, Overflow, Position, Style};
 
+    fn uneven_list(heights: &[f32]) -> (Tree, FontRegistry, NodeId) {
+        let mut tree = Tree::new((40.0, 100.0));
+        let row = |(i, &height): (usize, &f32)| Desc { style: Style { height: Dimension::Px(height), ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };
+        tree.reconcile(Desc {
+            children: vec![Desc {
+                style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, layout: Layout::List, gap: 3.0, ..Style::default() },
+                key: Some("list".into()),
+                children: heights.iter().enumerate().map(row).collect(),
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        });
+        let mut fonts = FontRegistry::bundled();
+        tree.flush_layout(&mut fonts, 16.0);
+        let list = tree.find("list").unwrap();
+        (tree, fonts, list)
+    }
+
+    fn uneven_heights() -> Vec<f32> {
+        (0..200).map(|i| if i < 100 { 10.0 } else { 20.0 + (i * 37 % 70) as f32 }).collect()
+    }
+
+    fn shown_at(tree: &Tree, list: NodeId, row: usize) -> (f32, f32) {
+        let id = tree.find(&format!("row{row}")).unwrap();
+        let top = tree.content_y(id, list).unwrap() - tree.scroll_state(list, Axis::Y).unwrap().position;
+        (top, top + tree.rect(id).unwrap().h)
+    }
+
+    fn measure_everything(tree: &mut Tree, fonts: &mut FontRegistry) {
+        while tree.rows_pending() {
+            tree.catch_up_rows(fonts, Instant::now() + Duration::from_millis(50));
+            tree.flush_layout(fonts, 16.0);
+        }
+    }
+
+    #[test]
+    fn scrolling_past_the_end_of_a_list_with_unmeasured_rows_lands_on_the_last_row() {
+        let (mut tree, mut fonts, list) = uneven_list(&uneven_heights());
+        assert!(tree.rows_pending());
+        scroll_to(&mut tree, &mut fonts, 16.0, list, Axis::Y, 1e9, false, false);
+        tree.flush_layout(&mut fonts, 16.0);
+        assert_eq!(shown_at(&tree, list, 199).1, 100.0);
+        measure_everything(&mut tree, &mut fonts);
+        assert_eq!(shown_at(&tree, list, 199).1, 100.0, "measuring the other rows does not move it");
+    }
+
+    #[test]
+    fn scrolling_a_row_into_view_lands_on_it_before_the_rows_above_are_measured() {
+        for row in [0, 1, 40, 99, 100, 101, 150, 198, 199] {
+            for align in [ScrollAlign::Start, ScrollAlign::Nearest] {
+                let (mut tree, mut fonts, list) = uneven_list(&uneven_heights());
+                let id = tree.find(&format!("row{row}")).unwrap();
+                scroll_into_view(&mut tree, &mut fonts, 16.0, id, align, false, false);
+                tree.flush_layout(&mut fonts, 16.0);
+                let (top, bottom) = shown_at(&tree, list, row);
+                assert!(top >= -0.01 && bottom <= 100.01, "row {row} {align:?} shown at {top}..{bottom}");
+                measure_everything(&mut tree, &mut fonts);
+                let (after, _) = shown_at(&tree, list, row);
+                assert!((after - top).abs() < 0.01, "row {row} {align:?} moved from {top} to {after}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nearest_alignment_moves_only_as_far_as_needed() {
+        let (mut tree, mut fonts, list) = uneven_list(&[20.0; 50]);
+        let mut reveal = |tree: &mut Tree, row: usize| {
+            let id = tree.find(&format!("row{row}")).unwrap();
+            scroll_into_view(tree, &mut fonts, 16.0, id, ScrollAlign::Nearest, false, false);
+            tree.flush_layout(&mut fonts, 16.0);
+            tree.scroll_state(list, Axis::Y).unwrap().position
+        };
+        assert_eq!(reveal(&mut tree, 10), 150.0, "a row below lands at the bottom");
+        assert_eq!(reveal(&mut tree, 8), 150.0, "a visible row does not scroll");
+        assert_eq!(reveal(&mut tree, 2), 46.0, "a row above lands at the top");
+    }
+
     #[test]
     fn a_smooth_scroll_to_a_far_target_starts_a_viewport_away_from_it() {
         let mut tree = crate::tree::Tree::new((40.0, 100.0));
@@ -527,6 +783,36 @@ mod tests {
         assert_eq!((state.position, state.target), (1800.0, 1900.0));
         set_scroll(&mut tree, list, Axis::Y, 1850.0, true, false);
         assert_eq!(tree.scroll_state(list, Axis::Y).unwrap().position, 1800.0, "near targets animate the whole way");
+    }
+
+    #[test]
+    fn a_scroll_box_reports_its_extent_changing_under_a_still_offset() {
+        let mut tree = crate::tree::Tree::new((40.0, 100.0));
+        let row = |i: usize| Desc { style: Style { height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() }, key: Some(format!("row{i}")), ..Desc::default() };
+        let rows = |count: usize| Desc {
+            children: vec![Desc {
+                style: Style { width: Dimension::Px(40.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, flex_direction: crate::style::FlexDirection::Column, ..Style::default() },
+                key: Some("box".into()),
+                scroll_events: true,
+                children: (0..count).map(row).collect(),
+                ..Desc::default()
+            }],
+            ..Desc::default()
+        };
+        let mut fonts = crate::fonts::FontRegistry::bundled();
+        tree.reconcile(rows(3));
+        tree.flush_layout(&mut fonts, 16.0);
+        let scroller = tree.find("box").unwrap();
+        assert!(tree.take_scroll_emit(scroller).is_none(), "content that fits reports nothing");
+        tree.reconcile(rows(8));
+        tree.flush_layout(&mut fonts, 16.0);
+        let grown = tree.take_scroll_emit(scroller).expect("growing past the viewport is reported");
+        assert_eq!((grown.offset, grown.max), (0.0, 60.0));
+        assert!(tree.take_scroll_emit(scroller).is_none(), "an unchanged extent is reported once");
+        tree.reconcile(rows(3));
+        tree.flush_layout(&mut fonts, 16.0);
+        let shrunk = tree.take_scroll_emit(scroller).expect("shrinking back inside the viewport is reported");
+        assert_eq!((shrunk.offset, shrunk.max), (0.0, 0.0));
     }
 
     #[test]

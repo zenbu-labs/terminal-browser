@@ -228,7 +228,7 @@ fn moved_op(op: &Op, dy: f32) -> Op {
     let mut op = op.clone();
     let shift = |r: &mut PxRect| r.y += dy;
     match &mut op {
-        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Border { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => shift(rect),
+        Op::Rect { rect, .. } | Op::Gradient { rect, .. } | Op::Blend { rect, .. } | Op::Border { rect, .. } | Op::Rule { rect, .. } | Op::Selection { rect, .. } => shift(rect),
         Op::Text(text) => text.top += dy,
         Op::Image(image) => shift(&mut image.rect),
         Op::Surface(surface) => shift(&mut surface.rect),
@@ -242,6 +242,10 @@ fn moved_op(op: &Op, dy: f32) -> Op {
         }
         Op::Clip(rect) => shift(rect),
         Op::Unclip => {}
+        Op::Shader(run) => {
+            shift(&mut run.region);
+            run.source = run.source.iter().map(|op| moved_op(op, dy)).collect();
+        }
     }
     op
 }

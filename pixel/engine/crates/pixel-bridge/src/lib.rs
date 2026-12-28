@@ -4,46 +4,67 @@ pub mod highlight;
 pub mod markdown;
 mod mend;
 pub mod ops;
+pub mod shader;
 
-use pixel_core::{Engine, EngineEvent, HostColors, fontdue};
+use pixel_core::face::FontFace;
+use pixel_core::fonts::{Face, REGULAR};
+use pixel_core::{Engine, EngineEvent, HostColors};
 use serde_json::json;
 
 pub use events::event_json;
-pub use ops::{HostOps, IdMap, NoHostOps, OpOutcome, answer_layout_query, apply_ops};
+pub use ops::{HostOps, IdMap, NoHostOps, OpOutcome, answer_layout_query, apply_ops, measured_rects};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
 static UI_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 static MONO_FONT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
-const SYSTEM_UI_FONTS: &[&str] = &[
-    "/System/Library/Fonts/SFNSRounded.ttf",
-    "/System/Library/Fonts/SFNS.ttf",
-];
+const SYSTEM_UI_FONT: &str = "/System/Library/Fonts/SFNS.ttf";
+const SYSTEM_UI_ITALIC_FONT: &str = "/System/Library/Fonts/SFNSItalic.ttf";
+const UI_WEIGHTS: [u16; 4] = [400, 500, 600, 700];
 
-fn load_font(candidates: &[&str], fallback: &'static [u8]) -> fontdue::Font {
-    let parse = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default());
-    if cfg!(target_os = "macos") {
-        for path in candidates {
-            if let Ok(bytes) = std::fs::read(path)
-                && let Ok(font) = parse(&bytes)
-            {
-                return font;
-            }
-        }
+fn system_font(path: &str) -> Option<&'static [u8]> {
+    if !cfg!(target_os = "macos") {
+        return None;
     }
-    parse(fallback).expect("bundled font parses")
+    Some(Box::leak(std::fs::read(path).ok()?.into_boxed_slice()))
 }
 
-static DEFAULT_FONTS: std::sync::OnceLock<(fontdue::Font, fontdue::Font)> = std::sync::OnceLock::new();
+struct UiFace {
+    weight: u16,
+    italic: bool,
+    face: Face,
+}
 
-fn parsed_default_fonts() -> &'static (fontdue::Font, fontdue::Font) {
-    DEFAULT_FONTS.get_or_init(|| (load_font(&[], MONO_FONT_BYTES), load_font(SYSTEM_UI_FONTS, UI_FONT_BYTES)))
+struct DefaultFonts {
+    mono: Face,
+    ui: Vec<UiFace>,
+}
+
+fn ui_faces() -> Vec<UiFace> {
+    let upright = system_font(SYSTEM_UI_FONT).filter(|bytes| FontFace::system(bytes, REGULAR).is_some());
+    let italic = upright.and_then(|_| system_font(SYSTEM_UI_ITALIC_FONT));
+    [(Some(upright.unwrap_or(UI_FONT_BYTES)), false), (italic, true)]
+        .into_iter()
+        .filter_map(|(bytes, italic)| Some((bytes?, italic)))
+        .flat_map(|(bytes, italic)| UI_WEIGHTS.into_iter().filter_map(move |weight| Some(UiFace { weight, italic, face: Face::new(FontFace::system(bytes, weight)?) })))
+        .collect()
+}
+
+static DEFAULT_FONTS: std::sync::OnceLock<DefaultFonts> = std::sync::OnceLock::new();
+
+fn parsed_default_fonts() -> &'static DefaultFonts {
+    DEFAULT_FONTS.get_or_init(|| DefaultFonts { mono: Face::new(FontFace::parse(MONO_FONT_BYTES).expect("bundled font parses")), ui: ui_faces() })
 }
 
 pub fn default_fonts() -> pixel_core::fonts::FontRegistry {
-    let (mono, ui) = parsed_default_fonts();
-    pixel_core::fonts::FontRegistry::new(mono.clone(), ui.clone())
+    let fonts = parsed_default_fonts();
+    let (first, rest) = fonts.ui.split_first().expect("the bundled font has weights");
+    let mut registry = pixel_core::fonts::FontRegistry::new(fonts.mono.clone(), first.face.clone());
+    for ui in rest {
+        registry.add_face(pixel_core::fonts::SANS_SERIF, ui.weight, ui.italic, ui.face.clone(), "system:sans-serif");
+    }
+    registry
 }
 
 pub fn prepare_default_fonts() {
@@ -59,6 +80,7 @@ pub fn engine_info(engine: &Engine) -> serde_json::Value {
         "cellWidth": cell_w,
         "cellHeight": cell_h,
         "basePx": engine.base_px,
+        "displayScale": engine.display_scale,
         "device": device_json(&engine.device),
         "colors": colors_json(&engine.colors),
         "protocol": PROTOCOL_VERSION,

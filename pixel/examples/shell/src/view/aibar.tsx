@@ -145,6 +145,7 @@ const Answer = forwardRef<AnswerScroll, { text: string; streaming: boolean; them
         inset: { left: 0, right: 0, [edge]: 0 },
         height: Math.min(18 * s, viewport / 4),
         background: { from: [0, edge === "top" ? 0 : 1], to: [0, edge === "top" ? 1 : 0], stops: [{ at: 0, color: colors.panel }, { at: 1, color: clear }] },
+        pointerEvents: "none",
       }}
     />
   );

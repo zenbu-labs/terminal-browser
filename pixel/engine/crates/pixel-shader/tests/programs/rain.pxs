@@ -1,0 +1,16 @@
+pxs 1
+
+param gap = 40
+
+block = max(1, round(font / 7))
+dur = n * gap + 400
+
+blocks {
+  let start = char * gap + rand(1) * 60
+  let k = clamp((t - start) / 300, 0, 1)
+  let drop = (1 - k) * (1 - k) * 40
+  pos = if k >= 1 { home } else { snap(home - vec2(0, drop * block), block) }
+  tint = if k >= 1 { #00000000 } else { #ffffff }
+  solid = 1 - k
+  alpha = if t < start { 0 } else { 1 }
+}

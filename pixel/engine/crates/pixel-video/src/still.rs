@@ -22,11 +22,22 @@ impl Still {
     }
 
     pub fn write_png(&self, out: impl Write) -> Result<(), String> {
+        let opaque = self.bgra.chunks_exact(4).all(|px| px[3] == 255);
         let mut encoder = png::Encoder::new(out, self.width, self.height);
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(if opaque { png::ColorType::Rgb } else { png::ColorType::Rgba });
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        let rgb: Vec<u8> = self.bgra.chunks_exact(4).flat_map(|px| [px[2], px[1], px[0]]).collect();
-        writer.write_image_data(&rgb).map_err(|e| e.to_string())
+        let pixels: Vec<u8> = if opaque {
+            self.bgra.chunks_exact(4).flat_map(|px| [px[2], px[1], px[0]]).collect()
+        } else {
+            self.bgra.chunks_exact(4).flat_map(straight).collect()
+        };
+        writer.write_image_data(&pixels).map_err(|e| e.to_string())
     }
+}
+
+fn straight(px: &[u8]) -> [u8; 4] {
+    let alpha = u32::from(px[3]);
+    let channel = |value: u8| if alpha == 0 { 0 } else { ((u32::from(value) * 255 + alpha / 2) / alpha).min(255) as u8 };
+    [channel(px[2]), channel(px[1]), channel(px[0]), px[3]]
 }

@@ -1,6 +1,7 @@
 {
   "name": "ssh",
   "private": true,
+  "pixel": { "sandbox": true },
   "main": "dist/main.js",
   "bin": {
     "ssh-example": "dist/cli.js"
@@ -11,12 +12,12 @@
     "start": "tsc -p tsconfig.json && node dist/cli.js"
   },
   "dependencies": {
-    "react": "^18.3.1",
+    "react": "~19.2.0",
     "@zenbu-labs/pixel": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@types/react": "^18.3.0",
+    "@types/react": "~19.2.0",
     "typescript": "^5.5.0"
   }
 }

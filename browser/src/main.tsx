@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { app, screen } from "electron";
+import { app, screen } from "@zenbu-labs/pixel/electron";
 
 import { runDaemon } from "./daemon";
 import { ConfigStore, LOGS_DIR, SETTINGS_FILE, SHORTCUTS_FILE, ensureDataDir, installedVersion } from "shared";
@@ -16,6 +16,8 @@ app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 app.commandLine.appendSwitch("enable-features", "WebMCP");
 app.commandLine.appendSwitch("disable-features", "FedCm");
+
+app.on("window-all-closed", () => {});
 
 if (process.env.TERMINAL_BROWSER_DISABLE_GPU === "1") {
   app.commandLine.appendSwitch("disable-gpu");

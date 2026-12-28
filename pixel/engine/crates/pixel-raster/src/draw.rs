@@ -21,8 +21,44 @@ pub(crate) struct Painter<'a> {
     pub host_surfaces: bool,
     pub occluders: Vec<(u64, u32)>,
     pub only: Option<PxRect>,
+    pub shaders: Option<&'a crate::shader::Shaders>,
+    pub halt: Option<u64>,
+    pub halted: bool,
 }
 
+pub(crate) fn baseline_of(t: &Text) -> i32 {
+    (t.top + t.ascent) as i32
+}
+
+pub(crate) fn draw_glyphs(canvas: &mut Canvas, fonts: &[Font], t: &Text, baseline: i32) {
+    let font = &fonts[t.font.min(fonts.len() - 1)];
+    let face = &fonts[t.face.min(fonts.len() - 1)];
+    let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
+    let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.size() / 24.0).max(1.0) as i32));
+    if t.zoom != 1.0 {
+        let plain = t.style == TextStyle::Label;
+        let (face, passes) = if plain { (font, None) } else { (face, face.synthetic_bold.then(|| (t.size() / 24.0).max(1.0) as i32)) };
+        for dx in std::iter::once(0).chain(passes) {
+            canvas.draw_zoomed(face, font, t, baseline, dx as f32, if plain { 0.0 } else { shear });
+        }
+        return;
+    }
+    match t.style {
+        TextStyle::Label => canvas.draw_glyphs(font, &t.text, 0..t.text.len(), t.x, baseline, t.px, t.color, &[], 0.0),
+        TextStyle::Run => {
+            for dx in passes {
+                canvas.draw_glyphs(face, &t.text, 0..t.text.len(), t.x + dx as f32, baseline, t.px, t.color, &t.marks, shear);
+            }
+        }
+        TextStyle::Span { .. } => {
+            for dx in passes {
+                canvas.draw_fitted(face, font, &t.text, t.x + dx as f32, baseline, t.px, t.color, shear, &t.marks);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_scene(
     canvas: &mut Canvas,
     root: &Item,
@@ -31,6 +67,7 @@ pub(crate) fn paint_scene(
     parts: &[Rect],
     clear: Option<Color>,
     skip: Option<&Skip<'_>>,
+    shaders: Option<&crate::shader::Shaders>,
 ) {
     pixel_core::profiler::span("tree.paint", || {
         let occluders = crate::opaque::surface_occluders(root);
@@ -50,7 +87,7 @@ pub(crate) fn paint_scene(
                 pixel_core::profiler::span("canvas.clear", || canvas.fill_rect(part.x, part.y, part.w, part.h, color));
             }
             let only = PxRect { x: part.x as f32, y: part.y as f32, w: part.w as f32, h: part.h as f32 };
-            let mut painter = Painter { canvas: &mut *canvas, fonts, host_surfaces, occluders, only: Some(only) };
+            let mut painter = Painter { canvas: &mut *canvas, fonts, host_surfaces, occluders, only: Some(only), shaders, halt: None, halted: false };
             painter.item(root, skip);
             painter.canvas.clear_occluders();
             canvas.pop_clip();
@@ -64,16 +101,33 @@ pub(crate) fn paint_scene(
 }
 
 pub(crate) fn paint_subtree(canvas: &mut Canvas, item: &Item, fonts: &[Font], host_surfaces: bool) {
-    let mut painter = Painter { canvas, fonts, host_surfaces, occluders: Vec::new(), only: None };
+    let mut painter = Painter { canvas, fonts, host_surfaces, occluders: Vec::new(), only: None, shaders: None, halt: None, halted: false };
     painter.item(item, None);
     painter.canvas.clear_occluders();
 }
 
 impl Painter<'_> {
     pub(crate) fn item(&mut self, item: &Item, skip: Option<&Skip<'_>>) {
-        if self.only.is_some_and(|only| !item.extent.intersects(only)) {
+        if self.halted {
             return;
         }
+        if self.only.is_some_and(|only| !item.extent.intersects(only)) && self.shaders.is_none_or(|s| !s.leads_to_output(item.node)) {
+            return;
+        }
+        if let Some(run) = &item.shader
+            && let Some(shaders) = self.shaders
+            && let Some(entry) = shaders.live(run.key)
+        {
+            if !entry.has_blocks {
+                self.plain_item(item, skip);
+            }
+            shaders.composite(entry, self.canvas);
+            return;
+        }
+        self.plain_item(item, skip);
+    }
+
+    fn plain_item(&mut self, item: &Item, skip: Option<&Skip<'_>>) {
         if item.mask.is_none() && item.backdrop.is_empty() {
             return self.contents(item, skip);
         }
@@ -125,6 +179,9 @@ impl Painter<'_> {
     }
 
     pub(crate) fn op(&mut self, op: &Op) {
+        if self.halted {
+            return;
+        }
         let canvas = &mut *self.canvas;
         match op {
             Op::Rect { rect, radius, color } => canvas.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, *radius, *color),
@@ -132,6 +189,7 @@ impl Painter<'_> {
                 canvas.fill_rounded_rect(rect.x, rect.y, rect.w, rect.h, [0.0; 4], *color)
             }
             Op::Gradient { rect, radius, gradient } => canvas.fill_rounded_rect_gradient(rect.x, rect.y, rect.w, rect.h, *radius, gradient),
+            Op::Blend { rect, radius, paint, mode } => canvas.fill_rounded_rect_blended(rect.x, rect.y, rect.w, rect.h, *radius, paint, *mode),
             Op::Border { rect, radius, width, color } => canvas.stroke_rounded_rect(rect.x, rect.y, rect.w, rect.h, *radius, *width, *color),
             Op::Text(text) => self.text(text),
             Op::Caret(caret) => self.caret(caret),
@@ -141,33 +199,38 @@ impl Painter<'_> {
             Op::Scrollbar(bar) => scrollbar(canvas, bar),
             Op::Clip(rect) => canvas.push_clip(rect.x, rect.y, rect.w, rect.h),
             Op::Unclip => canvas.pop_clip(),
+            Op::Shader(run) => self.shader(run),
+        }
+    }
+
+    fn shader(&mut self, run: &pixel_core::scene::ShaderRun) {
+        if self.halt == Some(run.key) {
+            for op in &run.source {
+                self.op(op);
+            }
+            self.halted = true;
+            return;
+        }
+        let entry = self.shaders.and_then(|s| s.live(run.key).map(|e| (s, e)));
+        if entry.is_none_or(|(_, e)| !e.has_blocks) {
+            for op in &run.source {
+                self.op(op);
+            }
+        }
+        if let Some((shaders, entry)) = entry {
+            shaders.composite(entry, self.canvas);
         }
     }
 
     fn text(&mut self, t: &Text) {
-        let font = &self.fonts[t.font.min(self.fonts.len() - 1)];
-        let face = &self.fonts[t.face.min(self.fonts.len() - 1)];
-        let baseline = (t.top + t.ascent) as i32;
-        let shear = if face.synthetic_italic { ITALIC_SHEAR } else { 0.0 };
-        let passes = std::iter::once(0).chain(face.synthetic_bold.then(|| (t.px / 24.0).max(1.0) as i32));
-        match t.style {
-            TextStyle::Label => self.canvas.draw_text(font, &t.text, t.x as i32, baseline, t.px, t.color),
-            TextStyle::Run => {
-                for dx in passes {
-                    self.canvas.draw_marked_sheared(face, &t.text, 0..t.text.len(), t.x as i32 + dx, baseline, t.px, t.color, &t.marks, shear);
-                }
+        draw_glyphs(self.canvas, self.fonts, t, baseline_of(t));
+        if let TextStyle::Span { underline, strikethrough } = t.style {
+            let thickness = (t.size() / 14.0).max(1.0);
+            if underline {
+                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent + thickness, t.width, thickness, [0.0; 4], t.color);
             }
-            TextStyle::Span { underline, strikethrough } => {
-                for dx in passes {
-                    self.canvas.draw_fitted(face, font, &t.text, t.x as i32 + dx, baseline, t.px, t.color, shear);
-                }
-                let thickness = (t.px / 14.0).max(1.0);
-                if underline {
-                    self.canvas.fill_rounded_rect(t.x, t.top + t.ascent + thickness, t.width, thickness, [0.0; 4], t.color);
-                }
-                if strikethrough {
-                    self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.px * 0.28, t.width, thickness, [0.0; 4], t.color);
-                }
+            if strikethrough {
+                self.canvas.fill_rounded_rect(t.x, t.top + t.ascent - t.size() * 0.28, t.width, thickness, [0.0; 4], t.color);
             }
         }
     }
@@ -205,11 +268,7 @@ impl Painter<'_> {
                 if unscaled {
                     canvas.blit_bgra_rounded_hint(rect.x, rect.y, &pixels.pixels, pixels.width, pixels.height, s.radius);
                 } else {
-                    let mut rgba = pixels.pixels.clone();
-                    for px in rgba.chunks_exact_mut(4) {
-                        px.swap(0, 2);
-                    }
-                    canvas.blit_scaled_rgba_rounded(rect.x, rect.y, rect.w, rect.h, &rgba, pixels.width, pixels.height, s.radius);
+                    canvas.blit_scaled::<true>(rect.x, rect.y, rect.w, rect.h, &pixels.pixels, pixels.width, pixels.height, s.radius);
                 }
             });
         });
@@ -220,6 +279,12 @@ impl Painter<'_> {
         match i.status {
             ImageStatus::Ready => {
                 let canvas = &mut *self.canvas;
+                if i.zoomed || rect.w > canvas.width as f32 || rect.h > canvas.height as f32 {
+                    pixel_core::image_cache::with_image(&i.src, &i.equal_to, |source| {
+                        canvas.blit_scaled_rgba_rounded(rect.x, rect.y, rect.w, rect.h, source.data(), source.width(), source.height(), i.radius);
+                    });
+                    return;
+                }
                 with_scaled_image(&i.src, rect.w.round().max(0.0) as u32, rect.h.round().max(0.0) as u32, i.radius, &i.equal_to, |pixmap| {
                     canvas.blit_image(rect.x, rect.y, pixmap)
                 });
@@ -232,26 +297,42 @@ impl Painter<'_> {
     fn icon(&mut self, icon: &Icon) {
         let rect = icon.rect;
         let props = &icon.path;
-        let scale = match props.view_box {
-            Some(view_box) if view_box > 0.0 => rect.w.min(rect.h) / view_box,
-            _ => 1.0,
-        };
+        let scale = icon.scale();
         if scale <= 0.0 {
             return;
         }
-        let Some(path) = pixel_core::build_path(&props.cmds) else { return };
         let to_screen = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, rect.x, rect.y);
-        let Some(path) = path.transform(to_screen) else { return };
-        self.canvas.stroke_path(&path, props.stroke.color, pixel_core::skia_stroke(&props.stroke, scale));
+        let on_screen = |cmds: &[pixel_core::PathCmd]| pixel_core::build_path(cmds).and_then(|path| path.transform(to_screen));
+        if let Some(fill) = props.fill
+            && let Some(path) = on_screen(&props.cmds)
+        {
+            self.canvas.fill_path(&path, fill);
+        }
+        let Some(stroke) = &props.stroke else { return };
+        let skia = pixel_core::skia_stroke(stroke, scale);
+        let Some(dash) = skia.dash.clone() else {
+            if let Some(path) = on_screen(&props.cmds) {
+                self.canvas.stroke_path(&path, stroke.color, skia);
+            }
+            return;
+        };
+        let (lines, dots) = pixel_core::split_dots(&props.cmds);
+        let mut builder = tiny_skia::PathBuilder::new();
+        for part in [on_screen(&lines).and_then(|path| path.dash(&dash, 1.0)), on_screen(&dots)].into_iter().flatten() {
+            builder.push_path(&part);
+        }
+        if let Some(path) = builder.finish() {
+            self.canvas.stroke_path(&path, stroke.color, tiny_skia::Stroke { dash: None, ..skia });
+        }
     }
 }
 
 pub(crate) fn scrollbar(canvas: &mut Canvas, bar: &Scrollbar) {
     if let Some((track, color)) = bar.track {
-        canvas.fill_rounded_rect(track.x, track.y, track.w, track.h, [track.w.min(track.h) / 2.0; 4], color);
+        canvas.fill_rounded_rect(track.x, track.y, track.w, track.h, bar.corners(track), color);
     }
     let (thumb, color) = bar.thumb;
-    canvas.fill_rounded_rect(thumb.x, thumb.y, thumb.w, thumb.h, [thumb.w.min(thumb.h) / 2.0; 4], color);
+    canvas.fill_rounded_rect(thumb.x, thumb.y, thumb.w, thumb.h, bar.corners(thumb), color);
 }
 
 fn ink_on(color: Color) -> Color {

@@ -1,4 +1,6 @@
+mod channel;
 mod capture;
+mod display;
 #[cfg(target_os = "macos")]
 mod iosurface;
 mod record;
@@ -9,7 +11,7 @@ mod video;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
 use std::thread::JoinHandle;
 
 use napi::bindgen_prelude::*;
@@ -19,7 +21,8 @@ use napi::threadsafe_function::{
 use napi::{JsFunction, Result};
 use napi_derive::napi;
 use pixel_core::backend::Backend;
-use pixel_bridge::{IdMap, apply_ops, engine_info, event_json};
+use pixel_bridge::ops::LayoutQuery;
+use pixel_bridge::{IdMap, answer_layout_query, apply_ops, engine_info, event_json, measured_rects};
 use pixel_core::{Engine, EngineConfig, Waker};
 use pixel_terminal::TerminalBackend;
 use serde_json::json;
@@ -328,6 +331,25 @@ pub struct StreamOptions {
 }
 
 #[napi(object)]
+pub struct TrackpadHelperOptions {
+    pub join: Option<String>,
+    pub join_or_host: Option<String>,
+}
+
+fn trackpad_helper(options: Option<TrackpadHelperOptions>) -> Result<pixel_terminal::TrackpadHelper> {
+    let Some(TrackpadHelperOptions { join, join_or_host }) = options else {
+        return Ok(pixel_terminal::TrackpadHelper::Private);
+    };
+    match (join, join_or_host) {
+        (None, None) => Ok(pixel_terminal::TrackpadHelper::Private),
+        (Some(socket), None) => Ok(pixel_terminal::TrackpadHelper::Join(socket.into())),
+        (None, Some(socket)) => Ok(pixel_terminal::TrackpadHelper::JoinOrHost(socket.into())),
+        // fixme: placeholder copy
+        (Some(_), Some(_)) => Err(Error::from_reason("trackpadHelper takes either join or joinOrHost, not both")),
+    }
+}
+
+#[napi(object)]
 pub struct SurfaceShm {
     pub fd: i32,
     pub width: u32,
@@ -357,6 +379,47 @@ impl DamageRect {
 
 const IDLE_AFTER_INPUT: std::time::Duration = std::time::Duration::from_millis(300);
 const IDLE_RECHECK: std::time::Duration = std::time::Duration::from_millis(4);
+const MEASURE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_millis(8);
+const RENDER_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+const RENDER_IMAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+const RENDER_IMAGE_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+const PAINT_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_millis(50);
+
+const FIRST_FRAME_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+enum Command {
+    Ops(String),
+    Measure { ops: String, query: LayoutQuery, reply: SyncSender<Measured> },
+    Render { view: usize, id: u32, reply: SyncSender<Option<Vec<u8>>> },
+}
+
+#[napi(object)]
+pub struct Measured {
+    pub layout: String,
+    pub moved: bool,
+}
+
+fn render_node(engine: &mut Engine, ids: &[pixel_bridge::IdMap], view: usize, id: u32) -> Option<Vec<u8>> {
+    let node = ids.get(view)?.node(id)?;
+    let deadline = std::time::Instant::now() + RENDER_IMAGE_WAIT;
+    let (item, area) = loop {
+        engine.flush_view_layout(view);
+        let tree = &mut engine.comp.views.get_mut(view)?.tree;
+        let area = tree.place_for_capture(node, &engine.fonts)?;
+        let item = pixel_core::record_node(tree, &engine.fonts, node);
+        tree.place_after_capture(node, &engine.fonts);
+        let item = item?;
+        if !pixel_raster::has_pending_images(&item) || std::time::Instant::now() >= deadline {
+            break (item, area);
+        }
+        std::thread::sleep(RENDER_IMAGE_POLL);
+        engine.drain_images();
+    };
+    let image = pixel_raster::render_item(&item, &engine.fonts, area)?;
+    let mut png = Vec::new();
+    image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    Some(png)
+}
 
 fn err(e: impl std::fmt::Display) -> Error {
     Error::from_reason(e.to_string())
@@ -408,8 +471,8 @@ pub fn prepare_fonts() {
 pub struct PixelEngine {
     engine: Option<Engine>,
     info: String,
-    tx: Sender<String>,
-    rx: Option<Receiver<String>>,
+    tx: Sender<Command>,
+    rx: Option<Receiver<Command>>,
     waker: Waker,
     surfaces: Arc<SurfaceMailbox>,
     videos: Arc<VideoInbox>,
@@ -428,6 +491,7 @@ impl PixelEngine {
         session_env: Option<std::collections::HashMap<String, String>>,
         host: Option<HostOptions>,
         stream: Option<StreamOptions>,
+        trackpad: Option<TrackpadHelperOptions>,
     ) -> Result<Self> {
         let session_env = match session_env {
             Some(env) => pixel_terminal::SessionEnv::of_session(env),
@@ -455,6 +519,7 @@ impl PixelEngine {
             session_env,
             watch_resize: false,
             renderer,
+            trackpad_helper: trackpad_helper(trackpad)?,
         })
         .map_err(err)?;
         Self::start_with(Box::new(backend))
@@ -506,9 +571,27 @@ impl PixelEngine {
 
     #[napi]
     pub fn apply_ops(&self, ops: String) -> Result<()> {
-        let _ = self.tx.send(ops);
+        let _ = self.tx.send(Command::Ops(ops));
         self.waker.wake();
         Ok(())
+    }
+
+    #[napi]
+    pub fn measure(&self, ops: String, view: u32, ids: Vec<u32>) -> Option<Measured> {
+        let (reply, answer) = sync_channel(1);
+        let query = LayoutQuery { view: view as usize, only: Some(ids) };
+        self.tx.send(Command::Measure { ops, query, reply }).ok()?;
+        self.waker.wake();
+        let started = self.presented.load(Ordering::Relaxed) > 0;
+        answer.recv_timeout(if started { MEASURE_WAIT_LIMIT } else { FIRST_FRAME_WAIT_LIMIT }).ok()
+    }
+
+    #[napi]
+    pub fn render_node(&self, view: u32, id: u32) -> Option<Buffer> {
+        let (reply, answer) = sync_channel(1);
+        self.tx.send(Command::Render { view: view as usize, id, reply }).ok()?;
+        self.waker.wake();
+        answer.recv_timeout(RENDER_WAIT_LIMIT).ok().flatten().map(Buffer::from)
     }
 
     #[napi]
@@ -654,6 +737,27 @@ impl PixelEngine {
     }
 
     #[napi]
+    pub fn set_focus_click(&mut self, enabled: bool) -> Result<()> {
+        let engine = self
+            .engine
+            .as_mut()
+            .ok_or_else(|| Error::from_reason("focus click must be configured before start"))?;
+        engine.set_focus_click(enabled);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn set_unfocused_hover(&mut self, enabled: bool) -> Result<()> {
+        let engine = self
+            .engine
+            .as_mut()
+            // fixme: placeholder copy
+            .ok_or_else(|| Error::from_reason("unfocused hover must be configured before start"))?;
+        engine.set_unfocused_hover(Some(enabled));
+        Ok(())
+    }
+
+    #[napi]
     pub fn start(&mut self, callback: JsFunction) -> Result<()> {
         let dispatch_to_node: ThreadsafeFunction<String> = callback
             .create_threadsafe_function(0, |ctx: ThreadSafeCallContext<String>| {
@@ -674,13 +778,14 @@ impl PixelEngine {
         self.thread = Some(std::thread::spawn(move || {
             let cell = cell;
             let mut engine = cell.0;
-            engine.set_default_menu(true);
+            engine.set_menu_mode(pixel_core::MenuMode::Draw);
             let mut ids: Vec<IdMap> = (0..engine.comp.views.len())
                 .map(|view| IdMap::new(engine.comp.views[view].tree.root()))
                 .collect();
             let mut autoprofile = Autoprofile::from_env(&mut engine);
             let (mut seen_carried, mut seen_lost) = (0u64, 0u64);
             let mut layout_queries = Vec::new();
+            let mut last_measured = Vec::new();
             let mut idle_requests = Vec::new();
             let mut applying = std::time::Duration::ZERO;
             let mut videos = pixel_video::Videos::default();
@@ -706,7 +811,7 @@ impl PixelEngine {
                     Err(e) => break Some(e.to_string()),
                 };
                 for query in layout_queries.drain(..) {
-                    let reply = pixel_bridge::answer_layout_query(&mut engine, &ids, query);
+                    let reply = pixel_bridge::answer_layout_query(&mut engine, &ids, &query);
                     dispatch_to_node.call(Ok(reply), ThreadsafeFunctionCallMode::NonBlocking);
                 }
                 if !idle_requests.is_empty() && engine.idle() && engine.since_input() >= IDLE_AFTER_INPUT {
@@ -719,6 +824,14 @@ impl PixelEngine {
                 autoprofile.tick(&mut engine);
                 let stopping = stop.load(Ordering::Relaxed);
                 while let Ok(cmd) = rx.try_recv() {
+                    let (cmd, measure) = match cmd {
+                        Command::Ops(ops) => (ops, None),
+                        Command::Measure { ops, query, reply } => (ops, Some((query, reply))),
+                        Command::Render { view, id, reply } => {
+                            let _ = reply.send(render_node(&mut engine, &ids, view, id));
+                            continue;
+                        }
+                    };
                     let started = std::time::Instant::now();
                     let mut outcome = apply_ops(&mut engine, &mut ids, &cmd, &mut terminal_ops::TerminalOps);
                     applying += started.elapsed();
@@ -734,6 +847,19 @@ impl PixelEngine {
                     }
                     for reply in outcome.replies {
                         dispatch_to_node.call(Ok(reply), ThreadsafeFunctionCallMode::NonBlocking);
+                    }
+                    if let Some((query, reply)) = measure {
+                        let layout = answer_layout_query(&mut engine, &ids, &query);
+                        let rects = measured_rects(&engine, &ids, &query);
+                        let moved = rects != last_measured;
+                        last_measured = rects;
+                        if moved {
+                            let started = engine.presented.load(Ordering::Relaxed) > 0;
+                            engine.hold_paint(if started { PAINT_HOLD_LIMIT } else { FIRST_FRAME_WAIT_LIMIT });
+                        } else {
+                            engine.release_paint();
+                        }
+                        let _ = reply.send(Measured { layout, moved });
                     }
                 }
                 if stopping {

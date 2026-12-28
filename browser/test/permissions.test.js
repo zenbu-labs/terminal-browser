@@ -17,9 +17,9 @@ Module._load = function (request, ...rest) {
 
 const { PermissionPrompts } = require("../dist/session/permissions.js");
 
-function prompts() {
+function prompts({ canAsk = true } = {}) {
   stored.clear();
-  return new PermissionPrompts({ requestRender: () => {}, deviceAccess: async () => true });
+  return new PermissionPrompts({ canAsk: () => canAsk, requestRender: () => {}, deviceAccess: async () => true });
 }
 
 function ask(permission, overrides = {}) {
@@ -94,4 +94,13 @@ test("a decision is stored for the page the request came from", async () => {
   permissions.decide(1, "allow");
   assert.equal(await answer, true);
   assert.deepEqual([...stored.keys()], ["https://evil.example https://evil.example media:video"]);
+});
+
+test("with nobody to ask, a request is denied but not remembered, and saved answers still count", async () => {
+  const permissions = prompts({ canAsk: false });
+  assert.equal(await permissions.request(1, ask("notifications")), false);
+  assert.equal(permissions.hasPending(1), false);
+  assert.equal(stored.size, 0);
+  stored.set(key("https://site.example", "https://site.example", "notifications"), true);
+  assert.equal(await permissions.request(1, ask("notifications")), true);
 });

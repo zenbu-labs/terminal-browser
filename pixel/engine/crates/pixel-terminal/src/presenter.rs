@@ -6,7 +6,7 @@ use pixel_core::backend::{Event, Frame};
 use pixel_core::fonts::Font;
 use pixel_core::{Device, Mouse};
 use pixel_kitty::Kitty;
-use pixel_kitty::native::Pane;
+use pixel_kitty::native::{Pane, TrackpadHelper};
 
 use crate::terminal::{DEFAULT_CELL, SessionEnv, Terminal, WindowSize};
 
@@ -14,6 +14,9 @@ const INLINE_BYTES_PER_SEC: f32 = 3_000_000.0;
 
 pub(crate) trait Presenter: Send {
     fn name(&self) -> &'static str;
+    fn terminal(&self) -> Option<&'static str> {
+        None
+    }
     fn device(&self, cell: (u32, u32)) -> Device;
     fn whole_cells(&self) -> bool;
     fn close(&mut self, term: &mut Terminal);
@@ -61,10 +64,12 @@ pub(crate) trait Presenter: Send {
         shape
     }
 
-    fn start_input(&mut self, _term: &mut Terminal) {}
+    fn start_input(&mut self, _term: &mut Terminal, _trackpad_helper: &TrackpadHelper) {}
     fn native_scroll(&self) -> bool {
         false
     }
+    fn shown(&mut self, _shown: bool, _extent: Pane, _pixel_mouse: bool) {}
+
     fn swallows(&mut self, _mouse: &Mouse, _extent: Pane, _pixel_mouse: bool) -> bool {
         false
     }
@@ -117,6 +122,10 @@ impl Presenter for KittyPresenter {
         "kitty"
     }
 
+    fn terminal(&self) -> Option<&'static str> {
+        Some(self.kitty.terminal())
+    }
+
     fn device(&self, _cell: (u32, u32)) -> Device {
         Device::default()
     }
@@ -125,8 +134,8 @@ impl Presenter for KittyPresenter {
         false
     }
 
-    fn close(&mut self, _term: &mut Terminal) {
-        self.kitty.close();
+    fn close(&mut self, term: &mut Terminal) {
+        term.write_on_leave(&self.kitty.close(term.on_screen()));
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
@@ -137,7 +146,11 @@ impl Presenter for KittyPresenter {
             host_surfaces: false,
         };
         let pixels = self.raster.render(&frame, options);
+        self.kitty.keep_cursor_at(frame.input_start());
+        self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
+        term.write(&self.kitty.take_unwritten())?;
+        term.write(&self.kitty.cursor_for_herdr())?;
         self.relay(term);
         written
     }
@@ -167,6 +180,9 @@ impl Presenter for KittyPresenter {
     }
 
     fn before_frame(&mut self, term: &mut Terminal) -> io::Result<()> {
+        if !term.on_screen() {
+            return Ok(());
+        }
         self.kitty.sync(term);
         self.kitty.tick_highlights()?;
         self.kitty.draw_overlay()
@@ -213,17 +229,21 @@ impl Presenter for KittyPresenter {
         self.kitty.pointer_shape(shape)
     }
 
-    fn start_input(&mut self, term: &mut Terminal) {
+    fn start_input(&mut self, term: &mut Terminal, trackpad_helper: &TrackpadHelper) {
         if (term.is_hosted() && !term.is_embedded()) || (term.is_stream() && !self.local_terminal) {
             self.kitty.native().stop();
             return;
         }
         let waker = term.waker().ok().map(|waker| Box::new(move || waker.wake()) as pixel_kitty::native::Waker);
-        self.kitty.native().start(waker);
+        self.kitty.native().start(trackpad_helper, waker);
     }
 
     fn native_scroll(&self) -> bool {
         self.kitty.native_active()
+    }
+
+    fn shown(&mut self, shown: bool, extent: Pane, pixel_mouse: bool) {
+        self.kitty.native().shown(shown, extent, pixel_mouse);
     }
 
     fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
@@ -297,11 +317,13 @@ impl Presenter for CellsPresenter {
     }
 
     fn close(&mut self, term: &mut Terminal) {
-        let _ = term.write(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        if term.on_screen() {
+            term.write_on_leave(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        }
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
-        let mut out = Vec::new();
+        let mut out = term.enter_screen();
         pixel_core::profiler::span("cells.encode", || self.cells.present(&frame, &mut out));
         term.write(&out)?;
         Ok(out.len())

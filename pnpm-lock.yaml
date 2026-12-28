@@ -27,14 +27,11 @@ importers:
         specifier: 1.12.0
         version: 1.12.0
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       react-grab:
         specifier: 0.2.0
-        version: 0.2.0(react@18.3.1)
-      rehype-highlight:
-        specifier: 7.0.2
-        version: 7.0.2
+        version: 0.2.0(react@19.2.9)
       rehype-katex:
         specifier: 7.0.1
         version: 7.0.1
@@ -68,6 +65,9 @@ importers:
       shared:
         specifier: workspace:*
         version: link:../shared
+      shiki:
+        specifier: 4.8.2
+        version: 4.8.2
       unified:
         specifier: 11.0.5
         version: 11.0.5
@@ -82,8 +82,8 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -113,8 +113,8 @@ importers:
         specifier: workspace:*
         version: link:../pixel/packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       shared:
         specifier: workspace:*
         version: link:../shared
@@ -123,13 +123,26 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
 
   native: {}
+
+  pixel/bench:
+    dependencies:
+      '@zenbu-labs/pixel':
+        specifier: workspace:*
+        version: link:../packages/pixel
+      react:
+        specifier: ~19.2.0
+        version: 19.2.9
+    devDependencies:
+      testingterm:
+        specifier: 0.0.43
+        version: 0.0.43
 
   pixel/examples/activity:
     dependencies:
@@ -137,15 +150,34 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
+      typescript:
+        specifier: ^5.5.0
+        version: 5.9.3
+
+  pixel/examples/canvas-zoom:
+    dependencies:
+      '@zenbu-labs/pixel':
+        specifier: workspace:*
+        version: link:../../packages/pixel
+      react:
+        specifier: ~19.2.0
+        version: 19.2.9
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
+      '@types/react':
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -156,15 +188,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -175,15 +207,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -194,15 +226,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -226,15 +258,34 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
+      typescript:
+        specifier: ^5.5.0
+        version: 5.9.3
+
+  pixel/examples/optional-webview:
+    dependencies:
+      '@zenbu-labs/pixel':
+        specifier: workspace:*
+        version: link:../../packages/pixel
+      react:
+        specifier: ~19.2.0
+        version: 19.2.9
+    devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
+      '@types/react':
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -254,8 +305,8 @@ importers:
         specifier: 1.2.0-beta.18
         version: 1.2.0-beta.18
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       svgpath:
         specifier: ^2.6.0
         version: 2.6.0
@@ -267,8 +318,8 @@ importers:
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -279,15 +330,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -298,15 +349,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -326,15 +377,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -345,15 +396,15 @@ importers:
         specifier: workspace:*
         version: link:../../packages/pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -370,15 +421,15 @@ importers:
         specifier: workspace:*
         version: link:../../pixel
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -394,21 +445,21 @@ importers:
   pixel/packages/pixel:
     dependencies:
       react-reconciler:
-        specifier: ^0.29.2
-        version: 0.29.2(react@18.3.1)
+        specifier: ~0.33.0
+        version: 0.33.0(react@19.2.9)
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
         version: 22.20.1
       '@types/react':
-        specifier: ^18.3.0
-        version: 18.3.31
+        specifier: ~19.2.0
+        version: 19.2.18
       '@types/react-reconciler':
-        specifier: ^0.28.8
-        version: 0.28.9(@types/react@18.3.31)
+        specifier: ~0.33.0
+        version: 0.33.1(@types/react@19.2.18)
       react:
-        specifier: ^18.3.1
-        version: 18.3.1
+        specifier: ~19.2.0
+        version: 19.2.9
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
@@ -452,6 +503,15 @@ importers:
         version: 5.9.3
 
 packages:
+
+  '@agentclientprotocol/sdk@2.12.1':
+    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.316':
     resolution: {integrity: sha512-1I1oJ/YGqq4pFQvJqycD2e8pbsUQLLR+DwEzG9jQAGCoSKkxP1TBfHpjSik/0byCixyzpYObrYXPC0PKBIR91g==}
@@ -1009,6 +1069,37 @@ packages:
     resolution: {integrity: sha512-LVfA+j5cFT0Szd958WRD8W/B8ucCtz4ViiveDKWLqAwBkZFW9VRW1ZvwOUhp/M3SmVPtjDaRkW12GvAuTArP+Q==}
     hasBin: true
 
+  '@shikijs/core@4.8.2':
+    resolution: {integrity: sha512-rMESIYZqufQXLjyBv2L+wZyXLmzS7/GEs0+XMCbiVO9jEBSYWWXZ83HZvCMtJPyrDQ0yQgUafBGQQa2//Hd9Rg==}
+    engines: {node: '>=20'}
+
+  '@shikijs/engine-javascript@4.8.2':
+    resolution: {integrity: sha512-tcSrfkfTyEhDWTQfELVwN44Mnn0oDsjJ0mPEZlblkw7h+zlwusImgMnPqXHclwtoKBaClXJzgWLJj1BUPHarbQ==}
+    engines: {node: '>=20'}
+
+  '@shikijs/engine-oniguruma@4.8.2':
+    resolution: {integrity: sha512-gmzIrXk7LHQR7X8OzvLy18KKPNEPMySj9DRuwDWNJCEYCEpzBClj916FJBEPGo82tjWBiAT1LIWIvIsIbRC91Q==}
+    engines: {node: '>=20'}
+
+  '@shikijs/langs@4.8.2':
+    resolution: {integrity: sha512-DwvaeTvHw9wx3FpM6rhNWomAHaf2NdaLgip2vQPGPzisNBUdhw0M4Emg1ZxoqRRQ3KxrvEDdGcFiMgSxo6/0ow==}
+    engines: {node: '>=20'}
+
+  '@shikijs/primitive@4.8.2':
+    resolution: {integrity: sha512-ZN7mPn4grhOTThKby24l8YcztnZ7WRxTTI3SNTGsdLN6htm6RCy4eA2EstpeMdP785lDNQUCN5AUIl/y6PJUrA==}
+    engines: {node: '>=20'}
+
+  '@shikijs/themes@4.8.2':
+    resolution: {integrity: sha512-8B2Q36LFX7PoESCpaa72sf/xjLp3rCgji2i6KYLu3rDZqQ9Y3ZZZaahWDxxLp/uT5twpigBWnzY3ld829KrLzQ==}
+    engines: {node: '>=20'}
+
+  '@shikijs/types@4.8.2':
+    resolution: {integrity: sha512-j1C8J7ZlbQSzjye9hN28dYqO5NZw4D3ri8MQ8GdAThSqpk7Ib1QEKaV6s9LB3RZJfwFGeH4CGnaIWX8pBG90yA==}
+    engines: {node: '>=20'}
+
+  '@shikijs/vscode-textmate@10.1.0':
+    resolution: {integrity: sha512-cVBuhDQjBZaNMTwBquYfPydrUP+E3hE6oYGasx8h6ZrODIM7/r+gxLDXdd66oszbrggZHEntdE6j+5gYIVyMWQ==}
+
   '@stablelib/base64@1.0.1':
     resolution: {integrity: sha512-1bnPQqSxSuc3Ii6MhBysoWCg58j97aUjuCSZrGSmDxNqtytIi0k8utUenAwTZN4V5mXXYGsVUI9zeBqy+jBOSQ==}
 
@@ -1033,16 +1124,13 @@ packages:
   '@types/node@22.20.1':
     resolution: {integrity: sha512-EANqOCF9QFyra+4pfxUcX9STKJpCLjMbObVzljIJomAWSnuSIEAvyzEU53GaajbXJEgdh0iEcPL+DGvpUd4k1Q==}
 
-  '@types/prop-types@15.7.15':
-    resolution: {integrity: sha512-F6bEyamV9jKGAFBEmlQnesRPGOQqS2+Uwi0Em15xenOxHaf2hv6L8YCVn3rPdPJOiJfPiCnLIRyvwVaqMY3MIw==}
-
-  '@types/react-reconciler@0.28.9':
-    resolution: {integrity: sha512-HHM3nxyUZ3zAylX8ZEyrDNd2XZOnQ0D5XfunJF5FLQnZbHHYq4UWvW1QfelQNXv1ICNkwYhfxjwfnqivYB6bFg==}
+  '@types/react-reconciler@0.33.1':
+    resolution: {integrity: sha512-0kF59ji2mKuHUd5wytHSpmORybMYVerJvq0K10pz9ZFoOlJ3e+w1LBjLshWpCrokeyQOioRodNbO4PH4ddvRfg==}
     peerDependencies:
       '@types/react': '*'
 
-  '@types/react@18.3.31':
-    resolution: {integrity: sha512-vfEqpXTvwT91yhmwdfouStN2hSKwTvyRs8qpLfADyrq/kxDw0hZM7Wk9Ug1FELj8hIby+S/+kQCSRFF32nv2Qw==}
+  '@types/react@19.2.18':
+    resolution: {integrity: sha512-AnzbBERsrLKtk2XSfTbYRLjQPdy116Sty4q+T+Bp3IC4l6jNBvreVPAHmpq9qhXQM7CXZPjLVmGMw9sy+hxQ3w==}
 
   '@types/unist@3.0.3':
     resolution: {integrity: sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==}
@@ -1053,6 +1141,26 @@ packages:
   '@xmldom/xmldom@0.9.12':
     resolution: {integrity: sha512-5AXjrcMClTryPe9LgZrygpB1lj7s0S9E0+W+AHaVKAVyHanafK86iPSvG5xHVSp/jC+VH1UXu0TAEmY279xH7A==}
     engines: {node: '>=14.6'}
+
+  '@zenbu-labs/testingterm-darwin-arm64@0.0.43':
+    resolution: {integrity: sha512-01qUheO80AFBMWpH3CFxfweszdxU4yq5zN+h3NyHI9TiMpwSpdytTZPElrulrHeb3jKfjJ9w8vxIMm3ylfkTgw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@zenbu-labs/testingterm-darwin-x64@0.0.43':
+    resolution: {integrity: sha512-lcQ3TjgR/+zwx569+q7bmqJsGYtEaotIpOZmEkrlJCjB8nguH1mJxF7kV0400+F9C7gaOnYJ+xJiaEKgrsD8BQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@zenbu-labs/testingterm-linux-arm64@0.0.43':
+    resolution: {integrity: sha512-XuSOYjQRhMaoO6V/RjqXMbs8eQ9tr+KvucsdQeUmSFYhriunnpAJj2jF36WInxxp6zuT3rAZiH0BRtEW9SPq3A==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@zenbu-labs/testingterm-linux-x64@0.0.43':
+    resolution: {integrity: sha512-z7TPPcpt3J6WyH2xdx62LGJN4wHTQkWV/pMk6p9GFARMc7Cc7ZJCDsVPA0HXnpuocm0biaKQtdEwpVeGVfNodQ==}
+    cpu: [x64]
+    os: [linux]
 
   accepts@2.0.0:
     resolution: {integrity: sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng==}
@@ -1528,6 +1636,9 @@ packages:
   hast-util-to-html@9.0.5:
     resolution: {integrity: sha512-OguPdidb+fbHQSU4Q4ZiLKnzWo8Wwsf5bZfbvu7//a9oTYoqD/fWpe96NuHkoS9h0ccGOTe0C4NGXdtS0iObOw==}
 
+  hast-util-to-html@9.0.7:
+    resolution: {integrity: sha512-HYNDA3qdnzUPitY/LcQm1nWs8z0cWFNH1Nz09jdI/tXifAqF7h3+jrLl4S/b9Mi4VSjn0Dsn54ctuTV6zhBthA==}
+
   hast-util-to-parse5@8.0.1:
     resolution: {integrity: sha512-MlWT6Pjt4CG9lFCjiz4BH7l9wmrMkfkJYCxFwKQic8+RTZgWPuWxwAfjJElsXkex7DJjfSJsQIt931ilUgmwdA==}
 
@@ -1542,10 +1653,6 @@ packages:
 
   hastscript@9.0.1:
     resolution: {integrity: sha512-g7df9rMFX/SPi34tyGCyUBREQoKkapwdY/T04Qn9TDWfHhAYt4/I0gMVirzK5wEzeUqIjEB+LXC/ypb7Aqno5w==}
-
-  highlight.js@11.11.2:
-    resolution: {integrity: sha512-oaXMACAU0kzOMXBjWpNcX+vlwSBCIAiZ9BHa7gA15NOTtT2L/l8OSZDuqS2XppOhZBPJ7hm4o8ep2kyuip2uEQ==}
-    engines: {node: '>=12.0.0'}
 
   hono@4.13.16:
     resolution: {integrity: sha512-AOLOEhvrV+iH92xXCnFr/5+3KjPKcI3xP63XJtX5spAnkznPdHijlIsUTpi7/9EhWqrTCekw5c5zh1K+YsVw7A==}
@@ -1608,9 +1715,6 @@ packages:
   jose@6.2.14:
     resolution: {integrity: sha512-3JasLuki1NRLQvY4wCoC37KZk4qxoBx2k2aFqLxT84IezqW0bkJKnNtxnZj/Fu1xsQivoc/lytxaRHJoGLjJ1A==}
 
-  js-tokens@4.0.0:
-    resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
-
   json-schema-to-ts@3.1.1:
     resolution: {integrity: sha512-+DWg8jCJG2TEnpy7kOm/7/AxaYoaRbjVB4LFZLySZlWn8exGs3A4OLJR966cVvU26N7X9TWxl+Jsw7dzAqKT6g==}
     engines: {node: '>=16'}
@@ -1642,13 +1746,6 @@ packages:
 
   longest-streak@3.1.0:
     resolution: {integrity: sha512-9Ri+o0JYgehTaVBBDoMqIl8GXtbWg711O3srftcHhZ0dqnETqLaoIK0x17fUw9rFSlK/0NlsKe0Ahhyl5pXE2g==}
-
-  loose-envify@1.4.0:
-    resolution: {integrity: sha512-lyuxPGr/Wfhrlem2CL/UcnUc1zcqKAImBDzukY7Y5F/yQiNdko6+fRLevlw1HgMySw7f611UIY408EtxRSoK3Q==}
-    hasBin: true
-
-  lowlight@3.3.0:
-    resolution: {integrity: sha512-0JNhgFoPvP6U6lE/UdVsSq99tn6DhjjpAj5MxG49ewd2mOBVtwWYIT8ClyABhq198aXXODMU6Ox8DrGy/CpTZQ==}
 
   lucide-static@1.66.0:
     resolution: {integrity: sha512-j8Bjf/f21PtlD8p0wx1lRxyOrs98WZ1QEImkWmfskuJ8mOCwTN7Dwc6EHUzJDSzh79aB+Bo7SWcoTCM2zEjnJg==}
@@ -1861,6 +1958,12 @@ packages:
     resolution: {integrity: sha512-VXJjc87FScF88uafS3JllDgvAm+c/Slfz06lorj2uAY34rlUu0Nt+v8wreiImcrgAjjIHp1rXpTDlLOGw29WwQ==}
     engines: {node: '>=18'}
 
+  oniguruma-parser@0.12.2:
+    resolution: {integrity: sha512-6HVa5oIrgMC6aA6WF6XyyqbhRPJrKR02L20+2+zpDtO5QAzGHAUGw5TKQvwi5vctNnRHkJYmjAhRVQF2EKdTQw==}
+
+  oniguruma-to-es@4.3.6:
+    resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
+
   ora@9.4.1:
     resolution: {integrity: sha512-6VlU9MLXbjVQD04AZCMX28hVtA5bUoadvUqO76MUCVA0ilwJbMiHsITRPfyVm6p/BC0Av/BXMujx39WCe1LEqw==}
     engines: {node: '>=20'}
@@ -1942,22 +2045,28 @@ packages:
       react:
         optional: true
 
-  react-reconciler@0.29.2:
-    resolution: {integrity: sha512-zZQqIiYgDCTP/f1N/mAR10nJGrPD2ZR+jDSEsKWJHYC7Cm2wodlwbR3upZRdC3cjIjSlTLNVyO7Iu0Yy7t2AYg==}
+  react-reconciler@0.33.0:
+    resolution: {integrity: sha512-KetWRytFv1epdpJc3J4G75I4WrplZE5jOL7Yq0p34+OVOKF4Se7WrdIdVC45XsSSmUTlht2FM/fM1FZb1mfQeA==}
     engines: {node: '>=0.10.0'}
     peerDependencies:
-      react: ^18.3.1
+      react: ^19.2.0
 
-  react@18.3.1:
-    resolution: {integrity: sha512-wS+hAgJShR0KhEvPJArfuPVN1+Hz1t0Y6n5jLrGQbkb4urgPE/0Rve+1kMB1v/oWgHgm4WIcV+i7F2pTVj+2iQ==}
+  react@19.2.9:
+    resolution: {integrity: sha512-RuLdAokXv3sRmZa2/N8QH0KmTBIgDKC+buRUikGqow31+mGSGidLCX2o4XFq8OV+xBFWfhM9DVgTq1PPHADH4w==}
     engines: {node: '>=0.10.0'}
 
   readable-stream@3.6.2:
     resolution: {integrity: sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==}
     engines: {node: '>= 6'}
 
-  rehype-highlight@7.0.2:
-    resolution: {integrity: sha512-k158pK7wdC2qL3M5NcZROZ2tR/l7zOzjxXd5VGdcfIyoijjQqpHd3JKtYSBDpDZ38UI2WJWuFAtkMDxmx5kstA==}
+  regex-recursion@6.0.2:
+    resolution: {integrity: sha512-0YCaSCq2VRIebiaUviZNs0cBz1kg5kVS2UKUfNIx8YVs1cN3AV7NTctO5FOKBA+UT2BPJIWZauYHPqJODG50cg==}
+
+  regex-utilities@2.3.0:
+    resolution: {integrity: sha512-8VhliFJAWRaUiVvREIiW2NXXTmHs4vMNnSzuJVhscgmGav3g9VDxLrQndI3dZZVVdp0ZO/5v0xmX516/7M9cng==}
+
+  regex@6.1.0:
+    resolution: {integrity: sha512-6VwtthbV4o/7+OaAF9I5L5V3llLEsoPyq9P1JVXkedTP33c7MfCG0/5NOPcSJn0TzXcG9YUrR0gQSWioew3LDg==}
 
   rehype-katex@7.0.1:
     resolution: {integrity: sha512-OiM2wrZ/wuhKkigASodFoo8wimG3H12LWQaH8qSPVJn9apWKFSH3YOCtbKpBorTVw/eI7cuT21XBbvwEswbIOA==}
@@ -2013,8 +2122,8 @@ packages:
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
 
-  scheduler@0.23.2:
-    resolution: {integrity: sha512-UOShsPwz7NrMUqhR6t0hWjFduvOzbtv7toDH1/hIrfRNIDBnnBWd0CwJTGvTpngVlmwGCdP9/Zl/tVrDqcuYzQ==}
+  scheduler@0.27.0:
+    resolution: {integrity: sha512-eNv+WrVbKu1f3vbYJT/xtiF5syA5HPIMtf9IgY/nKg0sWqzAUEvqY/xm7OcZc/qafLx/iO9FgOmeSAp4v5ti/Q==}
 
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
@@ -2039,6 +2148,10 @@ packages:
   shebang-regex@3.0.0:
     resolution: {integrity: sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A==}
     engines: {node: '>=8'}
+
+  shiki@4.8.2:
+    resolution: {integrity: sha512-2lIsVqVzjo8jWNhjCFl1RHKDtDahUz/NhiTKxbOgGb708zUXQOaZDyYl84ADhYOo8KNnRmhp9rP9dsUNCffIqA==}
+    engines: {node: '>=20'}
 
   side-channel-list@1.0.1:
     resolution: {integrity: sha512-mjn/0bi/oUURjc5Xl7IaWi/OJJJumuoJFQJfDDyO46+hBWsfaVM65TBHq2eoZBhzl9EchxOijpkbRC8SVBQU0w==}
@@ -2117,6 +2230,11 @@ packages:
   tar-stream@2.2.0:
     resolution: {integrity: sha512-ujeqbceABgwMZxEJnk2HDY2DlnUZ+9oEcb1KzTVfYHio0UE6dG71n60d8D2I4qNvleWrrXpmjpt7vZeF1LnMZQ==}
     engines: {node: '>=6'}
+
+  testingterm@0.0.43:
+    resolution: {integrity: sha512-sQO6EmpXP+h6eqzeipPMJke+QVH4hTEnpZv9UGVkSfR1nYOD6dpKtuauDkfUTCQyIPcKN0GNou/mufjQiSBWqQ==}
+    engines: {node: '>=22.15'}
+    hasBin: true
 
   tinyexec@1.3.0:
     resolution: {integrity: sha512-QKAl9m8gWWGHV8jZcPeym6j+XULi6tOf1mT83WYJ4Lk2ytW/uwAWkrP0uFsdoYMdueVJ0qs26wZ+23xeB4ibNQ==}
@@ -2232,10 +2350,17 @@ packages:
   zod@4.4.3:
     resolution: {integrity: sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==}
 
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
+
   zwitch@2.0.4:
     resolution: {integrity: sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A==}
 
 snapshots:
+
+  '@agentclientprotocol/sdk@2.12.1(zod@4.6.7)':
+    dependencies:
+      zod: 4.6.7
 
   '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.316':
     optional: true
@@ -2584,6 +2709,46 @@ snapshots:
       prompts: 2.4.2
       tinyexec: 1.3.0
 
+  '@shikijs/core@4.8.2':
+    dependencies:
+      '@shikijs/primitive': 4.8.2
+      '@shikijs/types': 4.8.2
+      '@shikijs/vscode-textmate': 10.1.0
+      '@types/hast': 3.0.5
+      hast-util-to-html: 9.0.7
+
+  '@shikijs/engine-javascript@4.8.2':
+    dependencies:
+      '@shikijs/types': 4.8.2
+      '@shikijs/vscode-textmate': 10.1.0
+      oniguruma-to-es: 4.3.6
+
+  '@shikijs/engine-oniguruma@4.8.2':
+    dependencies:
+      '@shikijs/types': 4.8.2
+      '@shikijs/vscode-textmate': 10.1.0
+
+  '@shikijs/langs@4.8.2':
+    dependencies:
+      '@shikijs/types': 4.8.2
+
+  '@shikijs/primitive@4.8.2':
+    dependencies:
+      '@shikijs/types': 4.8.2
+      '@shikijs/vscode-textmate': 10.1.0
+      '@types/hast': 3.0.5
+
+  '@shikijs/themes@4.8.2':
+    dependencies:
+      '@shikijs/types': 4.8.2
+
+  '@shikijs/types@4.8.2':
+    dependencies:
+      '@shikijs/vscode-textmate': 10.1.0
+      '@types/hast': 3.0.5
+
+  '@shikijs/vscode-textmate@10.1.0': {}
+
   '@stablelib/base64@1.0.1': {}
 
   '@types/better-sqlite3@7.6.13':
@@ -2611,15 +2776,12 @@ snapshots:
     dependencies:
       undici-types: 6.21.0
 
-  '@types/prop-types@15.7.15': {}
-
-  '@types/react-reconciler@0.28.9(@types/react@18.3.31)':
+  '@types/react-reconciler@0.33.1(@types/react@19.2.18)':
     dependencies:
-      '@types/react': 18.3.31
+      '@types/react': 19.2.18
 
-  '@types/react@18.3.31':
+  '@types/react@19.2.18':
     dependencies:
-      '@types/prop-types': 15.7.15
       csstype: 3.2.3
 
   '@types/unist@3.0.3': {}
@@ -2627,6 +2789,18 @@ snapshots:
   '@ungap/structured-clone@1.4.0': {}
 
   '@xmldom/xmldom@0.9.12': {}
+
+  '@zenbu-labs/testingterm-darwin-arm64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-darwin-x64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-linux-arm64@0.0.43':
+    optional: true
+
+  '@zenbu-labs/testingterm-linux-x64@0.0.43':
+    optional: true
 
   accepts@2.0.0:
     dependencies:
@@ -2670,9 +2844,9 @@ snapshots:
       file-uri-to-path: 1.0.0
     optional: true
 
-  bippy@0.6.1(react@18.3.1):
+  bippy@0.6.1(react@19.2.9):
     dependencies:
-      react: 18.3.1
+      react: 19.2.9
 
   bl@4.1.0:
     dependencies:
@@ -3150,6 +3324,20 @@ snapshots:
       stringify-entities: 4.0.4
       zwitch: 2.0.4
 
+  hast-util-to-html@9.0.7:
+    dependencies:
+      '@types/hast': 3.0.5
+      '@types/unist': 3.0.3
+      ccount: 2.0.1
+      comma-separated-tokens: 2.0.3
+      hast-util-whitespace: 3.0.0
+      html-void-elements: 3.0.0
+      mdast-util-to-hast: 13.2.1
+      property-information: 7.2.0
+      space-separated-tokens: 2.0.2
+      stringify-entities: 4.0.4
+      zwitch: 2.0.4
+
   hast-util-to-parse5@8.0.1:
     dependencies:
       '@types/hast': 3.0.5
@@ -3179,8 +3367,6 @@ snapshots:
       hast-util-parse-selector: 4.0.0
       property-information: 7.2.0
       space-separated-tokens: 2.0.2
-
-  highlight.js@11.11.2: {}
 
   hono@4.13.16: {}
 
@@ -3226,8 +3412,6 @@ snapshots:
 
   jose@6.2.14: {}
 
-  js-tokens@4.0.0: {}
-
   json-schema-to-ts@3.1.1:
     dependencies:
       '@babel/runtime': 7.29.10
@@ -3257,16 +3441,6 @@ snapshots:
       yoctocolors: 2.2.0
 
   longest-streak@3.1.0: {}
-
-  loose-envify@1.4.0:
-    dependencies:
-      js-tokens: 4.0.0
-
-  lowlight@3.3.0:
-    dependencies:
-      '@types/hast': 3.0.5
-      devlop: 1.1.0
-      highlight.js: 11.11.2
 
   lucide-static@1.66.0: {}
 
@@ -3677,6 +3851,14 @@ snapshots:
     dependencies:
       mimic-function: 5.0.1
 
+  oniguruma-parser@0.12.2: {}
+
+  oniguruma-to-es@4.3.6:
+    dependencies:
+      oniguruma-parser: 0.12.2
+      regex: 6.1.0
+      regex-recursion: 6.0.2
+
   ora@9.4.1:
     dependencies:
       chalk: 5.6.2
@@ -3768,22 +3950,19 @@ snapshots:
       strip-json-comments: 2.0.1
     optional: true
 
-  react-grab@0.2.0(react@18.3.1):
+  react-grab@0.2.0(react@19.2.9):
     dependencies:
       '@react-grab/cli': 0.2.0
-      bippy: 0.6.1(react@18.3.1)
+      bippy: 0.6.1(react@19.2.9)
     optionalDependencies:
-      react: 18.3.1
+      react: 19.2.9
 
-  react-reconciler@0.29.2(react@18.3.1):
+  react-reconciler@0.33.0(react@19.2.9):
     dependencies:
-      loose-envify: 1.4.0
-      react: 18.3.1
-      scheduler: 0.23.2
+      react: 19.2.9
+      scheduler: 0.27.0
 
-  react@18.3.1:
-    dependencies:
-      loose-envify: 1.4.0
+  react@19.2.9: {}
 
   readable-stream@3.6.2:
     dependencies:
@@ -3792,13 +3971,15 @@ snapshots:
       util-deprecate: 1.0.2
     optional: true
 
-  rehype-highlight@7.0.2:
+  regex-recursion@6.0.2:
     dependencies:
-      '@types/hast': 3.0.5
-      hast-util-to-text: 4.0.3
-      lowlight: 3.3.0
-      unist-util-visit: 5.2.0
-      vfile: 6.0.3
+      regex-utilities: 2.3.0
+
+  regex-utilities@2.3.0: {}
+
+  regex@6.1.0:
+    dependencies:
+      regex-utilities: 2.3.0
 
   rehype-katex@7.0.1:
     dependencies:
@@ -3911,9 +4092,7 @@ snapshots:
 
   safer-buffer@2.1.2: {}
 
-  scheduler@0.23.2:
-    dependencies:
-      loose-envify: 1.4.0
+  scheduler@0.27.0: {}
 
   semver@7.8.5:
     optional: true
@@ -3950,6 +4129,17 @@ snapshots:
       shebang-regex: 3.0.0
 
   shebang-regex@3.0.0: {}
+
+  shiki@4.8.2:
+    dependencies:
+      '@shikijs/core': 4.8.2
+      '@shikijs/engine-javascript': 4.8.2
+      '@shikijs/engine-oniguruma': 4.8.2
+      '@shikijs/langs': 4.8.2
+      '@shikijs/themes': 4.8.2
+      '@shikijs/types': 4.8.2
+      '@shikijs/vscode-textmate': 10.1.0
+      '@types/hast': 3.0.5
 
   side-channel-list@1.0.1:
     dependencies:
@@ -4051,6 +4241,18 @@ snapshots:
       inherits: 2.0.4
       readable-stream: 3.6.2
     optional: true
+
+  testingterm@0.0.43:
+    dependencies:
+      '@agentclientprotocol/sdk': 2.12.1(zod@4.6.7)
+      zod: 4.6.7
+    optionalDependencies:
+      '@zenbu-labs/testingterm-darwin-arm64': 0.0.43
+      '@zenbu-labs/testingterm-darwin-x64': 0.0.43
+      '@zenbu-labs/testingterm-linux-arm64': 0.0.43
+      '@zenbu-labs/testingterm-linux-x64': 0.0.43
+    transitivePeerDependencies:
+      - '@modelcontextprotocol/server'
 
   tinyexec@1.3.0: {}
 
@@ -4164,5 +4366,7 @@ snapshots:
       zod: 4.4.3
 
   zod@4.4.3: {}
+
+  zod@4.6.7: {}
 
   zwitch@2.0.4: {}

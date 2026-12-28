@@ -16,6 +16,10 @@ pub(crate) fn has_backdrop(item: &Item) -> bool {
     !item.backdrop.is_empty() || item.children.iter().any(|child| has_backdrop(child))
 }
 
+pub(crate) fn has_blend(item: &Item) -> bool {
+    item.ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Blend { .. })) || item.children.iter().any(|child| has_blend(child))
+}
+
 fn backdrop_boxes(item: &Item, clip: Option<PxRect>, out: &mut Vec<PxRect>) {
     if !item.backdrop.is_empty() {
         out.push(clip.map_or(item.bounds, |c| c.intersect(item.bounds)));

@@ -14,11 +14,13 @@ pub const MARK_TOKEN_CLOSE: char = '⟧';
 /**
  * meh this is not great, the mime type we prefer in the clipboard
  */
-const PASTE_IMAGE_MIMES: [(&str, &str); 4] = [
+const PASTE_IMAGE_MIMES: [(&str, &str); 6] = [
     ("image/png", "png"),
     ("image/jpeg", "jpg"),
-    ("image/gif", "gif"),
     ("image/webp", "webp"),
+    ("image/gif", "gif"),
+    ("image/tiff", "tiff"),
+    ("image/bmp", "bmp"),
 ];
 
 struct TypedPaste {
@@ -26,12 +28,16 @@ struct TypedPaste {
     node: NodeId,
     stage: TypedPasteStage,
     deadline: Instant,
+    from_terminal: bool,
 }
 
 enum TypedPasteStage {
     Types,
     Data { ext: &'static str },
+    Text,
 }
+
+const TEXT_MIME: &str = "text/plain";
 
 struct RichClip {
     token: u64,
@@ -199,6 +205,7 @@ impl ClipboardFlows {
                             node,
                             stage: TypedPasteStage::Types,
                             deadline: Instant::now() + Duration::from_secs(3),
+                            from_terminal: false,
                         });
                     } else {
                         request_text_clipboard(host);
@@ -209,10 +216,48 @@ impl ClipboardFlows {
         if let Some(paste) = &self.typed_paste
             && Instant::now() > paste.deadline
         {
+            let from_terminal = paste.from_terminal;
             self.typed_paste = None;
-            request_text_clipboard(host);
+            if !from_terminal {
+                request_text_clipboard(host);
+            }
         }
         delivered
+    }
+
+    pub fn paste_from_terminal(
+        &mut self,
+        host: &mut dyn Backend,
+        view: usize,
+        node: NodeId,
+        mimes: &[String],
+        password: Option<&str>,
+        primary: bool,
+    ) {
+        let offered = |mime: &str| mimes.iter().any(|offered| offered == mime);
+        let image = PASTE_IMAGE_MIMES.iter().find(|(mime, _)| offered(mime));
+        let (mime, stage, wait) = match image {
+            _ if offered(TEXT_MIME) => (TEXT_MIME, TypedPasteStage::Text, 5),
+            Some(&(mime, ext)) => (mime, TypedPasteStage::Data { ext }, 20),
+            None if !primary && mimes.iter().any(|mime| mime.starts_with("image/")) => return self.request_paste(host, view, node),
+            None => return,
+        };
+        match host.read_clipboard(ClipboardRead::Item { mime, password, primary }) {
+            Ok(()) => {
+                self.typed_paste = Some(TypedPaste {
+                    view,
+                    node,
+                    stage,
+                    deadline: Instant::now() + Duration::from_secs(wait),
+                    from_terminal: true,
+                });
+            }
+            Err(error) => logging::warn("engine", format!("clipboard request failed: {error}")),
+        }
+    }
+
+    pub fn holds_input(&self) -> bool {
+        matches!(&self.typed_paste, Some(TypedPaste { stage: TypedPasteStage::Text, .. }))
     }
 
     pub fn handle_clipboard_data(
@@ -220,15 +265,24 @@ impl ClipboardFlows {
         host: &mut dyn Backend,
         items: Vec<(String, Vec<u8>)>,
         ok: bool,
-    ) {
-        let Some(paste) = self.typed_paste.take() else {
-            return;
+    ) -> Option<String> {
+        let paste = self.typed_paste.take()?;
+        let fall_back = |host: &mut dyn Backend| {
+            if !paste.from_terminal {
+                request_text_clipboard(host);
+            }
         };
         if !ok {
-            request_text_clipboard(host);
-            return;
+            fall_back(host);
+            return None;
         }
         match paste.stage {
+            TypedPasteStage::Text => {
+                return items
+                    .into_iter()
+                    .find(|(mime, _)| mime.starts_with(TEXT_MIME))
+                    .map(|(_, data)| String::from_utf8_lossy(&data).replace("\r\n", "\n").replace('\r', "\n"));
+            }
             TypedPasteStage::Types => {
                 let offered = items
                     .iter()
@@ -239,7 +293,7 @@ impl ClipboardFlows {
                     .iter()
                     .find(|(mime, _)| offered.split_whitespace().any(|o| o == *mime));
                 match pick {
-                    Some(&(mime, ext)) if host.read_clipboard(ClipboardRead::Item(mime)).is_ok() => {
+                    Some(&(mime, ext)) if host.read_clipboard(ClipboardRead::Item { mime, password: None, primary: false }).is_ok() => {
                         self.typed_paste = Some(TypedPaste {
                             stage: TypedPasteStage::Data { ext },
                             deadline: Instant::now() + Duration::from_secs(20),
@@ -263,10 +317,11 @@ impl ClipboardFlows {
                         );
                         self.pending_pastes.push((seq, paste.view, paste.node));
                     }
-                    None => request_text_clipboard(host),
+                    None => fall_back(host),
                 }
             }
         }
+        None
     }
 
     pub fn typed_paste_deadline(&self) -> Option<Instant> {

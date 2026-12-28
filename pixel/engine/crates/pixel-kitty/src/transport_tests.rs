@@ -186,6 +186,10 @@ fn unanswered_tmux_transport_is_retried_on_focus() {
         term.retry_frame_transport(&mut tty, true).unwrap();
         assert_eq!(term.transport, expected);
         assert_eq!(term.transport_retry, TransportRetry::Settled);
+        assert_eq!(
+            pixel_core::profiler::setup().get("frames.transport").cloned(),
+            Some(format!("{expected:?}").to_lowercase())
+        );
         assert!(
             tty.pending.starts_with(b"x") && tty.pending.iter().all(|&b| b == b'x'),
             "keys typed beside the replies stay in the input: {:?}",

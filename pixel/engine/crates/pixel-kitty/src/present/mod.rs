@@ -53,11 +53,23 @@ pub(crate) enum Identity {
     Ghostty { version: (u32, u32, u32) },
     LibGhostty,
     Kitty { version: (u32, u32, u32) },
+    Monstar,
     Rex,
     Unknown,
 }
 
 impl Identity {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Identity::Ghostty { .. } => "ghostty",
+            Identity::LibGhostty => "libghostty",
+            Identity::Kitty { .. } => "kitty",
+            Identity::Monstar => "monstar",
+            Identity::Rex => "rex",
+            Identity::Unknown => "unknown",
+        }
+    }
+
     // not sure if i want this
     fn animates_frames(self) -> bool {
         !matches!(self, Identity::Kitty { .. })
@@ -67,7 +79,7 @@ impl Identity {
     fn takes_patches(self) -> bool {
         match self {
             Identity::Ghostty { version } => version >= (1, 2, 0),
-            Identity::LibGhostty | Identity::Kitty { .. } | Identity::Rex => true,
+            Identity::LibGhostty | Identity::Kitty { .. } | Identity::Monstar | Identity::Rex => true,
             Identity::Unknown => false,
         }
     }
@@ -100,7 +112,7 @@ impl Identity {
     }
 
     pub(super) fn deletes_before_replace(self) -> bool {
-        matches!(self, Identity::Ghostty { .. } | Identity::LibGhostty)
+        matches!(self, Identity::Ghostty { .. } | Identity::LibGhostty | Identity::Monstar)
     }
 
     pub(super) fn transient_images(self) -> bool {
@@ -272,6 +284,7 @@ pub(super) fn parse_xtversion(buf: &[u8]) -> Option<Identity> {
         "ghostty" => Identity::Ghostty { version },
         "libghostty" => Identity::LibGhostty,
         "kitty" => Identity::Kitty { version },
+        "monstar" => Identity::Monstar,
         "rex" => Identity::Rex,
         _ => Identity::Unknown,
     })
@@ -342,6 +355,15 @@ impl Kitty {
             transient: self.identity.transient_images(),
         }
     }
+
+    pub(super) fn caret_position(&self) -> Vec<u8> {
+        let Some(caret) = self.caret else { return Vec::new() };
+        let (cw, ch) = self.cell();
+        let col = (caret.x / cw as f32).round().max(0.0) as u32;
+        let row = ((caret.y + caret.h / 2.0) / ch as f32).floor().max(0.0) as u32;
+        format!("\x1b[{};{}H", row + 1, col + 1).into_bytes()
+    }
+
     pub(super) fn write_synchronized(&mut self, body: &[u8]) -> io::Result<usize> {
         if body.is_empty() {
             return Ok(0);
@@ -350,9 +372,13 @@ impl Kitty {
         if let Some(model) = self.watched_screen() {
             model.feed(body, cell);
         }
-        let mut out = Vec::with_capacity(body.len() + 16);
+        let before_frame = std::mem::take(&mut self.before_frame);
+        let caret = self.caret_position();
+        let mut out = Vec::with_capacity(before_frame.len() + body.len() + caret.len() + 16);
         out.extend_from_slice(b"\x1b[?2026h");
+        out.extend_from_slice(&before_frame);
         out.extend_from_slice(body);
+        out.extend_from_slice(&caret);
         out.extend_from_slice(b"\x1b[?2026l");
         if let Some(at) = self.present_at.take() {
             self.ready_at = Some(std::time::Instant::now());
@@ -409,6 +435,37 @@ impl Kitty {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Default)]
+    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn every_frame_ends_with_the_cursor_on_the_caret() {
+        let written = Written::default();
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(written.clone()), None), crate::wrapper::Wrapper::None, None);
+        kitty.cell = Some((10, 20));
+        let frame = |kitty: &mut Kitty| {
+            written.0.lock().unwrap().clear();
+            kitty.write_synchronized(b"\x1b[1;1Himage").unwrap();
+            String::from_utf8(written.0.lock().unwrap().clone()).unwrap()
+        };
+        assert_eq!(frame(&mut kitty), "\x1b[?2026h\x1b[1;1Himage\x1b[?2026l", "nothing to type into yet");
+        kitty.keep_cursor_at(Some(pixel_core::PxRect { x: 41.0, y: 55.0, w: 2.0, h: 20.0 }));
+        assert_eq!(frame(&mut kitty), "\x1b[?2026h\x1b[1;1Himage\x1b[4;5H\x1b[?2026l");
+        kitty.keep_cursor_at(None);
+        assert!(frame(&mut kitty).ends_with("\x1b[4;5H\x1b[?2026l"), "the cursor stays when the focus leaves the input");
+    }
+
     #[test]
     fn rex_keeps_no_hidden_strips_and_other_terminals_keep_three_screens() {
         assert_eq!(default_keep_screens(Identity::Rex), 0);
@@ -463,6 +520,7 @@ mod tests {
             Some(Identity::Rex)
         );
         assert_eq!(parse_xtversion(b"\x1bP>|libghostty\x1b\\"), Some(Identity::LibGhostty));
+        assert_eq!(parse_xtversion(b"\x1bP>|monstar\x1b\\"), Some(Identity::Monstar));
         assert_eq!(
             parse_xtversion(b"\x1bP>|WezTerm 20240203\x1b\\"),
             Some(Identity::Unknown)
@@ -482,6 +540,9 @@ mod tests {
         assert_eq!(local(None, Identity::LibGhostty), Presenter::Patched);
         assert!(Identity::LibGhostty.deletes_before_replace());
         assert!(!Identity::LibGhostty.is_ghostty());
+        assert_eq!(local(None, Identity::Monstar), Presenter::Patched);
+        assert!(Identity::Monstar.deletes_before_replace());
+        assert!(!Identity::Monstar.is_ghostty());
         assert_eq!(local(None, Identity::Unknown), Presenter::Full);
         assert_eq!(local(None, Identity::Rex), Presenter::Patched);
         assert_eq!(local(Some("full"), ghostty), Presenter::Full);
@@ -523,4 +584,3 @@ mod tests {
         assert!(matches!(straight_pixels(&canvas, true), Cow::Owned(_)));
     }
 }
-
