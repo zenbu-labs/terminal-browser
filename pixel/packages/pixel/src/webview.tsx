@@ -35,7 +35,7 @@ import type {
 } from "./react";
 import { RootContext, handleEntries, useRegistryColors, useTerminalVisible } from "./registry";
 import type { ViewEntry } from "./registry";
-import { SharedPage } from "./shared-page";
+import { SharedPage, laidOutScript } from "./shared-page";
 import type { PageSurfaces } from "./shared-page";
 import { makeTheme } from "./theme";
 import type {
@@ -49,7 +49,7 @@ import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from 
 import type { ProxySetting } from "./web/browser-session";
 import { connectHandlers, createPageHost } from "./page";
 import type { Page, PageHandlers } from "./page";
-import { frameFits, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
+import { frameFits, frameSizeFor, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
 
@@ -241,11 +241,28 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
 
   const pageRect = useRef(page);
   pageRect.current = page;
+  const laidOut = useRef(true);
+  const layoutAsked = useRef(0);
   const checkFit = () => {
     const shared = sharedRef.current;
     const target = pageRect.current;
-    if (!shared || !hostRef.current || !target) return;
+    if (!shared || !hostRef.current || !target || !laidOut.current) return;
     if (frameFits(shared.host.frameSize(), { ...target, scale }, shared.renderScale)) setFitted(true);
+  };
+  const waitForLayout = (host: ViewHost, layout: SurfaceLayout) => {
+    const shared = sharedRef.current;
+    if (!shared || fitted) return;
+    const asked = ++layoutAsked.current;
+    laidOut.current = true;
+    checkFit();
+    if (!host.frameSize() || host.currentState.loading || frameFits(host.frameSize(), layout, shared.renderScale)) return;
+    laidOut.current = false;
+    const size = frameSizeFor(layout, shared.renderScale);
+    void host.executeJavaScript(laidOutScript(size.width, size.height)).catch(() => {}).then(() => {
+      if (asked !== layoutAsked.current || hostRef.current !== host) return;
+      laidOut.current = true;
+      host.invalidate();
+    });
   };
 
   const keepFrame = () => dragging.current || propsRef.current.keepFrame !== false;
@@ -359,6 +376,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
       setMenu(null);
       setShowing(false);
       setFitted(false);
+      layoutAsked.current++;
     };
 
     if (initial.id != null && !adopted) {
@@ -434,8 +452,8 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     const resize = () => {
       debug("page resize", layout);
       sized.current = true;
+      waitForLayout(host, layout);
       host.resize(layout, { keepFrame: keepFrame() });
-      checkFit();
     };
     if (!hidden || !sized.current) {
       resize();

@@ -91,10 +91,15 @@ export function renderScaleFor(layout: SurfaceLayout) {
   return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
 }
 
+export function frameSizeFor(layout: SurfaceLayout, renderScale: number) {
+  const css = cssSize(layout.width, layout.height, layout.scale);
+  return { width: css.width * renderScale, height: css.height * renderScale };
+}
+
 export function frameFits(frame: { width: number; height: number } | null, layout: SurfaceLayout, renderScale: number) {
   if (!frame) return false;
-  const css = cssSize(layout.width, layout.height, layout.scale);
-  return Math.abs(frame.width - css.width * renderScale) <= 1 && Math.abs(frame.height - css.height * renderScale) <= 1;
+  const size = frameSizeFor(layout, renderScale);
+  return Math.abs(frame.width - size.width) <= 1 && Math.abs(frame.height - size.height) <= 1;
 }
 
 export function damageOf(info: TextureInfo) {
