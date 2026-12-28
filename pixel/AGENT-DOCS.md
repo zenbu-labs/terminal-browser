@@ -15,7 +15,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/react/components.ts` | component definitions, `NodeHandle` |
 | `packages/pixel/src/react/styles.ts` | `Style`, `Color`, borders, gradients |
 | `packages/pixel/src/react/surface.ts` | `Surface`, `SurfaceCapture` |
-| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoStill`: read a video file without playing it |
+| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoFrameTimes`, `videoStill`: read a video file without playing it |
 | `packages/pixel/src/canvas-transform.ts` | `CanvasTransform` maps world points to local canvas coordinates with `toCanvas` and back with `toWorld`. Use `place(worldPoint, canvasPoint, scale)` to position the view and `zoomTo(canvasPoint, scale)` to keep a point fixed. On each render, `project(rect)` returns the transformed rectangle and `style(rect)` returns absolute layout props for a child of the canvas. |
 | `packages/pixel/src/video.tsx` | `Video`, `VideoHandle`, `useVideoTime`, `useVideoState`, `useVideoInfo` |
 | `packages/pixel/src/react/native.ts` | `EngineInfo`, `TerminalColors`, `highlight`, `diff`, `parseMarkdown`, recording encoders |
@@ -447,7 +447,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 
 ### Files without a player
 
-`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. `videoFrameTimes(path): Promise<number[]>` lists when each frame starts, in milliseconds from the start of the video. `frameRate` is an average, so use the frame times to find the frame shown at a moment in a video whose frames last different lengths of time. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
 
 ### How a frame travels
 

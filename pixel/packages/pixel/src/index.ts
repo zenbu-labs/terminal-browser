@@ -64,6 +64,7 @@ export {
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoFrameTimes,
   videoInfo,
   videoStill,
   captureFilmstrip,

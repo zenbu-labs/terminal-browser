@@ -22,6 +22,7 @@ export interface NativeBinding {
   captureFilmstrip?(dir: string, frames: number[], tileWidth: number, width: number, height: number): Promise<Buffer>;
   videoStill?(path: string, ms: number, width: number, height: number, exact: boolean): Promise<string>;
   videoInfo?(path: string): Promise<string>;
+  videoFrameTimes?(path: string): Promise<string>;
   removeVideoStills?(): void;
   compileShader?(source: string): {
     program?: number;
