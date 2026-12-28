@@ -22,6 +22,10 @@ const env = {
   XDG_RUNTIME_DIR: runtime,
 };
 const BIN = path.join(env.XDG_BIN_HOME, "terminal-browser");
+const TB = path.join(env.XDG_BIN_HOME, "tb");
+const PATH_WITHOUT_TB = process.env.PATH.split(path.delimiter)
+  .filter((dir) => !fs.existsSync(path.join(dir, "tb")))
+  .join(path.delimiter);
 process.on("exit", () => {
   fs.rmSync(runtime, { recursive: true, force: true });
   fs.rmSync(home, { recursive: true, force: true });
@@ -39,19 +43,36 @@ function cli(...args) {
 }
 
 test("the installer unpacks the release and sets it up", async ({ launch }) => {
-  const term = launch(["bash", path.join(ROOT, "scripts/install-local.sh")], { env, timeout: 60000 });
+  const term = launch(["bash", path.join(ROOT, "scripts/install-local.sh")], { env: { ...env, PATH: PATH_WITHOUT_TB }, timeout: 60000 });
   await expect(term).toHaveText(`installed terminal-browser ${releaseVersion()}`);
   await expect(term).toHaveText("Install terminal-browser agent skill (recommended)? [Y/n]");
   await term.type("y\n");
   await expect(term).toHaveText("installed skill to ~/.agents/skills");
+  await expect(term).toHaveText("Run terminal-browser or tb to start");
   await expect(term).toHaveExited({ code: 0 });
   expect(fs.existsSync(path.join(home, ".agents/skills/terminal-browser/SKILL.md"))).toBe(true);
 });
 
-test("the installed binary reports the release version", async ({ launch }) => {
-  const term = launch([BIN, "--version"], { env });
-  await expect(term).toHaveText(`terminal-browser ${releaseVersion()}`);
+for (const bin of [BIN, TB]) {
+  test(`the installed ${path.basename(bin)} command reports the release version`, async ({ launch }) => {
+    const term = launch([bin, "--version"], { env });
+    await expect(term).toHaveText(`terminal-browser ${releaseVersion()}`);
+    await expect(term).toHaveExited({ code: 0 });
+  });
+}
+
+test("the installer keeps a tb command from another program", async ({ launch }) => {
+  const binHome = path.join(home, "other-bin");
+  const other = path.join(binHome, "tb");
+  fs.mkdirSync(binHome);
+  fs.writeFileSync(other, "#!/bin/sh\necho other\n", { mode: 0o755 });
+  const term = launch(["bash", path.join(ROOT, "scripts/install-local.sh")], {
+    env: { ...env, XDG_BIN_HOME: binHome, PATH: PATH_WITHOUT_TB, TERMINAL_BROWSER_SKIP_SETUP: "1" },
+    timeout: 60000,
+  });
+  await expect(term).toHaveText("Run terminal-browser to start");
   await expect(term).toHaveExited({ code: 0 });
+  expect(fs.readFileSync(other, "utf8")).toContain("echo other");
 });
 
 test("the installed browser loads a page, takes input, lets agent-browser drive it, and quits cleanly", async ({ launch }) => {
