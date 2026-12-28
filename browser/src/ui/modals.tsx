@@ -205,12 +205,13 @@ export function UrlCard({
 
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_INPUT = 3.4;
-export const NEW_TAB_ROWS = 10;
+const NEW_TAB_ROWS = 6;
+export const BROWSE_ROWS = 10;
 
-export function newTabRowsFit(layout: ChromeLayout): number {
+export function newTabRowsFit(layout: ChromeLayout, most: number): number {
   const top = layout.toolbarHeight + layout.rem * 1.2;
   const room = layout.height - top - layout.rem * (NEW_TAB_INPUT + 1.2);
-  return Math.max(1, Math.min(NEW_TAB_ROWS, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
+  return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
 }
 
 export function NewTabCard({
@@ -285,7 +286,7 @@ export function NewTabCard({
           ref={list}
           style={{
             flexDirection: "column",
-            height: rowH * Math.min(view.results.length, newTabRowsFit(layout)),
+            height: rowH * Math.min(view.results.length, newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS)),
             overflow: "scroll",
           }}
         >

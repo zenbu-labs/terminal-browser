@@ -56,7 +56,7 @@ import { RecordSession } from "../record/session";
 import type { RecordActions } from "../record/types";
 import { Registry } from "../registry";
 import { Chrome } from "../ui/chrome";
-import { NEW_TAB_ROWS, newTabRowsFit } from "../ui/modals";
+import { BROWSE_ROWS, newTabRowsFit } from "../ui/modals";
 import type {
   ChromeActions,
   ChromeLayout,
@@ -2279,7 +2279,7 @@ class Session {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
     }
     const rows = this.browseRows(browsing.filter);
-    const fits = this.layout ? newTabRowsFit(this.layout) : NEW_TAB_ROWS;
+    const fits = this.layout ? newTabRowsFit(this.layout, BROWSE_ROWS) : BROWSE_ROWS;
     browsing.offset = Math.min(browsing.offset, browsing.index, Math.max(0, rows.length - fits));
     browsing.offset = Math.max(browsing.offset, browsing.index - fits + 1);
     const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;

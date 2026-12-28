@@ -146,9 +146,10 @@ test("a new tab lists the last 100 pages visited, and the wheel and arrow keys s
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     await term.press("ctrl+t");
     const row = await screen.settledNode("page 3");
-    await screen.nodeGone("page 12");
+    await screen.node("page 5");
+    await screen.nodeGone("page 6");
     await term.wheel(5, { x: padding + row.x + row.w / 2, y: padding + row.y + row.h / 2 });
-    await screen.node("page 12");
+    await screen.node("page 8");
     await screen.nodeGone("page 1");
 
     await term.press("Up");
