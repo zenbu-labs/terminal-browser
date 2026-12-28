@@ -237,10 +237,13 @@ export function NewTabCard({
   }, [view.browsing]);
   const list = useRef<NodeHandle | null>(null);
   const selectedRow = useRef<NodeHandle | null>(null);
+  const visibleRows = newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
   useLayoutEffect(() => {
     if (view.index < 0) list.current?.scrollTo(0);
-    else selectedRow.current?.scrollIntoView(false, true, "nearest");
   }, [view.index, view.query]);
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [view.index, view.query, visibleRows, rowH]);
   return (
     <ModalCard
       layout={layout}
@@ -286,7 +289,7 @@ export function NewTabCard({
           ref={list}
           style={{
             flexDirection: "column",
-            height: rowH * Math.min(view.results.length, newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS)),
+            height: rowH * Math.min(view.results.length, visibleRows),
             overflow: "scroll",
           }}
         >

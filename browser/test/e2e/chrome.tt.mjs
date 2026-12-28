@@ -161,6 +161,9 @@ test("a new tab lists the last 100 pages visited, and the wheel and arrow keys s
     for (let i = 0; i < 13; i++) await term.press("Down");
     await screen.node("page 12");
     await screen.nodeGone("page 1");
+    await term.resize(100, 14);
+    await screen.nodeGone("page 8");
+    await screen.node("page 12");
     await term.type("page 7");
     await screen.nodeGone("page 12");
   } finally {
