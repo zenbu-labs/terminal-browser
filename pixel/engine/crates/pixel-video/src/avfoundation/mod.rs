@@ -50,7 +50,7 @@ pub(crate) fn file_url(path: &Path) -> Retained<NSURL> {
 }
 
 pub(crate) fn cm_time(ms: f64) -> CMTime {
-    unsafe { CMTime::new((ms * 90.0).round() as i64, 90_000) }
+    unsafe { CMTime::new((ms * 1e6).ceil() as i64, 1_000_000_000) }
 }
 
 pub(crate) fn ms_of(time: CMTime) -> f64 {
