@@ -205,6 +205,8 @@ export function UrlCard({
 
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_INPUT = 3.4;
+const NEW_TAB_ROWS = 6;
+export const BROWSE_ROWS = 10;
 
 export function newTabRowsFit(layout: ChromeLayout, most: number): number {
   const top = layout.toolbarHeight + layout.rem * 1.2;
@@ -233,6 +235,15 @@ export function NewTabCard({
   useLayoutEffect(() => {
     input.current?.focus();
   }, [view.browsing]);
+  const list = useRef<NodeHandle | null>(null);
+  const selectedRow = useRef<NodeHandle | null>(null);
+  const visibleRows = newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
+  useLayoutEffect(() => {
+    if (view.index < 0) list.current?.scrollTo(0);
+  }, [view.index, view.query]);
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [view.index, view.query, visibleRows, rowH]);
   return (
     <ModalCard
       layout={layout}
@@ -274,7 +285,14 @@ export function NewTabCard({
         </Box>
       )}
       {view.results.length > 0 && (
-        <Box style={{ flexDirection: "column" }}>
+        <Box
+          ref={list}
+          style={{
+            flexDirection: "column",
+            height: rowH * Math.min(view.results.length, visibleRows),
+            overflow: "scroll",
+          }}
+        >
           {view.results.map(({ text, meta, favicon, icon }, i) => {
             const iconSize = rem * 1.05;
             const iconGap = rem * 0.8;
@@ -286,8 +304,10 @@ export function NewTabCard({
             return (
               <Box
                 key={`${i}:${icon}:${text}`}
+                ref={selected ? selectedRow : undefined}
                 style={{
                   height: rowH,
+                  flexShrink: 0,
                   alignItems: "center",
                   gap: iconGap,
                   padding: { left: rem * 1.1, right: rem * 1.1 },
