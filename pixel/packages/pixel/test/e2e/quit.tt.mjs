@@ -38,3 +38,16 @@ test("an app that is killed still gives the terminal back", async ({ launch }) =
   await term.waitForText("exit 128");
   expect(await term.text()).toMatch(new RegExp(`^${SHELL}\\s+exit 128`));
 });
+
+test("letting go of ctrl+c after the app has quit types nothing into the shell", async ({ launch }) => {
+  const term = await start(launch);
+  await term.setOutputDelay(200);
+  await term.keyDown("ctrl+c");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await term.keyUp("ctrl");
+  await term.keyUp("c");
+  await term.waitForText("exit 0");
+  await term.setOutputDelay(0);
+  await term.waitForStable(200);
+  expect(await term.text()).toMatch(new RegExp(`^${SHELL}\\s+exit 0\\s*$`));
+});
