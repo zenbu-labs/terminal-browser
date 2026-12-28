@@ -117,18 +117,7 @@ impl Engine {
                         true
                     }
                 };
-                for node in self.comp.views[view]
-                    .tree
-                    .outside_click_targets(local.0, local.1)
-                {
-                    out.push(EngineEvent::ClickOutside {
-                        view,
-                        node,
-                        key: self.comp.views[view].tree.key_of(node).map(str::to_string),
-                        x: at.0,
-                        y: at.1,
-                    });
-                }
+                self.click_outside(view, point, out);
                 if self.begin_bar_drag(view, local) {
                     return Ok(());
                 }
@@ -442,6 +431,21 @@ impl Engine {
         let shape = shape.to_string();
         if self.backend.set_pointer_shape(&shape).is_ok() {
             self.pointer_shape = Some(shape);
+        }
+    }
+
+    pub(super) fn click_outside(&self, view: usize, point: (f32, f32), out: &mut Vec<EngineEvent>) {
+        let at = self.comp.in_view(view, point);
+        let local = self.comp.to_local(view, point);
+        let tree = &self.comp.views[view].tree;
+        for node in tree.outside_click_targets(local.0, local.1) {
+            out.push(EngineEvent::ClickOutside {
+                view,
+                node,
+                key: tree.key_of(node).map(str::to_string),
+                x: at.0,
+                y: at.1,
+            });
         }
     }
 
