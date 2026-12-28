@@ -443,6 +443,7 @@ class Session {
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
         dialogOpen: (id) => this.dialogs.has(id),
         onTabsChanged: () => {
+          this.recalculateLayout();
           this.registry?.update();
           if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
           for (const record of [...this.records.values()]) {
@@ -914,7 +915,7 @@ class Session {
     if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
     const root = this.root;
     const tab = this.tabs.active;
-    const tabRows = this.tabs.view(this.renamingTab, this.settings.get("tabs.fullUrl") === "on");
+    const tabRows = this.tabs.view(this.renamingTab);
     root.render(
       <>
         <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
@@ -2195,14 +2196,14 @@ class Session {
   private openUrlEdit() {
     if (this.urlEditOpen) return;
     this.urlEditOpen = true;
-    this.blurToOverlay();
+    this.enterOverlay(["escape"]);
     this.render();
   }
 
   private closeUrlEdit() {
     if (!this.urlEditOpen) return;
     this.urlEditOpen = false;
-    this.refocusPage();
+    this.leaveOverlay();
     this.render();
   }
 
@@ -2509,6 +2510,7 @@ class Session {
         bordered: this.settings.get("window.border") === "on",
         rounded: this.settings.get("window.rounded") === "on",
         toolbar: reviewing || this.toolbarShown,
+        tabRow: !reviewing && this.tabs.count > 1,
       },
     );
     this.layout = result.chrome;

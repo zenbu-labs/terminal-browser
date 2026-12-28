@@ -92,6 +92,7 @@ export interface ChromeOptions {
   bordered: boolean;
   rounded: boolean;
   toolbar: boolean;
+  tabRow: boolean;
 }
 
 export function computeLayout(
@@ -101,10 +102,11 @@ export function computeLayout(
   recordBar: number,
   options: ChromeOptions,
 ): SessionLayout {
+  const toolbarRow = Math.round(info.basePx * 2.1);
   const toolbarHeight =
     options.bare || !options.toolbar
       ? 0
-      : Math.min(info.height - info.cellHeight, Math.round(info.basePx * 2.1));
+      : Math.min(info.height - info.cellHeight, toolbarRow * (options.tabRow ? 2 : 1));
   const stroke = Math.max(1, Math.round(scale));
   const frame = !options.bare && options.bordered ? stroke : 0;
   const padded = !options.bare && options.padded;
@@ -116,6 +118,8 @@ export function computeLayout(
     width: info.width,
     height: info.height,
     toolbarHeight,
+    toolbarRow,
+    tabRow: options.tabRow,
     recordBarHeight: recordBar,
     contentHeight: Math.max(1, info.height - toolbarHeight - recordBar),
     page: {
