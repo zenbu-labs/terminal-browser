@@ -63,8 +63,9 @@ function addressOf(url: URL): { host: string; rest: string } {
 }
 
 function typedAddress(query: string): string {
-  const file = URL.canParse(query.trim()) ? localPath(new URL(query.trim())) : null;
-  if (file) return file.toLowerCase();
+  const url = URL.canParse(query.trim()) ? new URL(query.trim()) : null;
+  const file = url && localPath(url);
+  if (file) return `${file}${url.search}${url.hash}`.toLowerCase();
   return query
     .trim()
     .toLowerCase()
@@ -118,7 +119,7 @@ export function rankRecent(entries: Iterable<RecentEntry>, query: string, now = 
   const typingPath = typed.includes("/");
   const pasted = /^[a-z][a-z0-9+.-]*:\/\//i.test(query.trim()) ? recentKey(query.trim()) ?? "" : null;
   const takes = (url: string) => pasted === null || url === pasted;
-  const typingWords = /\s/.test(typed);
+  const typingWords = pasted === null && /\s/.test(typed);
   const scored = new Map<string, Scored>();
   const sites = new Map<string, Scored>();
   const offer = (candidate: Scored) => {

@@ -133,6 +133,8 @@ test("a file address being edited matches local files by path", () => {
   assert.deepEqual(urls(rankRecent(entries, "file:///tmp/my%20reports/sum", NOW)), [entries[0].url]);
   assert.deepEqual(urls(rankRecent(entries, "terminal-browser-file://file/tmp/my%20reports/no", NOW)), [entries[1].url]);
   assert.equal(rankRecent(entries, "file:///tmp/my%20reports/sum", NOW)[0].confident, false);
+  assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html", NOW)[0].confident, true);
+  assert.equal(rankRecent(entries, "file:///tmp/my%20reports/summary.html#totals", NOW).some((match) => match.confident), false);
 });
 
 test("history keywords find the tab history item", () => {

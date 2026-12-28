@@ -235,7 +235,7 @@ test("an address being edited is never sent for suggestions, and picking a sugge
   const home = fs.mkdtempSync("/tmp/tbh-");
   const config = path.join(home, ".config", "terminal-browser");
   fs.mkdirSync(config, { recursive: true });
-  const settings = { "search.engine": `${origin}/search?q=%s`, "search.suggestions": `${origin}/suggest?q=%s` };
+  const settings = { "search.engine": `localhost:${server.address().port}/search?q=%s`, "search.suggestions": `${origin}/suggest?q=%s` };
   fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify(settings));
   const box = sandbox({}, { home });
   const screenSocket = screenSocketPath();

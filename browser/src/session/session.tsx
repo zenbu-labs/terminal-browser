@@ -2216,7 +2216,7 @@ class Session {
     const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
-    if ("search" in item.open) return this.openFromMenu(session, this.searchUrl()(item.open.search));
+    if ("search" in item.open) return this.openFromMenu(session, this.resolveInput(this.searchUrl()(item.open.search)));
     this.openFromMenu(session, item.open.url);
   }
 
