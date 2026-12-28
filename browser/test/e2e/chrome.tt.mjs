@@ -8,6 +8,7 @@ import { sandbox, until } from "./harness.mjs";
 import shared from "../../../shared/dist/index.js";
 
 const { APP_DIR_NAME } = shared;
+const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_HELPER: path.resolve(import.meta.dirname, "no-trackpad-helper") };
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SECOND = path.resolve(import.meta.dirname, "pages/second.html");
 const MAGENTA = "#ff00ff";
@@ -126,7 +127,7 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
 });
 
 test("a new tab lists the last 100 pages visited and tab history lists them all, and the wheel and arrow keys scroll both", async ({ launch }) => {
-  const box = sandbox();
+  const box = sandbox(IGNORE_THIS_MACS_TRACKPAD);
   const profile = path.join(box.env.TERMINAL_BROWSER_APPDATA, APP_DIR_NAME);
   fs.mkdirSync(profile, { recursive: true });
   const visited = Array.from({ length: 120 }, (_, i) => ({
@@ -179,6 +180,39 @@ test("a new tab lists the last 100 pages visited and tab history lists them all,
     await screen.nodeGone("page 1");
     await term.press("Up");
     await screen.node("page 120");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("editing the address lists results once something is typed, and picking one opens it in the same tab", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const editKey = MAC ? "cmd+l" : "ctrl+l";
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press(editKey);
+    await screen.node(`file://${FIRST}`);
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+
+    await term.press(editKey);
+    await screen.settledNode(`file://${SECOND}`);
+    expect(startOf(FIRST)(screen.latest)).toBe(undefined);
+    await term.press("Down");
+    await term.type("first");
+    // fixme: placeholder copy
+    await screen.until(startOf(FIRST), "the first page in the results");
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^first$/);
+    await screen.nodeGone("first");
+    await screen.nodeGone("second");
   } finally {
     screen.close();
     await box.cleanup();
@@ -317,7 +351,7 @@ test("clicking a close button again and again closes the next tab each time with
   const titles = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
   const files = titles.map((title) => path.join(home, `${title}.html`));
   titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
-  const box = sandbox({}, { home });
+  const box = sandbox(IGNORE_THIS_MACS_TRACKPAD, { home });
   const screenSocket = screenSocketPath();
   const term = box.open(launch, [files[0]], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
   const screen = new Screen(screenSocket);
@@ -356,7 +390,7 @@ test("with scrollable tabs, narrowing the window keeps the selected tab in view,
   const titles = ["alpha", "bravo", "charlie", "delta"];
   const files = titles.map((title) => path.join(home, `${title}.html`));
   titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
-  const box = sandbox({}, { home });
+  const box = sandbox(IGNORE_THIS_MACS_TRACKPAD, { home });
   const screenSocket = screenSocketPath();
   const term = box.open(launch, [files[0]], { cols: 100, env: { PIXEL_SCREEN_SOCKET: screenSocket } });
   const screen = new Screen(screenSocket);
