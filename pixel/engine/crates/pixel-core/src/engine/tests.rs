@@ -442,6 +442,26 @@ fn typing_on_the_last_row_of_a_tall_input_scrolls_to_the_end_and_no_further() {
 }
 
 #[test]
+fn every_new_line_in_a_tall_input_scrolls_its_caret_into_view() {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: "row\n".repeat(20), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    for c in "\n\na\nb\n".chars() {
+        engine.splice_input(0, input, usize::MAX, usize::MAX, &c.to_string());
+        pump(&mut engine);
+        let tree = &mut engine.comp.views[0].tree;
+        tree.flush_layout(&mut engine.fonts, engine.base_px);
+        let state = tree.input(input).unwrap();
+        let caret = tree.input_geometry(input).unwrap().caret_rect(state.text(), state.marks(), state.cursor(), &engine.fonts);
+        let view = tree.scroll_area(scroller).unwrap();
+        assert!(caret.y >= view.rect.y && caret.y + caret.h <= view.rect.y + view.rect.h + 0.5, "after {c:?} the caret {caret:?} is outside {view:?}");
+    }
+}
+
+#[test]
 fn a_cancelable_key_handler_only_holds_the_keys_it_names() {
     let mut engine = engine();
     let form = add(&mut engine, None, Props {
