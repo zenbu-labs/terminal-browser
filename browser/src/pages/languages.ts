@@ -1,5 +1,7 @@
 import path from "node:path";
 
+export const MAX_CODE_BYTES = 5 * 1024 * 1024;
+
 const EXTENSIONS: Record<string, string> = {
   abap: "abap", ada: "ada", adb: "ada", ads: "ada", apex: "apex", applescript: "applescript", as: "actionscript-3",
   asm: "asm", astro: "astro", awk: "awk", bash: "bash", bal: "ballerina", bat: "bat", bib: "bibtex", bicep: "bicep",
@@ -40,6 +42,19 @@ const NAMES: Record<string, string> = {
   jenkinsfile: "groovy", justfile: "just", makefile: "make", "nginx.conf": "nginx", podfile: "ruby",
   "poetry.lock": "toml", rakefile: "ruby", "uv.lock": "toml", vagrantfile: "ruby",
 };
+
+const TAGS: Record<string, string> = {
+  arduino: "cpp", atom: "xml", "c++": "cpp", gemspec: "ruby", golang: "go", gyp: "python", "h++": "cpp",
+  ipython: "python", irb: "ruby", jsp: "java", mak: "make", mkd: "markdown", mkdown: "markdown", "obj-c": "objective-c",
+  "obj-c++": "objective-cpp", objectivec: "objective-c", "objective-c++": "objective-cpp", "php-template": "php",
+  pluto: "lua", podspec: "ruby", pycon: "python", "python-repl": "python", rss: "xml", svg: "xml", thor: "ruby",
+  vbnet: "vb", wsf: "xml", xhtml: "xml", xjb: "xml",
+};
+
+export function taggedLanguage(tag: string): string | null {
+  if (Object.hasOwn(TAGS, tag)) return TAGS[tag];
+  return Object.hasOwn(EXTENSIONS, tag) ? EXTENSIONS[tag] : null;
+}
 
 export function codeLanguage(file: string): string | null {
   const name = path.basename(file).toLowerCase();

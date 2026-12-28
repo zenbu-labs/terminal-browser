@@ -1,5 +1,6 @@
 import { parentPort } from "node:worker_threads";
 
+import { taggedLanguage } from "./languages";
 import { escape } from "./style";
 
 export interface HighlightRequest {
@@ -72,9 +73,10 @@ async function load() {
   return { highlighter, languages: bundledLanguages as Record<string, (typeof bundledLanguages)["typescript"]> };
 }
 
-async function highlight(source: string, language: string): Promise<string | null> {
+async function highlight(source: string, tag: string): Promise<string | null> {
   const { highlighter, languages } = await tools;
-  if (!Object.hasOwn(languages, language)) return null;
+  const language = Object.hasOwn(languages, tag) ? tag : taggedLanguage(tag);
+  if (!language) return null;
   await highlighter.loadLanguage(languages[language]);
   const lines = highlighter.codeToTokensBase(source, {
     lang: language,

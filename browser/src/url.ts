@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { splitLineAnchor } from "shared";
 
-import { codeLanguage } from "./pages/languages";
+import { MAX_CODE_BYTES, codeLanguage } from "./pages/languages";
 
 // local files are served through this scheme so markdown can be rendered and
 // html previews can be sandboxed
@@ -99,8 +99,10 @@ function homeRelative(url: string): string {
 }
 
 function isRenderedFile(file: string): boolean {
-  if (!MARKDOWN.test(file) && !codeLanguage(file)) return false;
-  return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  const markdown = MARKDOWN.test(file);
+  if (!markdown && !codeLanguage(file)) return false;
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat?.isFile() === true && (markdown || stat.size <= MAX_CODE_BYTES);
 }
 
 export function isRenderedDocument(url: string): boolean {

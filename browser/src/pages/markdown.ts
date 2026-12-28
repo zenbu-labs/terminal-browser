@@ -128,7 +128,7 @@ async function buildPipeline() {
         if (block) {
           pending.push(
             highlight(block.source, block.language).then((value) => {
-              block.code.children = [{ type: "raw", value }];
+              if (value !== null) block.code.children = [{ type: "raw", value }];
             }),
           );
         } else walk(node);
@@ -190,7 +190,7 @@ function codeBlock(node: Element): { code: Element; language: string; source: st
 
 function textOf(node: Element): string {
   return node.children
-    .map((child) => (child.type === "text" ? child.value : child.type === "element" ? textOf(child) : ""))
+    .map((child) => (child.type === "text" ? child.value : child.type === "element" ? (child.tagName === "br" ? "\n" : textOf(child)) : ""))
     .join("");
 }
 

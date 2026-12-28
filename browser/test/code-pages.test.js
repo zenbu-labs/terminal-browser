@@ -6,6 +6,7 @@ const { after, test } = require("node:test");
 
 const { renderCode } = require("../dist/pages/code.js");
 const { codeLanguage } = require("../dist/pages/languages.js");
+const { decodeText } = require("../dist/pages/decode.js");
 const { renderMarkdown } = require("../dist/pages/markdown.js");
 const { highlight } = require("../dist/pages/highlight.js");
 const { isRenderedDocument, normalizeUrl } = require("../dist/url.js");
@@ -72,10 +73,15 @@ test("a code page escapes its source and numbers its lines", async () => {
 });
 
 test("large files and unknown languages keep their text", async () => {
-  assert.equal(await highlight("a < b", "nope"), "a &lt; b");
-  assert.equal(await highlight("a < b", "constructor"), "a &lt; b");
+  assert.equal(await highlight("a < b", "nope"), null);
+  assert.equal(await highlight("a < b", "constructor"), null);
+  assert.ok((await renderCode("a < b", "a", "nope", null)).includes('id="L1">a &lt; b</span>'));
   const large = "let a = 1;\n".repeat(120_000);
-  assert.equal(await highlight(large, "typescript"), large);
+  assert.equal(await highlight(large, "typescript"), null);
+  const exported = path.join(dir, "export.csv");
+  fs.writeFileSync(exported, "");
+  fs.truncateSync(exported, 6 * 1024 * 1024);
+  assert.equal(normalizeUrl(exported, undefined, search), `file://${exported}`);
 });
 
 test("markdown code blocks are highlighted", async () => {
@@ -88,6 +94,32 @@ test("markdown code blocks are highlighted", async () => {
   assert.match(page, /<code class="language-zig"><span class="syntax-keyword">/);
   assert.match(page, /<code class="language-TypeScript"><span class="syntax-keyword">/);
   assert.ok(page.includes("<code>let plain;"));
-  assert.ok(page.includes("a &lt; b"));
+  assert.match(page, /a &#x3C; b/);
   assert.ok(!page.includes("<b>"));
+});
+
+test("html inside markdown code blocks keeps its line breaks and links", async () => {
+  const block = (language, code) => `<pre><code class="language-${language}">${code}</code></pre>\n\n`;
+  const page = await renderMarkdown(
+    block("js", "let a;<br>let b;") + block("nope", 'see <a href="https://example.com">this</a>'),
+    "a.md",
+    null,
+  );
+  assert.match(page, /;<\/span>\n<span class="syntax-keyword">let/);
+  assert.ok(page.includes('<a href="https://example.com">this</a>'));
+});
+
+test("markdown code blocks accept other names for a language", async () => {
+  for (const tag of ["objectivec", "obj-c++", "vbnet", "arduino", "python-repl", "php-template", "golang", "patch", "hpp", "mk", "svg", "gemspec"]) {
+    const code = '// "a"\n+added\n# "b"\n<a href="c">\nx: y\nDim a = 1\n';
+    assert.ok((await highlight(code, tag))?.includes("syntax-"), tag);
+  }
+});
+
+test("source files keep their characters in other encodings", () => {
+  assert.equal(decodeText(Buffer.from("café")), "café");
+  assert.equal(decodeText(Buffer.from("\ufeffcafé")), "café");
+  assert.equal(decodeText(Buffer.from("caf\u00e9", "latin1")), "café");
+  assert.equal(decodeText(Buffer.from("\ufeffcafé", "utf16le")), "café");
+  assert.equal(decodeText(Buffer.from([1, 0, 2])), null);
 });

@@ -5,7 +5,8 @@ import { Readable } from "node:stream";
 import { protocol } from "electron";
 
 import { renderCode } from "./code";
-import { codeLanguage } from "./languages";
+import { decodeText } from "./decode";
+import { MAX_CODE_BYTES, codeLanguage } from "./languages";
 import { renderMarkdown } from "./markdown";
 import { renderStartPage } from "./start";
 import { DOCUMENT_CSP } from "./style";
@@ -89,10 +90,10 @@ async function serveDocument(file: string, request: Headers, theme: Theme | null
       return page(await renderMarkdown(source, path.basename(file), theme));
     }
     const language = request.get("accept")?.includes("text/html") ? codeLanguage(file) : null;
-    if (language) {
-      const bytes = await fs.promises.readFile(file);
-      if (!bytes.subarray(0, 8192).includes(0)) {
-        return page(await renderCode(bytes.toString("utf8"), path.basename(file), language, theme));
+    if (language && stat.size <= MAX_CODE_BYTES) {
+      const source = decodeText(await fs.promises.readFile(file));
+      if (source !== null) {
+        return page(await renderCode(source, path.basename(file), language, theme));
       }
     }
     const headers: Record<string, string> = {

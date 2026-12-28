@@ -3,7 +3,8 @@ import { highlight } from "./highlight";
 import { MONO_FONT, escape, pageColors, syntaxStyles } from "./style";
 
 export async function renderCode(source: string, title: string, language: string, theme: Theme | null): Promise<string> {
-  const lines = (await highlight(source.replace(/^\uFEFF/, "").replace(/\r?\n$/, ""), language)).split("\n");
+  const code = source.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const lines = ((await highlight(code, language)) ?? escape(code)).split("\n");
   const { fg, muted, accent, field } = pageColors(theme);
   const body = lines.map((line, index) => `<span class="line" id="L${index + 1}">${line}</span>`).join("\n");
   return `<!doctype html>

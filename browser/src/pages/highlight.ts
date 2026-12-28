@@ -2,7 +2,6 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import type { HighlightReply, HighlightRequest } from "./highlight-worker";
-import { escape } from "./style";
 
 const MAX_SOURCE_LENGTH = 1024 * 1024;
 
@@ -28,15 +27,14 @@ function start(): Worker {
   return started;
 }
 
-export async function highlight(source: string, language: string): Promise<string> {
+export async function highlight(source: string, language: string): Promise<string | null> {
   const code = source.replace(/\r\n?/g, "\n");
-  if (code.length > MAX_SOURCE_LENGTH) return escape(code);
-  const html = await new Promise<string | null>((resolve) => {
+  if (code.length > MAX_SOURCE_LENGTH) return null;
+  return new Promise((resolve) => {
     const id = ++sequence;
     worker ??= start();
     waiting.set(id, resolve);
     worker.ref();
     worker.postMessage({ id, source: code, language } satisfies HighlightRequest);
   });
-  return html ?? escape(code);
 }
