@@ -198,6 +198,8 @@ pub struct Terminal {
     color_scheme_updates: bool,
     color_query: Option<ColorQuery>,
     kitty_keyboard: bool,
+    asked_at: Option<Instant>,
+    answers_in_time: bool,
     pixel_mouse: bool,
     on_screen: bool,
     on_leave: Vec<u8>,
@@ -216,7 +218,7 @@ struct ClipRead {
 const CLIP_READ_MAX_BYTES: usize = 64 * 1024 * 1024;
 const PASTE_EVENT_NAME: &str = "Paste event";
 
-const LEAVE_REPLY_TIMEOUT_MS: u64 = 500;
+const LEAVE_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 
 const LONE_ESCAPE_WAIT: Duration = Duration::from_millis(50);
 
@@ -471,6 +473,8 @@ impl Terminal {
             color_scheme_updates: false,
             color_query: None,
             kitty_keyboard: false,
+            asked_at: None,
+            answers_in_time: false,
             pixel_mouse: false,
             on_screen: true,
             on_leave: Vec::new(),
@@ -570,7 +574,10 @@ impl Terminal {
                         self.cell = Some(cell);
                         Event::CellSize(cell)
                     }
-                    RawEvent::LateReply => continue,
+                    RawEvent::LateReply => {
+                        self.note_answer();
+                        continue;
+                    }
                     RawEvent::MousePixels(pixels) => {
                         if pixels && self.mouse_pixels_pending {
                             self.enable_mouse_pixels()?;
@@ -937,7 +944,14 @@ impl Terminal {
     fn probe_kitty_keyboard(&mut self) -> io::Result<bool> {
         self.io.out().write_all(b"\x1b[?u")?;
         self.io.out().flush()?;
+        self.asked_at = Some(Instant::now());
         Ok(self.read_report(150, parse_kitty_keyboard)?.unwrap_or(false))
+    }
+
+    fn note_answer(&mut self) {
+        if self.asked_at.is_some_and(|at| at.elapsed() < LEAVE_REPLY_TIMEOUT) {
+            self.answers_in_time = true;
+        }
     }
 
     fn probe_mouse_pixels(&mut self) -> io::Result<Option<bool>> {
@@ -1034,6 +1048,9 @@ impl Terminal {
                 return Ok(None);
             }
             self.pending.extend_from_slice(&chunk[..n]);
+            if parse_kitty_keyboard(&self.pending).is_some() {
+                self.note_answer();
+            }
             if self.mouse_pixels_pending && parse_decrqm_1016(&self.pending[start..]).is_some_and(|(on, _)| on) {
                 self.enable_mouse_pixels()?;
             }
@@ -1345,7 +1362,7 @@ impl Drop for Terminal {
         if self.on_screen {
             out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
         }
-        let answers = self.saved.is_some() && self.kitty_keyboard;
+        let answers = self.saved.is_some() && self.answers_in_time;
         if answers {
             out.extend_from_slice(b"\x1b[c");
         }
@@ -1353,7 +1370,7 @@ impl Drop for Terminal {
         if answers && written.is_ok() {
             self.pending.clear();
             self.mouse_pixels_pending = false;
-            let _ = self.read_report(LEAVE_REPLY_TIMEOUT_MS, parse_device_attributes);
+            let _ = self.read_report(LEAVE_REPLY_TIMEOUT.as_millis() as u64, parse_device_attributes);
         }
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
@@ -3083,7 +3100,7 @@ mod tty_tests {
         assert!(!input, "the key releases were discarded");
     }
 
-    fn bytes_written_by_a_session(answer: impl Fn(&[u8]) -> Option<&'static [u8]> + Send + 'static) -> Vec<u8> {
+    fn bytes_written_by_a_session(delay: Duration, answer: impl Fn(&[u8]) -> Option<&'static [u8]> + Send + 'static) -> Vec<u8> {
         let (mut master, slave, path) = open_pty();
         let heard = std::thread::spawn(move || {
             let mut seen = Vec::new();
@@ -3091,19 +3108,27 @@ mod tty_tests {
             while !seen.ends_with(b"end of session") && master.read_exact(&mut byte).is_ok() {
                 seen.push(byte[0]);
                 if let Some(reply) = answer(&seen) {
-                    master.write_all(reply).unwrap();
+                    let mut late = master.try_clone().unwrap();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        late.write_all(reply).unwrap();
+                    });
                 }
             }
             seen
         });
-        drop(open(&path, Wrapper::None));
+        let mut term = open(&path, Wrapper::None);
+        while term.asked_at.unwrap().elapsed() < Duration::from_millis(800) {
+            term.poll_event(Some(Duration::from_millis(20))).unwrap();
+        }
+        drop(term);
         (&slave).write_all(b"end of session").unwrap();
         heard.join().unwrap()
     }
 
     #[test]
     fn a_mouse_reply_that_arrives_during_the_exit_leaves_pixel_reports_off() {
-        let written = bytes_written_by_a_session(|seen| {
+        let written = bytes_written_by_a_session(Duration::ZERO, |seen| {
             if seen.ends_with(b"\x1b[?u") {
                 Some(b"\x1b[?0u")
             } else if seen.ends_with(b"\x1b[c") {
@@ -3117,8 +3142,17 @@ mod tty_tests {
     }
 
     #[test]
+    fn only_a_terminal_that_can_answer_before_the_exit_ends_is_asked() {
+        let kitty = |seen: &[u8]| seen.ends_with(b"\x1b[?u").then_some(b"\x1b[?0u".as_slice());
+        for (delay, asked) in [(200, true), (650, false)] {
+            let written = bytes_written_by_a_session(Duration::from_millis(delay), kitty);
+            assert_eq!(written.windows(3).any(|w| w == b"\x1b[c"), asked, "a reply after {delay} ms");
+        }
+    }
+
+    #[test]
     fn a_terminal_that_answered_nothing_at_startup_is_not_asked_during_the_exit() {
-        let written = bytes_written_by_a_session(|_| None);
+        let written = bytes_written_by_a_session(Duration::ZERO, |_| None);
         assert!(!written.windows(3).any(|w| w == b"\x1b[c"), "a late answer would be typed into the shell");
     }
 
