@@ -205,11 +205,12 @@ export function UrlCard({
 
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_INPUT = 3.4;
+export const NEW_TAB_ROWS = 10;
 
-export function newTabRowsFit(layout: ChromeLayout, most: number): number {
+export function newTabRowsFit(layout: ChromeLayout): number {
   const top = layout.toolbarHeight + layout.rem * 1.2;
   const room = layout.height - top - layout.rem * (NEW_TAB_INPUT + 1.2);
-  return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
+  return Math.max(1, Math.min(NEW_TAB_ROWS, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
 }
 
 export function NewTabCard({
@@ -233,6 +234,12 @@ export function NewTabCard({
   useLayoutEffect(() => {
     input.current?.focus();
   }, [view.browsing]);
+  const list = useRef<NodeHandle | null>(null);
+  const selectedRow = useRef<NodeHandle | null>(null);
+  useLayoutEffect(() => {
+    if (view.index < 0) list.current?.scrollTo(0);
+    else selectedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [view.index, view.query]);
   return (
     <ModalCard
       layout={layout}
@@ -274,7 +281,14 @@ export function NewTabCard({
         </Box>
       )}
       {view.results.length > 0 && (
-        <Box style={{ flexDirection: "column" }}>
+        <Box
+          ref={list}
+          style={{
+            flexDirection: "column",
+            height: rowH * Math.min(view.results.length, newTabRowsFit(layout)),
+            overflow: "scroll",
+          }}
+        >
           {view.results.map(({ text, meta, favicon, icon }, i) => {
             const iconSize = rem * 1.05;
             const iconGap = rem * 0.8;
@@ -286,8 +300,10 @@ export function NewTabCard({
             return (
               <Box
                 key={`${i}:${icon}:${text}`}
+                ref={selected ? selectedRow : undefined}
                 style={{
                   height: rowH,
+                  flexShrink: 0,
                   alignItems: "center",
                   gap: iconGap,
                   padding: { left: rem * 1.1, right: rem * 1.1 },

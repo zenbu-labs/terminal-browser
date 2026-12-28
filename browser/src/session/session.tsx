@@ -56,7 +56,7 @@ import { RecordSession } from "../record/session";
 import type { RecordActions } from "../record/types";
 import { Registry } from "../registry";
 import { Chrome } from "../ui/chrome";
-import { newTabRowsFit } from "../ui/modals";
+import { NEW_TAB_ROWS, newTabRowsFit } from "../ui/modals";
 import type {
   ChromeActions,
   ChromeLayout,
@@ -218,8 +218,7 @@ interface NewTabItem extends NewTabResult {
 }
 
 const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
-const BROWSE_ROWS = 10;
-const BLANK_QUERY_ROWS = 6;
+const NEWEST_LIMIT = 100;
 
 function ago(ms: number): string {
   const minutes = Math.round(ms / 60000);
@@ -2257,10 +2256,9 @@ class Session {
 
   private lastVisited(): NewTabItem[] {
     if (!this.recentUrlsOn()) return [];
-    const fits = this.layout ? newTabRowsFit(this.layout, BLANK_QUERY_ROWS) : BLANK_QUERY_ROWS;
     return this.recentUrls
       .newestFirst()
-      .slice(0, fits)
+      .slice(0, NEWEST_LIMIT)
       .map((entry) => withSavedFavicon(visitedItem(entry, null)));
   }
 
@@ -2281,7 +2279,7 @@ class Session {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
     }
     const rows = this.browseRows(browsing.filter);
-    const fits = this.layout ? newTabRowsFit(this.layout, BROWSE_ROWS) : BROWSE_ROWS;
+    const fits = this.layout ? newTabRowsFit(this.layout) : NEW_TAB_ROWS;
     browsing.offset = Math.min(browsing.offset, browsing.index, Math.max(0, rows.length - fits));
     browsing.offset = Math.max(browsing.offset, browsing.index - fits + 1);
     const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;

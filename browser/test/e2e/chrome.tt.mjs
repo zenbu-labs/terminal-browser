@@ -5,7 +5,9 @@ import { test, expect } from "testingterm";
 import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
 import { sandbox, until } from "./harness.mjs";
+import shared from "../../../shared/dist/index.js";
 
+const { APP_DIR_NAME } = shared;
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SECOND = path.resolve(import.meta.dirname, "pages/second.html");
 const MAGENTA = "#ff00ff";
@@ -116,6 +118,50 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
     await term.press("Enter");
     await expect(term).toHaveTitle(/^first$/);
     await recentRowsGone();
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("a new tab lists the last 100 pages visited, and the wheel and arrow keys scroll through them", async ({ launch }) => {
+  const box = sandbox();
+  const profile = path.join(box.env.TERMINAL_BROWSER_APPDATA, APP_DIR_NAME);
+  fs.mkdirSync(profile, { recursive: true });
+  const visited = Array.from({ length: 120 }, (_, i) => ({
+    url: `https://example.com/${i + 1}`,
+    title: `page ${i + 1}`,
+    favicon: null,
+    visits: 1,
+    lastVisit: Date.now() - (i + 1) * 60000,
+  }));
+  fs.writeFileSync(path.join(profile, "recent-urls.json"), JSON.stringify(visited));
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    const row = await screen.settledNode("page 3");
+    await screen.nodeGone("page 12");
+    await term.wheel(5, { x: padding + row.x + row.w / 2, y: padding + row.y + row.h / 2 });
+    await screen.node("page 12");
+    await screen.nodeGone("page 1");
+
+    await term.press("Up");
+    await screen.node("page 99");
+    await screen.nodeGone("page 100");
+    await term.press("Down");
+    await screen.node("page 1");
+
+    for (let i = 0; i < 13; i++) await term.press("Down");
+    await screen.node("page 12");
+    await screen.nodeGone("page 1");
+    await term.type("page 7");
+    await screen.nodeGone("page 12");
   } finally {
     screen.close();
     await box.cleanup();
