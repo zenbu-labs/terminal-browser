@@ -80,6 +80,23 @@ export function snapToCssGrid(width: number, height: number, scale: number) {
   return { width: Math.round(css.width * scale), height: Math.round(css.height * scale) };
 }
 
+export function renderScaleFor(layout: SurfaceLayout) {
+  const explicit = Number(process.env.PIXEL_RENDER_SCALE);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Math.max(0.5, Math.min(layout.scale, explicit));
+  }
+  const maxPixels = Number(process.env.PIXEL_MAX_PIXELS ?? 0);
+  if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
+  const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
+  return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
+}
+
+export function frameFits(frame: { width: number; height: number } | null, layout: SurfaceLayout, renderScale: number) {
+  if (!frame) return false;
+  const css = cssSize(layout.width, layout.height, layout.scale);
+  return Math.abs(frame.width - css.width * renderScale) <= 1 && Math.abs(frame.height - css.height * renderScale) <= 1;
+}
+
 export function damageOf(info: TextureInfo) {
   const rect = info.metadata?.captureUpdateRect;
   if (!rect || rect.width <= 0 || rect.height <= 0) return undefined;

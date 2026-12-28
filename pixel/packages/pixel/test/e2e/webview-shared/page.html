@@ -19,7 +19,12 @@
   }
   addEventListener("click", () => { clicks++; show(); });
   addEventListener("keydown", (event) => { keys += event.key; show(); });
-  addEventListener("resize", show);
+  let slow = 0;
+  addEventListener("resize", () => {
+    const until = performance.now() + slow;
+    while (performance.now() < until);
+    show();
+  });
   show();
   setInterval(() => (document.getElementById("time").textContent = ((performance.now() - started) / 1000).toFixed(1)), 100);
 </script>

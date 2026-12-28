@@ -18,6 +18,7 @@ const root = createRoot({
     else if (TOGGLES[event.key]) state[TOGGLES[event.key]] = !state[TOGGLES[event.key]];
     else if (event.key === "f4") state.side = state.side === "left" ? "right" : "left";
     else if (event.key === "f5") card.current.executeJavaScript("document.title").then((title) => (script = title.split(" ")[0])).then(render);
+    else if (event.key === "f6") card.current.executeJavaScript("slow = 1500").then(() => (script = "slow")).then(render);
     else return false;
     render();
     return true;
@@ -49,7 +50,7 @@ function render() {
     h(Spot, { key: "left", side: "left" }),
     h(Spot, { key: "right", side: "right" }),
     state.full && h(Box, { key: "full", style: { position: "absolute", inset: { top: 0, left: 0 }, width: "100%", height: "100%", background: state.hidden ? undefined : [30, 30, 90, 255] } },
-      h(View, { name: "full", hidden: state.hidden }))));
+      h(View, { name: "full", hidden: state.hidden, placeholder: h(Box, { style: { width: "100%", height: "100%", background: [120, 90, 20, 255] } }) }))));
 }
 
 render();

@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 
+import type { ReactNode } from "react";
 import { ContextMenu } from "./context-menu";
 import type { MenuItem } from "./context-menu";
 import { debug } from "./debug";
@@ -48,7 +49,7 @@ import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from 
 import type { ProxySetting } from "./web/browser-session";
 import { connectHandlers, createPageHost } from "./page";
 import type { Page, PageHandlers } from "./page";
-import { initialWebViewState, snapToCssGrid } from "./web/types";
+import { frameFits, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
 
@@ -70,6 +71,7 @@ export type {
 export interface WebViewProps extends PageHandlers {
   src: string;
   id?: string;
+  placeholder?: ReactNode;
   /** Shows a page made with createPage() instead of making one. Unmounting leaves the page running. */
   page?: Page;
   style?: Style;
@@ -169,6 +171,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
   const changeListeners = useRef(new Set<(state: WebViewState) => void>());
 
   const [showing, setShowing] = useState(true);
+  const [fitted, setFitted] = useState(props.id == null || !!props.page);
   const [engine, setEngine] = useState<EngineStatus>("ready");
   const [popup, setPopup] = useState<PopupView | null>(null);
   const [pointerShapes, setPointerShapes] = useState<Record<"page" | "devtools" | "popup", PointerShape>>({
@@ -225,6 +228,15 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     ? { ...split.devtools, ...snapToCssGrid(split.devtools.width, split.devtools.height, scale) }
     : null;
 
+  const pageRect = useRef(page);
+  pageRect.current = page;
+  const checkFit = () => {
+    const shared = sharedRef.current;
+    const target = pageRect.current;
+    if (!shared || !hostRef.current || !target) return;
+    if (frameFits(shared.host.frameSize(), { ...target, scale }, shared.renderScale)) setFitted(true);
+  };
+
   const keepFrame = () => dragging.current || propsRef.current.keepFrame !== false;
 
   const syncCursor = () => {
@@ -262,11 +274,12 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
       popup: registry.root.createSurface(),
       devtools: registry.root.createSurface(),
     });
+    const rootLayout = () => ({ x: 0, y: 0, width: registry.root.info.width, height: registry.root.info.height, scale });
     const createHost = (latest: () => WebViewProps) => {
       const info = registry.root.info;
       debug("host created", { info: { width: info.width, height: info.height }, scale, url: initial.src });
       return createPageHost(
-        { x: 0, y: 0, width: info.width, height: info.height, scale },
+        rootLayout(),
         { ...initial, background: registry.background(), zoomFactor: registry.pageZoom },
         {
           theme: registry.theme(),
@@ -317,6 +330,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
       };
       host.onQuit = () => registry.quit(entry);
       host.onFrameSubmitted = () => {
+        checkFit();
         for (const listener of frameListeners.current) listener();
       };
       syncCursor();
@@ -333,6 +347,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
       entry.host = null;
       setMenu(null);
       setShowing(false);
+      setFitted(false);
     };
 
     if (initial.id != null && !adopted) {
@@ -342,7 +357,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
         const latest = { props: () => propsRef.current };
         const host = createHost(() => latest.props());
         const held = createSurfaces();
-        shared = new SharedPage(registry, id, host, held, (props) => (latest.props = props));
+        shared = new SharedPage(registry, id, host, held, renderScaleFor(rootLayout()), (props) => (latest.props = props));
         registry.sharedPages.set(id, shared);
         host.show({ page: held.page, popup: held.popup });
       }
@@ -402,6 +417,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     const layout: SurfaceLayout = { ...page, scale };
     debug("page resize", layout);
     host.resize(layout, { keepFrame: keepFrame() });
+    checkFit();
   }, [page?.x, page?.y, page?.width, page?.height, scale, hidden, showing]);
 
   useEffect(() => {
@@ -620,7 +636,13 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
     return <Box style={{ position: "absolute", inset: { top: 0, left: 0 }, width: 0, height: 0 }} />;
   }
 
-  if (!showing) return <Box ref={boxRef} style={{ ...props.style, overflow: "hidden" }} />;
+  if (!showing || (!fitted && engine === "ready")) {
+    return (
+      <Box ref={boxRef} style={{ ...props.style, overflow: "hidden" }}>
+        {showing ? props.placeholder : null}
+      </Box>
+    );
+  }
 
   return (
     <Box ref={boxRef} style={{ ...props.style, overflow: "hidden" }}>

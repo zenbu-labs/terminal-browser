@@ -27,6 +27,7 @@ export class SharedPage {
     private readonly id: string,
     readonly host: ViewHost,
     readonly surfaces: PageSurfaces,
+    readonly renderScale: number,
     private readonly held: (props: () => WebViewProps) => void,
   ) {}
 

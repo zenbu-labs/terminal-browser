@@ -6,6 +6,7 @@ const PIXEL = path.resolve(import.meta.dirname, "../../dist/bin.js");
 const APP = path.resolve(import.meta.dirname, "webview-shared");
 const PAGE = "#205030";
 const EMPTY = "#5a1e1e";
+const PLACEHOLDER = "#785a14";
 const LEFT = { x: 0.03, y: 0.05 };
 const RIGHT = { x: 0.97, y: 0.05 };
 const BOTTOM = { x: 0.5, y: 0.95 };
@@ -70,5 +71,18 @@ test("a page closes when no view with its id is left", async ({ launch }) => {
   await waitForColors(term, [[LEFT, EMPTY], [RIGHT, EMPTY]]);
   await term.press("F1");
   await expect(term).toHaveTitle(new RegExp(`card\\[load:(?!${load})\\w+ clicks:0`));
+  await waitForColors(term, [[LEFT, PAGE], [RIGHT, EMPTY]]);
+});
+
+test("a view draws its placeholder, never the page at its old size, until the page has resized", async ({ launch }) => {
+  const { term, load } = await open(launch);
+  await term.press("F6");
+  await expect(term).toHaveTitle(/script:slow/);
+  await term.press("F2");
+  await waitForColors(term, [[LEFT, PLACEHOLDER], [RIGHT, PLACEHOLDER], [BOTTOM, PLACEHOLDER]], 1200);
+  await waitForColors(term, [[LEFT, PAGE], [RIGHT, PAGE], [BOTTOM, PAGE]]);
+  await expect(term).toHaveTitle(new RegExp(`full\\[load:${load} clicks:1`));
+  await term.press("F2");
+  await waitForColors(term, [[LEFT, EMPTY], [RIGHT, EMPTY]], 1200);
   await waitForColors(term, [[LEFT, PAGE], [RIGHT, EMPTY]]);
 });

@@ -21,7 +21,7 @@ import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
-import { colorSchemeFor, cssSize, initialWebViewState } from "./types";
+import { colorSchemeFor, cssSize, initialWebViewState, renderScaleFor } from "./types";
 import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
@@ -850,17 +850,6 @@ export class PageHost {
       height: clamp(requested("height"), Math.round(content.height * 0.68), Math.round(content.height * 0.8)),
     };
   }
-}
-
-function renderScaleFor(layout: SurfaceLayout) {
-  const explicit = Number(process.env.PIXEL_RENDER_SCALE);
-  if (Number.isFinite(explicit) && explicit > 0) {
-    return Math.max(0.5, Math.min(layout.scale, explicit));
-  }
-  const maxPixels = Number(process.env.PIXEL_MAX_PIXELS ?? 0);
-  if (!Number.isFinite(maxPixels) || maxPixels <= 0) return layout.scale;
-  const cssPixels = layout.width * layout.height / (layout.scale * layout.scale);
-  return Math.max(0.5, Math.min(layout.scale, Math.sqrt(maxPixels / cssPixels)));
 }
 
 function urlOrigin(url: string): string {

@@ -472,6 +472,7 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | --- | --- |
 | `src: string` | url to load |
 | `id: string` | shares one page between the views of a root that have the same `id`. See Shared pages |
+| `placeholder: ReactNode` | with an `id`, drawn in the view until the page has painted at the view's size. Nothing is drawn without it |
 | `style` | layout style |
 | `preload` | preload script path. It runs in the page and in its iframes |
 | `onMessage(channel, data)` | called when the preload script runs `ipcRenderer.send(channel, data)`. `data` has to survive `JSON.stringify`. Channels starting with `pixel:` are reserved |
@@ -508,7 +509,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 
 - One view shows the page at a time: the last mounted view that isn't `hidden`. The other views keep their layout and draw nothing.
 - When that view unmounts or becomes `hidden`, the page returns to the view mounted before it. When no view with the `id` is left, the page closes. A view that unmounts in the same commit another one mounts hands the page over.
-- The page keeps its renderer process, scroll position, form values, navigation history and keyboard focus. It takes the size of the view that shows it, and its last frame stays on screen until it paints at the new size.
+- The page keeps its renderer process, scroll position, form values, navigation history and keyboard focus. It takes the size of the view that shows it, and the view draws only its `placeholder` until the page has painted at that size.
 - The first view to mount creates the page from its `src`, `partition`, `persist`, `preload`, `proxy`, `clipboardRead`, `navigationPrefix` and `browserWindowOptions`. Later views don't load their `src`; a change of `src` on the view that shows the page navigates it.
 - Handlers are called on the view that shows the page. `onChange` runs with the current state each time a view gets the page.
 - A `WebViewHandle` from any of the views controls the page, except `focus()`, which does nothing while another view shows it.
