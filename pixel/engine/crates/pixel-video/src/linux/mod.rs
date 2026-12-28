@@ -62,7 +62,7 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
     let rotation = movie.rotation;
     let (convert_width, convert_height) = if rotation % 180 == 90 { (height, width) } else { (width, height) };
     let colors = Colors::new(movie.sps.matrix(), movie.sps.full_range);
-    let us = (ms * 1000.0) as u64;
+    let us = crate::us_of(ms);
     let near = if exact { None } else { movie.nearest_entry(us, (0.0, f64::MAX)) };
     let (target, entry) = match near {
         Some(entry) => (entry.1, entry),

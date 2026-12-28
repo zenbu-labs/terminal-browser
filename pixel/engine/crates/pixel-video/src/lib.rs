@@ -143,6 +143,10 @@ pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
     if gif::is_gif(path) { gif::frame_times(path) } else { platform::frame_times(path) }
 }
 
+pub(crate) fn us_of(ms: f64) -> u64 {
+    (ms * 1000.0).round() as u64
+}
+
 pub fn fit_inside(width: u32, height: u32, max_width: u32, max_height: u32) -> (u32, u32) {
     if width == 0 || height == 0 {
         return (max_width, max_height);
@@ -154,3 +158,13 @@ pub fn fit_inside(width: u32, height: u32, max_width: u32, max_height: u32) -> (
     )
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_frame_time_converts_back_to_the_same_microsecond() {
+        for us in (0..10_000u64).map(|frame| frame * 1_000_000 / 30) {
+            assert_eq!(super::us_of(us as f64 / 1000.0), us);
+        }
+    }
+}
