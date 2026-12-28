@@ -171,7 +171,7 @@ pub(crate) fn caret_point(
 pub(crate) fn caret_leaves_row(shape: CaretShape, text: &str, end: f32, cell: f32, room: f32) -> bool {
     match shape {
         CaretShape::Bar => text.ends_with(' ') && end > room,
-        CaretShape::Block | CaretShape::Underscore => end + cell > room,
+        CaretShape::Block | CaretShape::Underscore => end > 0.0 && end + cell > room,
     }
 }
 

@@ -487,6 +487,23 @@ fn arrows_visit_every_row_when_the_caret_has_its_own_row_after_the_text() {
 }
 
 #[test]
+fn a_block_caret_on_an_empty_last_line_stays_there_in_an_input_narrower_than_a_character() {
+    let mut engine = engine();
+    let style = Style { width: Dimension::Px(3.0), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let props = InputProps { initial: "a\n".into(), caret_shape: crate::text_input::CaretShape::Block, ..InputProps::default() };
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, height: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() }, input: Some(props), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    send(&mut engine, crate::backend::Event::Key(KeyEvent { mods: crate::input::Mods { sup: true, ..Default::default() }, ..KeyEvent::plain(Key::Down) }));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 2);
+    let geometry = engine.comp.views[0].tree.input_geometry(input).unwrap();
+    assert_eq!(geometry.end_row("a\n", &[], &engine.fonts), None);
+    send(&mut engine, crate::backend::Event::Key(KeyEvent::plain(Key::Up)));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 0);
+}
+
+#[test]
 fn a_cancelable_key_handler_only_holds_the_keys_it_names() {
     let mut engine = engine();
     let form = add(&mut engine, None, Props {
