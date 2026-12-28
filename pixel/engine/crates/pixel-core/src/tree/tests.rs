@@ -3511,3 +3511,36 @@ fn an_image_coming_back_into_view_is_checked_before_it_is_drawn() {
     assert!(tree.refresh_changed_images(), "checked as soon as it is placed back on screen");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_box_pinned_to_the_right_keeps_its_place_when_a_sibling_before_it_appears() {
+    let fixed = |width: f32, key: &str| Desc {
+        style: Style { width: Dimension::Px(width), height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() },
+        key: Some(key.into()),
+        ..Desc::default()
+    };
+    let pinned = |before: Vec<Desc>| {
+        let tree = tree_of(
+            (400.0, 100.0),
+            vec![Desc {
+                style: Style { width: Dimension::Px(400.0), justify_content: Some(crate::style::Justify::End), ..Style::default() },
+                children: vec![Desc {
+                    style: Style { flex_shrink: 0.0, ..Style::default() },
+                    children: before.into_iter().chain([fixed(100.67, "pinned")]).collect(),
+                    ..Desc::default()
+                }],
+                ..Desc::default()
+            }],
+        );
+        let row = tree.node(tree.root).children[0];
+        let group = tree.node(row).children[0];
+        let last = *tree.node(group).children.last().unwrap();
+        let rect = tree.node(last).abs;
+        (rect.x, rect.w)
+    };
+    let alone = pinned(vec![fixed(50.29, "always")]);
+    for width in 1..100 {
+        let appeared = pinned(vec![fixed(width as f32 * 1.01, "extra"), fixed(50.29, "always")]);
+        assert_eq!(appeared, alone, "a sibling {}px wide moved the pinned box", width as f32 * 1.01);
+    }
+}
