@@ -47,6 +47,17 @@ impl DisplayScale {
         }
     }
 
+    pub fn all(&self) -> Vec<f32> {
+        match self {
+            Self::Fixed(scale) => vec![*scale],
+            Self::Unknown => UNKNOWN_DISPLAY_SCALES.to_vec(),
+            Self::OnThisMachine { env, .. } => {
+                let scales = distinct_scales(&system::displays(env));
+                if scales.is_empty() { vec![1.0] } else { scales }
+            }
+        }
+    }
+
     pub fn get(&self) -> Vec<f32> {
         match self {
             Self::Fixed(scale) => vec![*scale],

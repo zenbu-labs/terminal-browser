@@ -953,11 +953,19 @@ impl Engine {
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
         if cell != self.cell {
-            let scales = self.backend.display_scales();
-            self.display_scale = match scales.contains(&self.display_scale) {
-                true => moved_scale(&scales, self.display_scale, Metrics { window: self.comp.window, cell: self.cell }, metrics),
-                false => closest_scale(&scales, px_for_line(self.cell_font(), cell.1 as f32)),
+            let from = Metrics { window: self.comp.window, cell: self.cell };
+            let moved = moved_scale(&self.backend.all_display_scales(), self.display_scale, from, metrics);
+            let scale = if moved != self.display_scale {
+                moved
+            } else {
+                let scales = self.backend.display_scales();
+                if scales.contains(&self.display_scale) { self.display_scale } else { closest_scale(&scales, px_for_line(self.cell_font(), cell.1 as f32)) }
             };
+            if scale != self.display_scale {
+                let reason = if scale == moved { "window and cells scaled together" } else { "window lookup" };
+                logging::info("engine", format!("display scale {} -> {scale} ({reason})", self.display_scale));
+            }
+            self.display_scale = scale;
         }
         self.comp.window = window;
         self.cell = cell;

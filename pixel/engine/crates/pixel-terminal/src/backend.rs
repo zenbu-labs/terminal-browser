@@ -382,6 +382,10 @@ impl Backend for TerminalBackend {
         }
     }
 
+    fn all_display_scales(&mut self) -> Vec<f32> {
+        self.display.all()
+    }
+
     fn start(&mut self) -> io::Result<HostInfo> {
         let colors = self.term.query_colors()?;
         let ws = self.term.size()?;
