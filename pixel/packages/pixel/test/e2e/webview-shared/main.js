@@ -16,6 +16,7 @@ const root = createRoot({
     if (event.kind !== "press") return false;
     if (event.mods.ctrl && event.key === "c") root.stop();
     else if (TOGGLES[event.key]) state[TOGGLES[event.key]] = !state[TOGGLES[event.key]];
+    else if (event.key === "f7") state.card = state.full = !state.full;
     else if (event.key === "f4") state.side = state.side === "left" ? "right" : "left";
     else if (event.key === "f5") card.current.executeJavaScript("document.title").then((title) => (script = title.split(" ")[0])).then(render);
     else if (event.key === "f6") card.current.executeJavaScript("slow = 1500").then(() => (script = "slow")).then(render);

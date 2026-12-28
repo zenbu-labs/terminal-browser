@@ -101,3 +101,16 @@ test("DevTools keeps the keyboard when its page moves", async ({ launch }) => {
   await term.press("b");
   await expect(term).toHaveTitle(new RegExp(`card\\[load:${load} clicks:1 keys:b `));
 });
+
+test("two views that mount together share one page and show it once", async ({ launch }) => {
+  const { term, load } = await open(launch);
+  await term.press("F1");
+  await waitForColors(term, [[LEFT, EMPTY], [RIGHT, EMPTY]]);
+  await term.press("F7");
+  await expect(term).toHaveTitle(new RegExp(`full\\[load:(?!${load})\\w+ clicks:0`));
+  await waitForColors(term, [[LEFT, PAGE], [RIGHT, PAGE], [BOTTOM, PAGE]]);
+  const second = /full\[load:(\w+)/.exec((await term.screen()).title)[1];
+  await term.press("F2");
+  await waitForColors(term, [[LEFT, PAGE], [RIGHT, EMPTY]]);
+  await expect(term).toHaveTitle(new RegExp(`card\\[load:${second} clicks:0`));
+});
