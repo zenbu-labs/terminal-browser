@@ -9,14 +9,16 @@ const KEYWORD = "#ff00ff";
 const TARGET = "#00ffff";
 const theme = { base: "dark", palette: { 12: TARGET, 13: KEYWORD } };
 
-function waitForColor(term, color) {
+async function hasColor(term, color) {
   const wanted = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
-  return until(async () => {
-    const { rgba } = await term.pixels();
-    for (let i = 0; i < rgba.length; i += 4) if (wanted.every((value, channel) => rgba[i + channel] === value)) return true;
-    return false;
-    // fixme: placeholder copy
-  }, `${color} on the screen`);
+  const { rgba } = await term.pixels();
+  for (let i = 0; i < rgba.length; i += 4) if (wanted.every((value, channel) => rgba[i + channel] === value)) return true;
+  return false;
+}
+
+function waitForColor(term, color) {
+  // fixme: placeholder copy
+  return until(() => hasColor(term, color), `${color} on the screen`);
 }
 
 function project(files) {
@@ -65,6 +67,24 @@ test("a page linked from markdown still loads its own script", async ({ launch }
     await term.waitForStable(300);
     await term.click(LINK);
     await expect(term).toHaveTitle(/^script ran$/, { timeout: 15000 });
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("a markdown link to a very large code file opens it as text", async ({ launch }) => {
+  const { box, file } = project({
+    "notes.md": "[open the file](./large.py)\n",
+    "large.py": "value = 1\n".repeat(600_000),
+  });
+  try {
+    const term = box.open(launch, [file("notes.md")], { theme });
+    await expect(term).toHaveTitle(/^notes\.md$/, { timeout: 60000 });
+    await waitForColor(term, TARGET);
+    await term.waitForStable(300);
+    await term.click(LINK);
+    // fixme: placeholder copy
+    await until(async () => !(await hasColor(term, TARGET)), "the text file in place of the page with the link", 15000);
   } finally {
     await box.cleanup();
   }

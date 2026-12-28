@@ -98,7 +98,10 @@ async function serveDocument(file: string, request: Headers, theme: Theme | null
     }
     const headers: Record<string, string> = {
       "content-security-policy": DOC_CSP,
-      "content-type": CONTENT_TYPES[extension] ?? "application/octet-stream",
+      "content-type":
+        language && !(await isBinary(file))
+          ? "text/plain; charset=utf-8"
+          : (CONTENT_TYPES[extension] ?? "application/octet-stream"),
       "accept-ranges": "bytes",
     };
     const range = request.get("range");
@@ -113,6 +116,16 @@ async function serveDocument(file: string, request: Headers, theme: Theme | null
     return new Response(body, { status: bytes ? 206 : 200, headers });
   } catch {
     return new Response("", { status: 404 });
+  }
+}
+
+async function isBinary(file: string): Promise<boolean> {
+  const handle = await fs.promises.open(file);
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(8192), 0, 8192, 0);
+    return buffer.subarray(0, bytesRead).includes(0);
+  } finally {
+    await handle.close();
   }
 }
 
