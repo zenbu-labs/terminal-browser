@@ -322,6 +322,7 @@ pub struct Engine {
     host_focused: bool,
     host_visible: bool,
     reveal_hold: Option<Instant>,
+    scale_check: Option<(Instant, f32)>,
     opened: bool,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
     menu_mode: MenuMode,
@@ -395,6 +396,7 @@ const PRECISE_WAIT_TAIL: Duration = Duration::from_micros(1500);
 const PRECISE_WAIT_STEP: Duration = Duration::from_micros(250);
 const ROW_CATCH_UP_POLL: Duration = Duration::from_millis(8);
 const REVEAL_HOLD: Duration = Duration::from_millis(150);
+const SCALE_SETTLE: Duration = Duration::from_millis(1000);
 const ROW_CATCH_UP_BUDGET: Duration = Duration::from_millis(4);
 const ROW_CATCH_UP_MARGIN: Duration = Duration::from_millis(3);
 
@@ -434,6 +436,7 @@ impl Engine {
             host_focused: true,
             host_visible: true,
             reveal_hold: None,
+            scale_check: None,
             opened: false,
             profile: info.device.scroll.clone(),
             menu_mode: MenuMode::Off,
@@ -742,6 +745,7 @@ impl Engine {
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
             self.reveal_hold,
+            self.scale_check.map(|(deadline, _)| deadline),
             self.next_image_check(),
         ];
         for deadline in deadlines.into_iter().flatten() {
@@ -805,6 +809,7 @@ impl Engine {
         self.expire_default(&mut out)?;
         self.expire_key_ack(&mut out)?;
         self.expire_change_ack();
+        self.expire_scale_check(&mut out);
         if let Some((deadline, point)) = self.focus_click
             && Instant::now() >= deadline
         {
@@ -953,9 +958,15 @@ impl Engine {
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
         if cell != self.cell {
+            self.scale_check = None;
             let from = Metrics { window: self.comp.window, cell: self.cell };
             let moved = moved_scale(&self.backend.all_display_scales(), self.display_scale, from, metrics);
             let scale = if moved != self.display_scale {
+                let found = self.backend.display_scales();
+                if found != [moved] {
+                    logging::info("engine", format!("window lookup found {found:?} after a move to {moved}, checking again once the window settles"));
+                    self.scale_check = Some((Instant::now() + SCALE_SETTLE, self.display_scale));
+                }
                 moved
             } else {
                 let scales = self.backend.display_scales();
@@ -978,6 +989,30 @@ impl Engine {
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
+    fn expire_scale_check(&mut self, out: &mut Vec<EngineEvent>) {
+        let Some((deadline, before)) = self.scale_check else {
+            return;
+        };
+        if Instant::now() < deadline {
+            return;
+        }
+        self.scale_check = None;
+        let found = self.backend.display_scales();
+        if found != [before] {
+            return;
+        }
+        logging::info("engine", format!("display scale {} -> {before} (window lookup after the window settled)", self.display_scale));
+        self.display_scale = before;
+        if self.fonts.set_pixels_per_point(before) {
+            for view in &mut self.comp.views {
+                view.tree.mark_layout();
+            }
+        }
+        let resized = self.comp.apply_layout(true);
+        self.push_resizes(resized);
+        out.append(&mut self.pending);
+    }
+
     fn handle_event(&mut self, event: Event, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_) | Event::ClipboardText(_) | Event::Wheel { .. }) {
             self.last_input = Instant::now();

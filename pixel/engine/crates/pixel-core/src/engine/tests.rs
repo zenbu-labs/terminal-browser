@@ -1426,6 +1426,22 @@ fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window()
     assert_eq!(engine.display_scale, 1.0);
 }
 
+fn settle(engine: &mut Engine) -> Vec<EngineEvent> {
+    if let Some((deadline, _)) = engine.scale_check.as_mut() {
+        *deadline = std::time::Instant::now();
+    }
+    let mut out = Vec::new();
+    engine.expire_scale_check(&mut out);
+    out
+}
+
+fn reported_scale(events: &[EngineEvent]) -> Option<f32> {
+    events.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
+        _ => None,
+    })
+}
+
 #[test]
 fn pressing_a_box_that_takes_the_pointer_still_clicks_outside_an_open_menu() {
     let mut engine = engine();
@@ -1480,13 +1496,29 @@ fn a_line_is_as_tall_as_the_new_cells_before_the_device_update_arrives() {
 
 #[test]
 fn a_move_is_followed_while_the_window_lookup_still_finds_the_old_display() {
-    let (mut engine, _, _) = moving_among(Some(&[1.0, 2.0]), &[2.0]);
+    let (mut engine, scales, _) = moving_among(Some(&[1.0, 2.0]), &[2.0]);
     assert_eq!(engine.display_scale, 2.0);
 
     engine.apply_metrics(Metrics { window: (500, 300), cell: (5, 10) });
     assert_eq!(engine.display_scale, 1.0, "everything halved, so the window moved to the 1x display");
+    *scales.lock().unwrap() = vec![1.0];
+    assert_eq!(reported_scale(&settle(&mut engine)), None);
+    assert_eq!(engine.display_scale, 1.0, "the lookup agrees once the window settles");
+
+    *scales.lock().unwrap() = vec![2.0];
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
     assert_eq!(engine.display_scale, 2.0);
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (16, 30) });
     assert_eq!(engine.display_scale, 2.0, "a font zoom stays on its display");
+}
+
+#[test]
+fn a_font_change_that_resizes_the_window_goes_back_to_the_display_the_lookup_finds() {
+    let (mut engine, _, _) = moving_among(Some(&[1.0, 2.0]), &[2.0]);
+    engine.apply_metrics(Metrics { window: (500, 300), cell: (5, 10) });
+    assert_eq!(engine.display_scale, 1.0);
+
+    let events = settle(&mut engine);
+    assert_eq!(engine.display_scale, 2.0, "the window never left the 2x display");
+    assert_eq!(reported_scale(&events), Some(2.0));
 }
