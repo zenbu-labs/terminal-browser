@@ -25,6 +25,7 @@ export interface PageHandlers {
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
+  onMessage?(channel: string, data: unknown): void;
 }
 
 interface PageSource {
@@ -104,6 +105,7 @@ export function connectHandlers(
     request: (request) => handlers().onPermissionRequest?.(request) ?? Promise.resolve(false),
     check: (check) => handlers().onPermissionCheck?.(check) ?? false,
   };
+  host.onMessage = (channel, data) => handlers().onMessage?.(channel, data);
   host.onDialog = (request) => handlers().onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
 }
 

@@ -472,7 +472,8 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | --- | --- |
 | `src: string` | url to load |
 | `style` | layout style |
-| `preload` | preload script path |
+| `preload` | preload script path. It runs in the page and in its iframes |
+| `onMessage(channel, data)` | called when the preload script runs `ipcRenderer.send(channel, data)`. `data` has to survive `JSON.stringify`. Channels starting with `pixel:` are reserved |
 | `partition` | session name, made persistent |
 | `persist` | `false` keeps the partition in memory: nothing it stores reaches disk, and it is gone when the app quits; its pages get no favicon  |
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
@@ -484,6 +485,7 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | `keepFrame` | keeps the last frame while hidden |
 | `onChange(state: WebViewState)` | navigation and page state changes |
 | `onPointer(event)` | pointer events over the page |
+| `passWheel: boolean \| (event: WheelEvent) => boolean` | who scrolls when the wheel turns over the page. By default the page does and nothing around the `<WebView>` scrolls. With `true` the page gets no wheel events and the scrollable `Box` around it scrolls, without waiting for JavaScript. A function runs for every wheel event and returns `true` to pass that event to the `Box`; it has to answer synchronously, so base it on what the page sent earlier through `onMessage` |
 | `onContextMenu(params)` | right click in the page, Electron `ContextMenuParams` |
 | `onOpenWindow: OpenWindowPolicy` | `"popup" \| "deny" \| "navigate"` or a function returning one |
 | `onDownload(progress: DownloadProgress)` | `{ name, savePath, received, total, state }` |

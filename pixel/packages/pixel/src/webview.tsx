@@ -21,7 +21,7 @@ import type { Rect } from "./devtools-layout";
 import { useNodeRect } from "./layout";
 import { PopupCard } from "./popup";
 import type { PopupView } from "./popup";
-import { Box, Text } from "./react";
+import { Box, Text, cancelable } from "./react";
 import type {
   DragEvent,
   EngineKeyEvent,
@@ -81,7 +81,7 @@ export interface WebViewProps extends PageHandlers {
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
   autoFocus?: boolean;
-  passWheel?: boolean;
+  passWheel?: boolean | ((event: WheelEvent) => boolean);
   devtools?: boolean | DevtoolsDock;
   hidden?: boolean;
   keepFrame?: boolean;
@@ -591,12 +591,15 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
             propsRef.current.onPointer?.(event);
           }}
           onWheel={
-            props.passWheel
+            props.passWheel === true
               ? undefined
-              : (event: WheelEvent) => {
+              : cancelable((event: WheelEvent) => {
+                  const pass = propsRef.current.passWheel;
+                  if (typeof pass === "function" ? pass(event) : pass) return;
+                  event.preventDefault();
                   registry.focus(entry);
                   hostRef.current?.wheel(event);
-                }
+                })
           }
         >
           {engine !== "ready" && (

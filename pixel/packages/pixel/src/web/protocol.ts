@@ -29,7 +29,7 @@ export type Event =
   | { type: "cursor"; cursor: PointerShape; popup?: PointerShape; devtools?: PointerShape }
   | { type: "popup"; state?: NonNullable<PageHost["popup"]>["state"] }
   | { type: "tools"; open: boolean }
-  | { type: "callback"; name: "onQuit" | "onOpenWindow" | "onContextMenu" | "onDownload" | "onDevtoolsAction" | "onDialog" | "permission"; args: unknown[] };
+  | { type: "callback"; name: "onQuit" | "onOpenWindow" | "onContextMenu" | "onDownload" | "onDevtoolsAction" | "onDialog" | "onMessage" | "permission"; args: unknown[] };
 
 type Packet<T> = { id: number; view: number; body: T } | { reply: number; result?: unknown; error?: string };
 
