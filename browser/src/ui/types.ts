@@ -55,7 +55,6 @@ export interface PaletteView {
 
 export interface NewTabResult {
   text: string;
-  meta: string | null;
   favicon: string | null;
   icon: "search" | "file" | "history" | null;
 }
