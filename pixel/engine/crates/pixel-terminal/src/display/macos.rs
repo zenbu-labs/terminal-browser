@@ -87,6 +87,14 @@ pub fn place(tty: Option<&str>) -> Option<Rect> {
     front_window(&ancestors(&processes_on(tty))).or_else(cursor)
 }
 
+pub fn only_window(tty: Option<&str>) -> Option<Rect> {
+    let windows = windows_of(&ancestors(&processes_on(tty)));
+    match windows.as_slice() {
+        [window] => Some(*window),
+        _ => None,
+    }
+}
+
 fn cursor() -> Option<Rect> {
     // SAFETY: the event is checked for null and released once after its last use.
     unsafe {
@@ -101,15 +109,19 @@ fn cursor() -> Option<Rect> {
 }
 
 fn front_window(owners: &[i32]) -> Option<Rect> {
+    windows_of(owners).into_iter().next()
+}
+
+fn windows_of(owners: &[i32]) -> Vec<Rect> {
     // SAFETY: takes no pointers and returns an array this function owns, or null.
     let windows = unsafe { CGWindowListCopyWindowInfo(ON_SCREEN_ONLY | WITHOUT_DESKTOP, 0) };
     if windows.is_null() {
-        return None;
+        return Vec::new();
     }
     // SAFETY: windows is a live array of dictionaries, read within its bounds.
     let count = unsafe { CFArrayGetCount(windows) };
     // SAFETY: i is within the array, and each dictionary lives as long as the array.
-    let found = (0..count).find_map(|i| window_of(unsafe { CFArrayGetValueAtIndex(windows, i) }, owners));
+    let found = (0..count).filter_map(|i| window_of(unsafe { CFArrayGetValueAtIndex(windows, i) }, owners)).collect();
     // SAFETY: windows is owned here and not used again.
     unsafe { CFRelease(windows) };
     found

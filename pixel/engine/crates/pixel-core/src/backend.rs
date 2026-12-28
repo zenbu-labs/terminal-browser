@@ -135,6 +135,10 @@ pub trait Backend: Any + Send {
         self.display_scales()
     }
 
+    fn window_display_scale(&mut self) -> Option<f32> {
+        None
+    }
+
     fn pending_present(&self) -> bool {
         false
     }

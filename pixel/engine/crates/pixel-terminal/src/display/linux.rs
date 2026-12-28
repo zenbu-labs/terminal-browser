@@ -24,6 +24,10 @@ pub fn displays(env: &SessionEnv) -> Vec<Display> {
     asked.ok().and_then(|_| answer.recv_timeout(REPLY_WAIT).ok()).unwrap_or_default()
 }
 
+pub fn only_window(_: Option<&str>) -> Option<Rect> {
+    None
+}
+
 pub fn place(_: Option<&str>) -> Option<Rect> {
     None
 }

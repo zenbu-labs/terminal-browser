@@ -58,6 +58,17 @@ impl DisplayScale {
         }
     }
 
+    pub fn of_window(&self) -> Option<f32> {
+        match self {
+            Self::Fixed(scale) => Some(*scale),
+            Self::Unknown => None,
+            Self::OnThisMachine { tty, env } => {
+                let window = system::only_window(tty.as_deref())?;
+                scale_at(&system::displays(env), window).map(|scale| scale as f32)
+            }
+        }
+    }
+
     pub fn get(&self) -> Vec<f32> {
         match self {
             Self::Fixed(scale) => vec![*scale],

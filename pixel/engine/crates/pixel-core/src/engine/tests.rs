@@ -1350,6 +1350,7 @@ fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_o
 struct MovingBackend {
     scales: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
     all: Option<Vec<f32>>,
+    own_window: bool,
     asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -1378,17 +1379,24 @@ impl Backend for MovingBackend {
     fn all_display_scales(&mut self) -> Vec<f32> {
         self.all.clone().unwrap_or_else(|| self.scales.lock().unwrap().clone())
     }
+
+    fn window_display_scale(&mut self) -> Option<f32> {
+        match self.scales.lock().unwrap().as_slice() {
+            [scale] if self.own_window => Some(*scale),
+            _ => None,
+        }
+    }
 }
 
 fn moving(scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-    moving_among(None, scales)
+    moving_among(None, scales, true)
 }
 
-fn moving_among(all: Option<&[f32]>, scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+fn moving_among(all: Option<&[f32]>, scales: &[f32], own_window: bool) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
     let (scales, asked) = (std::sync::Arc::new(std::sync::Mutex::new(scales.to_vec())), std::sync::Arc::default());
     let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")));
-    let backend = Box::new(MovingBackend { scales: scales.clone(), all: all.map(<[f32]>::to_vec), asked: std::sync::Arc::clone(&asked) });
+    let backend = Box::new(MovingBackend { scales: scales.clone(), all: all.map(<[f32]>::to_vec), own_window, asked: std::sync::Arc::clone(&asked) });
     (Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap(), scales, asked)
 }
 
@@ -1496,7 +1504,7 @@ fn a_line_is_as_tall_as_the_new_cells_before_the_device_update_arrives() {
 
 #[test]
 fn a_move_is_followed_while_the_window_lookup_still_finds_the_old_display() {
-    let (mut engine, scales, _) = moving_among(Some(&[1.0, 2.0]), &[2.0]);
+    let (mut engine, scales, _) = moving_among(Some(&[1.0, 2.0]), &[2.0], true);
     assert_eq!(engine.display_scale, 2.0);
 
     engine.apply_metrics(Metrics { window: (500, 300), cell: (5, 10) });
@@ -1514,11 +1522,21 @@ fn a_move_is_followed_while_the_window_lookup_still_finds_the_old_display() {
 
 #[test]
 fn a_font_change_that_resizes_the_window_goes_back_to_the_display_the_lookup_finds() {
-    let (mut engine, _, _) = moving_among(Some(&[1.0, 2.0]), &[2.0]);
+    let (mut engine, _, _) = moving_among(Some(&[1.0, 2.0]), &[2.0], true);
     engine.apply_metrics(Metrics { window: (500, 300), cell: (5, 10) });
     assert_eq!(engine.display_scale, 1.0);
 
     let events = settle(&mut engine);
     assert_eq!(engine.display_scale, 2.0, "the window never left the 2x display");
     assert_eq!(reported_scale(&events), Some(2.0));
+}
+
+#[test]
+fn a_move_stays_when_the_lookup_cannot_tell_which_window_is_the_terminal() {
+    let (mut engine, _, _) = moving_among(Some(&[1.0, 2.0]), &[2.0], false);
+    engine.apply_metrics(Metrics { window: (500, 300), cell: (5, 10) });
+    assert_eq!(engine.display_scale, 1.0);
+
+    assert_eq!(reported_scale(&settle(&mut engine)), None);
+    assert_eq!(engine.display_scale, 1.0, "another window of the terminal says nothing about this one");
 }

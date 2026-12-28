@@ -962,8 +962,8 @@ impl Engine {
             let from = Metrics { window: self.comp.window, cell: self.cell };
             let moved = moved_scale(&self.backend.all_display_scales(), self.display_scale, from, metrics);
             let scale = if moved != self.display_scale {
-                let found = self.backend.display_scales();
-                if found != [moved] {
+                let found = self.backend.window_display_scale();
+                if found != Some(moved) {
                     logging::info("engine", format!("window lookup found {found:?} after a move to {moved}, checking again once the window settles"));
                     self.scale_check = Some((Instant::now() + SCALE_SETTLE, self.display_scale));
                 }
@@ -997,8 +997,7 @@ impl Engine {
             return;
         }
         self.scale_check = None;
-        let found = self.backend.display_scales();
-        if found != [before] {
+        if self.backend.window_display_scale() != Some(before) {
             return;
         }
         logging::info("engine", format!("display scale {} -> {before} (window lookup after the window settled)", self.display_scale));
