@@ -3,6 +3,7 @@ import { test, expect } from "testingterm";
 import { AGENT, MAC, sandbox, until } from "./harness.mjs";
 
 const AGENT_CONTROL_MS = 3000;
+const MORE_TABS_THAN_SAVED_FRAMES = 20;
 const DEVTOOLS_KEY = MAC ? "cmd+shift+i" : "ctrl+shift+i";
 
 function pageHtml(name) {
@@ -18,6 +19,12 @@ function pageHtml(name) {
   frame();
   setInterval(() => fetch("/pulse", { method: "POST", body: JSON.stringify({ name: "${name}", frames, visibility: document.visibilityState, focused: document.hasFocus() }) }), 100);
 </script>`;
+}
+
+function clickHtml(name) {
+  return `<!doctype html><title>tab-${name}</title>
+<style>html, body { margin: 0; height: 100%; background: #0000ff; }</style>
+<script>addEventListener("click", () => (document.body.style.background = "#00ff00"));</script>`;
 }
 
 async function serve() {
@@ -36,7 +43,8 @@ async function serve() {
       return;
     }
     response.setHeader("content-type", "text/html");
-    response.end(pageHtml(request.url.slice(1)));
+    const name = request.url.slice(1);
+    response.end(name.startsWith("click-") ? clickHtml(name) : pageHtml(name));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   return {
@@ -152,6 +160,33 @@ test("a tab sleeps while it or its terminal is in the background", async ({ laun
     await until(() => pages.size("first") === pages.size("second"), "both tabs at the shown terminal's size");
     // fixme: placeholder copy
     await until(() => pages.sleeps("second"), "the background tab still asleep");
+  } finally {
+    await box.cleanup();
+    pages.close();
+  }
+});
+
+test("a tab still paints after many other tabs were opened", async ({ launch }) => {
+  const box = sandbox();
+  const pages = await serve();
+  try {
+    const term = box.open(launch, [pages.url("click-1")]);
+    await expect(term).toHaveTitle("tab-click-1", { timeout: 60000 });
+    for (let i = 2; i <= MORE_TABS_THAN_SAVED_FRAMES; i++) {
+      await term.press("ctrl+t");
+      await term.type(pages.url(`click-${i}`));
+      await term.press("Enter");
+      await expect(term).toHaveTitle(`tab-click-${i}`);
+    }
+    await term.waitForStable(2000);
+
+    await term.press("ctrl+tab");
+    await expect(term).toHaveTitle("tab-click-1");
+    const { width, height } = await term.pixels();
+    const middle = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
+    await expect(term).toHaveColorAt(middle, "#0000ff", { tolerance: 40 });
+    await term.click(middle);
+    await expect(term).toHaveColorAt(middle, "#00ff00", { tolerance: 40 });
   } finally {
     await box.cleanup();
     pages.close();
