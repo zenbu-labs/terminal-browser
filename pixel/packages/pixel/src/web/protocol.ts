@@ -132,7 +132,7 @@ export const methods = [
   "hide", "blurContent", "back", "forward", "reload", "navigate", "focusContent", "focusDevtools", "setActive",
   "setAudioMuted", "setVisible", "setTerminalVisible", "setBackground", "resize", "inspect",
   "find", "findNext", "stopFind", "key", "wheel", "pointer", "paste", "pasteEvent",
-  "scaleZoom", "zoom", "invalidate", "pinFrameRate", "closeDevtools", "cdp", "selectionText",
+  "scaleZoom", "zoom", "invalidate", "pinFrameRate", "setBackgroundThrottling", "closeDevtools", "cdp", "selectionText",
   "requestClose", "sendToPage", "executeJavaScript", "restartPainting",
 ] as const satisfies readonly (keyof PageHost)[];
 

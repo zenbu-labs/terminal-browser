@@ -587,6 +587,7 @@ function BrowserTabContents({
             src={tab.url}
             page={tab.page ?? undefined}
             hidden={hidden}
+            backgroundThrottling={!tab.agentControlled}
             autoFocus={tab.active}
             devtools={false}
             partition={tab.partition ?? undefined}

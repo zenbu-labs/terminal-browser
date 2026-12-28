@@ -847,6 +847,7 @@ class Session {
       ref: tab.ref,
       page: tab.page,
       active: tab.id === active?.id,
+      agentControlled: tab.agentControlAt != null,
       rect: tab.devtools ? this.tabRects!.docked : this.tabRects!.plain,
       ...this.pageOptions(),
       transparent:

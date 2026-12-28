@@ -84,6 +84,7 @@ export interface WebViewProps extends PageHandlers {
   passWheel?: boolean | ((event: WheelEvent) => boolean);
   devtools?: boolean | DevtoolsDock;
   hidden?: boolean;
+  backgroundThrottling?: boolean;
   keepFrame?: boolean;
   onPointer?(event: PointerEvent): void;
   onContextMenu?(params: Electron.ContextMenuParams): void;
@@ -350,6 +351,11 @@ export const WebView = forwardRef<WebViewHandle, WebViewProps>(function WebView(
     hostRef.current?.setVisible(!hidden && !collapsed);
     if ((hidden || collapsed) && registry.focused === entry) registry.blur(entry);
   }, [hidden, collapsed]);
+
+  const backgroundThrottling = props.backgroundThrottling !== false;
+  useEffect(() => {
+    hostRef.current?.setBackgroundThrottling(backgroundThrottling);
+  }, [backgroundThrottling]);
 
   useEffect(() => {
     hostRef.current?.setTerminalVisible(terminalVisible);
