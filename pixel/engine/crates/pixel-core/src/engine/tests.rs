@@ -1416,3 +1416,18 @@ fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window()
     engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
     assert_eq!(engine.display_scale, 1.0);
 }
+
+#[test]
+fn pressing_a_box_that_takes_the_pointer_still_clicks_outside_an_open_menu() {
+    let mut engine = engine();
+    let menu = add(&mut engine, None, Props { style: sized(100.0, 20.0), outside_click_events: true, pointer_events: true, ..Props::default() });
+    add(&mut engine, None, Props { style: sized(100.0, 60.0), pointer_events: true, ..Props::default() });
+    pump(&mut engine);
+    let events = press(&mut engine, MouseKind::Down, 10, 50);
+    let pressed = events.iter().position(|event| matches!(event, EngineEvent::Pointer { kind: MouseKind::Down, .. }));
+    let outside = events.iter().position(|event| matches!(event, EngineEvent::ClickOutside { node, .. } if *node == menu));
+    assert!(pressed.is_some() && pressed < outside, "{events:?}");
+    press(&mut engine, MouseKind::Up, 10, 50);
+    let inside = press(&mut engine, MouseKind::Down, 10, 10);
+    assert!(!inside.iter().any(|event| matches!(event, EngineEvent::ClickOutside { .. })), "{inside:?}");
+}
