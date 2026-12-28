@@ -22,9 +22,14 @@ function startOf(full, length = 3) {
 
 function showsRows(titles) {
   return (drawn) => {
-    const ages = drawn.nodes.filter((node) => node.text === "now");
-    const rows = ages.map((age) => drawn.nodes.filter((node) => node.y < age.y + age.h && age.y < node.y + node.h).map((node) => node.text).filter(Boolean));
-    return rows.length === titles.length && titles.every((title, i) => rows[i].join(" ") === `${title} now`);
+    const texts = drawn.nodes.filter((node) => node.text);
+    const alone = (row) => texts.every((node) => node === row || node.y >= row.y + row.h || row.y >= node.y + node.h);
+    return texts
+      .filter((node) => node.text === titles[0])
+      .some((top) => {
+        const rows = texts.filter((node) => node.y >= top.y);
+        return rows.length === titles.length && rows.every((row, i) => row.text === titles[i] && alone(row));
+      });
   };
 }
 
@@ -85,8 +90,11 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
   const screenSocket = screenSocketPath();
   const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
   const screen = new Screen(screenSocket);
+  const listed = showsRows(["second", "first"]);
   // fixme: placeholder copy
-  const recentRows = () => screen.until(showsRows(["second", "first"]), "only the titles and ages of both visited pages, newest first");
+  const recentRows = () => screen.until(listed, "only the titles of both visited pages, newest first");
+  // fixme: placeholder copy
+  const recentRowsGone = () => screen.until((drawn) => !listed(drawn), "no visited pages");
 
   try {
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
@@ -99,7 +107,7 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
     await recentRows();
 
     await term.type("zzzz");
-    await screen.nodeGone("now");
+    await recentRowsGone();
     for (let i = 0; i < 4; i++) await term.press("Backspace");
     await recentRows();
 
@@ -107,7 +115,7 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
     await term.press("Down");
     await term.press("Enter");
     await expect(term).toHaveTitle(/^first$/);
-    await screen.nodeGone("now");
+    await recentRowsGone();
   } finally {
     screen.close();
     await box.cleanup();
