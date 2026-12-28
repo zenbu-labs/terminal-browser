@@ -385,7 +385,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
         held.devtools.close();
       };
     }
-    if (entry.host && !initial.hidden && (initial.autoFocus ?? registry.views.size === 1)) registry.focus(entry);
+    if (entry.host && registry.focused !== entry && !initial.hidden && (initial.autoFocus ?? registry.views.size === 1)) registry.focus(entry);
     return () => {
       entry.release();
       registry.unregister(entry);

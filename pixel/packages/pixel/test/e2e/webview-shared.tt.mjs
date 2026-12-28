@@ -86,3 +86,18 @@ test("a view draws its placeholder, never the page at its old size, until the pa
   await waitForColors(term, [[LEFT, EMPTY], [RIGHT, EMPTY]], 1200);
   await waitForColors(term, [[LEFT, PAGE], [RIGHT, EMPTY]]);
 });
+
+test("DevTools keeps the keyboard when its page moves", async ({ launch }) => {
+  const { term, load } = await open(launch);
+  const width = /width:(\d+)/.exec((await term.screen()).title)[1];
+  await term.press("F12");
+  await expect(term).toHaveTitle(new RegExp(`card\\[load:${load} clicks:1 keys: width:(?!${width}\\])`));
+  await term.press("F4");
+  await waitForColors(term, [[LEFT, EMPTY]]);
+  await expect(term).toHaveTitle(/at:right/);
+  await term.press("a");
+  await term.press("F12");
+  await expect(term).toHaveTitle(new RegExp(`card\\[load:${load} clicks:1 keys: width:${width}\\]`));
+  await term.press("b");
+  await expect(term).toHaveTitle(new RegExp(`card\\[load:${load} clicks:1 keys:b `));
+});
