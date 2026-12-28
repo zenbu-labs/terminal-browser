@@ -266,7 +266,7 @@ impl Painter<'_> {
             pixel_core::surfaces::with(s.surface, |pixels| {
                 let unscaled = (rect.w.round().max(0.0) as u32, rect.h.round().max(0.0) as u32) == (pixels.width, pixels.height);
                 if unscaled {
-                    canvas.blit_bgra_rounded_hint(rect.x, rect.y, &pixels.pixels, pixels.width, pixels.height, s.radius);
+                    canvas.blit_bgra_rounded_hint(rect.x, rect.y, &pixels.pixels, pixels.width, pixels.height, s.radius, s.opaque);
                 } else {
                     canvas.blit_scaled::<true>(rect.x, rect.y, rect.w, rect.h, &pixels.pixels, pixels.width, pixels.height, s.radius);
                 }
