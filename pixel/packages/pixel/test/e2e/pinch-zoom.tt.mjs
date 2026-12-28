@@ -112,3 +112,101 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }, { timeout: 60_000 });
+
+async function tabs(launch, capabilities) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pixel-tabs-"));
+  const joined = path.join(dir, "pad.sock");
+  const pad = await trackpad(joined);
+  const open = async () => {
+    const socket = screenSocketPath();
+    const { term } = start(launch, { ...GHOSTTY, capabilities }, { app: APP, env: { PIXEL_SCREEN_SOCKET: socket, TRACKPAD_SOCKET: joined } });
+    const screen = new Screen(socket);
+    const row = await screen.node("zoomable Row 6: the quick brown fox");
+    const { padding } = await term.info();
+    return { term, screen, at: { x: Math.round(padding + row.x + row.w / 2), y: Math.round(padding + row.y + row.h / 2) } };
+  };
+  const look = async (tab, name) => {
+    await tab.term.waitForStable(100);
+    return fs.readFileSync((await tab.term.screenshot({ name, cursor: false })).path).toString("base64");
+  };
+  const [first, second] = await Promise.all([open(), open()]);
+  const { at } = first;
+  const point = async (tab) => {
+    for (const x of [2, 1, 0]) {
+      pad.send(`m ${at.x + x} ${at.y}`);
+      await tab.term.move({ x: at.x + x, y: at.y });
+    }
+  };
+  return {
+    first,
+    second,
+    point,
+    pinch: async () => {
+      for (let n = 0; n < 10; n++) {
+        pad.send(`z ${2 ** (1 / 10) - 1} ${at.x} ${at.y}`);
+        await Promise.all([first.term.waitForStable(20), second.term.waitForStable(20)]);
+      }
+    },
+    look,
+    changed: async (tab, before, name) => {
+      const deadline = Date.now() + 10_000;
+      let last = await look(tab, name);
+      for (;;) {
+        const now = await look(tab, name);
+        if (now !== before && now === last) return now;
+        // fixme: placeholder copy
+        if (Date.now() > deadline) throw new Error(`expected ${name} to change within 10s`);
+        last = now;
+      }
+    },
+    close: () => {
+      first.screen.close();
+      second.screen.close();
+      pad.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+test("a pinch zooms only the tab on screen when a background tab is in the same spot", async ({ launch }) => {
+  const { first, second, point, pinch, look, changed, close } = await tabs(launch);
+  try {
+    const resting = await look(first, "0-resting");
+    await point(first);
+    const hovered = await changed(first, resting, "0-first-hovered");
+    await first.term.focus(false);
+    const background = await changed(first, hovered, "1-background-before");
+    await point(second);
+    const shown = await changed(second, resting, "1-shown-before");
+    await pinch();
+    const zoomed = await changed(second, shown, "2-shown-after");
+    expect((await look(first, "2-background-after")) === background).toBe(true);
+
+    await second.term.focus(false);
+    const left = await changed(second, zoomed, "3-now-background-before");
+    await first.term.focus(true);
+    const back = await changed(first, background, "3-now-shown-before");
+    await pinch();
+    await changed(first, back, "4-now-shown-after");
+    expect((await look(second, "4-now-background-after")) === left).toBe(true);
+  } finally {
+    close();
+  }
+}, { timeout: 60_000 });
+
+test("a tab that misses the pointer's moves ignores a pinch when the terminal reports no focus", async ({ launch }) => {
+  const { first, second, point, pinch, look, changed, close } = await tabs(launch, { focusEvents: false });
+  try {
+    const resting = await look(first, "resting");
+    await point(first);
+    const background = await changed(first, resting, "background-before");
+    await point(second);
+    const shown = await changed(second, resting, "shown-before");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await pinch();
+    await changed(second, shown, "shown-after");
+    expect((await look(first, "background-after")) === background).toBe(true);
+  } finally {
+    close();
+  }
+}, { timeout: 60_000 });
