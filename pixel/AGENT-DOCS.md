@@ -481,7 +481,7 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |
 | `autoFocus` | focuses on mount |
 | `devtools: boolean \| "bottom" \| "right"` | opens Chrome DevTools |
-| `hidden` | hides without unloading |
+| `hidden` | hides without unloading. With `position: "absolute"` the page keeps following its style's size, 150 ms after the last change, so it is ready when shown. In flow layout it takes no space and keeps its last size |
 | `keepFrame` | keeps the last frame while hidden |
 | `onChange(state: WebViewState)` | navigation and page state changes |
 | `onPointer(event)` | pointer events over the page |

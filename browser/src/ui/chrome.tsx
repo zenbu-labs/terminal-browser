@@ -577,38 +577,42 @@ function BrowserTabContents({
           }}
         />
       )}
-      {tabs.map((tab) => (
-        <WebView
-          key={tab.id}
-          ref={tab.ref}
-          src={tab.url}
-          page={tab.page ?? undefined}
-          hidden={!tab.active || coveredByReview}
-          autoFocus={tab.active}
-          devtools={false}
-          partition={tab.partition ?? undefined}
-          proxy={tab.proxy ?? undefined}
-          preload={tab.preload ?? undefined}
-          clipboardRead={tab.clipboardRead}
-          browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
-          style={{
-            position: "absolute",
-            inset: { top: layout.page.y, left: layout.page.x },
-            width: layout.page.width,
-            height: layout.page.height,
-            cornerRadius: seamRadius(pageRadius, dock, "page"),
-            background: theme.bg,
-          }}
-          onChange={(state) => tabActions.state(tab.id, state)}
-          onOpenWindow={(details) => tabActions.openWindow(tab.id, details)}
-          onContextMenu={(params) => tabActions.contextMenu(tab.id, params)}
-          onDownload={(progress) => tabActions.download(progress)}
-          onPointer={(event) => tabActions.pointer(tab.id, event)}
-          onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
-          onPermissionCheck={(check) => tabActions.permissionCheck(check)}
-          onDialog={(request) => tabActions.dialog(tab.id, request)}
-        />
-      ))}
+      {tabs.map((tab) => {
+        const hidden = !tab.active || coveredByReview;
+        const rect = hidden ? tab.rect : layout.page;
+        return (
+          <WebView
+            key={tab.id}
+            ref={tab.ref}
+            src={tab.url}
+            page={tab.page ?? undefined}
+            hidden={hidden}
+            autoFocus={tab.active}
+            devtools={false}
+            partition={tab.partition ?? undefined}
+            proxy={tab.proxy ?? undefined}
+            preload={tab.preload ?? undefined}
+            clipboardRead={tab.clipboardRead}
+            browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
+            style={{
+              position: "absolute",
+              inset: { top: rect.y, left: rect.x },
+              width: rect.width,
+              height: rect.height,
+              cornerRadius: seamRadius(pageRadius, dock, "page"),
+              background: theme.bg,
+            }}
+            onChange={(state) => tabActions.state(tab.id, state)}
+            onOpenWindow={(details) => tabActions.openWindow(tab.id, details)}
+            onContextMenu={(params) => tabActions.contextMenu(tab.id, params)}
+            onDownload={(progress) => tabActions.download(progress)}
+            onPointer={(event) => tabActions.pointer(tab.id, event)}
+            onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
+            onPermissionCheck={(check) => tabActions.permissionCheck(check)}
+            onDialog={(request) => tabActions.dialog(tab.id, request)}
+          />
+        );
+      })}
     </>
   );
 }
