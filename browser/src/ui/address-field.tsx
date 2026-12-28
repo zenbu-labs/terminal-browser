@@ -1,6 +1,6 @@
 import { Box, Text } from "@zenbu-labs/pixel";
 import { displayUrl } from "../url";
-import { TAB_RADIUS_REMS } from "./tab-strip";
+import { PATH_SHRINK, TAB_RADIUS_REMS } from "./tab-strip";
 import type { Theme } from "./theme";
 import type { ChromeActions } from "./types";
 
@@ -38,8 +38,8 @@ export function AddressField({
         }}
         onClick={actions.urlEdit}
       >
-        <Text style={{ ...text, color: theme.fg, flexShrink: rest ? 0 : 1 }}>{host}</Text>
-        {rest && <Text style={{ ...text, color: theme.muted, flexShrink: 1 }}>{rest}</Text>}
+        <Text style={{ ...text, color: theme.fg, flexShrink: 1 }}>{host}</Text>
+        {rest && <Text style={{ ...text, color: theme.muted, flexShrink: PATH_SHRINK }}>{rest}</Text>}
       </Box>
     </Box>
   );

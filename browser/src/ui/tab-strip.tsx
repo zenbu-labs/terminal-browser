@@ -9,6 +9,7 @@ import type { Theme } from "./theme";
 import type { ChromeActions, TabRow } from "./types";
 
 const ANIM_MS = 200;
+export const PATH_SHRINK = 1000;
 const SCROLL_TAB_REMS = 14;
 const ACTIVE_TAB_ALPHA = 0.13;
 const HOVER_TAB_ALPHA = 0.064;
@@ -422,7 +423,7 @@ function TabFace({
                 wrap: false,
                 ellipsis: true,
                 selectable: false,
-                flexShrink: detail ? 0 : 1,
+                flexShrink: 1,
                 overflow: "hidden",
               }}
             >
@@ -438,7 +439,7 @@ function TabFace({
                 wrap: false,
                 ellipsis: true,
                 selectable: false,
-                flexShrink: 1,
+                flexShrink: PATH_SHRINK,
                 overflow: "hidden",
               }}
             >

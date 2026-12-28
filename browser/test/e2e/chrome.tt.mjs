@@ -221,6 +221,13 @@ test("tabs get their own row above the address once there are two, and one escap
     expect(tab.y).toBe(alone.y);
     expect(address.y).toBeGreaterThan(tab.y + tab.h);
 
+    await term.resize(100, 3);
+    // fixme: placeholder copy
+    await screen.until((drawn) => !startOf(SECOND)(drawn) && startOf("second")(drawn), "only the tabs in a pane too short for two rows");
+    await term.resize(100, 30);
+    // fixme: placeholder copy
+    await screen.until(startOf(SECOND), "the address back in a taller pane");
+
     await term.press(CLOSE_TAB_KEY);
     await expect(term).toHaveTitle(/^first$/);
     await screen.nodeGone("first");
