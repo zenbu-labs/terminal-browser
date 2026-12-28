@@ -33,6 +33,11 @@ function existingPath(input: string, cwd?: string): string | null {
   return fs.existsSync(absolute) ? absolute : null;
 }
 
+export function hasScheme(text: string): boolean {
+  const trimmed = text.trim();
+  return HAS_AUTHORITY.test(trimmed) || SCHEMES_WITHOUT_HOST.test(trimmed);
+}
+
 export type SearchUrl = (query: string) => string;
 
 export function searchUrlFor(template: string): SearchUrl {
@@ -44,7 +49,7 @@ export function searchUrlFor(template: string): SearchUrl {
 
 export function searchOrUrl(text: string, cwd: string | undefined, search: SearchUrl): string {
   const trimmed = text.trim();
-  if (HAS_AUTHORITY.test(trimmed) || SCHEMES_WITHOUT_HOST.test(trimmed)) return trimmed;
+  if (hasScheme(trimmed)) return trimmed;
   if (localFile(trimmed, cwd)) return trimmed;
   if (!trimmed.includes(" ") && trimmed.includes(".")) return trimmed;
   if (/^[\w-]+:\d+(\/.*)?$/.test(trimmed)) return trimmed;
@@ -54,7 +59,7 @@ export function searchOrUrl(text: string, cwd: string | undefined, search: Searc
 export function normalizeUrl(value: string, cwd: string | undefined, search: SearchUrl): string {
   const input = value.trim();
   if (!input) return "about:blank";
-  if (HAS_AUTHORITY.test(input) || SCHEMES_WITHOUT_HOST.test(input)) {
+  if (hasScheme(input)) {
     try {
       const url = new URL(input);
       if (url.protocol === "chrome:" && CHROME_PAGES.has(url.hostname)) {
