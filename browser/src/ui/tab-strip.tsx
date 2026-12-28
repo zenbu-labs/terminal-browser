@@ -12,6 +12,7 @@ const ANIM_MS = 200;
 const SCROLL_TAB_REMS = 14;
 const ACTIVE_TAB_ALPHA = 0.08;
 const HOVER_TAB_ALPHA = 0.04;
+const CLOSING_TAB_ALPHA = 0.16;
 const WHEEL_NOTCH_SCALE = 4;
 const DRAG_EDGE_ZONE_REMS = 2;
 const DRAG_EDGE_MIN_STEP_REMS = 0.25;
@@ -211,7 +212,9 @@ function TabLeading({
   dotPulse,
   metrics: { rem, slotW },
   theme,
+  closeArmed,
   onClose,
+  onHover,
 }: {
   tab: TabRow;
   width: number;
@@ -220,7 +223,9 @@ function TabLeading({
   dotPulse: number;
   metrics: TabMetrics;
   theme: Theme;
+  closeArmed: boolean;
   onClose?(): void;
+  onHover(hovering: boolean): void;
 }) {
   return (
     <Box
@@ -230,9 +235,12 @@ function TabLeading({
         padding: { left: onClose ? 0 : sidePad },
         alignItems: "center",
         justifyContent: onClose || compact ? "center" : undefined,
+        background: closeArmed ? theme.hoverStrong : undefined,
         hoverBackground: onClose && theme.hoverStrong,
         flexShrink: 0,
       }}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
       onClick={
         onClose
           ? (event) => {
@@ -286,6 +294,7 @@ function TabFace({
   floating,
   scrolling,
   closing,
+  closeArmed = false,
   single,
   hovered,
   label,
@@ -310,6 +319,7 @@ function TabFace({
   floating: boolean;
   scrolling?: boolean;
   closing?: boolean;
+  closeArmed?: boolean;
   single: boolean;
   hovered: boolean;
   label: string;
@@ -327,6 +337,7 @@ function TabFace({
   onContextMenu?(event: ContextMenuEvent): void;
 }) {
   const { rem, slotW, padX, innerGap, stroke, frame, separatorColor, tabH } = metrics;
+  const [closeHovered, setCloseHovered] = useState(false);
   const node = useRef<NodeHandle | null>(null);
   const rect = useRect(node);
   if (rect) onRect?.(rect);
@@ -334,6 +345,7 @@ function TabFace({
   const compact = isCompact(tab, width, single, metrics);
   const closable = hovered && (!compact || closing);
   const sidePad = compact ? 0 : Math.min(padX, width * 0.25);
+  const aboutToClose = !single && visible && closable && (closeHovered || closeArmed);
   const raised = floating || (!single && tab.active && visible);
   const raisedFill = floating
     ? mix(theme.overlay, theme.fg, ACTIVE_TAB_ALPHA)
@@ -352,8 +364,8 @@ function TabFace({
         padding: { right: sidePad },
         position: floating ? "absolute" : undefined,
         inset,
-        background: raised ? raisedFill : undefined,
-        hoverBackground: !visible || floating || (tab.active && !single)
+        background: aboutToClose ? veil(theme, theme.fg, CLOSING_TAB_ALPHA) : raised ? raisedFill : undefined,
+        hoverBackground: !visible || floating || aboutToClose || (tab.active && !single)
           ? undefined
           : single
             ? theme.hover
@@ -389,6 +401,8 @@ function TabFace({
             metrics={metrics}
             theme={theme}
             onClose={closable ? (onClose ?? (() => actions.tabClose(tab.id))) : undefined}
+            closeArmed={hovered && closeArmed}
+            onHover={setCloseHovered}
           />
           {tab.renaming && visible && !floating ? (
             <RenameInput tab={tab} actions={actions} rem={rem} theme={theme} />
@@ -592,6 +606,7 @@ export function TabStrip({
   // next close button sits under the cursor until the pointer leaves the strip.
   const anchored = anchor && !single && tabs.length === anchor.count ? anchor : null;
   const anchorTab = anchored ? tabs[anchored.index] ?? tabs[anchored.index - 1] : null;
+  const closeArmed = !drag?.moved && hovered != null && !tabs.some((tab) => tab.id === hovered);
   let lead = 0;
   let trail = 0;
   if (anchored && anchorTab && stripRect) {
@@ -820,6 +835,7 @@ export function TabStrip({
             floating={false}
             scrolling={scrolling || anchored != null}
             closing={tab.id === anchorTab?.id}
+            closeArmed={closeArmed && tab.id === anchorTab?.id}
             single={single}
             hovered={
               !dragged && (hovered === tab.id || (tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)))

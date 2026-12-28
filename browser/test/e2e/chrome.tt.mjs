@@ -190,6 +190,57 @@ test("clicking the corner of a tab's close button closes the tab, and clicking t
   }
 });
 
+test("pointing at a tab's close button highlights that whole tab, and the next tab after it closes", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+  const colorAt = async (point) => (await term.pixels()).at(Math.round(point.x), Math.round(point.y)).slice(0, 3).join();
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    for (const title of ["second", "third", "second"]) {
+      await term.press("ctrl+t");
+      await term.type(path.resolve(import.meta.dirname, `pages/${title}.html`));
+      await term.press("Enter");
+      await expect(term).toHaveTitle(title);
+    }
+    const first = await screen.settledNode("first");
+    await term.click({ x: padding + first.x + first.w / 2, y: padding + first.y + first.h / 2 });
+    await expect(term).toHaveTitle(/^first$/);
+    const second = await screen.settledNode("second");
+    const title = { x: padding + second.x + second.w / 2, y: padding + second.y + second.h / 2 };
+    const close = { x: padding + second.x - second.h * 0.8, y: title.y };
+    const body = { x: padding + second.x + second.w + second.h, y: title.y };
+    const activeBody = { x: padding + second.x - second.h * 2, y: title.y };
+
+    const resting = await colorAt(body);
+    const active = await colorAt(activeBody);
+    await term.move(title);
+    // fixme: placeholder copy
+    await until(async () => (await colorAt(body)) !== resting, "the hovered tab's background");
+    const hovered = await colorAt(body);
+    await term.move(close);
+    // fixme: placeholder copy
+    await until(async () => ![resting, hovered, active].includes(await colorAt(body)), "the highlight across the tab about to close");
+    const highlighted = await colorAt(body);
+    expect(await colorAt(activeBody)).toBe(active);
+
+    await term.click(close);
+    const third = await screen.settledNode("third");
+    // fixme: placeholder copy
+    await until(async () => (await colorAt({ x: padding + third.x + third.w + third.h, y: title.y })) === highlighted, "the highlight across the next tab");
+    await term.move({ x: padding + third.x + third.w / 2, y: title.y });
+    // fixme: placeholder copy
+    await until(async () => (await colorAt({ x: padding + third.x + third.w + third.h, y: title.y })) === hovered, "the plain hover background on the next tab");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("with scrollable tabs, narrowing the window keeps the selected tab in view, and renaming a cut off tab scrolls to it", async ({ launch }) => {
   const home = fs.mkdtempSync("/tmp/tbh-");
   const config = path.join(home, ".config", "terminal-browser");
