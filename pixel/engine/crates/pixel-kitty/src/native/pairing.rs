@@ -17,6 +17,7 @@ pub(crate) struct NativePairing {
     undecided_since: Option<Instant>,
     unconfirmed: bool,
     trusted: bool,
+    maybe_hidden: bool,
     unreported_moves: u32,
     unreported_since: Option<Instant>,
     last_move: Option<(f32, f32)>,
@@ -47,6 +48,7 @@ impl NativePairing {
             undecided_since: None,
             unconfirmed: false,
             trusted: false,
+            maybe_hidden: false,
             unreported_moves: 0,
             unreported_since: None,
             last_move: None,
@@ -82,12 +84,12 @@ impl NativePairing {
         }
         for event in events {
             match event {
-                NativeEvent::Cursor { point } => {
+                NativeEvent::Cursor { point, at } => {
                     let point = scale_point(point, scale);
                     hover.note_cursor(point, now);
                     if hover.well_inside(point, pane, pad) && self.last_move != Some(point) {
                         self.unreported_moves += 1;
-                        self.unreported_since.get_or_insert(now);
+                        self.unreported_since.get_or_insert(at);
                     }
                     self.last_move = Some(point);
                 }
@@ -100,6 +102,10 @@ impl NativePairing {
                 } => {
                     if let Some(point) = point {
                         hover.note_cursor(scale_point(point, scale), now);
+                    }
+                    self.distrust_if_unreported(now);
+                    if !self.trusted || self.maybe_hidden {
+                        continue;
                     }
                     match hover.verdict(now, pane, pad) {
                         Verdict::Deliver => self.zoom *= 1.0 + magnification,
@@ -205,9 +211,18 @@ impl NativePairing {
     }
 
     pub fn on_pointer_report(&mut self) {
+        self.on_shown();
+    }
+
+    pub fn on_shown(&mut self) {
         self.trusted = true;
+        self.maybe_hidden = false;
         self.unreported_moves = 0;
         self.unreported_since = None;
+    }
+
+    pub fn on_maybe_hidden(&mut self) {
+        self.maybe_hidden = true;
     }
 
     fn distrust_if_unreported(&mut self, now: Instant) {
@@ -550,6 +565,7 @@ mod tests {
     #[test]
     fn zoom_accumulates_multiplicatively_and_scale_applies_to_deltas() {
         let (mut pairing, mut hover, now) = located();
+        pairing.on_pointer_report();
         pairing.ingest(
             vec![
                 NativeEvent::Zoom {
@@ -1077,8 +1093,8 @@ mod tests {
         assert_eq!(hidden.delivered, 0.0, "a short gesture is no longer kept on stale trust");
     }
 
-    fn cursor(point: (f32, f32)) -> NativeEvent {
-        NativeEvent::Cursor { point }
+    fn cursor(point: (f32, f32), at: Instant) -> NativeEvent {
+        NativeEvent::Cursor { point, at }
     }
 
     #[test]
@@ -1086,7 +1102,7 @@ mod tests {
         let start = Instant::now();
         let mut hidden = Instance::pointed_at(LEFT, start);
         for (i, x) in [500.0, 520.0, 540.0].into_iter().enumerate() {
-            hidden.feed(cursor((x, 500.0)), start + FRAME * i as u32);
+            hidden.feed(cursor((x, 500.0), start + FRAME * i as u32), start + FRAME * i as u32);
         }
         hidden.settle(start + FRAME * 2 + REPORT_GRACE + Duration::from_millis(1));
         assert!(!hidden.pairing.trusted);
@@ -1104,7 +1120,7 @@ mod tests {
         let mut now = start;
         for i in 0..40 {
             visible.pairing.on_pointer_report();
-            visible.feed(cursor((300.0 + i as f32 * 10.0, 500.0)), now);
+            visible.feed(cursor((300.0 + i as f32 * 10.0, 500.0), now), now);
             now += FRAME;
         }
         visible.settle(now + REPORT_GRACE * 2);
@@ -1118,7 +1134,7 @@ mod tests {
         busy.feed(at(6.0, PHASE_BEGAN, (500.0, 500.0)), start);
         let read = start + Duration::from_millis(100);
         busy.pairing.ingest(
-            (0..6).map(|i| cursor((300.0 + i as f32 * 10.0, 500.0))).collect(),
+            (0..6).map(|i| cursor((300.0 + i as f32 * 10.0, 500.0), read)).collect(),
             1.0,
             read,
             &mut busy.hover,
@@ -1141,7 +1157,7 @@ mod tests {
         let edge = LEFT.1 + PAD.1 / 2.0;
         let points = [(50.0, 500.0), (1400.0, 500.0), (500.0, edge), (520.0, edge), (540.0, edge)];
         for (i, point) in points.into_iter().enumerate() {
-            pane.feed(cursor(point), start + FRAME * i as u32);
+            pane.feed(cursor(point, start + FRAME * i as u32), start + FRAME * i as u32);
         }
         pane.settle(start + Duration::from_secs(1));
         assert!(pane.pairing.trusted);

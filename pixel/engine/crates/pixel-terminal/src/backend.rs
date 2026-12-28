@@ -315,6 +315,7 @@ impl TerminalBackend {
             terminal::Event::Paste(text) => Some(Event::Paste(text)),
             terminal::Event::ClipboardText(text) => Some(Event::ClipboardText(text)),
             terminal::Event::Focus(focused) => {
+                self.presenter.shown(focused, self.pane_extent(), self.term.reports_pixel_mouse());
                 if focused {
                     self.presenter.focused(&mut self.term)?;
                 }
@@ -325,7 +326,10 @@ impl TerminalBackend {
                 }
                 Some(Event::Focus(focused))
             }
-            terminal::Event::Visible(visible) => Some(Event::Visible(visible)),
+            terminal::Event::Visible(visible) => {
+                self.presenter.shown(visible, self.pane_extent(), self.term.reports_pixel_mouse());
+                Some(Event::Visible(visible))
+            }
             terminal::Event::WindowSize(ws) => {
                 self.presenter.window_reported();
                 self.apply_window(&ws, "in-band report")?;

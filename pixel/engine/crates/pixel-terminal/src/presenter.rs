@@ -68,6 +68,8 @@ pub(crate) trait Presenter: Send {
     fn native_scroll(&self) -> bool {
         false
     }
+    fn shown(&mut self, _shown: bool, _extent: Pane, _pixel_mouse: bool) {}
+
     fn swallows(&mut self, _mouse: &Mouse, _extent: Pane, _pixel_mouse: bool) -> bool {
         false
     }
@@ -238,6 +240,10 @@ impl Presenter for KittyPresenter {
 
     fn native_scroll(&self) -> bool {
         self.kitty.native_active()
+    }
+
+    fn shown(&mut self, shown: bool, extent: Pane, pixel_mouse: bool) {
+        self.kitty.native().shown(shown, extent, pixel_mouse);
     }
 
     fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
