@@ -57,7 +57,7 @@ export interface NewTabResult {
   text: string;
   meta: string | null;
   favicon: string | null;
-  icon: "search" | "globe" | "file" | "history";
+  icon: "search" | "file" | "history" | null;
 }
 
 export interface NewTabView {

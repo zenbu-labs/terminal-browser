@@ -230,12 +230,12 @@ function ago(ms: number): string {
   return `${Math.round(hours / 24)}d`;
 }
 
-function visitedItem(entry: RecentEntry, now: number): NewTabItem {
+function visitedItem(entry: RecentEntry, meta: string | null): NewTabItem {
   return {
     text: isLocalhost(entry.url) || !entry.title ? displayUrl(entry.url) : entry.title,
-    meta: ago(now - entry.lastVisit),
+    meta,
     favicon: entry.favicon,
-    icon: /^https?:/.test(entry.url) ? "globe" : "file",
+    icon: /^https?:/.test(entry.url) ? null : "file",
     open: { url: entry.url },
   };
 }
@@ -1885,7 +1885,7 @@ class Session {
         text: displayUrl(match.url),
         meta: null,
         favicon: match.favicon,
-        icon: /^https?:/.test(match.url) ? "globe" : "file",
+        icon: /^https?:/.test(match.url) ? null : "file",
         open: { url: match.url },
       }),
     );
@@ -2257,12 +2257,11 @@ class Session {
 
   private lastVisited(): NewTabItem[] {
     if (!this.recentUrlsOn()) return [];
-    const now = Date.now();
     const fits = this.layout ? newTabRowsFit(this.layout, BLANK_QUERY_ROWS) : BLANK_QUERY_ROWS;
     return this.recentUrls
       .newestFirst()
       .slice(0, fits)
-      .map((entry) => withSavedFavicon(visitedItem(entry, now)));
+      .map((entry) => withSavedFavicon(visitedItem(entry, null)));
   }
 
   private browseRows(filter: string): NewTabItem[] {
@@ -2272,7 +2271,7 @@ class Session {
       .newestFirst()
       .map((entry) => ({ entry, shown: displayUrl(entry.url) }))
       .filter(({ entry, shown }) => words.every((word) => `${entry.title} ${shown}`.toLowerCase().includes(word)))
-      .map(({ entry }) => visitedItem(entry, now));
+      .map(({ entry }) => visitedItem(entry, ago(now - entry.lastVisit)));
   }
 
   private newTabView(session: NewTabState): NewTabView {
