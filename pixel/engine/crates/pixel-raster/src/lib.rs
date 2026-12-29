@@ -365,7 +365,7 @@ fn target_surface(item: &Item, shift: Rect) -> Option<u64> {
 }
 
 fn op_rects(op: &pixel_core::scene::Op, out: &mut Vec<pixel_core::PxRect>) {
-    if let pixel_core::scene::Op::Border { rect, width, .. } = op {
+    if let pixel_core::scene::Op::Border { rect, radius, width, .. } = op {
         let pad = *width + 2.0;
         let outer = rect.outset(pad);
         let top = outer.y + pad + *width;
@@ -378,6 +378,21 @@ fn op_rects(op: &pixel_core::scene::Op, out: &mut Vec<pixel_core::PxRect>) {
             pixel_core::PxRect { y: top, h: (bottom - top).max(0.0), w: left - outer.x, ..outer },
             pixel_core::PxRect { x: right, y: top, w: outer.x + outer.w - right, h: (bottom - top).max(0.0), ..outer },
         ]);
+        let corners = [
+            (outer.x, outer.y, radius[0]),
+            (outer.x + outer.w, outer.y, radius[1]),
+            (outer.x + outer.w, outer.y + outer.h, radius[2]),
+            (outer.x, outer.y + outer.h, radius[3]),
+        ];
+        for (x, y, r) in corners {
+            let side = (r + *width + 2.0).min(outer.w).min(outer.h);
+            if side <= 0.0 {
+                continue;
+            }
+            let x = if x + side > outer.x + outer.w { x - side } else { x };
+            let y = if y + side > outer.y + outer.h { y - side } else { y };
+            out.push(pixel_core::PxRect { x, y, w: side, h: side });
+        }
         return;
     }
     if let Some(reach) = op.reach() {

@@ -275,7 +275,7 @@ fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
                     width: px(width as f32),
                     height: px(height as f32),
                     border: Some(Border::all(2.0, [30, 60, 90, 255])),
-                    corner_radius: [6.0, 6.0, 8.0, 8.0],
+                    corner_radius: [20.0, 20.0, 20.0, 20.0],
                     ..Style::default()
                 },
                 ..Desc::default()
