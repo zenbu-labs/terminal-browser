@@ -109,12 +109,12 @@ impl NativePairing {
                     if !self.trusted || self.maybe_hidden {
                         continue;
                     }
-                    self.zoomed_at = hover.local_cursor();
                     match hover.verdict(now, pane, pad) {
                         Verdict::Deliver => self.zoom *= 1.0 + magnification,
                         Verdict::Unknown => self.unsure_zoom *= 1.0 + magnification,
-                        Verdict::Discard => {}
+                        Verdict::Discard => continue,
                     }
+                    self.zoomed_at = hover.local_cursor();
                 }
                 NativeEvent::Scroll {
                     delta_x,

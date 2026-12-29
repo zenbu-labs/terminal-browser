@@ -325,6 +325,18 @@ mod tests {
     }
 
     #[test]
+    fn a_discarded_pinch_does_not_move_the_one_before_it() {
+        let mut input = on_screen();
+        feed(&mut input, vec![pinch((840.0, 500.0)), pinch((950.0, 500.0))]);
+        let moved = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Mods::default(), x: 780, y: 300 };
+        let mut queued = VecDeque::new();
+        assert!(!input.note_report(&moved, PANE, true, Some((740.0, 300.0)), None, &mut queued));
+        let Some(Event::Pinch { at, magnification }) = queued.pop_front() else { panic!("the first pinch zooms before the move") };
+        assert_eq!(at, Some((740.0, 300.0)));
+        assert!((magnification - 0.1).abs() < 1e-5, "only the pinch over the pane counts");
+    }
+
+    #[test]
     fn a_pinch_waits_for_proof_that_a_pane_that_may_be_hidden_is_shown() {
         let mut input = on_screen();
         input.shown(false, PANE, true);
