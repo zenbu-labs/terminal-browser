@@ -217,6 +217,17 @@ pub fn rects_from_rows(changes: Vec<RowChange>) -> Vec<Rect> {
     group_rects(changes.into_iter().map(|c| Rect { x: c.x0, y: c.y, w: c.x1 - c.x0, h: 1 }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SurfaceShift {
+    pub rect: Rect,
+    pub dy: i32,
+}
+
+pub struct SurfaceUpdate {
+    pub changed: Vec<Rect>,
+    pub shift: Option<SurfaceShift>,
+}
+
 pub struct Surface {
     pub width: u32,
     pub height: u32,
@@ -228,14 +239,35 @@ thread_local! {
     static SURFACES: RefCell<HashMap<u32, Surface>> = RefCell::new(HashMap::new());
 }
 
-pub fn set_scroll_tree(id: u32, scroll_tree: Option<Arc<ScrollTree>>) {
-    SURFACES.with_borrow_mut(|surfaces| {
-        if let Some(surface) = surfaces.get_mut(&id) {
-            surface.scroll_tree = scroll_tree;
+fn outer_translation(tree: &ScrollTree) -> Option<(u64, (f32, f32))> {
+    let mut found = None;
+    for node in tree.nodes.iter().filter(|node| node.scrolls_outer_viewport) {
+        if found.is_some() || node.transform_id < 0 {
+            return None;
         }
-    });
+        let m = node.to_screen;
+        let linear = m[0] == 1.0 && m[1] == 0.0 && m[3] == 0.0 && m[4] == 0.0 && m[5] == 1.0 && m[7] == 0.0 && m[15] == 1.0;
+        if !linear {
+            return None;
+        }
+        found = Some((node.element_id, (m[12], m[13])));
+    }
+    found
 }
 
+fn scroll_shift(old: Option<&ScrollTree>, new: Option<&ScrollTree>, height: u32) -> Option<i32> {
+    let (was_id, (was_x, was_y)) = outer_translation(old?)?;
+    let (now_id, (now_x, now_y)) = outer_translation(new?)?;
+    if was_id != now_id || (now_x - was_x).abs() > 1e-3 {
+        return None;
+    }
+    let dy = now_y - was_y;
+    if dy.fract().abs() > 1e-3 {
+        return None;
+    }
+    let dy = dy.round() as i32;
+    (dy != 0 && dy.unsigned_abs() < height).then_some(dy)
+}
 
 pub fn write(
     id: u32,
@@ -245,6 +277,18 @@ pub fn write(
     bgra: &[u8],
     stride: usize,
 ) -> Vec<Rect> {
+    write_with_scroll(id, width, height, damage, bgra, stride, None).changed
+}
+
+pub fn write_with_scroll(
+    id: u32,
+    width: u32,
+    height: u32,
+    damage: Option<&[Rect]>,
+    bgra: &[u8],
+    stride: usize,
+    scroll_tree: Option<Arc<ScrollTree>>,
+) -> SurfaceUpdate {
     SURFACES.with_borrow_mut(|surfaces| {
         let surface = surfaces.entry(id).or_insert(Surface {
             width: 0,
@@ -263,9 +307,17 @@ pub fn write(
         if resized {
             let whole = Rect::sized(width, height);
             convert::region(&mut surface.pixels, width, bgra, stride, whole);
-            return vec![whole];
+            surface.scroll_tree = scroll_tree;
+            return SurfaceUpdate { changed: vec![whole], shift: None };
         }
         let whole = [Rect::sized(width, height)];
+        if let Some(dy) = scroll_shift(surface.scroll_tree.as_deref(), scroll_tree.as_deref(), height) {
+            let row_bytes = width as usize * 4;
+            crate::parallel::move_rows(&mut surface.pixels, row_bytes, 0..row_bytes, 0..height as usize, dy as isize, 1 << 20);
+            let changed = convert::region_tight_full(&mut surface.pixels, width, bgra, stride);
+            surface.scroll_tree = scroll_tree;
+            return SurfaceUpdate { changed, shift: Some(SurfaceShift { rect: whole[0], dy }) };
+        }
         let regions: &[Rect] = damage.unwrap_or(&whole);
         let mut changed: Vec<Rect> = Vec::new();
         for region in regions {
@@ -278,7 +330,8 @@ pub fn write(
         if changed.is_empty() {
             crate::profiler::count("surface.unchanged", || 1);
         }
-        changed
+        surface.scroll_tree = scroll_tree;
+        SurfaceUpdate { changed, shift: None }
     })
 }
 
@@ -298,6 +351,77 @@ mod tests {
 
     fn bgra(pixels: &[[u8; 4]]) -> Vec<u8> {
         pixels.iter().flatten().copied().collect()
+    }
+
+
+    fn outer_tree(translation_y: f32) -> Option<Arc<ScrollTree>> {
+        let mut identity = [0.0f32; 16];
+        identity[0] = 1.0;
+        identity[5] = 1.0;
+        identity[10] = 1.0;
+        identity[15] = 1.0;
+        let mut to_screen = identity;
+        to_screen[13] = translation_y;
+        Some(Arc::new(ScrollTree {
+            nodes: vec![ScrollNode {
+                element_id: 7,
+                id: 2,
+                parent_id: 1,
+                transform_id: 2,
+                container_scroll_node_id: -1,
+                container_origin: (0, 0),
+                container_bounds: (1, 8),
+                bounds: (1, 80),
+                scroll_offset: (0.0, -translation_y),
+                user_scrollable_horizontal: false,
+                user_scrollable_vertical: true,
+                is_composited: true,
+                scrolls_inner_viewport: false,
+                scrolls_outer_viewport: true,
+                to_screen,
+                container_to_screen: identity,
+            }],
+            drawn_layers: Vec::new(),
+        }))
+    }
+
+    fn frame(rows: &[[u8; 4]]) -> Vec<u8> {
+        rows.iter().flatten().copied().collect()
+    }
+
+    #[test]
+    fn a_scrolled_surface_shifts_its_stored_pixels_and_reports_only_the_new_rows() {
+        let old: Vec<[u8; 4]> = (0..8).map(|y| [y * 10, y * 10 + 1, y * 10 + 2, 255]).collect();
+        let mut next: Vec<[u8; 4]> = old[2..].to_vec();
+        next.extend([[100, 100, 100, 255], [101, 101, 101, 255]]);
+        let id = 0x5c00_0001;
+        let first = write_with_scroll(id, 1, 8, None, &frame(&old), 4, outer_tree(0.0));
+        assert_eq!(first.changed, vec![Rect::sized(1, 8)]);
+        assert_eq!(first.shift, None);
+        let update = write_with_scroll(id, 1, 8, None, &frame(&next), 4, outer_tree(-2.0));
+        assert_eq!(update.shift, Some(SurfaceShift { rect: Rect::sized(1, 8), dy: -2 }));
+        assert_eq!(update.changed, vec![Rect { x: 0, y: 6, w: 1, h: 2 }]);
+        let stored = with(id, |surface| surface.pixels.clone()).unwrap();
+        assert_eq!(stored, frame(&next));
+        remove(id);
+    }
+
+    #[test]
+    fn a_fixed_header_over_a_scrolled_surface_is_reported_changed() {
+        let old: Vec<[u8; 4]> = (0..8).map(|y| [y * 10, y * 10 + 1, y * 10 + 2, 255]).collect();
+        let mut next: Vec<[u8; 4]> = vec![[250, 250, 250, 255]];
+        next.extend(old[3..].iter().copied());
+        next.extend([[100, 100, 100, 255], [101, 101, 101, 255]]);
+        let id = 0x5c00_0002;
+        write_with_scroll(id, 1, 8, None, &frame(&old), 4, outer_tree(0.0));
+        let update = write_with_scroll(id, 1, 8, None, &frame(&next), 4, outer_tree(-2.0));
+        assert_eq!(update.shift.map(|s| s.dy), Some(-2));
+        let changed = update.changed;
+        assert!(changed.iter().any(|r| r.y <= 0 && r.y + r.h > 0), "{changed:?}");
+        assert!(changed.iter().any(|r| r.y <= 6 && r.y + r.h > 7), "{changed:?}");
+        let stored = with(id, |surface| surface.pixels.clone()).unwrap();
+        assert_eq!(stored, frame(&next));
+        remove(id);
     }
 
     #[test]

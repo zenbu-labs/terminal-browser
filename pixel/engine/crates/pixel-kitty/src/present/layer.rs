@@ -601,8 +601,16 @@ impl Kitty {
         let unmoved = layer.under.is_empty() && state.compared.as_ref().is_some_and(|(origin, was, was_holes)| *origin == layer.origin_y && same_place(was, was_holes));
         let changed_rows = |rects: &[Rect]| -> Vec<Rect> { rects.iter().chain(frame.ui_over_surfaces).map(|r| intersect(*r, area)).filter(|r| !r.is_empty()).collect() };
         let damaged: Option<Vec<Rect>> = match trusted {
-            Some(m) => Some(changed_rows(&m.changed)),
-            None => unmoved.then(|| changed_rows(frame.changed)),
+            Some(m) => {
+                let mut rects = changed_rows(&m.changed);
+                let entered = (m.dy.unsigned_abs() as u32).min(area.h);
+                if entered > 0 {
+                    let y = if m.dy < 0 { area.y + area.h - entered } else { area.y };
+                    rects.push(Rect { x: area.x, y, w: area.w, h: entered });
+                }
+                Some(rects)
+            }
+            None => unmoved.then(|| changed_rows(frame.painted)),
         };
         let checking = pixel_core::verify::enabled() && trusted.is_some();
         let mut compared = 0u64;
@@ -625,10 +633,11 @@ impl Kitty {
             let screen = Rect { x: area.x, y: shown_top as u32, w: area.w, h: band.h };
             let unders: Vec<_> = layer.under.iter().filter(|u| !intersect(u.rect, screen).is_empty()).collect();
             let entry = state.stripes.get_mut(&k).expect("inserted above");
+            let unseen_rows = !entry.unknown.is_empty();
             let mut diff = std::mem::take(&mut entry.pending);
             for r in 0..band.h {
                 let y = screen.y + r;
-                let skip = damaged.as_ref().is_some_and(|d| !d.iter().any(|d| y >= d.y && y < d.y + d.h));
+                let skip = !unseen_rows && damaged.as_ref().is_some_and(|d| !d.iter().any(|d| y >= d.y && y < d.y + d.h));
                 if skip && !checking {
                     continue;
                 }
@@ -923,7 +932,7 @@ mod tests {
 
     fn draw(kitty: &mut Kitty, canvas: &Canvas, layer: &ScrollLayer) -> String {
         let layers = std::slice::from_ref(layer);
-        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[], painted: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
         let mut out = Vec::new();
         kitty.draw_layers(frame, layers, &mut out).unwrap();
         String::from_utf8(out).unwrap()
@@ -990,7 +999,7 @@ mod tests {
     }
 
     fn draw_stack(kitty: &mut Kitty, canvas: &Canvas, layers: &[ScrollLayer]) -> String {
-        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[], painted: &[], opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
         let mut out = Vec::new();
         kitty.draw_layers(frame, layers, &mut out).unwrap();
         String::from_utf8(out).unwrap()
