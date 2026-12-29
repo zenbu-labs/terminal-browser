@@ -4,25 +4,11 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { AGENT, CLI, alive, page, sandbox, until } from "./harness.mjs";
+import { only, openHeadless } from "./headless.mjs";
 
 const PAGE = page("headless.html");
 const SECOND = page("second.html");
 
-async function openHeadless(launch, box, args, options = {}) {
-  const term = box.run(launch, ["node", CLI, "--headless", ...args], { capabilities: "xterm", ...options });
-  await expect(term).toHaveExited({ code: 0 }, { timeout: 60000 });
-  await expect(term).toHaveText(/browser id: \S+/);
-  const key = (await term.screen()).text.match(/browser id: (\S+)/)[1];
-  return {
-    key,
-    term,
-    action: (...command) => box.cli(["action", "--browser", key, "--", ...command], { TERMINAL_BROWSER_AGENT: AGENT }),
-    evaluate: async (source) =>
-      JSON.parse(await box.cli(["action", "--browser", key, "--", "eval", source], { TERMINAL_BROWSER_AGENT: AGENT })),
-  };
-}
-
-const only = async (box) => (await box.browsers())[0];
 const WITHOUT_DISPLAY = process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY;
 const agentTest = AGENT ? test : test.skip;
 
@@ -152,16 +138,6 @@ test("attach refuses a browser that is already in a pane, and does not suggest -
   }
 });
 
-test("a headless browser nobody uses closes itself", async ({ launch }) => {
-  const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: "1500" });
-  try {
-    await openHeadless(launch, box, [PAGE]);
-    await until(async () => (await box.browsers()).length === 0, "the browser to close");
-  } finally {
-    await box.cleanup();
-  }
-});
-
 agentTest("an agent without a terminal opens one, answers a confirm, follows a popup and closes it all", async ({ launch }) => {
   const box = sandbox();
   try {
@@ -208,27 +184,6 @@ test("flags that need a visible browser, or a headless one, are refused", async 
       expect(error?.message ?? "it succeeded").toContain(message);
     }
     expect(await box.browsers()).toEqual([]);
-  } finally {
-    await box.cleanup();
-  }
-});
-
-test("using a headless browser or showing it keeps it from closing itself", async ({ launch }) => {
-  const idle = 8000;
-  const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: String(idle) });
-  try {
-    const { key } = await openHeadless(launch, box, [PAGE]);
-    const opened = Date.now();
-    while (Date.now() - opened < idle + 1000) {
-      await box.cli(["new-tab", "--browser", key, SECOND]);
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-    const term = box.run(launch, ["node", CLI, "attach", key]);
-    await expect(term).toHaveTitle(/^second$/, { timeout: 30000 });
-    await new Promise((resolve) => setTimeout(resolve, idle + 1000));
-    expect((await only(box)).attached).toBe(true);
-    await term.press("ctrl+q");
-    await until(async () => (await box.browsers()).length === 0, "the browser to close once it is left alone");
   } finally {
     await box.cleanup();
   }
