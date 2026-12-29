@@ -421,8 +421,7 @@ export class BrowserImport {
     } else if (approvals > 0) {
       this.host.toast(`${plural(approvals, "extension")} ${approvals === 1 ? "needs" : "need"} approval`, { sticky: true, action });
     } else {
-      // fixme: placeholder copy
-      this.host.toast(`${plural(failed, "extension")} couldn't be installed`, { alert: true, sticky: true, action });
+      this.host.toast(`Could not install ${plural(failed, "extension")}`, { alert: true, sticky: true, action });
     }
   }
 
