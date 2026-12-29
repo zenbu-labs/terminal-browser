@@ -1,12 +1,12 @@
 {
   "name": "hello",
   "private": true,
-  "pixel": { "webview": "required", "sandbox": true },
+  "pixel": { "sandbox": true },
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "start": "tsc -p tsconfig.json && node ../check-browser.cjs && pixel . --"
+    "start": "tsc -p tsconfig.json && node ../check-browser.cjs && pixel dev . --"
   },
   "dependencies": {
     "@zenbu-labs/pixel": "workspace:*"

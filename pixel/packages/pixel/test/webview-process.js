@@ -1,12 +1,12 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createPage } = require("../dist/web/client");
-const { browserSupport } = require("../dist/browser");
+const { checkMachineWebViewSupport } = require("../dist/browser");
 const { requireBinding } = require("../dist/react/binding");
 require("../dist/react/node-binding");
 
 test("two pages share a host, keep separate frames and release their handles", { timeout: 20000 }, async t => {
-  const support = browserSupport();
+  const support = checkMachineWebViewSupport();
   assert.ok(support.available, support.message);
   const opened = t.mock.method(requireBinding(), "openFrameChannel");
   const views = [];

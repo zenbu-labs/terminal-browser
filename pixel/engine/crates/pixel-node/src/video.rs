@@ -134,6 +134,14 @@ pub fn video_info(env: Env, path: String) -> Result<JsObject> {
     })
 }
 
+#[napi(ts_return_type = "Promise<string>")]
+pub fn video_frame_times(env: Env, path: String) -> Result<JsObject> {
+    spawn_promise(env, move || {
+        let times = pixel_video::frame_times(&PathBuf::from(path))?;
+        Ok(json!(times).to_string())
+    })
+}
+
 #[napi]
 pub fn remove_video_stills() {
     if let Some(Ok(dir)) = STILLS.get() {

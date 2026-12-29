@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { Box, Image, Input, Text } from "@zenbu-labs/pixel";
-import type { NodeHandle } from "@zenbu-labs/pixel";
+import type { NodeHandle, Rgba } from "@zenbu-labs/pixel";
 import type { WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
+import type { IconName } from "./icons";
 import type { Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./types";
 
@@ -160,6 +161,32 @@ export function PaletteCard({
   );
 }
 
+const ICON_BLEED = 0.2;
+
+function TrimmedIcon({
+  icon,
+  size,
+  color,
+  weight,
+}: {
+  icon: IconName;
+  size: number;
+  color: Rgba;
+  weight?: number;
+}) {
+  return (
+    <Box style={{ width: size, height: size, flexShrink: 0 }}>
+      <Box style={{ position: "absolute", inset: { top: -size * ICON_BLEED, left: -size * ICON_BLEED } }}>
+        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={weight} />
+      </Box>
+    </Box>
+  );
+}
+
+const FIELD_HEIGHT = 3.4;
+const FIELD_ICON = 1.05;
+const FIELD_INSET = (FIELD_HEIGHT - FIELD_ICON) / 2;
+
 export function UrlCard({
   state,
   actions,
@@ -173,6 +200,8 @@ export function UrlCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
+  const inset = rem * FIELD_INSET;
+  const iconGap = inset - layout.stroke;
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
@@ -182,13 +211,13 @@ export function UrlCard({
     <ModalCard layout={layout} theme={theme} width={cardW} borderWidth={layout.stroke} onClose={actions.urlEditCancel}>
       <Box
         style={{
-          height: rem * 3.4,
+          height: rem * FIELD_HEIGHT,
           alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
+          gap: iconGap,
+          padding: { left: inset, right: inset },
         }}
       >
-        <Icon icon="search" size={rem * 1.5} color={theme.muted} />
+        <TrimmedIcon icon="search" size={rem * FIELD_ICON} color={theme.muted} />
         <Input
           ref={input}
           autoFocus
@@ -204,11 +233,12 @@ export function UrlCard({
 }
 
 const NEW_TAB_ROW = 2.6;
-const NEW_TAB_INPUT = 3.4;
+const NEW_TAB_ROWS = 6;
+const BROWSE_ROWS = 10;
 
-export function newTabRowsFit(layout: ChromeLayout, most: number): number {
+function newTabRowsFit(layout: ChromeLayout, most: number): number {
   const top = layout.toolbarHeight + layout.rem * 1.2;
-  const room = layout.height - top - layout.rem * (NEW_TAB_INPUT + 1.2);
+  const room = layout.height - top - layout.rem * (FIELD_HEIGHT + 1.2);
   return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
 }
 
@@ -225,6 +255,8 @@ export function NewTabCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
+  const inset = rem * FIELD_INSET;
+  const iconGap = inset - layout.stroke;
   const rowH = rem * NEW_TAB_ROW;
   const charW = (size: number) => rem * size * 0.6;
   const fit = (text: string, chars: number) =>
@@ -233,6 +265,15 @@ export function NewTabCard({
   useLayoutEffect(() => {
     input.current?.focus();
   }, [view.browsing]);
+  const list = useRef<NodeHandle | null>(null);
+  const selectedRow = useRef<NodeHandle | null>(null);
+  const visibleRows = newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
+  useLayoutEffect(() => {
+    if (view.index < 0) list.current?.scrollTo(0);
+  }, [view.index, view.query]);
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [view.index, view.query, visibleRows, rowH]);
   return (
     <ModalCard
       layout={layout}
@@ -244,16 +285,16 @@ export function NewTabCard({
     >
       <Box
         style={{
-          height: rem * NEW_TAB_INPUT,
+          height: rem * FIELD_HEIGHT,
           alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
+          gap: iconGap,
+          padding: { left: inset, right: inset },
           border: view.results.length || view.empty ? { bottom: [1, theme.hairline] } : undefined,
         }}
       >
-        <Icon icon={view.browsing ? "history" : "search"} size={rem * 1.5} color={theme.muted} />
+        <TrimmedIcon icon={view.browsing ? "history" : "search"} size={rem * FIELD_ICON} color={theme.muted} />
         <Input
-          key={view.browsing ? "browsing" : "search"}
+          key={`${view.browsing ? "browsing" : "search"}:${view.earlyKeys}`}
           ref={input}
           autoFocus
           defaultValue={view.query}
@@ -269,24 +310,36 @@ export function NewTabCard({
         )}
       </Box>
       {view.empty && (
-        <Box style={{ height: rowH, alignItems: "center", padding: { left: rem * 1.1, right: rem * 1.1 } }}>
+        <Box style={{ height: rowH, alignItems: "center", padding: { left: inset, right: inset } }}>
           <Text style={{ fontSize: rem * 1.1, color: theme.disabled, wrap: false, selectable: false }}>{view.empty}</Text>
         </Box>
       )}
       {view.results.length > 0 && (
-        <Box style={{ flexDirection: "column" }}>
-          {view.results.map(({ text, meta, favicon, icon }, i) => {
-            const room = cardW - rem * 4.05 - (meta ? charW(1) * (meta.length + 2) : 0);
+        <Box
+          ref={list}
+          style={{
+            flexDirection: "column",
+            height: rowH * Math.min(view.results.length, visibleRows),
+            overflow: "scroll",
+          }}
+        >
+          {view.results.map(({ text, favicon, icon }, i) => {
+            const iconSize = rem * FIELD_ICON;
+            const fallback = icon && <TrimmedIcon icon={icon} size={iconSize} color={theme.disabled} weight={1.8} />;
+            const iconRoom = favicon || icon ? iconSize + iconGap : 0;
+            const room = cardW - inset * 2 - iconRoom;
             const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
               <Box
                 key={`${i}:${icon}:${text}`}
+                ref={selected ? selectedRow : undefined}
                 style={{
                   height: rowH,
+                  flexShrink: 0,
                   alignItems: "center",
-                  gap: rem * 0.8,
-                  padding: { left: rem * 1.1, right: rem * 1.1 },
+                  gap: iconGap,
+                  padding: { left: inset, right: inset },
                   background: selected ? theme.hover : undefined,
                   hoverBackground: theme.hover,
                 }}
@@ -295,11 +348,11 @@ export function NewTabCard({
                 {favicon ? (
                   <Image
                     src={favicon}
-                    error={<Icon icon={icon} size={rem * 1.05} color={theme.disabled} />}
-                    style={{ width: rem * 1.05, height: rem * 1.05, flexShrink: 0 }}
+                    error={fallback}
+                    style={{ width: iconSize, height: iconSize, flexShrink: 0 }}
                   />
                 ) : (
-                  <Icon icon={icon} size={rem * 1.05} color={theme.disabled} />
+                  fallback
                 )}
                 <Text
                   style={{
@@ -315,11 +368,6 @@ export function NewTabCard({
                 >
                   {title}
                 </Text>
-                {meta && (
-                  <Text style={{ fontSize: rem * 1, color: theme.disabled, wrap: false, selectable: false, flexShrink: 0 }}>
-                    {meta}
-                  </Text>
-                )}
               </Box>
             );
           })}

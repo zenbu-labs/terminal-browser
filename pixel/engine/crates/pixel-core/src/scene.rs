@@ -18,6 +18,7 @@ pub struct Item {
     pub bounds: PxRect,
     pub extent: PxRect,
     pub clips: bool,
+    pub zoom: Option<crate::zoom::Zoom>,
     pub opaque: bool,
     pub radius: [f32; 4],
     pub fills: Fills,
@@ -139,6 +140,7 @@ pub struct Text {
     pub font: usize,
     pub face: usize,
     pub px: f32,
+    pub zoom: f32,
     pub x: f32,
     pub top: f32,
     pub ascent: f32,
@@ -162,6 +164,7 @@ pub struct Image {
     pub px: f32,
     pub color: Color,
     pub glyph: Option<String>,
+    pub zoomed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -170,6 +173,7 @@ pub struct Surface {
     pub radius: [f32; 4],
     pub surface: u32,
     pub empty: bool,
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +181,16 @@ pub struct Icon {
     pub rect: PxRect,
     pub path: ShapeProps,
     pub glyph: Option<String>,
+    pub zoom: f32,
+}
+
+impl Icon {
+    pub fn scale(&self) -> f32 {
+        match self.path.view_box {
+            Some(view_box) if view_box > 0.0 => self.rect.w.min(self.rect.h) / view_box,
+            _ => self.zoom,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -280,8 +294,13 @@ impl Item {
 }
 
 impl Text {
+    pub fn size(&self) -> f32 {
+        self.px * self.zoom
+    }
+
     pub fn reach(&self) -> PxRect {
-        PxRect { x: self.x - self.px * 0.5, y: self.top - self.px * 0.5, w: self.width + self.px * 1.5, h: self.ascent + self.px * 1.5 }
+        let px = self.size();
+        PxRect { x: self.x - px * 0.5, y: self.top - px * 0.5, w: self.width + px * 1.5, h: self.ascent + px * 1.5 }
     }
 }
 
@@ -294,10 +313,7 @@ impl Op {
             Op::Image(image) => image.rect,
             Op::Surface(surface) => surface.rect,
             Op::Icon(icon) => {
-                let scale = match icon.path.view_box {
-                    Some(view_box) if view_box > 0.0 => icon.rect.w.min(icon.rect.h) / view_box,
-                    _ => 1.0,
-                };
+                let scale = icon.scale();
                 let path = crate::build_path(&icon.path.cmds).map(|path| path.bounds()).map(|b| PxRect {
                     x: icon.rect.x + b.left() * scale,
                     y: icon.rect.y + b.top() * scale,
@@ -358,6 +374,32 @@ pub struct Frame<'a> {
     pub divider: Option<Divider>,
     pub overlay: &'a [Op],
     pub relayout: bool,
+    pub input: Option<(usize, u64)>,
+}
+
+impl Frame<'_> {
+    pub fn input_start(&self) -> Option<PxRect> {
+        let (view, node) = self.input?;
+        let view = self.views.iter().find(|each| each.view == view)?;
+        Some(view.scene.root.input_start(node)?.offset(view.origin_x as f32, 0.0))
+    }
+}
+
+impl Item {
+    fn input_start(&self, node: u64) -> Option<PxRect> {
+        if self.node != node {
+            return self.children.iter().find_map(|child| child.input_start(node));
+        }
+        self.ops.iter().chain(&self.inner).chain(&self.after).find_map(|op| match op {
+            Op::Caret(Caret { rect, .. }) | Op::Selection { rect, .. } => {
+                let field = self.bounds;
+                let right = (field.x + field.w - rect.w).max(field.x);
+                let bottom = (field.y + field.h - rect.h).max(field.y);
+                Some(PxRect { x: rect.x.min(right).max(field.x), y: rect.y.min(bottom).max(field.y), ..*rect })
+            }
+            _ => None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -366,6 +408,24 @@ mod tests {
 
     fn bar(radius: Option<f32>) -> Scrollbar {
         Scrollbar { axis: Axis::Y, track: None, thumb: (PxRect { x: 0.0, y: 0.0, w: 6.0, h: 40.0 }, [0; 4]), radius }
+    }
+
+    #[test]
+    fn text_goes_in_at_the_caret_or_at_the_start_of_the_selection() {
+        let caret = |x| Op::Caret(Caret { rect: PxRect { x, y: 5.0, w: 2.0, h: 20.0 }, shape: CaretShape::Bar, color: [0; 4], under: None, font: 0, px: 16.0, ascent: 12.0 });
+        let selected = |x| Op::Selection { rect: PxRect { x, y: 5.0, w: 30.0, h: 20.0 }, color: [0; 4] };
+        let start = |ops: Vec<Op>, input| {
+            let field = Item { node: 7, bounds: PxRect { x: 10.0, y: 0.0, w: 300.0, h: 40.0 }, ops, ..Item::default() };
+            let page = Item { node: 1, ops: vec![selected(500.0)], children: vec![Arc::new(field)], ..Item::default() };
+            let scene = Scene { root: Arc::new(page) };
+            let views = [ViewFrame { view: 0, origin_x: 100, size: (800, 600), clear: [0; 4], scene: &scene, damage: Damage::Whole, shift: None }];
+            let frame = Frame { window: (900, 600), fonts: &[], views: &views, divider: None, overlay: &[], relayout: false, input };
+            frame.input_start().map(|rect| rect.x)
+        };
+        assert_eq!(start(vec![caret(40.0)], Some((0, 7))), Some(140.0));
+        assert_eq!(start(vec![selected(20.0), selected(60.0)], Some((0, 7))), Some(120.0));
+        assert_eq!(start(vec![selected(-90.0)], Some((0, 7))), Some(110.0), "a selection that starts out of view");
+        assert_eq!(start(vec![caret(40.0)], None), None);
     }
 
     #[test]

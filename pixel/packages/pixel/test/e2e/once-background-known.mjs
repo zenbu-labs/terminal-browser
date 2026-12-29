@@ -8,9 +8,11 @@ const asking = setInterval(ask, 50);
 ask();
 
 let replies = "";
+let known = false;
 process.stdin.on("data", (chunk) => {
   replies += chunk;
-  if (!/\x1b\]11;rgb:[^\x07\x1b]*(\x07|\x1b\\)/.test(replies)) return;
+  if (known || !/\x1b\]11;rgb:[^\x07\x1b]*(\x07|\x1b\\)/.test(replies)) return;
+  known = true;
   clearInterval(asking);
   setTimeout(() => {
     process.stdin.setRawMode(false);

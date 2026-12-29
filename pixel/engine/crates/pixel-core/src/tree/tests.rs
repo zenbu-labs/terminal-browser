@@ -8,7 +8,7 @@ static FONT_BYTES: &[u8] =
     include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 fn font() -> crate::fonts::Font {
-    crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+    crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
 }
 
 fn tree_of(window: (f32, f32), children: Vec<Desc>) -> Tree {
@@ -572,6 +572,35 @@ fn a_block_caret_at_the_end_of_a_full_row_stays_inside_a_padded_input() {
             assert!(caret.y + caret.h <= rect.y + rect.h - 4.0 + 0.5, "caret after {text:?} at width {width} falls below the input: {caret:?} in {rect:?}");
         }
     }
+}
+
+#[test]
+fn a_bar_caret_after_spaces_that_pass_a_full_row_starts_the_next_row() {
+    let fonts = [font()];
+    let line = line_height(&fonts[0], 16.0);
+    let advance = crate::text_metrics::measure_text(&fonts[0], "a", 16.0);
+    let laid_out = |text: &str| {
+        let mut desc = editor_with_caret(text, CaretShape::Bar);
+        desc[0].style.width = Dimension::Px(8.0 + (12.0 * advance).ceil());
+        desc[0].style.height = Dimension::Auto;
+        desc[0].style.flex_direction = FlexDirection::Column;
+        let tree = tree_of((400.0, 300.0), desc);
+        let id = tree.find("in").unwrap();
+        (tree.rect(id).unwrap(), tree.input_geometry(id).unwrap())
+    };
+    let full = "a".repeat(12);
+    let (row, geometry) = laid_out(&full);
+    assert_eq!(geometry.caret_rect(&full, &[], 12, &fonts).y, geometry.origin.1, "a full row keeps the caret");
+    for spaces in 1..=4 {
+        let text = format!("{full}{}", " ".repeat(spaces));
+        let (rect, geometry) = laid_out(&text);
+        let caret = geometry.caret_rect(&text, &[], text.len(), &fonts);
+        assert_eq!((caret.x, caret.y), (geometry.origin.0, geometry.origin.1 + line), "after {spaces} spaces");
+        assert!((rect.h - row.h - line).abs() < 1.5, "the input grows by one row: {rect:?} from {row:?}");
+        assert_eq!(geometry.offset_at(&text, &[], (caret.x + 1.0, caret.y + line / 2.0), &fonts), text.len(), "a click on the new row lands at the end");
+    }
+    let (rect, _) = laid_out(&format!("{full} b"));
+    assert!((rect.h - row.h - line).abs() < 1.5, "a letter after the space uses the same row");
 }
 
 #[test]
@@ -3481,4 +3510,37 @@ fn an_image_coming_back_into_view_is_checked_before_it_is_drawn() {
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     assert!(tree.refresh_changed_images(), "checked as soon as it is placed back on screen");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_box_pinned_to_the_right_keeps_its_place_when_a_sibling_before_it_appears() {
+    let fixed = |width: f32, key: &str| Desc {
+        style: Style { width: Dimension::Px(width), height: Dimension::Px(20.0), flex_shrink: 0.0, ..Style::default() },
+        key: Some(key.into()),
+        ..Desc::default()
+    };
+    let pinned = |before: Vec<Desc>| {
+        let tree = tree_of(
+            (400.0, 100.0),
+            vec![Desc {
+                style: Style { width: Dimension::Px(400.0), justify_content: Some(crate::style::Justify::End), ..Style::default() },
+                children: vec![Desc {
+                    style: Style { flex_shrink: 0.0, ..Style::default() },
+                    children: before.into_iter().chain([fixed(100.67, "pinned")]).collect(),
+                    ..Desc::default()
+                }],
+                ..Desc::default()
+            }],
+        );
+        let row = tree.node(tree.root).children[0];
+        let group = tree.node(row).children[0];
+        let last = *tree.node(group).children.last().unwrap();
+        let rect = tree.node(last).abs;
+        (rect.x, rect.w)
+    };
+    let alone = pinned(vec![fixed(50.29, "always")]);
+    for width in 1..100 {
+        let appeared = pinned(vec![fixed(width as f32 * 1.01, "extra"), fixed(50.29, "always")]);
+        assert_eq!(appeared, alone, "a sibling {}px wide moved the pinned box", width as f32 * 1.01);
+    }
 }

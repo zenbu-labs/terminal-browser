@@ -9,7 +9,7 @@ use openh264::encoder::{
     BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, QpRange, UsageType,
 };
 use openh264::formats::YUVSource;
-use pixel_core::{PathCmd, build_path, fontdue, measure_text};
+use pixel_core::{PathCmd, build_path, measure_text};
 use pixel_raster::Canvas;
 use serde::Deserialize;
 
@@ -234,7 +234,7 @@ pub fn run(job_json: &str, progress: &(dyn Fn(f64) + Sync)) -> Result<(), String
     let font_bytes = fs::read(&job.font_file).map_err(|e| format!("font: {e}"))?;
 
     let font = pixel_core::fonts::Font::single(
-        fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).map_err(|e| format!("font: {e}"))?,
+        pixel_core::face::FontFace::parse(font_bytes).map_err(|e| format!("font: {e}"))?,
     );
     if job.stage.as_deref() != Some("video") {
         write_crops(&job, &mut source, &font)?;
@@ -801,12 +801,7 @@ fn draw_link_toast(canvas: &mut Canvas, url: &str, fade: f32, font: &pixel_core:
     let title_px = (h * 0.02).clamp(12.0, 26.0);
     let title = "link opened";
     let url_px = fit_px(font, url, title_px * 1.15, w * 0.86);
-    let (Some(tm), Some(um)) = (
-        font.horizontal_line_metrics(title_px),
-        font.horizontal_line_metrics(url_px),
-    ) else {
-        return;
-    };
+    let (tm, um) = (font.horizontal_line_metrics(title_px), font.horizontal_line_metrics(url_px));
     let pad = title_px * 0.9;
     let card_w = measure_text(font, url, url_px).max(measure_text(font, title, title_px)) + pad * 2.0;
     let title_h = tm.ascent - tm.descent;
@@ -865,27 +860,25 @@ fn write_keyframes(job: &Job, source: &mut FrameSource, font: &pixel_core::fonts
         out.fill([14, 16, 21, 255]);
         let margin = px;
         let url_px = fit_px(font, &shot.url, px * 1.2, w as f32 - margin * 2.0);
-        if let Some(um) = font.horizontal_line_metrics(url_px) {
-            out.draw_text(
-                font,
-                &shot.url,
-                margin as i32,
-                (px * 0.55 + um.ascent) as i32,
-                url_px,
-                [235, 238, 245, 255],
-            );
-        }
+        let um = font.horizontal_line_metrics(url_px);
+        out.draw_text(
+            font,
+            &shot.url,
+            margin as i32,
+            (px * 0.55 + um.ascent) as i32,
+            url_px,
+            [235, 238, 245, 255],
+        );
         let meta = format!("t={}  ·  {}", fmt_clock(shot.t_ms), shot.taken_at);
-        if let Some(mm) = font.horizontal_line_metrics(px) {
-            out.draw_text(
-                font,
-                &meta,
-                margin as i32,
-                (px * 2.1 + mm.ascent) as i32,
-                px,
-                [150, 156, 168, 255],
-            );
-        }
+        let mm = font.horizontal_line_metrics(px);
+        out.draw_text(
+            font,
+            &meta,
+            margin as i32,
+            (px * 2.1 + mm.ascent) as i32,
+            px,
+            [150, 156, 168, 255],
+        );
         out.blit_opaque_rgba(0.0, header_h as f32, &pixels, w, h);
         write_png(Path::new(&shot.file), &out.pixels, w, h + header_h)?;
     }
@@ -932,9 +925,7 @@ fn composite(canvas: &mut Canvas, objects: &[Markup], font: &pixel_core::fonts::
                 color,
                 scrim,
             } => {
-                let Some(metrics) = font.horizontal_line_metrics(*font_px) else {
-                    continue;
-                };
+                let metrics = font.horizontal_line_metrics(*font_px);
                 if *scrim && !text.is_empty() {
                     draw_text_scrim(canvas, text, *pos, *font_px, &metrics, font);
                 }
@@ -953,7 +944,7 @@ fn draw_text_scrim(
     text: &str,
     pos: Vec2,
     font_px: f32,
-    metrics: &fontdue::LineMetrics,
+    metrics: &pixel_core::text_metrics::LineMetrics,
     font: &pixel_core::fonts::Font,
 ) {
     let lines: Vec<&str> = text.split('\n').collect();

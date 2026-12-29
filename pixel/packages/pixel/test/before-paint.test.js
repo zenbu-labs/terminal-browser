@@ -127,3 +127,18 @@ test("a key acknowledgment between the measure and React's next render leaves th
   assert.equal(engine.calls[carrying(engine, "opened at 100")].kind, "measure");
   root.stop();
 });
+
+test("a resize asks for the watched rects once, however many are mounted", async () => {
+  const engine = fakeEngine();
+  const root = createRoot({ engine });
+  root.render(createElement(Box, null, ...Array.from({ length: 5 }, (_, key) => createElement(Sized, { key, beforePaint: false }))));
+  await settleAfter(engine, "width unknown", '"op":"queryLayout"');
+
+  engine.calls.length = 0;
+  engine.emit({ type: "resize", view: 0, width: 200, height: 100, basePx: 16, cellWidth: 8, cellHeight: 16 });
+  await settleAfter(engine, '"op":"queryLayout"');
+  const queries = engine.calls.flatMap((call) => JSON.parse(call.ops)).filter((op) => op.op === "queryLayout");
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0].ids.length, 5);
+  root.stop();
+});

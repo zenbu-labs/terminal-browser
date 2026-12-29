@@ -297,6 +297,23 @@ fn stepping_visits_every_frame_of_a_variable_rate_clip_once() {
     assert_eq!(back, (0..VFR_FRAMES).rev().collect::<Vec<_>>(), "stepping back");
 }
 
+fn a_seek_during_a_decode_shows_the_frame_it_asked_for() {
+    let Some(clip) = barcode_clip() else { return };
+    for delay in 0..60 {
+        let mut player = pixel_video::open(clip).unwrap();
+        player.set_frame_size(Some((320, 240)));
+        std::thread::sleep(Duration::from_micros(delay * 100));
+        player.seek(0.0, pixel_video::Tolerance::Exact);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut shown = None;
+        while shown.is_none() && Instant::now() < deadline {
+            player.take_frame(&mut |frame| shown = Some(frame_number(frame.bgra, frame.width, frame.height, frame.stride)));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(shown, Some(0), "seeking {} us after the decoder started", delay * 100);
+    }
+}
+
 fn a_fast_seek_lands_inside_the_trim() {
     let Some(clip) = barcode_clip() else { return };
     let mut hub = Hub::open(clip);
@@ -427,6 +444,22 @@ fn reading_frames_in_order_matches_the_frame_times() {
     assert_eq!(from_middle.iter().map(|&(_, n)| n).collect::<Vec<_>>(), vec![45, 46, 47]);
     assert!((from_middle[0].0 - frame_ms(45)).abs() < 0.01, "the first frame read shows from the time asked for: {from_middle:?}");
     assert!((from_middle[1].0 - times[46]).abs() < 0.01, "{from_middle:?} {:?}", &times[44..48]);
+}
+
+fn every_listed_frame_time_shows_its_own_frame() {
+    let Some(source) = barcode_clip() else { return };
+    let film = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000"];
+    let clip = ffmpeg("film-rate.mp4", &["-r", "24000/1001"], source, &film);
+    let times = pixel_video::frame_times(&clip).unwrap();
+    assert_eq!(times.len(), FRAMES as usize);
+    let mut hub = Hub::open(&clip);
+    for (frame, &ms) in (0..FRAMES).zip(&times) {
+        assert_eq!(still_number(&pixel_video::still(&clip, ms, 320, 240, true).unwrap()), frame, "still at {ms}");
+        if frame % 4 == 3 {
+            hub.command(pixel_video::Command::Seek { id: 1, ms, exact: true });
+            assert_eq!(hub.settle(), frame, "seek to {ms}");
+        }
+    }
 }
 
 fn read_frames_are_turned_and_follow_edit_lists() {
@@ -596,6 +629,7 @@ fn main() {
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
         ("reading_frames_in_order_matches_the_frame_times", reading_frames_in_order_matches_the_frame_times),
+        ("every_listed_frame_time_shows_its_own_frame", every_listed_frame_time_shows_its_own_frame),
         ("read_frames_are_turned_and_follow_edit_lists", read_frames_are_turned_and_follow_edit_lists),
         (
             "the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame",
@@ -609,6 +643,7 @@ fn main() {
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),
+        ("a_seek_during_a_decode_shows_the_frame_it_asked_for", a_seek_during_a_decode_shows_the_frame_it_asked_for),
         ("a_fast_seek_lands_inside_the_trim", a_fast_seek_lands_inside_the_trim),
         ("edit_lists_choose_what_is_shown", edit_lists_choose_what_is_shown),
         #[cfg(target_os = "linux")]

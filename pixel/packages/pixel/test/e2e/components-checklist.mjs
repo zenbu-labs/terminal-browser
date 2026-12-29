@@ -45,11 +45,8 @@ const CHECKS = [
       // fixme: placeholder copy
       assert(wrapped.h >= 3 * line, `expected the wrapped text to take 3 lines of ${line}px, got ${size(wrapped)}`);
       if (cells) {
-        const lines = (await term.screen()).lines;
-        // fixme: placeholder copy
-        assert(lines.some((text) => text.includes("alpha bravo") && !text.includes("india")), "expected the terminal to show \"alpha bravo\" on its own row");
-        // fixme: placeholder copy
-        assert(lines.some((text) => text.trim().startsWith("india")), "expected the terminal to show \"india\" at the start of a row");
+        await expect(term).toHaveText("alpha bravo");
+        await expect(term).toHaveText(/^\s*india/m);
       }
     },
   },

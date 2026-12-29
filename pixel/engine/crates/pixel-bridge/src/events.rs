@@ -225,6 +225,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             height,
             cell,
             base_px,
+            display_scale,
         } => json!({
             "type": "resize",
             "view": view,
@@ -233,6 +234,7 @@ pub fn event_json(event: &EngineEvent, engine: &Engine, ids: &[IdMap]) -> Option
             "cellWidth": cell.0,
             "cellHeight": cell.1,
             "basePx": base_px,
+            "displayScale": display_scale,
         }),
         EngineEvent::Colors { colors } => json!({
             "type": "colors",

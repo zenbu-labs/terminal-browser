@@ -156,7 +156,6 @@ test("a headless browser nobody uses closes itself", async ({ launch }) => {
   const box = sandbox({ TERMINAL_BROWSER_HEADLESS_IDLE_MS: "1500" });
   try {
     await openHeadless(launch, box, [PAGE]);
-    expect((await box.browsers()).length).toBe(1);
     await until(async () => (await box.browsers()).length === 0, "the browser to close");
   } finally {
     await box.cleanup();

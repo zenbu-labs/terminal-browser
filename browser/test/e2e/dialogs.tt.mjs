@@ -253,7 +253,7 @@ test("closing a background tab that guards against leaving brings it forward to 
     const closeGuardedTab = async () => {
       const title = await screen.settledNode(`${new URL(site.url).host}/dialog?leave`);
       const y = Math.round(padding + title.y + title.h / 2);
-      const x = Math.round(padding + title.x - title.h * 0.775);
+      const x = Math.round(padding + title.x - title.h * 0.95);
       const reach = Math.round(title.h / 2);
       const closeButtonDrawn = async () => {
         const slot = await term.pixels({ region: { x: x - reach, y: y - reach, w: reach * 2, h: reach * 2 } });

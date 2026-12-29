@@ -2,7 +2,7 @@ use std::io;
 
 use super::{Engine, EngineEvent};
 use crate::surfaces::Rect;
-use crate::input::{Mouse, MouseKind};
+use crate::input::{Mouse, MouseButton, MouseKind};
 use crate::tree::PxRect;
 
 pub(super) fn offset(rect: Rect, abs: PxRect, visible: PxRect) -> Rect {
@@ -180,6 +180,9 @@ impl Engine {
             x: local.0,
             y: local.1,
         });
+        if mouse.kind == MouseKind::Down && mouse.button == MouseButton::Left {
+            self.click_outside(view, point, out);
+        }
         true
     }
 }

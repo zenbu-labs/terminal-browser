@@ -172,10 +172,10 @@ impl Engine {
                 self.submit_input(view, focus, out)?;
             }
             Some((view, focus, resolved, _)) => {
-                let wrap = self.comp.views[view]
-                    .tree
-                    .input_geometry(focus)
-                    .and_then(|g| g.max_width);
+                let tree = &self.comp.views[view].tree;
+                let geometry = tree.input_geometry(focus);
+                let wrap = geometry.as_ref().and_then(|g| g.max_width);
+                let end_row = geometry.zip(tree.input(focus)).is_some_and(|(g, input)| g.end_row(input.text(), input.marks(), &self.fonts).is_some());
                 let font = &self.fonts[resolved.font.min(self.fonts.len() - 1)];
                 let input = self.comp.views[view]
                     .tree
@@ -191,7 +191,7 @@ impl Engine {
                 } else {
                     ChangeSource::Edit
                 };
-                let reply = input.handle_key(key.clone(), font, resolved.px, wrap);
+                let reply = input.handle_key(key.clone(), font, resolved.px, wrap, end_row);
 
                 if reply == InputReply::None {
                     if !self.handle_doc_key(&key)? {

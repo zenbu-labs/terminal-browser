@@ -1,38 +1,32 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { browserSupport, installBrowserLibraries, installBrowserSandbox, libraryInstallCommand } = require("../dist/browser");
+const { checkMachineWebViewSupport, installAppArmorProfile, installSystemLibraries } = require("../dist/browser");
+const { packagesFor } = require("../dist/browser-dependencies");
 const { connect } = require("../dist/web/protocol");
 const { Duplex } = require("node:stream");
 
-test("a missing browser leaves setup instructions to the app", () => {
+test("a missing engine is reported with the path that was checked", () => {
   const executable = "/missing/browser";
-  const result = browserSupport({ executable });
+  const result = checkMachineWebViewSupport({ executable });
   assert.equal(result.reason, "missing");
-  assert.equal(result.command, undefined);
-  assert.equal(result.message, "Browser support is not installed.");
-  assert.deepEqual(installBrowserSandbox(executable), result);
-});
-
-test("a missing optional browser reports the application's setup command", () => {
-  const result = browserSupport({ executable: "/missing/browser", installCommand: "example setup" });
-  assert.equal(result.reason, "missing");
-  assert.equal(result.command, "example setup");
-  assert.match(result.message, /example setup/);
+  assert.match(result.message, /\/missing\/browser/);
+  assert.deepEqual(installAppArmorProfile(executable), result);
 });
 
 test("Linux library suggestions use the distribution's package names and remove duplicates", () => {
   const libs = ["libnspr4.so", "libnss3.so", "libnssutil3.so", "libsmime3.so", "libasound.so.2"];
-  const expected = "sudo apt-get update && sudo apt-get install libnspr4 libnss3 libasound2";
-  assert.equal(libraryInstallCommand(libs, 'ID=ubuntu\nVERSION_ID="26.04"'), expected + "t64");
-  assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=12"), expected);
-  assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=13"), expected + "t64");
-  assert.equal(libraryInstallCommand(libs, "ID=fedora"), undefined);
-  assert.equal(libraryInstallCommand(libs, "ID=ubuntu\nVERSION_ID=28.04"), undefined);
-  assert.equal(libraryInstallCommand(libs, "ID=debian\nVERSION_ID=13.1"), undefined);
-  assert.equal(libraryInstallCommand(libs, "ID=ubuntu\nVERSION_ID=22.04"), expected);
-  assert.equal(libraryInstallCommand(["libatomic.so.1", "libexpat.so.1", "libudev.so.1"], "ID=ubuntu\nVERSION_ID=24.04"),
-    "sudo apt-get update && sudo apt-get install libatomic1 libexpat1 libudev1");
-  assert.equal(libraryInstallCommand(["unknown.so"], "ID=ubuntu\nVERSION_ID=24.04"), undefined);
+  const expected = ["libnspr4", "libnss3", "libasound2"];
+  const time64 = ["libnspr4", "libnss3", "libasound2t64"];
+  assert.deepEqual(packagesFor(libs, 'ID=ubuntu\nVERSION_ID="26.04"'), time64);
+  assert.deepEqual(packagesFor(libs, "ID=debian\nVERSION_ID=12"), expected);
+  assert.deepEqual(packagesFor(libs, "ID=debian\nVERSION_ID=13"), time64);
+  assert.equal(packagesFor(libs, "ID=fedora"), undefined);
+  assert.equal(packagesFor(libs, "ID=ubuntu\nVERSION_ID=28.04"), undefined);
+  assert.equal(packagesFor(libs, "ID=debian\nVERSION_ID=13.1"), undefined);
+  assert.deepEqual(packagesFor(libs, "ID=ubuntu\nVERSION_ID=22.04"), expected);
+  assert.deepEqual(packagesFor(["libatomic.so.1", "libexpat.so.1", "libudev.so.1"], "ID=ubuntu\nVERSION_ID=24.04"),
+    ["libatomic1", "libexpat1", "libudev1"]);
+  assert.equal(packagesFor(["unknown.so"], "ID=ubuntu\nVERSION_ID=24.04"), undefined);
 });
 
 test("browser messages survive fragmented headers, binary pixels and host exit", async () => {
@@ -62,7 +56,6 @@ test("standalone daemon entries use their own package names for browser profiles
     const entry = require("node:path").resolve(__dirname, "../../../examples", name, "dist/daemon.js");
     const app = appSettings(entry);
     assert.equal(app.name, name);
-    assert.equal(app.settings.webview, "required");
     assert.equal(app.settings.sandbox, true);
   }
 });
@@ -72,11 +65,11 @@ test("examples require consent and a working sandbox before launching", async ()
   const blocked = { available: false, reason: "sandbox", needsAppArmor: true, message: "profile required" };
   let installs = 0;
   const browser = {
-    browserSupport(options) {
+    checkMachineWebViewSupport(options) {
       assert.equal(options.sandbox, true);
       return blocked;
     },
-    installBrowserSandbox() {
+    installAppArmorProfile() {
       installs++;
       return installs === 1 ? blocked : { available: true };
     },
@@ -86,8 +79,12 @@ test("examples require consent and a working sandbox before launching", async ()
   await assert.rejects(checkBrowser(browser, () => true), /profile required/);
   await checkBrowser(browser, () => true);
   assert.equal(installs, 2);
-  browser.browserSupport = () => ({ available: false, reason: "sandbox", message: "root" });
+  browser.checkMachineWebViewSupport = () => ({ available: false, reason: "sandbox", message: "root" });
   await assert.rejects(checkBrowser(browser, () => assert.fail("unexpected prompt")), /root/);
+  await assert.rejects(checkBrowser(browser, undefined, true), /root/);
+  browser.checkMachineWebViewSupport = () => ({ available: false, reason: "missing", message: "no engine" });
+  await assert.rejects(checkBrowser(browser), /no engine/);
+  await checkBrowser(browser, undefined, true);
 });
 
 test("Linux rechecks the AppArmor profile for the selected executable", { skip: process.platform !== "linux" }, t => {
@@ -111,9 +108,9 @@ test("Linux rechecks the AppArmor profile for the selected executable", { skip: 
     assert.equal(args[1], executable);
     installed = true;
   });
-  assert.equal(browserSupport({ executable, sandbox: true }).needsAppArmor, true);
-  assert.equal(installBrowserSandbox(executable).available, true);
-  assert.equal(installBrowserSandbox(executable).available, true);
+  assert.equal(checkMachineWebViewSupport({ executable, sandbox: true }).needsAppArmor, true);
+  assert.equal(installAppArmorProfile(executable).available, true);
+  assert.equal(installAppArmorProfile(executable).available, true);
   assert.equal(setup.mock.callCount(), 1);
 });
 
@@ -131,8 +128,8 @@ test("Linux installs the packages shown by the probe and rechecks the renderer",
     return { status: 0 };
   });
   const executable = process.execPath;
-  const support = browserSupport({ executable });
+  const support = checkMachineWebViewSupport({ executable, sandbox: false });
   assert.deepEqual(support.packages, ["libnspr4", "libnss3"]);
-  assert.equal(installBrowserLibraries(executable).available, true);
+  assert.equal(installSystemLibraries(executable).available, true);
   assert.deepEqual(commands, [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", ...support.packages]]);
 });

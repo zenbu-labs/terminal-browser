@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { electronDisplays } from "./scale";
+import { installedBinding } from "./react/binding";
 import { decideOpenWindow, memoryPartition, persistentPartition, unansweredDialog } from "./web/policy";
 import { browserHost } from "./web/provider";
 import type { Page as ViewHost } from "./web/page";
@@ -25,6 +25,7 @@ export interface PageHandlers {
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
+  onMessage?(channel: string, data: unknown): void;
 }
 
 interface PageSource {
@@ -104,6 +105,7 @@ export function connectHandlers(
     request: (request) => handlers().onPermissionRequest?.(request) ?? Promise.resolve(false),
     check: (check) => handlers().onPermissionCheck?.(check) ?? false,
   };
+  host.onMessage = (channel, data) => handlers().onMessage?.(channel, data);
   host.onDialog = (request) => handlers().onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
 }
 
@@ -112,7 +114,7 @@ export class Page implements PageHandle {
   readonly scale: number;
 
   constructor(private readonly options: PageOptions) {
-    this.scale = options.scale ?? electronDisplays.cursorScale();
+    this.scale = options.scale ?? installedBinding()?.displayScale?.() ?? 1;
     this.host = createPageHost(this.layout(), {
       ...options,
       background: options.background ?? "#ffffff",
@@ -128,6 +130,7 @@ export class Page implements PageHandle {
 
   leaveView() {
     if (this.host.closed) return;
+    this.host.onEngine = null;
     this.host.onCursorChange = null;
     this.host.onPopupChange = null;
     this.host.onDevtoolsChange = null;

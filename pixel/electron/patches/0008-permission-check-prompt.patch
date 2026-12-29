@@ -24,7 +24,7 @@ diff --git a/docs/api/session.md b/docs/api/session.md
 diff --git a/shell/browser/electron_permission_manager.cc b/shell/browser/electron_permission_manager.cc
 --- a/shell/browser/electron_permission_manager.cc
 +++ b/shell/browser/electron_permission_manager.cc
-@@ -323,10 +323,8 @@ blink::mojom::PermissionStatus ElectronPermissionManager::GetPermissionStatus(
+@@ -320,10 +320,8 @@ blink::mojom::PermissionStatus ElectronPermissionManager::GetPermissionStatus(
        blink::PermissionDescriptorToPermissionType(permission_descriptor);
    base::DictValue details;
    details.Set("embeddingOrigin", embedding_origin.spec());
@@ -37,7 +37,7 @@ diff --git a/shell/browser/electron_permission_manager.cc b/shell/browser/electr
  }
  
  content::PermissionResult
-@@ -357,15 +355,27 @@ bool ElectronPermissionManager::CheckPermissionWithDetails(
+@@ -354,16 +352,28 @@ bool ElectronPermissionManager::CheckPermissionWithDetails(
      content::RenderFrameHost* render_frame_host,
      const GURL& requesting_origin,
      base::DictValue details) const {
@@ -49,17 +49,18 @@ diff --git a/shell/browser/electron_permission_manager.cc b/shell/browser/electr
 +
 +blink::mojom::PermissionStatus
 +ElectronPermissionManager::CheckPermissionStatusWithDetails(
-+    blink::PermissionType permission,
++    PermissionType permission,
 +    content::RenderFrameHost* render_frame_host,
 +    const GURL& requesting_origin,
 +    base::DictValue details) const {
-   if (permission == blink::PermissionType::GEOLOCATION &&
+   if (permission == PermissionType{blink::PermissionType::GEOLOCATION} &&
        IsGeolocationDisabledViaCommandLine())
 -    return false;
 +    return blink::mojom::PermissionStatus::DENIED;
  
    if (check_handler_.is_null()) {
-     if (permission == blink::PermissionType::DEPRECATED_SYNC_CLIPBOARD_READ) {
+     if (permission ==
+         PermissionType{ElectronPermissionType::kDeprecatedSyncClipboardRead}) {
 -      return false;
 +      return blink::mojom::PermissionStatus::DENIED;
      } else {
@@ -68,9 +69,9 @@ diff --git a/shell/browser/electron_permission_manager.cc b/shell/browser/electr
      }
    }
  
-@@ -389,8 +399,14 @@ bool ElectronPermissionManager::CheckPermissionWithDetails(
-     default:
-       break;
+@@ -390,8 +400,14 @@ bool ElectronPermissionManager::CheckPermissionWithDetails(
+         break;
+     }
    }
 -  return check_handler_.Run(web_contents, permission, requesting_origin,
 -                            base::Value(std::move(details)));
@@ -85,44 +86,41 @@ diff --git a/shell/browser/electron_permission_manager.cc b/shell/browser/electr
  }
  
  bool ElectronPermissionManager::CheckDevicePermission(
-@@ -461,13 +477,9 @@ ElectronPermissionManager::GetPermissionResultForCurrentDocument(
+@@ -459,11 +475,9 @@ ElectronPermissionManager::GetPermissionStatusForCurrentDocument(
                content::PermissionUtil::GetLastCommittedOriginAsURL(
                    render_frame_host->GetMainFrame())
                    .spec());
 -  bool granted = CheckPermissionWithDetails(
-+  return content::PermissionResult(CheckPermissionStatusWithDetails(
++  return CheckPermissionStatusWithDetails(
        permission, render_frame_host,
--      render_frame_host->GetLastCommittedOrigin().GetURL(), std::move(details));
--  return granted ? content::PermissionResult(
--                       blink::mojom::PermissionStatus::GRANTED)
--                 : content::PermissionResult(
--                       blink::mojom::PermissionStatus::DENIED);
-+      render_frame_host->GetLastCommittedOrigin().GetURL(), std::move(details)));
+       render_frame_host->GetLastCommittedOrigin().GetURL(), std::move(details));
+-  return granted ? blink::mojom::PermissionStatus::GRANTED
+-                 : blink::mojom::PermissionStatus::DENIED;
  }
  
  content::PermissionResult
 diff --git a/shell/browser/electron_permission_manager.h b/shell/browser/electron_permission_manager.h
 --- a/shell/browser/electron_permission_manager.h
 +++ b/shell/browser/electron_permission_manager.h
-@@ -52,7 +52,7 @@ class ElectronPermissionManager : public content::PermissionControllerDelegate {
+@@ -53,7 +53,7 @@ class ElectronPermissionManager : public content::PermissionControllerDelegate {
                                                        StatusCallback,
                                                        const base::Value&)>;
    using CheckHandler =
 -      base::RepeatingCallback<bool(content::WebContents*,
 +      base::RepeatingCallback<base::Value(content::WebContents*,
-                                    blink::PermissionType,
+                                    PermissionType,
                                     const GURL& requesting_origin,
                                     const base::Value&)>;
-@@ -95,6 +95,12 @@ class ElectronPermissionManager : public content::PermissionControllerDelegate {
+@@ -99,6 +99,12 @@ class ElectronPermissionManager : public content::PermissionControllerDelegate {
                                    content::RenderFrameHost* render_frame_host,
                                    const GURL& requesting_origin,
                                    base::DictValue details) const;
 +  // a check handler can answer "prompt", which pages see as "ask first"
 +  blink::mojom::PermissionStatus CheckPermissionStatusWithDetails(
-+      blink::PermissionType permission,
++      PermissionType permission,
 +                                  content::RenderFrameHost* render_frame_host,
 +                                  const GURL& requesting_origin,
 +                                  base::DictValue details) const;
  
-   bool CheckDevicePermission(blink::PermissionType permission,
+   bool CheckDevicePermission(PermissionType permission,
                               const url::Origin& origin,

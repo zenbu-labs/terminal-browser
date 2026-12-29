@@ -10,7 +10,6 @@ function appDir(entry: string): string {
 
 interface Settings {
   sandbox?: boolean;
-  webview?: "required" | "optional";
 }
 
 export function appSettings(entry: string) {

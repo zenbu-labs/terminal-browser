@@ -131,6 +131,15 @@ export function alive(pid) {
   }
 }
 
+export async function whilePaused(pid, act) {
+  process.kill(pid, "SIGSTOP");
+  try {
+    await act();
+  } finally {
+    process.kill(pid, "SIGCONT");
+  }
+}
+
 export async function expectRestored(term, expect) {
   await expect(term).toHaveExited({ code: 0 });
   const screen = await term.screen();

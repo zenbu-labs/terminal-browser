@@ -54,12 +54,12 @@
   },
   "files": [
     "dist",
-    "scripts/postinstall.mjs",
+    "scripts/download-engine.mjs",
     "scripts/apparmor.sh",
     "electron/electron.d.ts"
   ],
   "config": {
-    "electron": "45.5.0"
+    "electron": "45.8.2"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",

@@ -443,7 +443,7 @@ pub fn render_item(item: &Item, fonts: &[Font], area: pixel_core::PxRect) -> Opt
 #[cfg(test)]
 mod tests {
     pub(crate) fn fonts() -> pixel_core::fonts::FontRegistry {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         pixel_core::fonts::FontRegistry::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
