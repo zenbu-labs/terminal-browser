@@ -399,6 +399,19 @@ impl Kitty {
         self.draw_full(canvas, &pixels, &prelude, out)
     }
 
+    pub fn pack_hidden_strips_at(&self) -> Option<std::time::Instant> {
+        let web = self.patches.web.iter().flat_map(super::webview::WebLayers::layers);
+        self.patches.layers.iter().chain(web).filter_map(super::layer::Layer::pack_hidden_at).min()
+    }
+
+    pub fn pack_hidden_strips_if_idle(&mut self) {
+        let now = std::time::Instant::now();
+        let web = self.patches.web.iter_mut().flat_map(super::webview::WebLayers::layers_mut);
+        for layer in self.patches.layers.iter_mut().chain(web).filter(|layer| layer.pack_hidden_at().is_some_and(|at| now >= at)) {
+            layer.pack_hidden();
+        }
+    }
+
     pub fn idle_flatten_at(&self) -> Option<std::time::Instant> {
         if self.present != super::Presenter::Patched
             || self.patch_medium().is_none()

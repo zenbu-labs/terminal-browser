@@ -18,6 +18,7 @@ const MAX_HOLD_FRAMES: u32 = 4;
 const PATCH_Z: i32 = TILE_Z;
 const OVERLAY_Z: i32 = TILE_Z + 1;
 pub(super) const KEEP_SCREENS: i64 = 3;
+const HIDDEN_STRIPS_PACKED_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) const HIDDEN_STRIPS_BUDGET_BYTES: u64 = super::transmit_strategy::TERMINAL_IMAGE_BUDGET_BYTES / 4;
 const DEPTH_Z: i32 = PATCH_Z + MAX_PATCHES as i32;
 const STRIP_IDS: std::ops::Range<u32> = 1_000_000..2_000_000;
@@ -47,6 +48,8 @@ pub(crate) struct Layer {
     hidden_budget_bytes: u64,
     compared: Option<(i64, Rect, Vec<Rect>)>,
     serial: u64,
+    visible: (i64, i64),
+    hid_unpacked_at: Option<std::time::Instant>,
 }
 
 #[derive(Debug)]
@@ -143,6 +146,8 @@ impl Layer {
             hidden_budget_bytes: HIDDEN_STRIPS_BUDGET_BYTES,
             compared: None,
             serial: 0,
+            visible: (0, 0),
+            hid_unpacked_at: None,
             area,
             stripes: BTreeMap::new(),
             overlays: Vec::new(),
@@ -183,6 +188,18 @@ impl Layer {
         ids.give_back(std::mem::take(&mut self.overlays).into_iter().map(|o| o.id));
         self.holding = 0;
         self.compared = None;
+    }
+
+    pub(super) fn pack_hidden_at(&self) -> Option<std::time::Instant> {
+        self.hid_unpacked_at.map(|at| at + HIDDEN_STRIPS_PACKED_AFTER)
+    }
+
+    pub(super) fn pack_hidden(&mut self) {
+        self.hid_unpacked_at = None;
+        let (first, last) = self.visible;
+        for (_, entry) in self.stripes.iter_mut().filter(|(k, _)| **k < first || **k > last) {
+            entry.pack();
+        }
     }
 
     pub(super) fn share_hidden_budget(&mut self, bytes: u64) {
@@ -888,6 +905,7 @@ impl Kitty {
             .map(|(_, k)| k)
             .collect();
         let mut dropped = Vec::new();
+        let mut unpacked = false;
         for (&k, entry) in state.stripes.iter_mut() {
             if visible.contains(&k) {
                 continue;
@@ -903,9 +921,11 @@ impl Kitty {
                         out.extend_from_slice(&crate::kitty::kitty_delete_placement(placed.id));
                     }
                 }
-                entry.pack();
+                unpacked |= entry.packed.is_none();
             }
         }
+        state.visible = (first, last);
+        state.hid_unpacked_at = unpacked.then(std::time::Instant::now);
         for k in dropped {
             if let Some(entry) = state.stripes.remove(&k) {
                 self.patches.ids.give_back(entry.ids());
@@ -1195,6 +1215,46 @@ mod tests {
         let out = draw_stack(&mut kitty, &canvas, std::slice::from_ref(&layer));
         assert_eq!(out.matches("a=t,f=32,o=z,s=64,v=128,t=d,").count(), 2, "both visible stripes are uploaded again");
         assert_eq!(out.matches("a=p,").count(), 2);
+    }
+
+    #[test]
+    fn hidden_stripes_are_packed_once_scrolling_stops_and_come_back_the_same() {
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
+        let mut model = crate::screen_model::ScreenModel::default();
+        let area = Rect::sized(64, 2 * STRIPE_PX);
+        kitty.patches.layers = vec![Layer::new(area, STRIPE_PX)];
+        let page = |top: u32| {
+            let mut canvas = Canvas::new(64, area.h);
+            for (i, px) in canvas.pixels.chunks_exact_mut(4).enumerate() {
+                let y = top + i as u32 / 64;
+                px.copy_from_slice(&[y as u8, (y >> 8) as u8, i as u8 & 63, 255]);
+            }
+            canvas
+        };
+        let mut serial = 0;
+        let mut show = |kitty: &mut Kitty, top: u32| {
+            serial += 1;
+            let canvas = page(top);
+            let layers = [ScrollLayer { unchanged: false, area, origin_y: -i64::from(top), serial, moved: None, under: Vec::new(), overlays: Vec::new() }];
+            let changed = [area];
+            let mut out = Vec::new();
+            kitty.draw_layers(Frame { canvas: &canvas, premultiplied: false, changed: &changed, opaque: &[], ui_over_surfaces: &[], layers: &layers, surfaces: None }, &layers, &mut out).unwrap();
+            model.feed(&out, kitty.cell());
+            assert_eq!(model.mismatch(&canvas, false), None, "at {top}");
+        };
+        let packed = |kitty: &Kitty| kitty.patches.layers[0].stripes.values().filter(|s| s.packed.is_some()).count();
+        show(&mut kitty, 0);
+        assert_eq!(kitty.pack_hidden_strips_at(), None, "nothing is hidden yet");
+        show(&mut kitty, 2 * STRIPE_PX);
+        assert_eq!(packed(&kitty), 0, "scrolling packs nothing");
+        assert!(kitty.pack_hidden_strips_at().is_some());
+        kitty.patches.layers[0].hid_unpacked_at = std::time::Instant::now().checked_sub(HIDDEN_STRIPS_PACKED_AFTER);
+        kitty.pack_hidden_strips_if_idle();
+        assert_eq!(packed(&kitty), 2);
+        assert_eq!(kitty.pack_hidden_strips_at(), None, "nothing left to wake up for");
+        show(&mut kitty, STRIPE_PX / 2);
+        show(&mut kitty, 0);
+        assert!(kitty.patches.layers[0].stripes[&0].packed.is_none());
     }
 
     #[test]

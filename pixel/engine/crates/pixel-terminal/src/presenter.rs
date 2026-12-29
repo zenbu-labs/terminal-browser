@@ -199,6 +199,7 @@ impl Presenter for KittyPresenter {
     fn idle(&mut self, term: &mut Terminal) -> io::Result<()> {
         self.kitty.sync(term);
         self.raster.release_idle_layer_canvases();
+        self.kitty.pack_hidden_strips_if_idle();
         self.kitty.flatten_if_idle(self.raster.last())
     }
 
@@ -207,7 +208,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due(), self.raster.layer_canvases_release_at()].into_iter().flatten().min()
+        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due(), self.kitty.pack_hidden_strips_at(), self.raster.layer_canvases_release_at()].into_iter().flatten().min()
     }
 
     fn schedule_present(&mut self, at: Option<Instant>) {
