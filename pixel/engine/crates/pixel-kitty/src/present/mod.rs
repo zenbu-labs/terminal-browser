@@ -172,8 +172,9 @@ pub(super) fn stripe_px_for(identity: Identity, stripe_px: u32, height: u32) -> 
     if !identity.scales_images_with_window() {
         return stripe_px;
     }
+    let base = stripe_px.saturating_mul(4);
     let growth = (f64::from(height) / IMAGE_COUNT_BASELINE.1 as f64).max(1.0);
-    let scaled = (f64::from(stripe_px) * growth * rex_image_scale()).ceil() as u32;
+    let scaled = (f64::from(base) * growth * rex_image_scale()).ceil() as u32;
     scaled.clamp(16, 2048).next_multiple_of(16)
 }
 
@@ -480,8 +481,8 @@ mod tests {
         assert_eq!(tile_px_for(Identity::Rex, (1512, 982)), tiles::TILE_PX);
         assert_eq!(tile_px_for(Identity::Rex, (5120, 2880)), 416);
         assert_eq!(tile_px_for(ghostty, (5120, 2880)), tiles::TILE_PX);
-        assert_eq!(stripe_px_for(Identity::Rex, 128, 1964), 128);
-        assert_eq!(stripe_px_for(Identity::Rex, 128, 2880), 192);
+        assert_eq!(stripe_px_for(Identity::Rex, 128, 1964), 512);
+        assert_eq!(stripe_px_for(Identity::Rex, 128, 2880), 752);
         assert_eq!(stripe_px_for(ghostty, 128, 2880), 128);
         let tiles_at = |frame: (u32, u32)| tiles::tiles_for(frame, &[], tile_px_for(Identity::Rex, frame)).len();
         assert!(tiles_at((5120, 2880)) <= tiles_at((3024, 1964)) + 13, "a 5K window needs about as many tiles as the baseline");

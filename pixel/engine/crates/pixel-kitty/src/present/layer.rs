@@ -734,7 +734,7 @@ impl Kitty {
         let spent_before = *spent;
         for k in visible.clone() {
             let entry = state.stripes.get_mut(&k).expect("inserted above");
-            let complete = (moved || !stacks) && entry.unknown.is_empty() && entry.patches.len() >= 2 && !consolidated && medium.is_none_or(|m| self.has_ready_payload(m, stripe_bytes));
+            let complete = (moved || trusted.is_some() || !stacks) && entry.unknown.is_empty() && entry.patches.len() >= 2 && !consolidated && medium.is_none_or(|m| self.has_ready_payload(m, stripe_bytes));
             let pending = std::mem::take(&mut entry.pending);
             let rects = if complete { vec![Rect::sized(area.w, stripe_px)] } else { pending };
             let stripe_top = layer.origin_y + k * stripe;
@@ -756,7 +756,7 @@ impl Kitty {
                     rect = grown;
                 }
                 let level = stack_level.unwrap_or(1);
-                let counted = if stacks { entry.patches.len() / 2 } else { entry.patches.len() };
+                let counted = entry.patches.len();
                 let whole = uploads_whole(rect, area.w, stripe_px, counted, whole_at_percent) || !covers(&entry.pixels, &entry.sent, rect, row_len);
                 let cost = if whole { stripe_bytes } else { rect.area() as usize * 4 };
                 if jump && *spent > spent_before && *spent + cost > budget {
