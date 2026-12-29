@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { test, expect } from "testingterm";
@@ -38,6 +39,7 @@ test("the packed packages install into a fresh create-pixel app", async () => {
   run("npm", ["exec", "--yes", `--package=${create}`, "--", "create-pixel", "app", "--no-install", "--no-interactive"], work);
   const manifestPath = path.join(app, "package.json");
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.name = "sample-tool";
   manifest.dependencies["@zenbu-labs/pixel"] = `file:${pixel}`;
   manifest.dependencies[`@zenbu-labs/pixel-native-${PLATFORM}`] = `file:${native}`;
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
@@ -45,7 +47,7 @@ test("the packed packages install into a fresh create-pixel app", async () => {
 
   const installed = path.join(app, "node_modules/@zenbu-labs");
   expect(sha256(path.join(installed, `pixel-native-${PLATFORM}/pixel.node`))).toBe(sha256(path.join(NATIVE, "pixel.node")));
-  expect(fs.existsSync(path.join(installed, "pixel/electron/dist/.zenbu-electron-sha256"))).toBe(true);
+  expect(fs.existsSync(path.join(installed, "pixel/electron/dist"))).toBe(false);
 }, { timeout: 300000 });
 
 async function drawnPixels(term, timeout = 15000) {
@@ -64,14 +66,14 @@ async function drawnPixels(term, timeout = 15000) {
   return drawn;
 }
 
-test("the app draws and quits cleanly", async ({ launch }) => {
+async function verifyApp(launch, command, cwd, env = {}) {
   const screenSocket = screenSocketPath();
   const screen = new Screen(screenSocket);
-  const term = launch(["npm", "start"], {
-    cwd: app,
+  const term = launch(command, {
+    cwd,
     cols: 100,
     rows: 30,
-    env: { PIXEL_SCREEN_SOCKET: screenSocket },
+    env: { ...env, PIXEL_SCREEN_SOCKET: screenSocket },
     timeout: 15000,
   });
   try {
@@ -89,4 +91,126 @@ test("the app draws and quits cleanly", async ({ launch }) => {
     screen.close();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
+}
+
+test("the app draws and quits cleanly", async ({ launch }) => {
+  await verifyApp(launch, ["npm", "run", "dev"], app);
 }, { timeout: 120000 });
+
+test("the app draws its wordmark in half blocks without graphics", async ({ launch }) => {
+  const term = launch(["npm", "run", "dev"], { cwd: app, cols: 100, rows: 30, env: { PIXEL_RENDERER: "cells" }, timeout: 60000 });
+  await term.waitForText("ctrl+c to quit");
+  for (const row of ["▀            █", "█▀▀█ █ ▀▄ ▄▀ █▀▀█ █", "█  █ █  ▄▀▄  █▀▀▀ █", "█▀▀▀ ▀ ▀   ▀ ▀▀▀▀ ▀▀"]) await term.waitForText(row);
+  await term.press("ctrl+c");
+  await expect(term).toHaveExited({ code: 0 });
+}, { timeout: 120000 });
+
+test("the extracted app runs on its own Node without a browser", async ({ launch }) => {
+  run("npm", ["run", "bundle"], app);
+  const destination = path.join(work, "standalone app");
+  fs.mkdirSync(destination);
+  run("tar", ["-xzf", path.join(app, `sample-tool-${PLATFORM}.tar.gz`)], destination);
+  const root = path.join(destination, "sample-tool");
+  expect(fs.existsSync(path.join(root, "node_modules/@zenbu-labs/pixel/electron/dist"))).toBe(false);
+  expect(fs.existsSync(path.join(root, "bin/node.LICENSE"))).toBe(true);
+  const tools = path.join(work, "tools");
+  fs.mkdirSync(tools);
+  fs.writeFileSync(path.join(tools, "node"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+  await verifyApp(launch, [path.join(root, "run")], work, {
+    PATH: `${tools}:${process.env.PATH}`,
+    XDG_CACHE_HOME: path.join(work, "empty-cache"),
+  });
+}, { timeout: 300000 });
+
+async function engineMirror() {
+  const { config } = JSON.parse(fs.readFileSync(path.join(PACKAGES, "pixel/package.json"), "utf8"));
+  const release = `https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v${config.electron}`;
+  let waiting = [];
+  let requests = 0;
+  const server = http.createServer((request, response) => {
+    const page = /^\/(first|second)$/.exec(request.url)?.[1];
+    if (page) {
+      response.writeHead(200, { "content-type": "text/html" }).end(`<title>${page} page</title><h1>${page} page</h1>`);
+      return;
+    }
+    if (request.url === "/favicon.ico") {
+      response.writeHead(404).end();
+      return;
+    }
+    requests++;
+    waiting.push({ url: request.url, response });
+    flush();
+  });
+  let mode = "hold";
+  function flush() {
+    if (mode === "hold") return;
+    for (const { url, response } of waiting.splice(0)) {
+      if (mode === "fail") response.writeHead(503).end();
+      else response.writeHead(302, { location: release + url }).end();
+    }
+  }
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    requests: () => requests,
+    set(next) {
+      mode = next;
+      flush();
+    },
+    close: () => server.close(),
+  };
+}
+
+test("a bundled app without the browser engine installs it as an add-on", async ({ launch }) => {
+  fs.cpSync(path.resolve(PACKAGES, "../examples/optional-webview/src"), path.join(app, "src"), { recursive: true });
+  run("npm", ["run", "bundle"], app);
+  const destination = path.join(work, "add-on app");
+  fs.mkdirSync(destination);
+  run("tar", ["-xzf", path.join(app, `sample-tool-${PLATFORM}.tar.gz`)], destination);
+  const root = path.join(destination, "sample-tool");
+  const engine = path.join(root, "node_modules/@zenbu-labs/pixel/electron/dist");
+  expect(fs.existsSync(engine)).toBe(false);
+
+  const mirror = await engineMirror();
+  const options = {
+    cwd: work,
+    cols: 140,
+    rows: 24,
+    timeout: 15000,
+    env: { PIXEL_RENDERER: "cells", PIXEL_ELECTRON_APP: "", PIXEL_ELECTRON_MIRROR: mirror.url, XDG_CACHE_HOME: path.join(work, "add-on-cache") },
+  };
+  const command = [path.join(root, "run"), `${mirror.url}/first`, `${mirror.url}/second`];
+  try {
+    const term = launch(command, options);
+    await expect(term).toHaveText("Install add-on");
+    expect(mirror.requests()).toBe(0);
+
+    await term.getByText("Install add-on").click();
+    await expect(term).toHaveText("Installing...");
+    mirror.set("fail");
+    await expect(term).toHaveText("Try again");
+    await expect(term).toHaveText("503");
+    expect(fs.existsSync(engine)).toBe(false);
+
+    mirror.set("hold");
+    await term.getByText("Try again").click();
+    await expect(term).toHaveText("Installing...");
+    await term.getByText("/second").click();
+    mirror.set("redirect");
+    await expect(term).toHaveTitle("second page", { timeout: 90000 });
+    await term.getByText("/first").click();
+    await expect(term).toHaveTitle("first page");
+    await term.press("ctrl+c");
+    await expect(term).toHaveExited({ code: 0 });
+
+    const requests = mirror.requests();
+    const again = launch(command, options);
+    await expect(again).toHaveTitle("first page");
+    await expect(again).not.toHaveText("Install add-on");
+    expect(mirror.requests()).toBe(requests);
+    await again.press("ctrl+c");
+    await expect(again).toHaveExited({ code: 0 });
+  } finally {
+    mirror.close();
+  }
+}, { timeout: 300000 });

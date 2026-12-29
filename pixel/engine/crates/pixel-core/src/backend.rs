@@ -115,6 +115,8 @@ pub enum ClipboardRead<'a> {
     },
 }
 
+pub const UNKNOWN_DISPLAY_SCALES: [f32; 2] = [1.0, 2.0];
+
 pub trait Backend: Any + Send {
     fn start(&mut self) -> io::Result<HostInfo>;
     fn waker(&mut self) -> io::Result<Waker>;
@@ -123,6 +125,10 @@ pub trait Backend: Any + Send {
 
     fn poll_metrics(&mut self) -> io::Result<Option<Metrics>> {
         Ok(None)
+    }
+
+    fn display_scales(&mut self) -> Vec<f32> {
+        UNKNOWN_DISPLAY_SCALES.to_vec()
     }
 
     fn pending_present(&self) -> bool {

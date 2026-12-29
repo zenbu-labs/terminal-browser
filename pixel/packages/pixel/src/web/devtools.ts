@@ -1,6 +1,7 @@
+import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
 import type { WebContents } from "electron";
-import type { PointerShape, Surface } from "../react";
+import type { PointerShape } from "../react";
 import type { ColorScheme, DevtoolsDock } from "./types";
 import { cursorShapeFor } from "./cursor";
 import { frameRate } from "./frame-rate";
@@ -15,7 +16,7 @@ export type DevtoolsAction = "close" | "dock-bottom" | "dock-right";
 export class DevtoolsWindow {
   readonly input: PageInput;
   private readonly pageContents: WebContents;
-  private readonly surface: Surface;
+  private readonly surface: SurfaceSink;
   private readonly window: BrowserWindow;
   private readonly onAction: (action: DevtoolsAction) => void;
   private layout: SurfaceLayout;
@@ -38,7 +39,7 @@ export class DevtoolsWindow {
 
   constructor(
     pageContents: WebContents,
-    surface: Surface,
+    surface: SurfaceSink,
     layout: SurfaceLayout,
     dock: DevtoolsDock,
     background: string,

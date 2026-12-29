@@ -153,6 +153,10 @@ fn decode(channel: &Channel, mut stream: Stream) {
         });
         let mut shared = channel.lock();
         shared.position = stream.position();
+        let passed_newer_target = shared.generation != generation && shared.position > shared.target;
+        if passed_newer_target && shared.jump.is_none() {
+            shared.jump = Some(shared.entry);
+        }
         if let Some(buffer) = buffer {
             shared.spare.push(buffer);
         }
@@ -265,7 +269,7 @@ impl Player for H264Player {
     }
 
     fn seek(&mut self, ms: f64, tolerance: Tolerance) {
-        let us = (ms * 1000.0).max(0.0);
+        let us = (ms * 1000.0).round().max(0.0);
         let near = match tolerance {
             Tolerance::Exact => None,
             Tolerance::Within(low, high) => self.movie.nearest_entry(us as u64, (low * 1000.0, high * 1000.0)),
@@ -283,7 +287,7 @@ impl Player for H264Player {
     fn step(&mut self, frames: i64, (low, high): (f64, f64)) {
         self.set_playing(false);
         let current = if self.show_next { self.requested } else { self.shown.unwrap_or(self.requested) };
-        let first = self.movie.frame_at((low * 1000.0).max(0.0) as u64);
+        let first = self.movie.frame_at(crate::us_of(low));
         let last = self.movie.frame_at((high * 1000.0 - 1.0).max(0.0) as u64).max(first);
         let target = (current as i64 + frames).clamp(first as i64, last as i64) as usize;
         self.go(target, self.movie.entry_before(target), self.movie.times_us[target] as f64);

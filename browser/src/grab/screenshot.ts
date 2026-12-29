@@ -77,7 +77,6 @@ async function captureRegion(view: WebViewHandle, region: GrabRegion): Promise<N
   const contents = view.webContents;
   const viewport = await contents.executeJavaScript(HIDE_OVERLAY, true);
   try {
-    // capturePage can return a frame drawn before the overlay was hidden. This waits for a new one.
     const { data } = (await view.cdp("Page.captureScreenshot", { format: "png" })) as { data: string };
     const page = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
     return page.isEmpty() ? null : crop(page, viewport, region);

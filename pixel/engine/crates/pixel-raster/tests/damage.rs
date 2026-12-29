@@ -1,13 +1,14 @@
 use pixel_core::fonts::FontRegistry;
 use pixel_core::scene::{Damage, Frame, Item, Scene, Shift, ViewFrame};
 use pixel_core::surfaces::{Rect, merge_damage};
+use pixel_core::zoom::Zoomed;
 use pixel_core::*;
 use pixel_raster::{Raster, RasterOptions};
 
 const CLEAR: Color = [12, 14, 18, 255];
 
 fn fonts() -> FontRegistry {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -18,6 +19,7 @@ struct Screen {
     tree: Tree,
     fonts: FontRegistry,
     scene: Scene,
+    zoomed: Zoomed,
     drawn: Raster,
     size: (u32, u32),
     frames: usize,
@@ -31,7 +33,7 @@ impl Screen {
     fn new(size: (u32, u32), children: Vec<Desc>) -> Self {
         let mut tree = Tree::new((size.0 as f32, size.1 as f32));
         tree.reconcile(Desc { children, ..Desc::default() });
-        let mut screen = Screen { tree, fonts: fonts(), scene: Scene::default(), drawn: Raster::new(), size, frames: 0, painted: 0, shifts: 0, label: String::new(), layered: false };
+        let mut screen = Screen { tree, fonts: fonts(), scene: Scene::default(), zoomed: Zoomed::default(), drawn: Raster::new(), size, frames: 0, painted: 0, shifts: 0, label: String::new(), layered: false };
         screen.frame();
         screen
     }
@@ -41,6 +43,10 @@ impl Screen {
     }
 
     fn frame(&mut self) -> Option<Vec<Rect>> {
+        self.frame_with(&[])
+    }
+
+    fn frame_with(&mut self, extra: &[Rect]) -> Option<Vec<Rect>> {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
         self.tree.flush_layout(&mut self.fonts, 16.0);
         while self.tree.rows_pending() {
@@ -49,17 +55,18 @@ impl Screen {
         }
         let Recorded { scene, damage: changed, shift } = record_changes(&mut self.tree, &self.fonts, &self.scene, self.frames == 0);
         let size = self.size;
-        let shift = shift.map(|mut shift| {
+        let mut shift = shift.map(|mut shift| {
             shift.over = shift.over.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
             shift
         });
         self.scene = scene;
-        self.shifts += usize::from(shift.is_some());
         self.frames += 1;
-        let parts = changed.map(|changed| {
-            let rects = changed.iter().map(|r| Rect::covering(r.outset(1.0)).clamped(self.size.0, self.size.1)).collect();
-            merge_damage(rects)
-        });
+        let window = PxRect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
+        let whole = changed.is_none();
+        let mut rects: Vec<Rect> = changed.unwrap_or_default().iter().map(|r| Rect::covering(r.outset(1.0))).chain(extra.iter().copied()).collect();
+        self.zoomed.update(&self.scene, window, &mut rects, &mut shift, self.tree.any_zoomed());
+        self.shifts += usize::from(shift.is_some());
+        let parts = (!whole).then(|| merge_damage(rects.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect()));
         let damage = match &parts {
             None => Damage::Whole,
             Some(parts) if parts.is_empty() => Damage::None,
@@ -70,16 +77,19 @@ impl Screen {
         if let Some(drift) = drift(&fresh_scene.root, &self.scene.root) {
             panic!("{}: frame {} kept a stale recording: {drift}", self.label, self.frames);
         }
-        let drawn = render(&mut self.drawn, &self.fonts, &self.scene, self.size, damage, shift, self.layered).to_vec();
+        let shown = self.zoomed.scene().unwrap_or(&self.scene);
+        let mut fresh_zoom = Zoomed::default();
+        fresh_zoom.update(&fresh_scene, window, &mut Vec::new(), &mut None, self.tree.any_zoomed());
+        let drawn = render(&mut self.drawn, &self.fonts, shown, self.size, damage, shift, self.layered).to_vec();
         let mut fresh = Raster::new();
-        let expected = render(&mut fresh, &self.fonts, &fresh_scene, self.size, Damage::Whole, None, false);
+        let expected = render(&mut fresh, &self.fonts, fresh_zoom.scene().unwrap_or(&fresh_scene), self.size, Damage::Whole, None, false);
         let off = |a: &[u8], b: &[u8]| if self.layered { a.iter().zip(b).any(|(p, q)| p.abs_diff(*q) > 2) } else { a != b };
         if drawn.chunks_exact(4).zip(expected.chunks_exact(4)).any(|(a, b)| off(a, b)) {
             let wrong = drawn.chunks_exact(4).zip(expected.chunks_exact(4)).enumerate().filter(|(_, (a, b))| a != b);
             let (count, bounds) = wrong.fold((0, Rect::default()), |(n, b), (i, _)| {
                 (n + 1, b.union(Rect { x: i as u32 % self.size.0, y: i as u32 / self.size.0, w: 1, h: 1 }))
             });
-            explain(&self.scene.root, &drawn, &expected, self.size.0);
+            explain(&shown.root, &drawn, &expected, self.size.0);
             panic!("{}: frame {} drew {count} pixels wrong within {bounds:?}, damage was {parts:?}", self.label, self.frames);
         }
         parts
@@ -110,7 +120,7 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
 
 fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
     let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
-    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false };
+    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
     let mut pixels = shown.canvas.pixels.clone();
@@ -592,7 +602,93 @@ fn editor() -> Desc {
 
 #[test]
 fn random_mutations_draw_the_same_pixels_as_a_full_repaint() {
+    random_mutations(false);
+}
+
+#[test]
+fn random_mutations_around_zoomed_boxes_draw_the_same_pixels_as_a_full_repaint() {
+    random_mutations(true);
+}
+
+fn make_zoomable(desc: &mut Desc, rng: &mut Rng) {
+    if desc.text.is_none() && desc.input.is_none() && rng.chance(45) {
+        desc.style.pinch_zoom = Some(6.0);
+    }
+    for child in &mut desc.children {
+        make_zoomable(child, rng);
+    }
+}
+
+#[test]
+fn content_changing_where_only_the_zoom_brings_it_into_view_is_repainted() {
+    let mut children = vec![boxed(
+        "port",
+        Style { width: px(200.0), height: px(100.0), overflow: Overflow::Hidden, flex_shrink: 0.0, ..Style::default() },
+        vec![boxed(
+            "zoom",
+            Style { width: px(200.0), height: px(200.0), flex_shrink: 0.0, flex_direction: FlexDirection::Column, pinch_zoom: Some(4.0), ..Style::default() },
+            (0..10).map(|i| boxed(&format!("row{i}"), Style { height: px(20.0), flex_shrink: 0.0, background: solid([20 * i as u8, 90, 40, 255]), ..Style::default() }, vec![])).collect(),
+        )],
+    )];
+    let mut screen = Screen::new((300, 200), children.clone());
+    let zoom = screen.id("zoom");
+    screen.tree.zoom_about(zoom, (0.0, 200.0), 2.0);
+    screen.frame();
+    let shown = |screen: &Screen, row: &str| {
+        let zoom = screen.tree.zoom_of(zoom).unwrap();
+        (screen.tree.rect(screen.id(row)).unwrap().y - zoom.y) * zoom.scale
+    };
+    assert!(screen.tree.rect(screen.id("row5")).unwrap().y >= 100.0 && shown(&screen, "row5") < 100.0, "the row is past the edge of the port until the box is zoomed");
+    children[0].children[0].children[5].style.background = solid([250, 10, 10, 255]);
+    screen.tree.reconcile(Desc { children, ..Desc::default() });
+    screen.label = "recolor".into();
+    screen.frame();
+}
+
+#[test]
+fn a_strip_of_a_surface_changing_in_a_zoomed_box_leaves_no_stale_edges() {
+    let surface = 0x5a00_0001;
+    let mut pixels = vec![40u8; 100 * 100 * 4];
+    let stride = 100 * 4;
+    pixel_core::surfaces::write(surface, 100, 100, None, &pixels, stride);
+    let page = Desc { surface: Some(surface), ..boxed("page", Style { width: px(100.0), height: px(100.0), flex_shrink: 0.0, ..Style::default() }, vec![]) };
+    let zoomable = Style { width: px(100.0), height: px(100.0), flex_shrink: 0.0, pinch_zoom: Some(4.0), ..Style::default() };
+    let mut screen = Screen::new((200, 200), vec![boxed("zoom", zoomable, vec![page])]);
+    let zoom = screen.id("zoom");
+    for scale in [4.0, 0.6, 0.7] {
+        screen.tree.zoom_about(zoom, (50.0, 50.0), scale);
+        screen.frame();
+        for (x, shade) in [(47, 250), (52, 5), (50, 200)] {
+            for y in 40..60 {
+                pixels[y * stride + x * 4..][..3].fill(shade);
+            }
+            pixel_core::surfaces::write(surface, 100, 100, None, &pixels, stride);
+            screen.label = format!("column {x} at {:?}", screen.tree.zoom_of(zoom));
+            screen.frame_with(&[Rect { x: x as u32, y: 40, w: 1, h: 20 }]);
+        }
+    }
+    pixel_core::surfaces::remove(surface);
+}
+
+fn zoomable_keys(desc: &Desc, out: &mut Vec<String>) {
+    if desc.style.pinch_zoom.is_some() {
+        out.extend(desc.key.clone());
+    }
+    desc.children.iter().for_each(|child| zoomable_keys(child, out));
+}
+
+fn zoom_or_pan(tree: &mut Tree, boxes: &[NodeId], rng: &mut Rng) -> String {
+    let Some(&id) = boxes.get(rng.below(boxes.len())) else { return "nothing to zoom".into() };
+    let Some(rect) = tree.rect(id).filter(|rect| !rect.is_empty()) else { return "an unplaced box".into() };
+    let at = (rect.x + rng.below(rect.w as usize + 1) as f32, rect.y + rng.below(rect.h as usize + 1) as f32);
+    let factor = [1.03, 1.4, 2.7, 0.9, 0.5, 0.01][rng.below(6)];
+    tree.zoom_about(id, at, factor);
+    format!("zoom {id:?} by {factor} at {at:?} to {:?}", tree.zoom_of(id))
+}
+
+fn random_mutations(zooms: bool) {
     let size = (480, 360);
+    let mut zoomed_frames = 0;
     for seed in std::env::var("DAMAGE_SEED").ok().and_then(|s| s.parse().ok()).map_or(1..=16u64, |s: u64| s..=s) {
         let mut model = Model { rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)), next_key: 0 };
         let mut desc = Desc {
@@ -600,10 +696,23 @@ fn random_mutations_draw_the_same_pixels_as_a_full_repaint() {
             children: std::iter::once(editor()).chain((0..4).map(|_| model.node(0, false))).collect(),
             ..Desc::default()
         };
+        let mut zoom_rng = Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+        if zooms {
+            desc.children.iter_mut().for_each(|child| make_zoomable(child, &mut zoom_rng));
+        }
         let mut screen = Screen::new(size, desc.children.clone());
         let editor = screen.id("editor");
         let mut total = 0u64;
         for step in 0..60 {
+            if zooms && zoom_rng.chance(35) {
+                let mut keys = Vec::new();
+                zoomable_keys(&desc, &mut keys);
+                let boxes: Vec<NodeId> = keys.iter().filter_map(|key| screen.tree.find(key)).collect();
+                let action = zoom_or_pan(&mut screen.tree, &boxes, &mut zoom_rng);
+                screen.label = format!("seed {seed} step {step} ({action})");
+                screen.frame();
+                zoomed_frames += usize::from(screen.tree.any_zoomed());
+            }
             let action = match model.rng.below(10) {
                 0..=3 => {
                     let action = model.mutate(&mut desc);
@@ -664,6 +773,7 @@ fn random_mutations_draw_the_same_pixels_as_a_full_repaint() {
         }
         assert!(total > 0);
     }
+    assert!(!zooms || zoomed_frames > 0 || std::env::var_os("DAMAGE_SEED").is_some(), "nothing was ever zoomed");
 }
 
 fn transcript_row(i: usize, rng: &mut Rng) -> Desc {
@@ -743,15 +853,34 @@ fn scrolling_a_long_list_paints_only_the_rows_that_came_into_view() {
 
 #[test]
 fn random_scrolls_and_changes_in_a_transcript_match_a_full_repaint() {
-    random_transcript(false);
+    random_transcript(false, false);
 }
 
 #[test]
 fn random_scrolls_and_changes_in_a_transcript_look_right_through_a_scroll_layer() {
-    random_transcript(true);
+    random_transcript(true, false);
 }
 
-fn random_transcript(layered: bool) {
+#[test]
+fn random_scrolls_and_changes_in_a_zoomed_transcript_match_a_full_repaint() {
+    random_transcript(false, true);
+}
+
+#[test]
+fn random_scrolls_and_changes_in_a_zoomed_transcript_look_right_through_a_scroll_layer() {
+    random_transcript(true, true);
+}
+
+fn random_transcript(layered: bool, zooms: bool) {
+    let page = |rows: Vec<Desc>, header: f32, list_bg: Option<Paint>| {
+        let mut page = transcript(rows, header, list_bg);
+        if zooms {
+            let list = std::mem::take(&mut page[1]);
+            let around = Style { flex_grow: 1.0, flex_shrink: 1.0, flex_basis: px(0.0), flex_direction: FlexDirection::Column, pinch_zoom: Some(8.0), ..Style::default() };
+            page[1] = boxed("zoom", around, vec![list]);
+        }
+        page
+    };
     let size = (420, 320);
     let seeds = std::env::var("SCROLL_SEED").ok().and_then(|s| s.parse().ok()).map_or(1..=24u64, |s: u64| s..=s);
     let steps = std::env::var("SCROLL_STEPS").ok().and_then(|s| s.parse().ok()).unwrap_or(80);
@@ -766,10 +895,17 @@ fn random_transcript(layered: bool) {
         };
         let mut rows: Vec<Desc> = (0..60).map(|i| transcript_row(i, &mut rng)).collect();
         let mut next_row = rows.len();
-        let mut screen = Screen::new(size, transcript(rows.clone(), header, list_bg.clone()));
+        let mut screen = Screen::new(size, page(rows.clone(), header, list_bg.clone()));
         screen.layered = layered;
         let list = screen.id("list");
+        let mut zoom_rng = Rng(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
         for step in 0..steps {
+            if zooms && zoom_rng.chance(30) {
+                let boxes = [screen.id("zoom")];
+                let action = zoom_or_pan(&mut screen.tree, &boxes, &mut zoom_rng);
+                screen.label = format!("seed {seed} step {step} ({action})");
+                screen.frame();
+            }
             let action = match rng.below(12) {
                 0..=4 => {
                     let delta = [1.0, 2.0, 3.0, 7.0, 33.0, 120.0][rng.below(6)] * if rng.chance(50) { -1.0 } else { 1.0 };
@@ -787,7 +923,7 @@ fn random_transcript(layered: bool) {
                         words.push_str(&rng.words());
                         body.text = Some(words);
                     }
-                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    screen.tree.reconcile(Desc { children: page(rows.clone(), header, list_bg.clone()), ..Desc::default() });
                     format!("stream into row {at}")
                 }
                 6 => {
@@ -796,7 +932,7 @@ fn random_transcript(layered: bool) {
                     if rng.chance(30) && rows.len() > 10 {
                         rows.remove(rng.below(rows.len()));
                     }
-                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    screen.tree.reconcile(Desc { children: page(rows.clone(), header, list_bg.clone()), ..Desc::default() });
                     "add or remove a row".into()
                 }
                 7 => {
@@ -831,7 +967,7 @@ fn random_transcript(layered: bool) {
                     let at = rng.below(rows.len());
                     rows[at].style.background = solid(rng.color());
                     let delta = [2.0, -2.0, 9.0][rng.below(3)];
-                    screen.tree.reconcile(Desc { children: transcript(rows.clone(), header, list_bg.clone()), ..Desc::default() });
+                    screen.tree.reconcile(Desc { children: page(rows.clone(), header, list_bg.clone()), ..Desc::default() });
                     let max = screen.tree.scroll_max(list, Axis::Y);
                     let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
                     state.position = (state.position + delta).clamp(0.0, max);

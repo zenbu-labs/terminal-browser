@@ -68,7 +68,17 @@ pub(crate) trait Presenter: Send {
     fn native_scroll(&self) -> bool {
         false
     }
-    fn swallows(&mut self, _mouse: &Mouse, _extent: Pane, _pixel_mouse: bool) -> bool {
+    fn shown(&mut self, _shown: bool, _extent: Pane, _pixel_mouse: bool) {}
+
+    fn swallows(
+        &mut self,
+        _mouse: &Mouse,
+        _extent: Pane,
+        _pixel_mouse: bool,
+        _previous_pointer: Option<(f32, f32)>,
+        _last_pointer_activity: Option<Instant>,
+        _queued: &mut VecDeque<Event>,
+    ) -> bool {
         false
     }
     fn drain_input(
@@ -132,8 +142,8 @@ impl Presenter for KittyPresenter {
         false
     }
 
-    fn close(&mut self, _term: &mut Terminal) {
-        self.kitty.close();
+    fn close(&mut self, term: &mut Terminal) {
+        term.write_on_leave(&self.kitty.close(term.on_screen()));
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
@@ -144,7 +154,12 @@ impl Presenter for KittyPresenter {
             host_surfaces: false,
         };
         let pixels = self.raster.render(&frame, options);
+        self.kitty.keep_cursor_at(frame.input_start());
+        self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
+        self.kitty.pack_hidden_strips_if_idle();
+        term.write(&self.kitty.take_unwritten())?;
+        term.write(&self.kitty.cursor_for_herdr())?;
         self.relay(term);
         written
     }
@@ -174,6 +189,9 @@ impl Presenter for KittyPresenter {
     }
 
     fn before_frame(&mut self, term: &mut Terminal) -> io::Result<()> {
+        if !term.on_screen() {
+            return Ok(());
+        }
         self.kitty.sync(term);
         self.kitty.tick_highlights()?;
         self.kitty.draw_overlay()
@@ -181,6 +199,8 @@ impl Presenter for KittyPresenter {
 
     fn idle(&mut self, term: &mut Terminal) -> io::Result<()> {
         self.kitty.sync(term);
+        self.raster.release_idle_layer_canvases();
+        self.kitty.pack_hidden_strips_if_idle();
         self.kitty.flatten_if_idle(self.raster.last())
     }
 
@@ -189,7 +209,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due()].into_iter().flatten().min()
+        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due(), self.kitty.pack_hidden_strips_at(), self.raster.layer_canvases_release_at()].into_iter().flatten().min()
     }
 
     fn schedule_present(&mut self, at: Option<Instant>) {
@@ -233,8 +253,20 @@ impl Presenter for KittyPresenter {
         self.kitty.native_active()
     }
 
-    fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
-        self.kitty.native().swallows(mouse, extent, pixel_mouse)
+    fn shown(&mut self, shown: bool, extent: Pane, pixel_mouse: bool) {
+        self.kitty.native().shown(shown, extent, pixel_mouse);
+    }
+
+    fn swallows(
+        &mut self,
+        mouse: &Mouse,
+        extent: Pane,
+        pixel_mouse: bool,
+        previous_pointer: Option<(f32, f32)>,
+        last_pointer_activity: Option<Instant>,
+        queued: &mut VecDeque<Event>,
+    ) -> bool {
+        self.kitty.native().swallows(mouse, extent, pixel_mouse, previous_pointer, last_pointer_activity, queued)
     }
 
     fn drain_input(
@@ -304,11 +336,13 @@ impl Presenter for CellsPresenter {
     }
 
     fn close(&mut self, term: &mut Terminal) {
-        let _ = term.write(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        if term.on_screen() {
+            term.write_on_leave(b"\x1b[0m\x1b[0 q\x1b[H\x1b[2J");
+        }
     }
 
     fn present(&mut self, term: &mut Terminal, frame: Frame<'_>) -> io::Result<usize> {
-        let mut out = Vec::new();
+        let mut out = term.enter_screen();
         pixel_core::profiler::span("cells.encode", || self.cells.present(&frame, &mut out));
         term.write(&out)?;
         Ok(out.len())

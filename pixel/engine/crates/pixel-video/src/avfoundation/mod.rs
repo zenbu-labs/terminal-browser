@@ -10,7 +10,7 @@ use objc2_av_foundation::{
     AVMediaTypeAudio, AVMediaTypeVideo, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput,
     AVPlayerTimeControlStatus, AVURLAsset, AVVideoComposition,
 };
-use objc2_core_foundation::CFString;
+use objc2_core_foundation::{CFRunLoop, CFString, kCFRunLoopDefaultMode};
 use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
@@ -35,6 +35,12 @@ unsafe extern "C" {
     fn CACurrentMediaTime() -> f64;
 }
 
+pub fn poll_video_events() {
+    if MainThreadMarker::new().is_some() {
+        unsafe { CFRunLoop::run_in_mode(kCFRunLoopDefaultMode, 0.0, false) };
+    }
+}
+
 fn engine_thread() -> MainThreadMarker {
     unsafe { MainThreadMarker::new_unchecked() }
 }
@@ -44,7 +50,7 @@ pub(crate) fn file_url(path: &Path) -> Retained<NSURL> {
 }
 
 pub(crate) fn cm_time(ms: f64) -> CMTime {
-    unsafe { CMTime::new((ms * 90.0).round() as i64, 90_000) }
+    unsafe { CMTime::new((ms * 1e6).ceil() as i64, 1_000_000_000) }
 }
 
 pub(crate) fn ms_of(time: CMTime) -> f64 {

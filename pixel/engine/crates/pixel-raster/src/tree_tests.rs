@@ -8,7 +8,7 @@ static FONT_BYTES: &[u8] =
     include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
 fn font() -> pixel_core::fonts::Font {
-    pixel_core::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+    pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(FONT_BYTES).unwrap())
 }
 
 fn tree_of(window: (f32, f32), children: Vec<Desc>) -> Tree {
@@ -904,7 +904,7 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
     let covered = pixel_core::surfaces::Rect { x: 0, y: 0, w: 20, h: 20 };
     assert!(crate::opaque_areas(&scene.root).areas.iter().all(|area| !area.rect.intersects(covered)), "the page is no longer opaque where the fill replaced it");
     let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 40), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
-    let frame = pixel_core::scene::Frame { window: (40, 40), fonts: &[font()], views: &views, divider: None, overlay: &[], relayout: false };
+    let frame = pixel_core::scene::Frame { window: (40, 40), fonts: &[font()], views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let mut raster = crate::Raster::new();
     let shown = raster.render(&frame, crate::RasterOptions::default());
     assert!(!shown.premultiplied);
@@ -1615,4 +1615,34 @@ fn rendering_a_node_leaves_a_scrolled_list_next_to_it_as_it_was() {
     assert_eq!(rendered(&mut tree, id).get_pixel(2, 2).0, [0, 180, 0, 255]);
     let after = painted(&mut tree, (40, 60), None).pixels.clone();
     assert!(before == after, "the screen paints the same list after the capture");
+}
+
+#[test]
+fn layer_canvases_are_let_go_a_while_after_layers_were_last_painted() {
+    let mut list = list_of(300, |_| 20.0, Style::default());
+    list[0].style.height = Dimension::Px(250.0);
+    let mut tree = tree_of((40.0, 100.0), list);
+    let fonts = crate::tests::fonts();
+    let mut raster = crate::Raster::new();
+    let frame = |raster: &mut crate::Raster, tree: &Tree| {
+        let scene = record_scene(tree, &[font()]);
+        let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 100), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
+        let frame = pixel_core::scene::Frame { window: (40, 100), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
+        raster.render(&frame, crate::RasterOptions { scroll_layer: true, direct: true, host_surfaces: false }).layers.len()
+    };
+    frame(&mut raster, &tree);
+    assert_eq!(frame(&mut raster, &tree), 1);
+    assert!(raster.views[0].layer_canvases.is_some());
+    let due = raster.layer_canvases_release_at().expect("held canvases are let go later");
+    raster.release_idle_layer_canvases();
+    assert!(raster.views[0].layer_canvases.is_some(), "not before they have sat unused for a while");
+
+    raster.layers_painted_at = raster.layers_painted_at.map(|at| at - (due - at));
+    raster.release_idle_layer_canvases();
+    assert!(raster.views[0].layer_canvases.is_none());
+    assert_eq!(raster.layer_canvases_release_at(), None, "nothing left to wake up for");
+
+    scroll_list(&mut tree, 300.0);
+    assert_eq!(frame(&mut raster, &tree), 1);
+    assert!(raster.views[0].layer_canvases.is_some(), "painting a layer again makes them again");
 }

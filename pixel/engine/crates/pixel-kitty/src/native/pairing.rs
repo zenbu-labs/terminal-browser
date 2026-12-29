@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use super::hover::{HoverOracle, Verdict};
+use super::hover::{HoverOracle, Point, Verdict};
 use crate::native::{NativeEvent, PHASE_BEGAN};
 
 const PAIR_WINDOW: Duration = Duration::from_millis(250);
@@ -17,6 +17,7 @@ pub(crate) struct NativePairing {
     undecided_since: Option<Instant>,
     unconfirmed: bool,
     trusted: bool,
+    maybe_hidden: bool,
     unreported_moves: u32,
     unreported_since: Option<Instant>,
     last_move: Option<(f32, f32)>,
@@ -30,6 +31,7 @@ pub(crate) struct NativePairing {
     swipes: Vec<usize>,
     zoom: f32,
     unsure_zoom: f32,
+    zoomed_at: Option<Point>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,6 +49,7 @@ impl NativePairing {
             undecided_since: None,
             unconfirmed: false,
             trusted: false,
+            maybe_hidden: false,
             unreported_moves: 0,
             unreported_since: None,
             last_move: None,
@@ -60,6 +63,7 @@ impl NativePairing {
             swipes: Vec::new(),
             zoom: 1.0,
             unsure_zoom: 1.0,
+            zoomed_at: None,
         }
     }
 
@@ -82,12 +86,12 @@ impl NativePairing {
         }
         for event in events {
             match event {
-                NativeEvent::Cursor { point } => {
+                NativeEvent::Cursor { point, at } => {
                     let point = scale_point(point, scale);
                     hover.note_cursor(point, now);
                     if hover.well_inside(point, pane, pad) && self.last_move != Some(point) {
                         self.unreported_moves += 1;
-                        self.unreported_since.get_or_insert(now);
+                        self.unreported_since.get_or_insert(at);
                     }
                     self.last_move = Some(point);
                 }
@@ -101,11 +105,16 @@ impl NativePairing {
                     if let Some(point) = point {
                         hover.note_cursor(scale_point(point, scale), now);
                     }
+                    self.distrust_if_unreported(now);
+                    if !self.trusted || self.maybe_hidden {
+                        continue;
+                    }
                     match hover.verdict(now, pane, pad) {
                         Verdict::Deliver => self.zoom *= 1.0 + magnification,
                         Verdict::Unknown => self.unsure_zoom *= 1.0 + magnification,
-                        Verdict::Discard => {}
+                        Verdict::Discard => continue,
                     }
+                    self.zoomed_at = hover.local_cursor();
                 }
                 NativeEvent::Scroll {
                     delta_x,
@@ -205,9 +214,18 @@ impl NativePairing {
     }
 
     pub fn on_pointer_report(&mut self) {
+        self.on_shown();
+    }
+
+    pub fn on_shown(&mut self) {
         self.trusted = true;
+        self.maybe_hidden = false;
         self.unreported_moves = 0;
         self.unreported_since = None;
+    }
+
+    pub fn on_maybe_hidden(&mut self) {
+        self.maybe_hidden = true;
     }
 
     fn distrust_if_unreported(&mut self, now: Instant) {
@@ -218,15 +236,16 @@ impl NativePairing {
         }
     }
 
-    pub fn take(&mut self) -> (f32, Vec<(f32, f32)>) {
-        (
-            std::mem::replace(&mut self.zoom, 1.0),
-            std::mem::take(&mut self.ready),
-        )
+    pub fn take_scrolls(&mut self) -> Vec<(f32, f32)> {
+        std::mem::take(&mut self.ready)
     }
 
-    pub fn take_unsure_zoom(&mut self) -> f32 {
-        std::mem::replace(&mut self.unsure_zoom, 1.0)
+    pub fn zoomed_at(&self) -> Option<Point> {
+        self.zoomed_at
+    }
+
+    pub fn take_zoom(&mut self) -> (f32, f32) {
+        (std::mem::replace(&mut self.zoom, 1.0), std::mem::replace(&mut self.unsure_zoom, 1.0))
     }
 
     pub fn take_marks(&mut self) -> Vec<(usize, Mark)> {
@@ -371,7 +390,7 @@ mod tests {
         );
         assert!(!hover.calibrated());
         assert!(
-            pairing.take().1.is_empty(),
+            pairing.take_scrolls().is_empty(),
             "held until the terminal confirms the pane"
         );
 
@@ -380,14 +399,14 @@ mod tests {
             "the tick rides the native stream"
         );
         assert_eq!(
-            pairing.take().1,
+            pairing.take_scrolls(),
             vec![(0.0, 3.0), (0.0, 5.0)],
             "the tick releases what was held"
         );
 
         pairing.ingest(vec![scroll(7.0, 0)], 1.0, now, &mut hover, PANE, PAD);
         assert_eq!(
-            pairing.take().1,
+            pairing.take_scrolls(),
             vec![(0.0, 7.0)],
             "and the rest of the gesture follows"
         );
@@ -395,7 +414,7 @@ mod tests {
         let later = now + STREAM_WINDOW * 2;
         pairing.ingest(vec![scroll(9.0, PHASE_BEGAN)], 1.0, later, &mut hover, PANE, PAD);
         assert!(
-            pairing.take().1.is_empty(),
+            pairing.take_scrolls().is_empty(),
             "a later gesture waits for its own tick"
         );
     }
@@ -413,7 +432,7 @@ mod tests {
                 PANE,
                 PAD,
             );
-            assert_eq!(pairing.take().1, vec![(0.0, 3.0)], "flick {flick} waited for the tick");
+            assert_eq!(pairing.take_scrolls(), vec![(0.0, 3.0)], "flick {flick} waited for the tick");
             assert_eq!(pairing.take_marks(), vec![(0, Mark::Unconfirmed)]);
             assert!(pairing.on_wheel_tick(Some((400.0, 300.0)), start, &mut hover));
             assert_eq!(pairing.take_marks(), vec![(0, Mark::Confirmed)], "flick {flick} was not kept");
@@ -434,7 +453,7 @@ mod tests {
             PANE,
             PAD,
         );
-        assert_eq!(pairing.take().1, Vec::<(f32, f32)>::new());
+        assert_eq!(pairing.take_scrolls(), Vec::<(f32, f32)>::new());
     }
 
     #[test]
@@ -451,7 +470,7 @@ mod tests {
             PAD,
         );
         assert!(pairing.on_wheel_tick(Some((400.0, 300.0)), now, &mut hover));
-        pairing.take();
+        pairing.take_scrolls();
 
         pairing.ingest(
             vec![at(2.0, PHASE_BEGAN, (500.0, 500.0))],
@@ -461,7 +480,7 @@ mod tests {
             PANE,
             PAD,
         );
-        assert_eq!(pairing.take().1, vec![(0.0, 2.0)]);
+        assert_eq!(pairing.take_scrolls(), vec![(0.0, 2.0)]);
 
         pairing.ingest(
             vec![at(4.0, PHASE_BEGAN, (1400.0, 900.0))],
@@ -472,7 +491,7 @@ mod tests {
             PAD,
         );
         assert_eq!(
-            pairing.take().1,
+            pairing.take_scrolls(),
             Vec::<(f32, f32)>::new(),
             "moving the pointer away voids the latch"
         );
@@ -486,7 +505,7 @@ mod tests {
         let deltas: Vec<_> = (0..200).map(|_| scroll(10.0, 0)).collect();
         pairing.ingest(deltas, 1.0, now, &mut hover, PANE, PAD);
         pairing.on_wheel_tick(Some((400.0, 300.0)), now, &mut hover);
-        let total: f32 = pairing.take().1.iter().map(|(_, dy)| dy).sum();
+        let total: f32 = pairing.take_scrolls().iter().map(|(_, dy)| dy).sum();
         assert!(total <= HOLD_LIMIT, "flushed {total}px in one go");
     }
 
@@ -515,7 +534,7 @@ mod tests {
             PAD,
         );
         assert_eq!(
-            pairing.take().1,
+            pairing.take_scrolls(),
             Vec::<(f32, f32)>::new(),
             "absence was latched"
         );
@@ -550,6 +569,7 @@ mod tests {
     #[test]
     fn zoom_accumulates_multiplicatively_and_scale_applies_to_deltas() {
         let (mut pairing, mut hover, now) = located();
+        pairing.on_pointer_report();
         pairing.ingest(
             vec![
                 NativeEvent::Zoom {
@@ -569,10 +589,9 @@ mod tests {
             PAD,
         );
         pairing.on_wheel_tick(Some((400.0, 300.0)), now, &mut hover);
-        let (zoom, scrolls) = pairing.take();
-        assert_eq!(zoom, 2.25);
-        assert_eq!(scrolls, vec![(0.0, 4.0)]);
-        assert_eq!(pairing.take().0, 1.0);
+        assert_eq!(pairing.take_zoom().0, 2.25);
+        assert_eq!(pairing.take_scrolls(), vec![(0.0, 4.0)]);
+        assert_eq!(pairing.take_zoom().0, 1.0);
     }
 
     const FRAME: Duration = Duration::from_millis(8);
@@ -637,7 +656,7 @@ mod tests {
         }
 
         fn collect(&mut self, now: Instant) {
-            let steps = self.pairing.take().1;
+            let steps = self.pairing.take_scrolls();
             let mut apply = |steps: &[(f32, f32)], delivered: &mut f32| {
                 let moved: f32 = steps.iter().map(|(_, dy)| dy).sum();
                 if moved != 0.0 {
@@ -967,7 +986,7 @@ mod tests {
             PANE,
             PAD,
         );
-        let steps = hidden.pairing.take().1;
+        let steps = hidden.pairing.take_scrolls();
         let marks = hidden.pairing.take_marks();
         assert_eq!(steps.len(), 3);
         assert_eq!(marks, vec![(0, Mark::Unconfirmed), (2, Mark::Rejected), (2, Mark::Unconfirmed)]);
@@ -1077,8 +1096,8 @@ mod tests {
         assert_eq!(hidden.delivered, 0.0, "a short gesture is no longer kept on stale trust");
     }
 
-    fn cursor(point: (f32, f32)) -> NativeEvent {
-        NativeEvent::Cursor { point }
+    fn cursor(point: (f32, f32), at: Instant) -> NativeEvent {
+        NativeEvent::Cursor { point, at }
     }
 
     #[test]
@@ -1086,7 +1105,7 @@ mod tests {
         let start = Instant::now();
         let mut hidden = Instance::pointed_at(LEFT, start);
         for (i, x) in [500.0, 520.0, 540.0].into_iter().enumerate() {
-            hidden.feed(cursor((x, 500.0)), start + FRAME * i as u32);
+            hidden.feed(cursor((x, 500.0), start + FRAME * i as u32), start + FRAME * i as u32);
         }
         hidden.settle(start + FRAME * 2 + REPORT_GRACE + Duration::from_millis(1));
         assert!(!hidden.pairing.trusted);
@@ -1104,7 +1123,7 @@ mod tests {
         let mut now = start;
         for i in 0..40 {
             visible.pairing.on_pointer_report();
-            visible.feed(cursor((300.0 + i as f32 * 10.0, 500.0)), now);
+            visible.feed(cursor((300.0 + i as f32 * 10.0, 500.0), now), now);
             now += FRAME;
         }
         visible.settle(now + REPORT_GRACE * 2);
@@ -1118,7 +1137,7 @@ mod tests {
         busy.feed(at(6.0, PHASE_BEGAN, (500.0, 500.0)), start);
         let read = start + Duration::from_millis(100);
         busy.pairing.ingest(
-            (0..6).map(|i| cursor((300.0 + i as f32 * 10.0, 500.0))).collect(),
+            (0..6).map(|i| cursor((300.0 + i as f32 * 10.0, 500.0), read)).collect(),
             1.0,
             read,
             &mut busy.hover,
@@ -1141,7 +1160,7 @@ mod tests {
         let edge = LEFT.1 + PAD.1 / 2.0;
         let points = [(50.0, 500.0), (1400.0, 500.0), (500.0, edge), (520.0, edge), (540.0, edge)];
         for (i, point) in points.into_iter().enumerate() {
-            pane.feed(cursor(point), start + FRAME * i as u32);
+            pane.feed(cursor(point, start + FRAME * i as u32), start + FRAME * i as u32);
         }
         pane.settle(start + Duration::from_secs(1));
         assert!(pane.pairing.trusted);
@@ -1320,9 +1339,9 @@ mod tests {
             pairing.ingest(vec![scroll(30.0, 0)], 1.0, now, &mut hover, PANE, PAD);
         }
         assert!(now - start > REPORT_GRACE && now - start < PAIR_WINDOW);
-        assert!(pairing.take().1.is_empty());
+        assert!(pairing.take_scrolls().is_empty());
         assert!(pairing.on_wheel_tick(None, now, &mut hover));
-        let released: f32 = pairing.take().1.iter().map(|(_, dy)| dy).sum();
+        let released: f32 = pairing.take_scrolls().iter().map(|(_, dy)| dy).sum();
         assert_eq!(released, 300.0);
     }
 

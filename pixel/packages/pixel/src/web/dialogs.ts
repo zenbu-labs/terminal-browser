@@ -1,3 +1,5 @@
+import { unansweredDialog } from "./policy";
+export { unansweredDialog };
 import fs from "node:fs";
 import path from "node:path";
 
@@ -26,10 +28,6 @@ export type DialogHandler = (request: DialogRequest) => Promise<DialogAnswer>;
 export type DialogQuestion = Pick<DialogRequest, "type" | "message" | "defaultText" | "origin"> & {
   reload?: boolean;
 };
-
-export function unansweredDialog(request: Pick<DialogRequest, "type">): DialogAnswer {
-  return { accepted: request.type === "beforeunload" };
-}
 
 const PROMPT_CHANNEL = "pixel:prompt";
 

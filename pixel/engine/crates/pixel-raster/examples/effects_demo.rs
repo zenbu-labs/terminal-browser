@@ -175,7 +175,7 @@ fn scene(t: f32) -> Desc {
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "effects.mp4".into());
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     let mut fonts = pixel_core::fonts::FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -194,7 +194,7 @@ fn main() {
         tree.flush_layout(&mut fonts, 16.0);
         let scene = record_scene(&tree, &fonts);
         let views = [ViewFrame { view: 0, origin_x: 0, size: (W, H), clear: PAGE, scene: &scene, damage: Damage::Whole, shift: None }];
-        let pixels = raster.render(&Frame { window: (W, H), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false }, RasterOptions::default());
+        let pixels = raster.render(&Frame { window: (W, H), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None }, RasterOptions::default());
         stdin.write_all(&pixels.canvas.pixels).unwrap();
     }
     drop(ffmpeg.stdin.take());

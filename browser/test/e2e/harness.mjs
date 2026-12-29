@@ -19,7 +19,7 @@ function agentBrowser() {
 
 export const AGENT = agentBrowser();
 
-const HOST_TERMINAL = /^(GHOSTTY_|TERMINAL_LAYOUT_|TMUX|KITTY_|ITERM_|WEZTERM_|REX_|CMUX_|HERDR_|THURM_|SUPACODE_|VSCODE_|ZENBU|PIXEL_|TODE_|TERMINAL_BROWSER_)/;
+const HOST_TERMINAL = /^(GHOSTTY_|TERMINAL_LAYOUT_|TMUX|KITTY_|ITERM_|WEZTERM_|REX_|CMUX_|HERDR_|HC_|THURM_|SUPACODE_|VSCODE_|ZENBU|PIXEL_|TODE_|TERMINAL_BROWSER_)/;
 
 export function page(name) {
   return path.join(PAGES, name);
@@ -128,6 +128,15 @@ export function alive(pid) {
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function whilePaused(pid, act) {
+  process.kill(pid, "SIGSTOP");
+  try {
+    await act();
+  } finally {
+    process.kill(pid, "SIGCONT");
   }
 }
 

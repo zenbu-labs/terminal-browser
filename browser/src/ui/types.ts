@@ -55,16 +55,15 @@ export interface PaletteView {
 
 export interface NewTabResult {
   text: string;
-  detail: string | null;
-  meta: string | null;
   favicon: string | null;
-  icon: "search" | "globe" | "file" | "history";
+  icon: "search" | "file" | "history" | null;
 }
 
 export interface NewTabView {
   results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  earlyKeys: number;
   browsing: boolean;
   query: string;
   empty: string | null;
@@ -113,7 +112,7 @@ export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
-  items: PageMenuItem[];
+  groups: PageMenuItem[][];
 }
 
 import type { SettingGroup } from "shared";
@@ -233,6 +232,8 @@ export interface ChromeLayout {
   width: number;
   height: number;
   toolbarHeight: number;
+  toolbarRow: number;
+  tabRow: boolean;
   recordBarHeight: number;
   contentHeight: number;
   page: { x: number; y: number; width: number; height: number };
@@ -255,6 +256,8 @@ export interface TabView {
   ref: RefObject<WebViewHandle | null>;
   page: Page | null;
   active: boolean;
+  agentControlled: boolean;
+  rect: ChromeLayout["page"];
   partition: string | null;
   proxy: string | null;
   preload: string | null;

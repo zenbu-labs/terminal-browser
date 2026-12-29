@@ -1,7 +1,10 @@
 import path from "node:path";
 
-import { electronDisplays } from "./scale";
-import { memoryPartition, persistentPartition } from "./web/browser-session";
+import { installedBinding } from "./react/binding";
+import { decideOpenWindow, memoryPartition, persistentPartition, unansweredDialog } from "./web/policy";
+import { browserHost } from "./web/provider";
+import type { Page as ViewHost } from "./web/page";
+import { createPage as createHost, zoomPagesByHost, type Options } from "./web/client";
 import type {
   DownloadProgress,
   PermissionCheck,
@@ -9,13 +12,10 @@ import type {
   PermissionRequest,
   ProxySetting,
 } from "./web/browser-session";
-import { unansweredDialog } from "./web/dialogs";
 import type { DialogAnswer, DialogRequest } from "./web/dialogs";
-import { PageHost, decideOpenWindow } from "./web/host";
 import type { BrowserWindowOptions, OpenWindowPolicy } from "./web/host";
 import { deviceSize } from "./web/types";
 import type { ScreenSize, SurfaceLayout, WebViewState } from "./web/types";
-import { zoomHosts } from "./web/zoom";
 import type { ZoomDirection } from "./web/zoom";
 
 export interface PageHandlers {
@@ -25,6 +25,7 @@ export interface PageHandlers {
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
+  onMessage?(channel: string, data: unknown): void;
 }
 
 interface PageSource {
@@ -66,10 +67,11 @@ export interface PageHandle {
 
 export function createPageHost(
   layout: SurfaceLayout,
-  source: PageSource & { background: string; zoomFactor: number },
-): PageHost {
+  source: PageSource & PageHandlers & { background: string; zoomFactor: number },
+  hooks: Options = { theme: null },
+): ViewHost {
   const passthrough = source.browserWindowOptions ?? {};
-  return new PageHost(layout, {
+  return createHost(layout, {
     url: source.src,
     background: source.background,
     clipboardRead: !!source.clipboardRead,
@@ -85,11 +87,11 @@ export function createPageHost(
         ...(source.preload ? { preload: path.resolve(source.preload) } : {}),
       },
     },
-  });
+  }, { ...hooks, openWindow: source.onOpenWindow });
 }
 
 export function connectHandlers(
-  host: PageHost,
+  host: ViewHost,
   handlers: () => PageHandlers,
   onState?: (state: WebViewState) => void,
 ) {
@@ -103,15 +105,16 @@ export function connectHandlers(
     request: (request) => handlers().onPermissionRequest?.(request) ?? Promise.resolve(false),
     check: (check) => handlers().onPermissionCheck?.(check) ?? false,
   };
+  host.onMessage = (channel, data) => handlers().onMessage?.(channel, data);
   host.onDialog = (request) => handlers().onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
 }
 
 export class Page implements PageHandle {
-  readonly host: PageHost;
+  readonly host: ViewHost;
   readonly scale: number;
 
   constructor(private readonly options: PageOptions) {
-    this.scale = options.scale ?? electronDisplays.cursorScale();
+    this.scale = options.scale ?? installedBinding()?.displayScale?.() ?? 1;
     this.host = createPageHost(this.layout(), {
       ...options,
       background: options.background ?? "#ffffff",
@@ -127,6 +130,7 @@ export class Page implements PageHandle {
 
   leaveView() {
     if (this.host.closed) return;
+    this.host.onEngine = null;
     this.host.onCursorChange = null;
     this.host.onPopupChange = null;
     this.host.onDevtoolsChange = null;
@@ -141,6 +145,7 @@ export class Page implements PageHandle {
   }
 
   get webContents() {
+    if (!browserHost || !(this.host instanceof browserHost.PageHost)) throw new Error("WebContents is only accessible in the browser host");
     return this.host.webContents;
   }
 
@@ -200,5 +205,5 @@ export function createPage(options: PageOptions): Page {
 
 /** Zooms pages by a ratio, once per site, because Chromium shares a site's zoom between its pages. */
 export function zoomPages(pages: Iterable<Page>, ratio: number) {
-  zoomHosts([...pages].map((page) => page.host), ratio);
+  zoomPagesByHost([...pages].map((page) => page.host), ratio);
 }

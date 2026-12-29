@@ -146,6 +146,7 @@ fn own_reach(item: &Item) -> PxRect {
 
 fn extent(item: &Item) -> PxRect {
     let inner = item.children.iter().map(|c| c.extent).fold(reach(&item.inner).union(reach(&item.after)), PxRect::union);
+    let inner = if item.zoom.is_some() { item.bounds } else { inner };
     let own = reach(&item.ops).union(if item.clips { inner.intersect(item.bounds) } else { inner });
     if item.backdrop.is_empty() { own } else { own.union(item.bounds) }
 }
@@ -300,7 +301,8 @@ impl Recorder<'_> {
         let mut item = Item {
             node: id.to_bits(),
             bounds: rect,
-            clips: node.clips(),
+            clips: node.clips(tree.cells()),
+            zoom: node.zoomed(),
             opaque: node.style.opaque,
             radius: node.style.corner_radius,
             fills: fills(tree, id),
@@ -316,7 +318,7 @@ impl Recorder<'_> {
         }
         if let Some(shape) = &node.shape {
             if node.visible.w > 0.0 && node.visible.h > 0.0 {
-                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone() }));
+                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone(), zoom: 1.0 }));
             }
             return Some((item, enclosing));
         }
@@ -355,7 +357,7 @@ impl Recorder<'_> {
         }
         if let Some(surface) = node.surface {
             let empty = node.children.is_empty() && crate::surfaces::with(surface, |_| ()).is_none();
-            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty }));
+            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty, opaque: node.style.opaque }));
         }
         let animating = node.surface.is_some_and(|surface| crate::surfaces::with(surface, |_| ()).is_some());
         if let Some(image) = node.image.as_ref().filter(|_| !animating) {
@@ -375,6 +377,7 @@ impl Recorder<'_> {
                 px: node.resolved.px,
                 color: node.resolved.color,
                 glyph: image.glyph.clone(),
+                zoomed: false,
             }));
         }
         if let Some(index) = enclosing
@@ -407,11 +410,11 @@ impl Recorder<'_> {
         let Some(text) = &node.text else { return };
         let rect = node.abs;
         let visible = node.visible;
-        let clips_children = node.clips();
+        let clips_children = node.clips(tree.cells());
         let px = node.resolved.px;
         let font_index = node.resolved.font.min(fonts.len() - 1);
         let font = &fonts[font_index];
-        let Some(line_metrics) = font.horizontal_line_metrics(px) else { return };
+        let line_metrics = font.horizontal_line_metrics(px);
         let color = match (hovered, node.style.hover_color) {
             (true, Some(c)) => c,
             _ => node.resolved.color,
@@ -502,6 +505,7 @@ impl Recorder<'_> {
                 font: font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent,
@@ -654,7 +658,7 @@ impl<'a> TextRuns<'a> {
         let text = node.text.as_deref()?;
         let font_index = node.resolved.font.min(fonts.len().checked_sub(1)?);
         let px = node.resolved.px;
-        let ascent = fonts[font_index].horizontal_line_metrics(px)?.ascent;
+        let ascent = fonts[font_index].horizontal_line_metrics(px).ascent;
         let marks = node.marks();
         let room = tree
             .taffy
@@ -696,6 +700,7 @@ impl<'a> TextRuns<'a> {
                 font: self.font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent: self.ascent,
@@ -945,7 +950,8 @@ fn selection_rects(
         if top > visible.y + visible.h {
             break;
         }
-        let overlaps = selection.start <= line.end && selection.end > line.start;
+        let begins_below = lines.get(i + 1).is_some_and(|next| next.start == selection.start);
+        let overlaps = !begins_below && selection.start <= line.end && selection.end > line.start;
         if overlaps && top + line_h >= visible.y {
             let from = selection.start.max(line.start);
             let to = selection.end.min(line.end);
@@ -965,6 +971,25 @@ mod tests {
 
     const RED: Color = [255, 0, 0, 255];
     const FALLBACK: Color = [9, 9, 9, 255];
+    static FONT_BYTES: &[u8] =
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+
+    fn font()-> crate::fonts::Font {
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
+    }
+
+    #[test]
+    fn a_selection_that_starts_a_wrapped_line_leaves_the_line_above_alone() {
+        let everywhere = PxRect { x: 0.0, y: 0.0, w: 500.0, h: 500.0 };
+        let tops = |text: &str, lines: &[Range<usize>], selection: Range<usize>| {
+            let mut out = Vec::new();
+            selection_rects(&mut out, text, lines, &selection, (0.0, 0.0), &font(), 10.0, 20.0, everywhere, RED, &[]);
+            out.iter().map(|op| if let Op::Selection { rect, .. } = op { rect.y } else { f32::NAN }).collect::<Vec<_>>()
+        };
+        assert_eq!(tops("hello world", &[0..6, 6..11], 6..9), [20.0]);
+        assert_eq!(tops("hello world", &[0..6, 6..11], 4..9), [0.0, 20.0]);
+        assert_eq!(tops("hello\nworld", &[0..5, 6..11], 5..8), [0.0, 20.0], "the line break itself is selected");
+    }
 
     fn span(start: usize, end: usize) -> TextSpan {
         TextSpan { start, end, color: RED, ..TextSpan::default() }

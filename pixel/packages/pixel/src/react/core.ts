@@ -18,6 +18,7 @@ import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream, TrackpadHelper } from "./native";
 import { Surface, surfaceId } from "./surface";
+import { installedBinding } from "./binding";
 import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
@@ -133,7 +134,7 @@ export type { Shader, ShaderParam, ShaderParamType, ShaderUse } from "./shader";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
-export { videoInfo, videoStill } from "./video-files";
+export { videoFrameTimes, videoInfo, videoStill } from "./video-files";
 export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
 export type { VideoStats } from "./video-host";
 export type {
@@ -344,6 +345,7 @@ interface EngineEventJson {
   cellWidth?: number;
   cellHeight?: number;
   basePx?: number;
+  displayScale?: number;
   colors?: TerminalColors;
   message?: string;
   error?: string | null;
@@ -527,6 +529,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   if (devtoolsEnabled) platform.installConsoleCapture();
 
   const videos = new Map<number, Playback>();
+  let videoTimer: ReturnType<typeof setInterval> | undefined;
   let nextVideoId = 1;
   let nextSurfaceId = 1;
 
@@ -767,6 +770,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           info.cellWidth = event.cellWidth!;
           info.cellHeight = event.cellHeight!;
           info.basePx = size.basePx;
+          info.displayScale = event.displayScale!;
           options.onResize?.(size);
         } else if (devtoolsBridge() === bridge) {
           devtoolsStore.update((s) => ({ ...s, ...size }));
@@ -1006,11 +1010,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       return bridge.engine.framesPresented?.() ?? 0;
     },
     stop() {
+      bridge.engine.stop();
       reconciler.flushSyncFromReconciler(() => {
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
-      bridge.engine.stop();
+      clearInterval(videoTimer);
       stopRequeryingWhenShown();
       stopForwardingResize();
       stopRestoringOnExit();
@@ -1134,9 +1139,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   registerVideoHost(engineRoot, {
     open(path, receive) {
       const id = nextVideoId++;
-      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
-        videos.delete(id),
-      );
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () => {
+        videos.delete(id);
+        if (!videos.size) clearInterval(videoTimer);
+      });
+      const poll = installedBinding()?.pollVideoEvents;
+      if (!videos.size && poll && !process.versions.electron) videoTimer = setInterval(poll, 16).unref();
       videos.set(id, playback);
       playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
       return playback;

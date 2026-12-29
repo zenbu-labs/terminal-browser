@@ -4,7 +4,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 
-import { app } from "@zenbu-labs/pixel/electron";
+
 import { createRoot, WebView } from "@zenbu-labs/pixel";
 import type { Root } from "@zenbu-labs/pixel";
 
@@ -74,7 +74,7 @@ function scheduleIdleExit() {
 async function shutdown() {
   for (const window of windows.values()) window.root.stop();
   await stopAllWorkspaces();
-  setTimeout(() => app.exit(0), 100);
+  setTimeout(() => process.exit(0), 100);
 }
 
 function configFile(kind: string) {
@@ -226,7 +226,7 @@ function daemonAlreadyRunning(): Promise<boolean> {
 
 async function main() {
   fs.mkdirSync(STATE_DIR, { recursive: true });
-  if (await daemonAlreadyRunning()) return app.exit(0);
+  if (await daemonAlreadyRunning()) return process.exit(0);
   const page = http.createServer((req, res) => {
     handlePage(req, res).catch((error: unknown) => {
       log(`page request ${req.url} failed: ${String(error)}`);
@@ -289,16 +289,16 @@ async function main() {
   });
   server.on("error", (error) => {
     log(`daemon socket error: ${error.message}`);
-    app.exit(1);
+    process.exit(1);
   });
   server.listen(SOCKET);
   scheduleIdleExit();
   log(`page server on ${pageOrigin}`);
 }
 
-app.on("window-all-closed", () => {});
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void shutdown());
 void main().catch((error: unknown) => {
   log(`daemon failed: ${String(error)}`);
-  app.exit(1);
+  process.exit(1);
 });

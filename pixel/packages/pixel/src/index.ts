@@ -1,4 +1,5 @@
 /// <reference path="../electron/electron.d.ts" preserve="true" />
+export { displayHz } from "./scale";
 export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
@@ -35,8 +36,8 @@ export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
 export type { ZoomDirection } from "./web/zoom";
 export type { TerminalTheme } from "./web/session";
-export { QUIT_URL, defaultOpenWindow } from "./web/host";
-export { clearFavicons } from "./web/favicon";
+export { QUIT_URL, defaultOpenWindow } from "./web/policy";
+export { clearFavicons } from "./web/client";
 
 export {
   Box,
@@ -63,6 +64,7 @@ export {
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoFrameTimes,
   videoInfo,
   videoStill,
   captureFilmstrip,

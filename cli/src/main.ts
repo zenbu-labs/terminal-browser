@@ -13,6 +13,7 @@ import {
   ensureDataDir,
   socketTerminal,
   terminalSocket,
+  splitLineAnchor,
 } from "shared";
 import {
   callerTty,
@@ -26,7 +27,7 @@ import { actionCommand } from "./action";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
-import { ensureSetup, setupCommand } from "./setup";
+import { checkBrowser, ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
 import type { Browser } from "./instances";
@@ -112,15 +113,12 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   let electron: string;
   try {
     electron = electronBinary();
+    checkBrowser(electron);
   } catch (error) {
     fail((error as Error).message);
   }
   const main = path.join(browserDir, "dist", "main.js");
-  for (const required of [electron, main]) {
-    if (!fs.existsSync(required)) {
-      fail(`missing ${required} — build the browser first (pnpm --filter terminal-browser build)`);
-    }
-  }
+  if (!fs.existsSync(main)) fail(`missing ${main} — build the browser first (pnpm --filter terminal-browser build)`);
   if (process.platform === "linux") {
     let sandboxError = linuxSandboxError(electron);
     if (sandboxError) {
@@ -562,7 +560,9 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
 }
 
 function localFileOrUrl(arg: string): string {
-  return fs.existsSync(arg) ? path.resolve(arg) : arg;
+  if (fs.existsSync(arg)) return path.resolve(arg);
+  const { file, anchor } = splitLineAnchor(arg);
+  return fs.existsSync(file) ? `${path.resolve(file)}${anchor}` : arg;
 }
 
 async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {

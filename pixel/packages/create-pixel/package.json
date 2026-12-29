@@ -17,6 +17,7 @@
     "template/package.json",
     "template/tsconfig.json",
     "template/gitignore",
+    "template/bundle.sh",
     "template/src"
   ],
   "dependencies": {

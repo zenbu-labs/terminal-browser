@@ -21,11 +21,11 @@ permissions:
 
 jobs:
   scope:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         if: github.event_name == 'pull_request'
         with:
           fetch-depth: 0
@@ -48,9 +48,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             platform: macOS
-          - os: ubuntu-24.04
+          - os: blacksmith-4vcpu-ubuntu-2404
             platform: Linux
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -92,7 +92,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
         if: runner.os == 'Linux'
 
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg
@@ -150,7 +150,7 @@ jobs:
   clear:
     needs: scope
     if: needs.scope.outputs.run == 'false' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       pull-requests: write
     steps:
@@ -164,14 +164,14 @@ jobs:
   publish:
     needs: [scope, perf]
     if: ${{ !cancelled() && needs.scope.outputs.run == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     permissions:
       contents: write
       pull-requests: write
     env:
       SAME: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.same) || contains(github.event.pull_request.labels.*.name, 'perf:aa') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
 
@@ -199,7 +199,7 @@ jobs:
             [ -f "$dir/run.json" ] || continue
             extra=""
             if [ "$SAME" = true ] && [ -f "$dir/succeeded" ]; then extra="--write-calibration ../calibration-$platform.json"; fi
-            node pixel/bench/run.mjs --report-only --out "$dir" --calibration "../perf-data/calibration/$platform" $extra > /dev/null || true
+            node pixel/bench/run.mjs --report-only --out "$dir" --calibration "../perf-data/calibration/blacksmith-$platform" $extra > /dev/null || true
           done
           node pixel/bench/run.mjs --out out/perf --combine macOS=artifacts/perf-macOS --combine Linux=artifacts/perf-Linux
 
@@ -234,7 +234,7 @@ jobs:
               mkdir -p "results/$platform" && cp "$dir/results.json" "results/$platform/$stamp.json"
             fi
             if [ -f "../calibration-$platform.json" ]; then
-              mkdir -p "calibration/$platform" && cp "../calibration-$platform.json" "calibration/$platform/$stamp.json"
+              mkdir -p "calibration/blacksmith-$platform" && cp "../calibration-$platform.json" "calibration/blacksmith-$platform/$stamp.json"
             fi
           done
           git add -A

@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { Box, Text } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
@@ -21,7 +22,8 @@ export function PageContextMenu({
   const charW = rem * 0.82 * 0.6;
   const shortcutW = rem * 0.72 * 0.6;
   const maxWidth = layout.width - 6;
-  const itemsWidth = view.items.reduce((widest, item) => {
+  const items = view.groups.flat();
+  const itemsWidth = items.reduce((widest, item) => {
     let row = rem * 1.8 + menuPad * 2 + item.label.length * charW;
     if (item.shortcut) row += rem * 1 + item.shortcut.length * shortcutW;
     return Math.max(widest, row);
@@ -30,7 +32,16 @@ export function PageContextMenu({
   const zoomHint = view.zoom && zoomHintWidth <= maxWidth ? view.zoom.shortcut : "";
   const width = Math.round(Math.min(maxWidth, Math.max(itemsWidth, zoomHint ? zoomHintWidth : 0)));
   const dividerH = menuPad * 2 + 1;
-  const height = view.items.length * rowH + menuPad * 2 + (view.zoom === undefined ? 0 : rowH + dividerH);
+  const contentHeight =
+    items.length * rowH +
+    menuPad * 2 +
+    2 +
+    (view.groups.length - 1) * dividerH +
+    (view.zoom === undefined ? 0 : rowH + dividerH);
+  const height = Math.min(contentHeight, layout.height - 6);
+  const divider = (
+    <Box style={{ height: 1, margin: { top: menuPad, bottom: menuPad }, background: theme.hairline, flexShrink: 0 }} />
+  );
   const x = Math.max(2, Math.min(view.x, layout.width - width - 4));
   const y = Math.max(2, Math.min(view.y, layout.height - height - 4));
   return (
@@ -49,19 +60,25 @@ export function PageContextMenu({
           position: "absolute",
           inset: { top: y, left: x },
           width,
+          height,
           flexDirection: "column",
           padding: menuPad,
           background: theme.overlay,
           border: { width: 1, color: theme.fieldBorder },
-          overflow: "hidden",
+          overflow: contentHeight > height ? "scroll" : "hidden",
         }}
       >
-        {view.items.map((item) => (
-          <MenuRow key={item.id} item={item} rowH={rowH} rem={rem} theme={theme} actions={actions} />
+        {view.groups.map((group, i) => (
+          <Fragment key={group[0].id}>
+            {i > 0 && divider}
+            {group.map((item) => (
+              <MenuRow key={item.id} item={item} rowH={rowH} rem={rem} theme={theme} actions={actions} />
+            ))}
+          </Fragment>
         ))}
         {view.zoom !== undefined && (
           <>
-            <Box style={{ height: 1, margin: { top: menuPad, bottom: menuPad }, background: theme.hairline, flexShrink: 0 }} />
+            {divider}
             <ZoomRow
               percent={view.zoom.percent}
               shortcut={zoomHint}

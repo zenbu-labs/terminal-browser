@@ -1,0 +1,38 @@
+<!doctype html>
+<title>loading</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 20px sans-serif; }
+  body { display: grid; grid-template: repeat(4, 1fr) / 1fr 1fr; }
+  body > :not(script) { box-sizing: border-box; display: block; width: 100%; height: 100%; min-height: 0; border: 0; margin: 0; }
+  a img { width: 100%; height: 100%; }
+  #words { font-size: 40px; }
+  #blank { background: #ff00ff; }
+  input { background: #ddffdd; font: inherit; }
+</style>
+<img id="plain" src="/orange.png">
+<a href="/linked.html"><img src="/orange.png"></a>
+<canvas id="canvas" width="50" height="20"></canvas>
+<iframe id="other-site"></iframe>
+<p id="words">pineapple</p>
+<input value="editable">
+<div id="blank"></div>
+<a href="/linked.html">plain link</a>
+<script>
+  document.querySelector("#other-site").src = `http://localhost:${location.port}/frame.html`;
+  const canvas = document.querySelector("canvas").getContext("2d");
+  canvas.fillStyle = "#0088ff";
+  canvas.fillRect(0, 0, 50, 20);
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `typed:${input.value}`));
+  document.addEventListener("paste", async (event) => {
+    const [file] = event.clipboardData.files;
+    if (!file) return;
+    event.preventDefault();
+    const image = await createImageBitmap(file);
+    const probe = new OffscreenCanvas(1, 1).getContext("2d", { colorSpace: "srgb" });
+    probe.drawImage(image, 0, 0);
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    document.title = `pasted:${file.type} ${image.width}x${image.height} ${r},${g},${b}`;
+  });
+  addEventListener("load", () => (document.title = "context menu"));
+</script>

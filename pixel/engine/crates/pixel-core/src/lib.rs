@@ -5,7 +5,9 @@ pub mod clipboard_image;
 mod desc;
 mod engine;
 pub mod fonts;
-pub mod kerning;
+mod kerning;
+mod coverage;
+pub mod face;
 pub mod image_cache;
 mod input;
 pub mod logging;
@@ -26,6 +28,7 @@ mod text_input;
 pub(crate) mod throttle;
 mod tree;
 mod wrap;
+pub mod zoom;
 
 pub use text_metrics::{FontMetrics, TextMetrics, measure_text};
 pub use device::{ColorDepth, Device, Pointer};
@@ -63,4 +66,3 @@ pub use tree::{
 };
 pub use wrap::{WRAP_SLACK, line_of_offset, wrap_lines};
 
-pub use fontdue;

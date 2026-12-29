@@ -29,6 +29,7 @@ rustix = { workspace = true }
 libc = { workspace = true }
 
 [build-dependencies]
+cc = "1"
 napi-build = "2"
 
 [lints]
