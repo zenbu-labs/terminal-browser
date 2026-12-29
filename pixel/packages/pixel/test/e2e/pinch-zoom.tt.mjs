@@ -8,6 +8,7 @@ import { Screen, screenSocketPath } from "./screen.mjs";
 import { start } from "./terminals.mjs";
 
 const APP = path.resolve(import.meta.dirname, "pinch-zoom");
+const ROW_COLOR = "#24283b";
 const POINTER_STEPS = 12;
 const POINTER_STEP_MS = 16;
 const GHOSTTY = { env: { TERM_PROGRAM: "ghostty", TERM_PROGRAM_VERSION: "1.3.0" } };
@@ -81,7 +82,7 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
       }
     };
 
-    const resting = await look();
+    const resting = await settled("both lists to be drawn", (seen) => seen.left.includes(ROW_COLOR) && seen.right.includes(ROW_COLOR));
     await rest(plain);
     await settled("the plain row to light up", (seen) => seen.right !== resting.right);
     await pinch(plain, 2);
