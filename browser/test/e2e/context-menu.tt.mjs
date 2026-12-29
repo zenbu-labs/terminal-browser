@@ -5,7 +5,7 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { page, sandbox, until } from "./harness.mjs";
+import { page, sandbox, until, withClipboard } from "./harness.mjs";
 
 const ORANGE = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAKUlEQVR42u3NsQ0AAAgDoJ7v1/YMHUjYyU5ORCwWi8VisVgsFovFf+MCDgQpOhnRF0MAAAAASUVORK5CYII=", "base64");
 const IMAGE = { col: 25, row: 6 };
@@ -89,10 +89,12 @@ for (const [what, place, pasted] of [
 ]) {
   test(`Copy image on ${what} puts its full-size pixels on the clipboard, and Paste pastes them`, async ({ launch }) => {
     await browse(launch, async ({ term, screen, choose }) => {
-      await choose(place, "Copy image");
-      await screen.waitForText("Image copied");
-      await choose(INPUT, "Paste");
-      await expect(term).toHaveTitle(`pasted:image/png ${pasted}`);
+      await withClipboard(async () => {
+        await choose(place, "Copy image");
+        await screen.waitForText("Image copied");
+        await choose(INPUT, "Paste");
+        await expect(term).toHaveTitle(`pasted:image/png ${pasted}`);
+      });
     });
   }, { timeout: 60000 });
 }
@@ -148,11 +150,13 @@ test("each kind of target shows only the items that apply to it", async ({ launc
 test("Select all, Cut and Paste edit a text field", async ({ launch }) => {
   await browse(launch, async ({ term, choose }) => {
     await choose(INPUT, "Select all");
-    await choose(INPUT, "Cut");
-    await expect(term).toHaveTitle("typed:");
-    expect(await term.clipboard()).toBe("editable");
-    await choose(INPUT, "Paste");
-    await expect(term).toHaveTitle("typed:editable");
+    await withClipboard(async () => {
+      await choose(INPUT, "Cut");
+      await expect(term).toHaveTitle("typed:");
+      expect(await term.clipboard()).toBe("editable");
+      await choose(INPUT, "Paste");
+      await expect(term).toHaveTitle("typed:editable");
+    });
   });
 }, { timeout: 60000 });
 
@@ -174,7 +178,6 @@ async function agentBridge() {
   };
 }
 
-// This replaces the picture on the system clipboard, so it must take turns with the Copy image tests above
 test("send to agent posts the picked element and a screenshot of it to the agent bridge", async ({ launch }) => {
   const bridge = await agentBridge();
   const box = sandbox();
@@ -195,14 +198,17 @@ test("send to agent posts the picked element and a screenshot of it to the agent
     await expect(term).toHaveTitle(/^grab on/);
     await term.move(GRAB_BUTTON);
     await expect(term).toHaveTitle(/^grab on button$/);
-    await term.click(GRAB_BUTTON);
-    const sent = await bridge.next();
+    const sent = await withClipboard(async () => {
+      await term.click(GRAB_BUTTON);
+      const next = await bridge.next();
+      await screen.waitForText("Sent to agent");
+      return next;
+    });
     screenshot = sent.screenshot;
     expect(sent.path).toBe("/agent-text");
     expect(sent.authorization).toBe("Bearer secret");
     expect(sent.text).toBe("[<button>Pick me</button> selector: html > body > button]");
     expect(readPng(screenshot).hex(0.1, 0.5)).toBe("#ffff00");
-    await screen.waitForText("Sent to agent");
     await expect(term).toHaveTitle(/^grab off$/);
 
     await term.press("ctrl+q");

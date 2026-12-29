@@ -3,7 +3,7 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { waitForColorInColumn } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { MAC, page, sandbox, until } from "./harness.mjs";
+import { MAC, page, sandbox, until, withClipboard } from "./harness.mjs";
 
 const LONG = page("long.html");
 const PAGE = { x: 0.5, y: 0.6 };
@@ -29,8 +29,10 @@ test("a person pastes, finds, scrolls, zooms, opens devtools and reloads a page"
     const start = await viewport(term, () => true, "the page to report its size");
     const same = (size) => size.width === start.width && size.height === start.height;
 
-    await term.paste("pasted text");
-    await expect(term).toHaveTitle(/^input:pasted text$/);
+    await withClipboard(async () => {
+      await term.paste("pasted text");
+      await expect(term).toHaveTitle(/^input:pasted text$/);
+    });
 
     await term.wheel(10, { col: 50, row: 15 });
     await expect(term).toHaveTitle(/^scroll:[1-9]\d* /);
