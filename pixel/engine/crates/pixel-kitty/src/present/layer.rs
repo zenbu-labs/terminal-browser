@@ -1,3 +1,4 @@
+use crate::pages::Pages;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 
@@ -54,7 +55,7 @@ pub(crate) struct Layer {
 
 #[derive(Debug)]
 struct Stripe {
-    pixels: Vec<u8>,
+    pixels: Pages,
     packed: Option<Box<[u8]>>,
     uploaded: Uploaded,
     unknown: Vec<Rect>,
@@ -258,7 +259,7 @@ impl Layer {
                 cost += if uploads_whole(band, area.w, stripe_px, 0, self.whole_at_percent) { stripe_bytes } else { row_len * band.h as usize };
                 continue;
             };
-            let pixels = entry.packed.as_deref().map_or(std::borrow::Cow::Borrowed(entry.pixels.as_slice()), |packed| std::borrow::Cow::Owned(lz4_flex::decompress_size_prepended(packed).expect("a stripe unpacks to what pack() stored")));
+            let pixels = entry.packed.as_deref().map_or(std::borrow::Cow::Borrowed(&*entry.pixels), |packed| std::borrow::Cow::Owned(lz4_flex::decompress_size_prepended(packed).expect("a stripe unpacks to what pack() stored")));
             let mut diff = entry.pending.iter().copied().reduce(union);
             let hidden = local_holes(holes, area, y0, band);
             for unseen in entry.unknown.iter().map(|u| intersect(*u, band)).filter(|u| !u.is_empty()) {
@@ -347,13 +348,15 @@ impl Stripe {
     fn pack(&mut self) {
         if self.packed.is_none() {
             self.packed = Some(lz4_flex::compress_prepend_size(&self.pixels).into_boxed_slice());
-            self.pixels = Vec::new();
+            self.pixels = Pages::default();
         }
     }
 
     fn unpack(&mut self) {
         if let Some(packed) = self.packed.take() {
-            self.pixels = lz4_flex::decompress_size_prepended(&packed).expect("a stripe unpacks to what pack() stored");
+            let (len, packed) = lz4_flex::block::uncompressed_size(&packed).expect("a stripe unpacks to what pack() stored");
+            self.pixels = Pages::zeroed(len);
+            lz4_flex::decompress_into(packed, &mut self.pixels).expect("a stripe unpacks to what pack() stored");
         }
     }
 
@@ -677,7 +680,7 @@ impl Kitty {
             let (y0, shown_top, band) = band_of(k);
             if !state.stripes.contains_key(&k) {
                 let unknown = vec![Rect::sized(area.w, stripe_px)];
-                state.stripes.insert(k, Stripe { pixels: vec![0; (area.w * stripe_px * 4) as usize], packed: None, uploaded: Uploaded::default(), unknown, pending: Vec::new(), images: Vec::new(), patches: Vec::new() });
+                state.stripes.insert(k, Stripe { pixels: Pages::zeroed((area.w * stripe_px * 4) as usize), packed: None, uploaded: Uploaded::default(), unknown, pending: Vec::new(), images: Vec::new(), patches: Vec::new() });
             }
             let screen = Rect { x: area.x, y: shown_top as u32, w: area.w, h: band.h };
             let unders: Vec<_> = layer.under.iter().filter(|u| !intersect(u.rect, screen).is_empty()).collect();

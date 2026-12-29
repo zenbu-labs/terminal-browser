@@ -7,6 +7,7 @@ mod herdr;
 mod host;
 mod kitty;
 pub mod native;
+mod pages;
 mod payload;
 mod present;
 mod screen_model;
