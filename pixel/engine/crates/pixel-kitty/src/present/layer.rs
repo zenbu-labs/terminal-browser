@@ -924,8 +924,9 @@ impl Kitty {
                 unpacked |= entry.packed.is_none();
             }
         }
-        state.visible = (first, last);
-        state.hid_unpacked_at = unpacked.then(std::time::Instant::now);
+        let scrolled = std::mem::replace(&mut state.visible, (first, last)) != (first, last);
+        let since = state.hid_unpacked_at.filter(|_| !scrolled);
+        state.hid_unpacked_at = unpacked.then(|| since.unwrap_or_else(std::time::Instant::now));
         for k in dropped {
             if let Some(entry) = state.stripes.remove(&k) {
                 self.patches.ids.give_back(entry.ids());
@@ -1248,9 +1249,15 @@ mod tests {
         show(&mut kitty, 2 * STRIPE_PX);
         assert_eq!(packed(&kitty), 0, "scrolling packs nothing");
         assert!(kitty.pack_hidden_strips_at().is_some());
+        let due = kitty.pack_hidden_strips_at();
+        show(&mut kitty, 2 * STRIPE_PX);
+        assert_eq!(kitty.pack_hidden_strips_at(), due, "drawing again without scrolling does not put it off");
+        show(&mut kitty, 3 * STRIPE_PX);
+        assert!(kitty.pack_hidden_strips_at() > due, "scrolling does");
+        show(&mut kitty, 2 * STRIPE_PX);
         kitty.patches.layers[0].hid_unpacked_at = std::time::Instant::now().checked_sub(HIDDEN_STRIPS_PACKED_AFTER);
         kitty.pack_hidden_strips_if_idle();
-        assert_eq!(packed(&kitty), 2);
+        assert_eq!(packed(&kitty), kitty.patches.layers[0].stripes.len() - 2);
         assert_eq!(kitty.pack_hidden_strips_at(), None, "nothing left to wake up for");
         show(&mut kitty, STRIPE_PX / 2);
         show(&mut kitty, 0);

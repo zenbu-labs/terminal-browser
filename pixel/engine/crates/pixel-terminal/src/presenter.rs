@@ -157,6 +157,7 @@ impl Presenter for KittyPresenter {
         self.kitty.keep_cursor_at(frame.input_start());
         self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
+        self.kitty.pack_hidden_strips_if_idle();
         term.write(&self.kitty.take_unwritten())?;
         term.write(&self.kitty.cursor_for_herdr())?;
         self.relay(term);
