@@ -111,6 +111,7 @@ export interface WebViewHandle {
   find(text: string): void;
   findNext(forward: boolean): void;
   stopFind(): void;
+  copySelection(): void;
   cdp(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>>;
   openDevtools(): void;
   closeDevtools(): void;
@@ -639,6 +640,7 @@ const PageView = forwardRef<WebViewHandle, WebViewProps>(function PageView(props
         find: (text) => host().find(text),
         findNext: (forward) => host().findNext(forward),
         stopFind: () => host().stopFind(),
+        copySelection: () => registry.copySelection(entry),
         cdp: (method, params) => host().cdp(method, params),
         openDevtools: () => setDevtoolsOpen(true),
         closeDevtools: () => openHost()?.closeDevtools(),

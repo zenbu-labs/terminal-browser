@@ -174,11 +174,21 @@ export class ViewRegistry {
   ) {
     if (event.kind !== "press") return;
     if (this.clipboardHeld(event) && event.key === "v") this.root.requestClipboardImage();
-    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) {
-      void target.selectionText().then((text) => {
-        if (text) this.root.setClipboard(text);
-      });
-    }
+    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) this.copyFrom(target);
+  }
+
+  copySelection(entry: ViewEntry) {
+    const host = entry.host;
+    if (!host) return;
+    if (host.popup) this.copyFrom(host.popup.input);
+    else if (host.devtoolsFocused && host.devtools) this.copyFrom(host.devtools.input);
+    else this.copyFrom(host);
+  }
+
+  private copyFrom(target: { selectionText(): Promise<string> }) {
+    void target.selectionText().then((text) => {
+      if (text) this.root.setClipboard(text);
+    });
   }
 
   private cmdHeld(event: EngineKeyEvent): boolean {
