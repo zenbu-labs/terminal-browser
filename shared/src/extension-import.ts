@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { directoryDisplayName, isExtensionId, pickIcon, storeAvailability } from "@zenbu-labs/pixel/extensions";
+import { directoryDisplayName, extensionIdForDirectory, isExtensionId, pickIcon, storeAvailability } from "@zenbu-labs/pixel/extensions";
 import type { Permissions } from "@zenbu-labs/pixel/extensions";
 
 export type ImportStatus = "ready" | "installed" | "unavailable";
@@ -154,10 +154,10 @@ function chromiumEntries(profileDir: string): ImportSource[] {
     ...object(object(readJson(path.join(profileDir, "Preferences"))?.extensions).settings),
   };
   const items: ImportSource[] = [];
-  for (const [id, value] of Object.entries(settings)) {
+  for (const [key, value] of Object.entries(settings)) {
     const entry = object(value);
     const location = entry.location;
-    if (!isExtensionId(id) || location === LOCATION_COMPONENT || location === LOCATION_EXTERNAL_COMPONENT) continue;
+    if (!isExtensionId(key) || location === LOCATION_COMPONENT || location === LOCATION_EXTERNAL_COMPONENT) continue;
     if (entry.was_installed_by_default === true || typeof entry.path !== "string") continue;
     const dir = path.isAbsolute(entry.path) ? entry.path : path.join(profileDir, "Extensions", entry.path);
     const unpacked = location === LOCATION_UNPACKED || location === LOCATION_COMMAND_LINE;
@@ -165,6 +165,8 @@ function chromiumEntries(profileDir: string): ImportSource[] {
     const manifest = !unpacked && Object.keys(saved).length > 0 ? saved : readJson(path.join(dir, "manifest.json"));
     if (!manifest || typeof manifest.name !== "string") continue;
     if ("theme" in manifest || "app" in manifest) continue;
+    const id = unpacked ? extensionIdForDirectory(fs.realpathSync(dir), manifest) : key;
+    if (items.some(({ item }) => item.id === id)) continue;
     items.push({
       item: {
         id,

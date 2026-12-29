@@ -6,6 +6,7 @@ const { test } = require("node:test");
 
 process.env.XDG_DATA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "tb-import-data-"));
 
+const { extensionIdForDirectory } = require("@zenbu-labs/pixel/extensions");
 const { findImportSource, findImports, importableItems } = require("../dist/index.js");
 
 function write(file, value) {
@@ -81,6 +82,15 @@ test("an unpacked extension whose folder is gone is left out", async () => {
   assert.deepEqual(chrome.profiles[1].items, []);
 });
 
+test("an unpacked extension is listed under the id its folder has now, not the one the other browser saved", async () => {
+  const home = fakeHome();
+  const manifest = { name: "My Tool", version: "0.2", key: Buffer.from("a stable key").toString("base64") };
+  write(path.join(home, "code", "tool", "manifest.json"), manifest);
+  const id = extensionIdForDirectory(path.join(home, "code", "tool"), manifest);
+  const [chrome] = await findImports({ installed: (candidate) => candidate === id, home, checkStore: false });
+  assert.deepEqual(chrome.profiles[1].items.map((item) => [item.id, item.status]), [[id, "installed"]]);
+});
+
 test("lists only browsers with a readable Local State and profile", async () => {
   const home = fakeHome();
   const support = process.platform === "darwin" ? path.join(home, "Library/Application Support") : home;
@@ -121,7 +131,8 @@ test("an import source is re-read from that one profile, with what the user gran
   const source = findImportSource("chrome", "Default", a, home);
   assert.deepEqual(source.item, { id: a, name: "Localized Name", enabled: true, icon: null, folder: null, status: "ready" });
   assert.deepEqual(source.accepted, { api: ["storage", "socket", "tabs"], hosts: ["https://a.test/*"], scriptableHosts: ["https://b.test/*"] });
-  assert.equal(findImportSource("chrome", "Profile 1", a, home).item.folder, path.join(home, "code", "tool"));
+  const folder = path.join(home, "code", "tool");
+  assert.equal(findImportSource("chrome", "Profile 1", extensionIdForDirectory(fs.realpathSync(folder), {}), home).item.folder, folder);
   assert.equal(findImportSource("chrome", "Default", "9".repeat(32), home), null);
   assert.equal(findImportSource("chrome", "Nope", a, home), null);
   assert.equal(findImportSource("brave", "Default", a, home), null);
