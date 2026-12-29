@@ -115,7 +115,7 @@ jobs:
           - os: blacksmith-6vcpu-macos-15
             platform: darwin-arm64
             macos-target: "11.0"
-          - os: blacksmith-6vcpu-macos-15
+          - os: macos-15-intel
             platform: darwin-x64
           - os: blacksmith-4vcpu-ubuntu-2604
             platform: linux-x64
@@ -174,12 +174,12 @@ jobs:
   publish:
     if: needs.prepare.outputs.release == 'true'
     needs: [prepare, check, browser-dependencies, node-tests, native]
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       id-token: write
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.ref }}
       - uses: pnpm/action-setup@v4

@@ -30,14 +30,14 @@ concurrency:
 
 jobs:
   prepare:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     outputs:
       channel: ${{ steps.v.outputs.channel }}
       version: ${{ steps.v.outputs.version }}
       ref: ${{ steps.v.outputs.ref }}
       flip: ${{ steps.v.outputs.flip }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
@@ -84,15 +84,15 @@ jobs:
       matrix:
         include:
           - target: linux-x64
-            runner: blacksmith-4vcpu-ubuntu-2604
+            runner: ubuntu-latest
             container: quay.io/pypa/manylinux_2_28_x86_64
           - target: linux-arm64
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
             container: quay.io/pypa/manylinux_2_28_aarch64
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/setup-node@v4
@@ -133,11 +133,11 @@ jobs:
           - target: darwin-arm64
             runner: [self-hosted, macOS, ARM64]
           - target: darwin-x64
-            runner: blacksmith-6vcpu-macos-26
+            runner: macos-26-intel
           - target: linux-x64
-            runner: blacksmith-4vcpu-ubuntu-2404
+            runner: ubuntu-22.04
           - target: linux-arm64
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/../cargo-target
@@ -200,10 +200,10 @@ jobs:
           retention-days: 3
 
   release:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     needs: [prepare, build, worker]
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
@@ -274,10 +274,10 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   worker:
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     needs: [prepare, build]
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
