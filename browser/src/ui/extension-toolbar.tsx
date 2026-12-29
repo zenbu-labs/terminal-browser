@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { Box, Image, Text, useRect } from "@zenbu-labs/pixel";
 import type { ExtensionAction, NodeHandle, PointerEvent, Rgba } from "@zenbu-labs/pixel";
-import { Icon } from "./icons";
 import { withAlpha } from "./theme";
 import type { Theme } from "./theme";
 import type { ExtensionActions, ExtensionsView } from "./extension-types";
@@ -14,17 +13,17 @@ function setRef(ref: RefObject<NodeHandle | null>, node: NodeHandle | null) {
 const slot = (rem: number) => rem * 1.5;
 const gap = (rem: number) => rem * 0.25;
 
-export function toolbarActions(view: ExtensionsView | null, rem: number, room: number): { shown: ExtensionAction[]; width: number } {
-  if (!view || !view.onToolbar || view.actions.length === 0) return { shown: [], width: 0 };
+export function toolbarActions(view: ExtensionsView | null, rem: number, room: number): ExtensionAction[] {
+  if (!view || !view.onToolbar || view.actions.length === 0) return [];
   const step = slot(rem) + gap(rem);
-  const fits = Math.max(0, Math.floor((room - step) / step));
+  const fits = Math.max(0, Math.floor(room / step));
   const wanted = view.actions.filter((action) => action.onToolbar || action.id === view.popup?.extensionId);
   const shown = wanted.slice(0, fits);
   const popupId = view.popup?.extensionId;
   if (popupId && fits > 0 && !shown.some((action) => action.id === popupId)) {
     shown[shown.length - 1] = wanted.find((action) => action.id === popupId)!;
   }
-  return { shown, width: (shown.length + 1) * step };
+  return shown;
 }
 
 export interface TooltipView {
@@ -38,7 +37,6 @@ export function ExtensionToolbar({
   shown,
   actions,
   anchor,
-  puzzle,
   onTooltip,
   rem,
   theme,
@@ -47,13 +45,11 @@ export function ExtensionToolbar({
   shown: ExtensionAction[];
   actions: ExtensionActions;
   anchor: RefObject<NodeHandle | null>;
-  puzzle: RefObject<NodeHandle | null>;
   onTooltip(tip: TooltipView | null): void;
   rem: number;
   theme: Theme;
 }) {
   const popupId = view.popup?.extensionId ?? null;
-  const anchoredToIcon = shown.some((action) => action.id === popupId);
   return (
     <Box style={{ alignItems: "center", gap: gap(rem), flexShrink: 0 }}>
       {shown.map((action) => (
@@ -68,24 +64,6 @@ export function ExtensionToolbar({
           theme={theme}
         />
       ))}
-      <Box
-        ref={(node: NodeHandle | null) => {
-          setRef(puzzle, node);
-          if (popupId && !anchoredToIcon) setRef(anchor, node);
-        }}
-        style={{
-          width: slot(rem),
-          height: slot(rem),
-          alignItems: "center",
-          justifyContent: "center",
-          background: view.menuOpen || (popupId && !anchoredToIcon) ? theme.hover : undefined,
-          hoverBackground: theme.hover,
-          flexShrink: 0,
-        }}
-        onClick={actions.toggleMenu}
-      >
-        <Icon icon="puzzle" size={rem * 1.05} color={theme.muted} weight={2} />
-      </Box>
     </Box>
   );
 }

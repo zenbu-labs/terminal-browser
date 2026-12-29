@@ -314,6 +314,17 @@ test("the action popup sits under its icon, grows with its content and closes", 
     await term.click({ x: close.cx, y: close.cy });
     await waitForNoColor(term, POPUP, "window.close() to close the popup");
     await pause();
+
+    await browser.cli(["unpin", id]);
+    await browser.screen.nodeGone("7");
+    await browser.openMoreMenu();
+    await browser.hoverNode("Extensions");
+    await browser.clickNode("Stamp");
+    await waitForColorBox(term, POPUP, "the popup of an unpinned extension");
+    await pause();
+    await term.press("Escape");
+    await waitForNoColor(term, POPUP, "Escape to close the unpinned extension's popup");
+    await browser.screen.nodeGone("7");
   } finally {
     await browser.close();
   }
@@ -351,23 +362,21 @@ test("toolbar icons pin and unpin, have a right-click menu and ask before removi
     await screen.waitForGone("Show extensions in toolbar");
     await pause();
 
-    const puzzle = { col: 92, row: 0 };
-    const findPuzzle = async () => {
-      const badge = await screen.node("7");
-      return { x: browser.padding + badge.x + badge.w + 30, y: browser.padding + badge.y };
-    };
-    const at = await findPuzzle().catch(() => null);
-    await term.click(at ?? puzzle);
-    await screen.node("Manage extensions");
-    await screen.node("Counter");
-    await pause(PAUSE_MS * 2);
-    const counterRow = await screen.settledNode("Counter");
-    const pinX = browser.padding + counterRow.x + counterRow.w + 35;
-    await term.click({ x: pinX, y: browser.padding + counterRow.y + counterRow.h / 2 });
-    await pause(PAUSE_MS * 2);
-    await term.press("Escape");
+    const stamp = await waitForColorBox(term, STAMP_ICON, "the Stamp icon");
+    await term.click({ x: stamp.cx - stamp.w * 1.7, y: stamp.cy }, { button: "right" });
+    await screen.node("Unpin");
     await pause();
+    await browser.clickNode("Unpin");
     await until(async () => (await browser.cli(["list", "--json"])).match(/"pinned": false/), "Counter unpinned");
+    await pause();
+
+    await browser.openMoreMenu();
+    await browser.hoverNode("Extensions");
+    await screen.node("Counter");
+    await screen.node("Manage extensions");
+    await pause();
+    await term.press("Escape");
+    await screen.nodeGone("Counter");
     await pause();
 
     const badge = await screen.node("7");
@@ -399,7 +408,7 @@ test("toolbar icons pin and unpin, have a right-click menu and ask before removi
   }
 });
 
-test("with no tabs open, the new tab card makes way for extension menus", async ({ launch }) => {
+test("with no tabs open, the new tab card makes way for an extension icon's menu", async ({ launch }) => {
   const setup = new Browser(launch);
   await setup.ready();
   await setup.box.cli(["config", "set", "toolbar.extensions", "on"]);
@@ -417,23 +426,6 @@ test("with no tabs open, the new tab card makes way for extension menus", async 
     await screen.node(card, 20000);
     const stamp = await waitForColorBox(term, STAMP_ICON, "the Stamp icon");
     const icon = { x: stamp.cx, y: stamp.cy };
-    const puzzle = { x: stamp.cx + stamp.w * 1.7, y: stamp.cy };
-    await pause();
-
-    await term.click(puzzle);
-    await screen.node("Manage extensions");
-    await screen.nodeGone(card);
-    await pause();
-    await term.click(puzzle);
-    await screen.nodeGone("Manage extensions");
-    await screen.node(card);
-    await pause();
-
-    await term.click(puzzle);
-    await screen.node("Manage extensions");
-    await term.press("Escape");
-    await screen.nodeGone("Manage extensions");
-    await screen.node(card);
     await pause();
 
     await term.click(icon, { button: "right" });
