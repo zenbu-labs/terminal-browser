@@ -404,3 +404,79 @@ test("with scrollable tabs, narrowing the window keeps the selected tab in view,
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("with scrollable tabs, a tab held past the left edge stays still while the other tabs scroll under it, and drops where the marker is", async ({ launch }) => {
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on" }));
+  const titles = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"];
+  const files = titles.map((title) => path.join(home, `${title}.html`));
+  titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [files[0]], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle("alpha", { timeout: 60000 });
+    for (let i = 1; i < files.length; i++) {
+      await term.press("ctrl+t");
+      await term.type(files[i]);
+      await term.press("Enter");
+      await expect(term).toHaveTitle(titles[i]);
+    }
+    const hotel = await screen.settledNode("hotel");
+    const y = padding + hotel.y + hotel.h / 2;
+    const edge = { x: padding + 1, y };
+    await term.down({ x: padding + hotel.x + hotel.w / 2, y });
+    await term.move({ x: padding + hotel.x - hotel.w, y });
+    await term.move(edge);
+    // fixme: placeholder copy
+    const held = await screen.until((drawn) => drawn.nodes.find((node) => node.text === "hotel" && node.x < hotel.h * 3), "the held tab at the left edge");
+    const title = { x: Math.floor(padding + held.x - held.h / 2), y: Math.floor(padding + held.y), w: Math.ceil(held.w + held.h), h: Math.ceil(held.h) };
+    const { frames } = await term.frames(async () => {
+      // fixme: placeholder copy
+      await screen.until((drawn) => drawn.nodes.some((node) => node.text === "bravo" && node.x > hotel.h * 6), "the tab strip scrolled back to the first tabs");
+    }, { pixels: { region: title } });
+    const looks = new Set();
+    for (const frame of frames) looks.add(Buffer.from((await frame.pixels()).rgba).toString("base64"));
+    expect(frames.length).toBeGreaterThan(10);
+    expect(looks.size).toBe(1);
+
+    await screen.settledNode("bravo");
+    await term.up(edge);
+    const first = await screen.settledNode("hotel");
+    const second = await screen.settledNode("alpha");
+    expect(first.x).toBeLessThan(second.x);
+
+    const { width } = await term.pixels();
+    const middle = { x: width / 2 + (second.x - first.x) * 0.35, y };
+    const following = (x) =>
+      screen.latest.nodes
+        .filter((node) => titles.includes(node.text) && node.text !== "hotel" && node.x > x)
+        .sort((a, b) => a.x - b.x)[0].text;
+    await term.down({ x: padding + first.x, y });
+    await term.move({ x: width / 3, y });
+    await term.move(middle);
+    await term.wheel(6, middle);
+    await screen.nodeGone("alpha");
+    await screen.settledNode("delta");
+    const { rgba } = await term.pixels({ region: { x: 0, y: Math.round(y), w: width, h: 1 } });
+    const marker = Array.from({ length: width }, (_, x) => x).find((x) => rgba[x * 4 + 2] - rgba[x * 4] > 60);
+    expect(marker ?? 0).toBeGreaterThan(0);
+    const pointedAt = following(marker - padding);
+    await term.up(middle);
+    // fixme: placeholder copy
+    await screen.until((drawn) => {
+      const moved = drawn.nodes.find((node) => node.text === "hotel");
+      return moved && following(moved.x) === pointedAt;
+    }, `the dropped tab right before ${pointedAt}, where the marker was`);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
