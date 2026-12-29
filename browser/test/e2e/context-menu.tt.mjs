@@ -22,6 +22,8 @@ const BLANK = { col: 25, row: 26 };
 const LINK = { col: 53, row: 23 };
 const GRAB_PAGE = page("grab.html");
 const GRAB_BUTTON = { col: 50, row: 25 };
+const GRAB_SCROLLED_PAGE = page("grab-scrolled.html");
+const GRAB_SCROLLED_BUTTON = { x: 300, y: 250 };
 
 async function serve(imageName) {
   const server = http.createServer((request, response) => {
@@ -210,6 +212,40 @@ test("send to agent posts the picked element and a screenshot of it to the agent
     bridge.close();
     if (screenshot) fs.rmSync(screenshot, { force: true });
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    await box.cleanup();
+  }
+});
+
+test("the screenshot sent to the agent shows the picked element on a scrolled and zoomed page", async ({ launch }) => {
+  const bridge = await agentBridge();
+  const box = sandbox();
+  let screenshot = null;
+  try {
+    const term = box.open(launch, [GRAB_SCROLLED_PAGE], {
+      env: { TERMINAL_BROWSER_AGENT_BRIDGE: bridge.url, TERMINAL_BROWSER_AGENT_TOKEN: "secret" },
+    });
+    await expect(term).toHaveTitle(/^grab off, normal size$/, { timeout: 60000 });
+    await term.press("ctrl+=");
+    await expect(term).toHaveTitle(/^grab off, zoomed$/);
+
+    await term.press("ctrl+g");
+    await expect(term).toHaveTitle(/^grab on/);
+    await term.move(GRAB_SCROLLED_BUTTON);
+    await expect(term).toHaveTitle(/^grab on button/);
+    await term.click(GRAB_SCROLLED_BUTTON);
+    screenshot = (await bridge.next()).screenshot;
+
+    const png = readPng(screenshot);
+    const corners = [[0, 0], [1, 0], [0, 1], [1, 1]];
+    expect(corners.map(([x, y]) => png.hex(x, y))).toEqual(corners.map(() => "#ff00ff"));
+    const insideCorners = [[0.05, 0.05], [0.95, 0.05], [0.05, 0.95], [0.95, 0.95]];
+    expect(insideCorners.map(([x, y]) => png.hex(x, y))).toEqual(insideCorners.map(() => "#ffff00"));
+
+    await term.press("ctrl+q");
+    await expect(term).toHaveExited({ code: 0 });
+  } finally {
+    bridge.close();
+    if (screenshot) fs.rmSync(screenshot, { force: true });
     await box.cleanup();
   }
 });
