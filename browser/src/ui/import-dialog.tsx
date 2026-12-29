@@ -73,11 +73,9 @@ const FAILURES: Record<ImportFailure | "unknown", string> = {
   keyDenied: `${KEY_STORE} access was denied, so logins weren't imported. Try again and allow it when asked.`,
   keyMissing: `This browser's encryption key isn't in your ${KEY_STORE}, so its cookies can't be read.`,
   keyUnavailable: `The ${KEY_STORE} couldn't be reached right now.`,
-  // fixme: placeholder copy
   wrongKey: `The cookies couldn't be decrypted with this browser's ${KEY_STORE} key. No logins were imported.`,
   unreadable: "This profile's cookies couldn't be read.",
   busy: "The browser is writing its cookies right now. Try again in a moment.",
-  // fixme: placeholder copy
   unknown: "Something went wrong. No logins were imported.",
 };
 

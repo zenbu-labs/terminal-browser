@@ -437,7 +437,6 @@ export class BrowserImport {
         action: { label: "Reload page", run: () => this.host.reloadPage() },
       });
     } else if (state.loginStep === "done") {
-      // fixme: placeholder copy
       this.host.toast(`No logins to import from ${name}`, { alert: true });
     }
   }
