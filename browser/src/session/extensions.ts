@@ -33,7 +33,6 @@ const ACTION_MENU = {
   manageAll: "Manage extensions",
   openSidePanel: "Open side panel",
   closeSidePanel: "Close side panel",
-  importAll: "Import extensions…",
 };
 
 const NEEDS_APPROVAL = "Needs approval";
@@ -42,7 +41,6 @@ const ACTION_ITEM = "action:";
 const RUN_ITEM = "run:";
 const MANAGE_ITEM = "manage-extensions";
 const MENU_ITEM = "ext:";
-const IMPORT_ITEM = "import-extensions";
 const APPROVE_ITEM = "approve:";
 
 function separator(id: string): PageMenuItem {
@@ -74,12 +72,6 @@ export interface SessionHooks {
   closeWindow(): void;
 }
 
-export interface ExtensionMenuAction {
-  id: string;
-  label: string;
-  run(): void;
-}
-
 export class SessionExtensions {
   readonly extensions: Extensions = browserExtensions();
   popup: ExtensionPage | null = null;
@@ -88,10 +80,6 @@ export class SessionExtensions {
   prompts: PromptState[] = [];
   menuOpen = false;
   menuIndex = -1;
-  readonly menuActions: ExtensionMenuAction[] = [
-    { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, run: () => this.openManager() },
-    { id: IMPORT_ITEM, label: ACTION_MENU.importAll, run: () => this.openImport() },
-  ];
   private readonly stopListening: () => void;
   private readonly menuClicks = new Map<string, () => void>();
   private focusedPopupWindow: WindowId | null = null;
@@ -500,8 +488,8 @@ export class SessionExtensions {
       );
     listed.push(...awaiting);
     listed.sort((a, b) => a.label.localeCompare(b.label));
-    const actions = this.menuActions.map(({ id, label }): PageMenuItem => ({ id, label, enabled: true, shortcut: "" }));
-    return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), ...actions];
+    const manage: PageMenuItem = { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, enabled: true, shortcut: "" };
+    return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), manage];
   }
 
   runMenuItem(id: string, extensionId?: string): boolean {
@@ -517,9 +505,8 @@ export class SessionExtensions {
       void this.extensions.setEnabled(id.slice(APPROVE_ITEM.length), true, { windowId: this.id });
       return true;
     }
-    const action = this.menuActions.find((entry) => entry.id === id);
-    if (action) {
-      action.run();
+    if (id === MANAGE_ITEM) {
+      this.openManager();
       return true;
     }
     if (!id.startsWith(ACTION_ITEM) || !extensionId) return false;

@@ -165,3 +165,15 @@ test("an unpacked folder that fails to load leaves the working one in place", as
   assert.equal(controller.get(id).path, working);
   assert.equal(controller.get(id).version, "1.0");
 });
+
+test("an unpacked extension can be added turned off, without starting it", async () => {
+  const loads = [];
+  const controller = new ExtensionController({ state: memoryState() });
+  controller.connect(fakeEngine({ load: async (id) => void loads.push(id) }).engine);
+  const { id, enabled } = await controller.loadUnpacked(extensionDir(), { enabled: false });
+  assert.equal(enabled, false);
+  assert.deepEqual([controller.get(id).enabled, controller.get(id).disabledReason], [false, "user"]);
+  assert.deepEqual(loads, []);
+  await controller.setEnabled(id, true);
+  assert.equal(controller.get(id).enabled, true);
+});

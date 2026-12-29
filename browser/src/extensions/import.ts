@@ -1,7 +1,7 @@
 import { CrxError, ExtensionError, isExtensionId } from "@zenbu-labs/pixel";
-import type { Extensions } from "@zenbu-labs/pixel";
+import type { Extensions, InstallResult } from "@zenbu-labs/pixel";
 import { checkStore, findImportSource, findImports } from "shared";
-import type { ImportBrowser, ImportItem } from "shared";
+import type { ImportBrowser, ImportItem, ImportSource } from "shared";
 
 export interface ImportResult {
   id: string;
@@ -46,12 +46,18 @@ export class Importer {
     if (!source || source.item.status !== "ready") throw new Error("Not in this profile");
     try {
       this.importedAt.set(id, Date.now());
-      const installed = await this.extensions.install(id, { acceptedPermissions: source.accepted, enabled: source.item.enabled });
+      const installed = await this.add(source);
       if (!installed) throw new Error("The install was cancelled");
       return { ...installed, needsApproval: !installed.enabled && source.item.enabled };
     } catch (error) {
       throw new Error(importFailure(error));
     }
+  }
+
+  private add({ item, accepted }: ImportSource): Promise<InstallResult | null> {
+    if (!item.folder) return this.extensions.install(item.id, { acceptedPermissions: accepted, enabled: item.enabled });
+    if (this.extensions.get(item.id)) throw new ExtensionError("already_installed", `${item.name} is already installed`);
+    return this.extensions.loadUnpacked(item.folder, { enabled: item.enabled });
   }
 
   justImported(id: string): boolean {

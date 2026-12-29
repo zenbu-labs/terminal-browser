@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "testingterm";
 import { readPng, waitForColor } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { CLI, MAC, sandbox, until } from "./harness.mjs";
+import { CLI, MAC, alive, sandbox, until } from "./harness.mjs";
 import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
@@ -148,6 +148,7 @@ const PIXEL = "../../../pixel/packages/pixel";
 const { readZipFile } = require(`${PIXEL}/dist/extensions/crx.js`);
 const { asManifest, grantedByInstall, pickIcon } = require(`${PIXEL}/dist/extensions/manifest.js`);
 const { fetchStorePackage } = require(`${PIXEL}/dist/extensions/package.js`);
+const { extensionIdForDirectory } = require(`${PIXEL}/dist/extensions/records.js`);
 
 const DARK_READER = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
 const REACT_TOOLS = "fmkadmapgofadopljbjfkapdkoienihi";
@@ -199,7 +200,7 @@ async function fakeChrome(home) {
   await add(REMOVED_FROM_STORE, { name: "JSON Formatter" });
   const unpacked = path.join(home, "code", "my-tool");
   write(path.join(unpacked, "manifest.json"), { name: "My Tool", version: "0.1", manifest_version: 3 });
-  settings["c".repeat(32)] = { location: 4, path: unpacked, disable_reasons: [] };
+  settings[extensionIdForDirectory(fs.realpathSync(unpacked), {})] = { location: 4, path: unpacked, disable_reasons: [] };
   write(path.join(root, "Default", "Secure Preferences"), { extensions: { settings } });
   write(path.join(root, "Default", "Preferences"), { extensions: { settings: {} } });
 }
@@ -437,10 +438,10 @@ test("Import from browser brings over logins and extensions, and asks before new
     await pause(PAUSE_MS * 2);
     await browser.clickNode("Firefox");
     await browser.clickNode("Google Chrome");
-    await chooseCount(browser, "4");
+    await chooseCount(browser, "5");
     await screen.node("Off in Chrome");
     await screen.node("Unpacked");
-    await screen.node("3");
+    await screen.node("4");
 
     await browser.clickNode("Import");
     await screen.node("2 sites", 30000);
@@ -455,12 +456,14 @@ test("Import from browser brings over logins and extensions, and asks before new
     expect(state(TRANSLATE).disabledReason).toBe("user");
     expect(state(REACT_TOOLS).disabledReason).toBe("permissions");
     expect(state(REMOVED_FROM_STORE)).toBe(undefined);
+    const tool = states.find((entry) => entry.name === "My Tool");
+    expect([tool.source, tool.enabled, tool.path]).toEqual(["unpacked", true, fs.realpathSync(path.join(term.home, "code", "my-tool"))]);
 
     await browser.clickNode("Needs approval");
     await screen.node(/needs new permissions$/, 20000);
     await pause(PAUSE_MS * 2);
     await browser.clickNode("Allow");
-    await screen.node("Imported logins for 2 sites and 3 extensions from Google Chrome", 20000);
+    await screen.node("Imported logins for 2 sites and 4 extensions from Google Chrome", 20000);
     await screen.nodeGone("Logins");
     expect((await listedExtensions(browser)).find((entry) => entry.id === REACT_TOOLS).enabled).toBe(true);
     await pause(PAUSE_MS * 3);
@@ -483,10 +486,10 @@ test("extensions still import when logins can't be read, and the logins can be t
     await fakeChrome(term.home);
     write(cookiesFile(term.home), "not a database".repeat(400));
     await term.press("ctrl+shift+o");
-    await chooseCount(browser, "4");
+    await chooseCount(browser, "5");
     await browser.clickNode("React Developer Tools");
     await browser.clickNode("Google Translate");
-    await screen.node("1 of 3");
+    await screen.node("2 of 4");
     await pause(PAUSE_MS * 2);
     await browser.clickNode("Import");
     await screen.node("Not imported", 30000);
@@ -497,9 +500,9 @@ test("extensions still import when logins can't be read, and the logins can be t
     fs.rmSync(cookiesFile(term.home));
     fakeCookies(term.home, ["one.test"]);
     await browser.clickNode("Try again");
-    await screen.node("Imported logins for 1 site and 1 extension from Google Chrome", 20000);
+    await screen.node("Imported logins for 1 site and 2 extensions from Google Chrome", 20000);
     await pause(PAUSE_MS * 3);
-    expect((await listedExtensions(browser)).map((entry) => entry.id)).toEqual([DARK_READER]);
+    expect((await listedExtensions(browser)).map((entry) => entry.name).sort()).toEqual(["Dark Reader", "My Tool"]);
   } finally {
     await browser.close();
   }
@@ -531,7 +534,7 @@ test("Import on the extensions page only imports extensions, and keeps going whi
     await screen.nodeGone("Logins");
     await pause(PAUSE_MS * 2);
     await browser.clickNode("Done");
-    await screen.node("Imported 2 extensions from Google Chrome");
+    await screen.node("Imported 3 extensions from Google Chrome");
     await browser.waitForPageText(EXTENSIONS_PAGE, "Google Translate");
     await pause(PAUSE_MS * 3);
   } finally {
@@ -561,7 +564,7 @@ test("Import from browser only offers logins with --ssh", async ({ launch }) => 
     await pause(PAUSE_MS * 2);
   } finally {
     screen.close();
-    await box.cleanup();
+    await box.cleanup(() => until(() => !alive(Number(fs.readFileSync(env.FAKE_SSH_LOG, "utf8"))), "the tunnel to close"));
     fs.rmSync(path.dirname(socket), { recursive: true, force: true });
   }
 });
@@ -601,10 +604,11 @@ test("terminal-browser extensions install, update and import", async ({ launch }
     await pause(PAUSE_MS * 2);
     await run("clear");
     await fakeChrome(shell.home);
-    await run("terminal-browser extensions import", "Install 2 extensions? [y/N]");
+    await run("terminal-browser extensions import", "Install 3 extensions? [y/N]");
     await pause(PAUSE_MS * 2);
     await run("y", /installed React Developer Tools [\d.]+ \(needs approval/);
     await expect(shell).toHaveText(/installed Google Translate [\d.]+ \(off\)/);
+    await expect(shell).toHaveText("installed My Tool 0.1");
     await pause(PAUSE_MS * 2);
     await run(`terminal-browser extensions enable ${REACT_TOOLS}`, "Enable React Developer Tools? [y/N]");
     await run("y", "enabled React Developer Tools");

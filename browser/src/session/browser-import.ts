@@ -485,7 +485,8 @@ export class BrowserImport {
           icon: item.icon,
           checked: state.extensions && item.status === "ready" && state.selected.has(item.id),
           off: !item.enabled,
-          blocked: item.status === "ready" ? null : item.status === "installed" ? ("installed" as const) : (item.reason ?? "not_on_store"),
+          unpacked: item.folder !== null,
+          blocked: item.status === "ready" ? null : item.status === "installed" ? ("installed" as const) : ("not_on_store" as const),
           step: progress?.step ?? null,
           error: progress?.error ?? null,
         };
