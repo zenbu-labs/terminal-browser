@@ -1,7 +1,7 @@
 diff --git a/docs/api/web-contents.md b/docs/api/web-contents.md
 --- a/docs/api/web-contents.md
 +++ b/docs/api/web-contents.md
-@@ -2409,6 +2409,18 @@ changes:
+@@ -2406,6 +2406,18 @@ changes:
  Controls whether or not this WebContents will throttle animations and timers
  when the page becomes backgrounded. This also affects the Page Visibility API.
  
@@ -23,7 +23,7 @@ diff --git a/docs/api/web-contents.md b/docs/api/web-contents.md
 diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/electron_api_web_contents.cc
 --- a/shell/browser/api/electron_api_web_contents.cc
 +++ b/shell/browser/api/electron_api_web_contents.cc
-@@ -3244,6 +3244,27 @@ void WebContents::SetBackgroundThrottling(bool allowed) {
+@@ -3294,6 +3294,27 @@ void WebContents::SetBackgroundThrottling(bool allowed) {
    }
  }
  
@@ -51,7 +51,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
  int32_t WebContents::GetProcessID() const {
    return web_contents()
        ->GetPrimaryMainFrame()
-@@ -5823,6 +5844,7 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
+@@ -5878,6 +5899,7 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
            options));
    gin_helper::ObjectTemplateBuilder(isolate, templ)
        .SetMethod("getMediaCapture", &WebContents::GetMediaCapture)
