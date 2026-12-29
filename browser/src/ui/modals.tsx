@@ -161,6 +161,31 @@ export function PaletteCard({
   );
 }
 
+const ICON_BLEED = 0.2;
+
+function TrimmedIcon({
+  icon,
+  size,
+  color,
+  weight,
+}: {
+  icon: IconName;
+  size: number;
+  color: Rgba;
+  weight?: number;
+}) {
+  return (
+    <Box style={{ width: size, height: size, flexShrink: 0 }}>
+      <Box style={{ position: "absolute", inset: { top: -size * ICON_BLEED, left: -size * ICON_BLEED } }}>
+        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={weight} />
+      </Box>
+    </Box>
+  );
+}
+
+const FIELD_INSET = 0.6;
+const FIELD_ICON = 1.05;
+
 export function UrlCard({
   state,
   actions,
@@ -174,6 +199,7 @@ export function UrlCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
+  const inset = rem * FIELD_INSET + layout.stroke;
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
@@ -185,11 +211,11 @@ export function UrlCard({
         style={{
           height: rem * 3.4,
           alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
+          gap: rem * FIELD_INSET,
+          padding: { left: inset, right: inset },
         }}
       >
-        <Icon icon="search" size={rem * 1.5} color={theme.muted} />
+        <TrimmedIcon icon="search" size={rem * FIELD_ICON} color={theme.muted} />
         <Input
           ref={input}
           autoFocus
@@ -215,18 +241,6 @@ function newTabRowsFit(layout: ChromeLayout, most: number): number {
   return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
 }
 
-const ICON_BLEED = 0.2;
-
-function ResultIcon({ icon, size, color }: { icon: IconName; size: number; color: Rgba }) {
-  return (
-    <Box style={{ width: size, height: size, flexShrink: 0 }}>
-      <Box style={{ position: "absolute", inset: { top: -size * ICON_BLEED, left: -size * ICON_BLEED } }}>
-        <Icon icon={icon} size={size * (1 + ICON_BLEED * 2)} color={color} weight={1.8} />
-      </Box>
-    </Box>
-  );
-}
-
 export function NewTabCard({
   view,
   actions,
@@ -240,6 +254,7 @@ export function NewTabCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 38, layout.width - rem * 4);
+  const inset = rem * FIELD_INSET + layout.stroke;
   const rowH = rem * NEW_TAB_ROW;
   const charW = (size: number) => rem * size * 0.6;
   const fit = (text: string, chars: number) =>
@@ -270,12 +285,12 @@ export function NewTabCard({
         style={{
           height: rem * NEW_TAB_INPUT,
           alignItems: "center",
-          gap: rem * 0.7,
-          padding: { left: rem * 1.1, right: rem * 1.1 },
+          gap: rem * FIELD_INSET,
+          padding: { left: inset, right: inset },
           border: view.results.length || view.empty ? { bottom: [1, theme.hairline] } : undefined,
         }}
       >
-        <Icon icon={view.browsing ? "history" : "search"} size={rem * 1.5} color={theme.muted} />
+        <TrimmedIcon icon={view.browsing ? "history" : "search"} size={rem * FIELD_ICON} color={theme.muted} />
         <Input
           key={`${view.browsing ? "browsing" : "search"}:${view.earlyKeys}`}
           ref={input}
@@ -293,7 +308,7 @@ export function NewTabCard({
         )}
       </Box>
       {view.empty && (
-        <Box style={{ height: rowH, alignItems: "center", padding: { left: rem * 1.1, right: rem * 1.1 } }}>
+        <Box style={{ height: rowH, alignItems: "center", padding: { left: inset, right: inset } }}>
           <Text style={{ fontSize: rem * 1.1, color: theme.disabled, wrap: false, selectable: false }}>{view.empty}</Text>
         </Box>
       )}
@@ -307,11 +322,11 @@ export function NewTabCard({
           }}
         >
           {view.results.map(({ text, favicon, icon }, i) => {
-            const iconSize = rem * 1.05;
-            const iconGap = rem * 0.8;
-            const fallback = icon && <ResultIcon icon={icon} size={iconSize} color={theme.disabled} />;
+            const iconSize = rem * FIELD_ICON;
+            const iconGap = rem * FIELD_INSET;
+            const fallback = icon && <TrimmedIcon icon={icon} size={iconSize} color={theme.disabled} weight={1.8} />;
             const iconRoom = favicon || icon ? iconSize + iconGap : 0;
-            const room = cardW - rem * 2.2 - iconRoom;
+            const room = cardW - inset * 2 - iconRoom;
             const title = fit(text, Math.floor(room / charW(1.2)));
             const selected = i === view.index;
             return (
@@ -323,7 +338,7 @@ export function NewTabCard({
                   flexShrink: 0,
                   alignItems: "center",
                   gap: iconGap,
-                  padding: { left: rem * 1.1, right: rem * 1.1 },
+                  padding: { left: inset, right: inset },
                   background: selected ? theme.hover : undefined,
                   hoverBackground: theme.hover,
                 }}
