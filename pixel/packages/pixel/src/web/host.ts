@@ -553,11 +553,22 @@ export class PageHost {
     this.refreshZoom();
   }
 
-  zoom(direction: ZoomDirection): number {
-    const site = zoomSite(this.window.webContents.getURL() || this.state.url);
-    this.siteZoom.setZoom(site, direction === 0 ? null : nextZoom(this.siteZoom.zoomFor(site), direction));
+  get defaultZoom(): number {
+    return this.siteZoom.defaultZoom();
+  }
+
+  setZoom(factor: number | null): void {
+    this.siteZoom.setZoom(this.zoomedSite(), factor === null ? null : clampZoom(factor));
     this.refreshZoom();
+  }
+
+  zoom(direction: ZoomDirection): number {
+    this.setZoom(direction === 0 ? null : nextZoom(this.siteZoom.zoomFor(this.zoomedSite()), direction));
     return this.state.zoom;
+  }
+
+  private zoomedSite(): string {
+    return zoomSite(this.window.webContents.getURL() || this.state.url);
   }
 
   attachCdp(): Promise<void> {

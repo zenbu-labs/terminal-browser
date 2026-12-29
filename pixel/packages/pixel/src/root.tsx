@@ -77,8 +77,8 @@ const liveRoots = new Set<{ stop(code: number, options: { terminalClosed: boolea
 let signalsInstalled = false;
 let reportsExit = false;
 
-function zoomPages(registry: ViewRegistry, ratio: number, pageZoom: number) {
-  registry.pageZoom = pageZoom;
+function zoomPages(registry: ViewRegistry, ratio: number) {
+  registry.pageZoom *= ratio;
   zoomPagesByHost(registry.hosts(), ratio);
 }
 
@@ -175,7 +175,7 @@ export function createRoot(options: RootOptions = {}): Root {
     onResize: (size) => {
       const ratio = scaler?.resized(engineRoot.info) ?? null;
       if (registry) {
-        if (ratio != null) zoomPages(registry, ratio, scaler!.pageZoom);
+        if (ratio != null) zoomPages(registry, ratio);
         registry.queryLayout();
       }
       options.onResize?.(size);

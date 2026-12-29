@@ -18,6 +18,7 @@ export function nextZoom(current: number, direction: ZoomDirection) {
 // Chromium saves the last factor of each site to disk, display correction included, so pixel
 // sets the factor itself on each navigation and does not rely on what Chromium saved.
 export interface SiteZoom {
+  defaultZoom(): number;
   zoomFor(site: string): number;
   // null: go back to the default
   setZoom(site: string, factor: number | null): void;
@@ -26,6 +27,7 @@ export interface SiteZoom {
 export function memorySiteZoom(defaultZoom = 1): SiteZoom {
   const zoomed = new Map<string, number>();
   return {
+    defaultZoom: () => defaultZoom,
     zoomFor: (site) => zoomed.get(site) ?? defaultZoom,
     setZoom: (site, factor) => {
       if (factor === null) zoomed.delete(site);

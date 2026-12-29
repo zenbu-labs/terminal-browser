@@ -38,6 +38,7 @@ export class SavedZoom {
 
   siteZoom(defaultZoom: () => number): SiteZoom {
     return {
+      defaultZoom,
       zoomFor: (site) => this.get(site) ?? defaultZoom(),
       setZoom: (site, factor) => this.set(site, factor),
     };

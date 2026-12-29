@@ -229,3 +229,34 @@ const SKIPPED = `${DRIVEN} (skipped: no agent-browser; run scripts/agent-browser
     pages.close();
   }
 });
+
+test("a tab opened after a terminal font zoom gets the same zoom as the tabs before it", async ({ launch }) => {
+  const box = sandbox();
+  const pages = await serve();
+  try {
+    const term = box.open(launch, [pages.url("first")]);
+    await expect(term).toHaveTitle("tab-first", { timeout: 60000 });
+    // fixme: placeholder copy
+    await until(() => pages.size("first"), "the first tab's size");
+    const plain = pages.size("first");
+
+    await term.setFontSize(16);
+    // fixme: placeholder copy
+    await until(() => pages.size("first") !== plain, "the first tab zoomed with the font");
+
+    await term.press("ctrl+t");
+    await term.type(pages.url("second"));
+    await term.press("Enter");
+    await expect(term).toHaveTitle("tab-second");
+    // fixme: placeholder copy
+    await until(() => pages.size("second"), "the second tab's size");
+    await term.waitForStable(500);
+    expect(pages.size("second")).toBe(pages.size("first"));
+
+    await term.press("ctrl+q");
+    await expect(term).toHaveExited({ code: 0 });
+  } finally {
+    await box.cleanup();
+    pages.close();
+  }
+});
