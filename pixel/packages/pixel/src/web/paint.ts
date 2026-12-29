@@ -1,9 +1,9 @@
 import type { NativeImage, OffscreenSharedTexture, OffscreenSoftwareFrame, Rectangle } from "electron";
-import type { Surface } from "../react";
+import type { SurfaceSink } from "../react/surface";
 import { damageOf, paintedNothing } from "./types";
 
 export function presentPaint(
-  surface: Surface,
+  surface: SurfaceSink,
   texture: OffscreenSharedTexture | undefined,
   shmFrame: OffscreenSoftwareFrame | undefined,
   image: NativeImage,
@@ -16,10 +16,11 @@ export function presentPaint(
 }
 
 function presentTexture(
-  surface: Surface,
+  surface: SurfaceSink,
   texture: OffscreenSharedTexture,
   wholeSurface: boolean,
 ): boolean {
+  let submitted = false;
   try {
     const info = texture.textureInfo;
     if (info.widgetType !== "frame" || info.pixelFormat !== "bgra") return false;
@@ -28,17 +29,19 @@ function presentTexture(
     if (paintedNothing(info) && !wholeSurface) return false;
     surface.present({
       ioSurface,
+      released: () => texture.release(),
       damage: wholeSurface ? undefined : damageOf(info),
       scrollTree: scrollTreeJson(info.metadata),
     });
+    submitted = true;
     return true;
   } finally {
-    texture.release();
+    if (!submitted) texture.release();
   }
 }
 
 function presentShmFrame(
-  surface: Surface,
+  surface: SurfaceSink,
   frame: OffscreenSoftwareFrame,
   dirtyRect: Rectangle,
   wholeSurface: boolean,
@@ -88,7 +91,7 @@ function scrollTreeJson(metadata: object): string | undefined {
   return JSON.stringify({ scrollTree, drawnLayers: drawnLayers ?? [] });
 }
 
-function presentBitmap(surface: Surface, image: NativeImage, dirtyRect?: Rectangle): boolean {
+function presentBitmap(surface: SurfaceSink, image: NativeImage, dirtyRect?: Rectangle): boolean {
   const size = image.getSize();
   if (size.width <= 0 || size.height <= 0) return false;
   const damage = dirtyRect && dirtyRect.width > 0 && dirtyRect.height > 0 ? dirtyRect : undefined;
@@ -116,11 +119,11 @@ interface PendingBitmap {
 }
 
 export class BitmapPresenter {
-  private readonly surface: Surface;
+  private readonly surface: SurfaceSink;
   private pending: PendingBitmap | null = null;
   private scheduled = false;
 
-  constructor(surface: Surface) {
+  constructor(surface: SurfaceSink) {
     this.surface = surface;
   }
 

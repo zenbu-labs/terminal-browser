@@ -5,11 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { appExecutable } from "./app-executable";
-import { CHROMIUM_ARGS_ENV } from "./chromium-args";
-import { RELAUNCH_FD, RELAUNCH_FD_ENV, parseRelaunchRequest, type RelaunchRequest } from "./relaunch";
+import { appSettings } from "./app-settings";
+import { RELAUNCH_FD, RELAUNCH_FD_ENV, readReport, type RelaunchRequest } from "./relaunch";
 import { RESUME_LAUNCHER_ENV, RESUME_TOKEN_ENV, type ResumeLauncher } from "./resume";
-import { apparmorSetup, linuxSandboxError } from "./sandbox";
 import { PASSTHROUGH_CONFIG_LINE, RENDERER_ENV, checkTerminal, detect } from "./terminal";
 import type { GraphicsSupport } from "./terminal";
 import { streamed as isStreamed } from "./terminal/stream";
@@ -52,42 +50,6 @@ function resetTerminal(tty: string | undefined) {
   if (fd !== 1) fs.closeSync(fd);
 }
 
-function appDir(entry: string): string {
-  for (let dir = path.dirname(entry); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
-    if (path.dirname(dir) === dir) return path.dirname(entry);
-  }
-}
-
-function wantsSandbox(dir: string): boolean {
-  try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { pixel?: { sandbox?: boolean } };
-    return manifest.pixel?.sandbox === true;
-  } catch {
-    return false;
-  }
-}
-
-function electronBinary(): string {
-  const override = process.env.PIXEL_ELECTRON_APP;
-  if (override) {
-    try {
-      return appExecutable(override);
-    } catch (error) {
-      fail((error as Error).message);
-    }
-  }
-  const dist = path.resolve(__dirname, "..", "electron", "dist");
-  if (!fs.existsSync(path.join(dist, ".zenbu-electron-sha256"))) {
-    fail(
-      "the patched electron build is not installed. Run `node node_modules/@zenbu-labs/pixel/scripts/postinstall.mjs` (npm normally runs it for you on install).",
-    );
-  }
-  return process.platform === "darwin"
-    ? path.join(dist, "Electron.app", "Contents", "MacOS", "pixel")
-    : path.join(dist, "pixel");
-}
-
 function logFile(appDir: string): string {
   const state = process.env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state");
   const dir = path.join(state, "pixel", "logs");
@@ -122,10 +84,13 @@ async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const passthrough = args.indexOf("--");
   const own = passthrough < 0 ? args : args.slice(0, passthrough);
+  const dev = own[0] === "dev";
+  if (dev) own.shift();
   const appArgs = passthrough < 0 ? [] : args.slice(passthrough + 1);
   if (own.includes("--help") || own.includes("-h")) {
     process.stdout.write(
-      "usage: pixel [entry|dir] [-- app args]\n  Runs an app's main file inside the pixel runtime, in this terminal pane.\n",
+      // fixme: placeholder copy
+      "usage: pixel [dev] [entry|dir] [-- app args]\n  Runs an app's main file inside the pixel runtime, in this terminal pane.\n  dev downloads the browser engine when a WebView needs it.\n",
     );
     return 0;
   }
@@ -149,31 +114,12 @@ async function main(): Promise<number> {
   let renderer = process.env[RENDERER_ENV];
   if (ownsTerminal && !renderer && (await graphicsSupport()) === "unsupported") renderer = "cells";
 
-  const electron = electronBinary();
-  const chromiumArgs: string[] = [];
-  const dir = appDir(entry);
-  const sandboxed = wantsSandbox(dir);
-  if (!sandboxed) chromiumArgs.push("--no-sandbox");
-  if (process.platform === "linux") {
-    let sandboxError = sandboxed ? linuxSandboxError(electron) : null;
-    if (sandboxError) {
-      apparmorSetup(electron);
-      sandboxError = linuxSandboxError(electron);
-    }
-    if (sandboxError) fail(sandboxError);
-    // headless ozone reports a 1x1 screen unless told otherwise:
-    // https://source.chromium.org/chromium/chromium/src/+/refs/tags/150.0.7871.212:ui/ozone/platform/headless/headless_screen.cc;l=37-46
-    if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-      chromiumArgs.push("--ozone-platform=headless", "--screen-info={8192x8192}");
-    }
-  }
-
+  const { dir, name, settings } = appSettings(entry);
   const launcher: ResumeLauncher = {
     pid: process.pid,
-    command: [process.execPath, path.resolve(process.argv[1]!), entry, "--"],
+    command: [process.execPath, path.resolve(process.argv[1]!), ...(dev ? ["dev"] : []), entry, "--"],
     cwd: process.cwd(),
   };
-  const bootstrap = path.join(__dirname, "bootstrap.js");
   const log = logFile(dir);
 
   let child: ChildProcess | null = null;
@@ -197,34 +143,45 @@ async function main(): Promise<number> {
     delete env.ELECTRON_RUN_AS_NODE;
     if (!streamed) env.PIXEL_TTY = tty;
     env[RELAUNCH_FD_ENV] = String(RELAUNCH_FD);
-    env[CHROMIUM_ARGS_ENV] = String(chromiumArgs.length);
+    if (dev) env.PIXEL_DEV = "1";
+    else delete env.PIXEL_DEV;
+    env.PIXEL_BROWSER_SANDBOX = settings.sandbox ? "1" : "0";
+    env.PIXEL_BROWSER_NAME ??= name;
     if (ownsTerminal) env[RESUME_LAUNCHER_ENV] = JSON.stringify(launcher);
     else delete env[RESUME_TOKEN_ENV];
     if (renderer) env[RENDERER_ENV] = renderer;
     const stderr = fs.openSync(log, "a");
-    const spawned = spawn(electron, [bootstrap, entry, ...chromiumArgs, ...launchArgs], {
+    const spawned = spawn(process.execPath, [entry, ...launchArgs], {
       stdio: [streamed ? "ignore" : "inherit", streamed ? "ignore" : "inherit", stderr, "pipe"],
       env,
     });
     child = spawned;
-    let requested = "";
-    spawned.stdio[RELAUNCH_FD]?.on("data", (chunk: Buffer) => (requested += chunk.toString("utf8")));
+    let reported = "";
     const code = await new Promise<number>((resolve) => {
+      let ended = false;
+      const end = (code: number) => {
+        if (ended) return;
+        ended = true;
+        if (code && !terminalClosed) process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
+        resolve(code);
+      };
+      spawned.stdio[RELAUNCH_FD]?.on("data", (chunk: Buffer) => {
+        reported += chunk.toString("utf8");
+        const { relaunch, exited } = readReport(reported);
+        if (exited !== null && !relaunch) end(exited);
+      });
       spawned.on("error", (error) => {
-        process.stderr.write(`pixel: could not start electron: ${error.message}\n`);
+        process.stderr.write(`pixel: could not start app: ${error.message}\n`);
         resolve(1);
       });
       spawned.on("close", (code, signal) => {
-        if (terminalClosed) return resolve(code ?? 128);
-        if (signal && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
-        if (code) {
-          process.stderr.write(`pixel crashed (exit code ${code}). Full logs: ${log}\n`);
-        }
-        resolve(code ?? (signal ? 128 : 0));
+        if (signal && !terminalClosed && !streamed && !process.env.PIXEL_EMBED) resetTerminal(tty);
+        if (signal) resolve(128);
+        else end(code ?? 0);
       });
     });
     fs.closeSync(stderr);
-    return { code, relaunch: requested ? parseRelaunchRequest(requested) : null };
+    return { code, relaunch: readReport(reported).relaunch };
   };
 
   let run = await launch(appArgs, {});

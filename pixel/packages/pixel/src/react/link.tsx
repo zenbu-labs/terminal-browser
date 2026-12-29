@@ -1,4 +1,12 @@
-import { shell } from "electron";
+import { spawn } from "node:child_process";
+
+function openLink(href: string) {
+  const url = new URL(href);
+  if (!["http:", "https:", "mailto:"].includes(url.protocol)) return;
+  const child = spawn(process.platform === "darwin" ? "open" : "xdg-open", [url.href], { stdio: "ignore" });
+  child.on("error", error => process.emitWarning(error));
+  child.unref();
+}
 import type { ReactNode } from "react";
 
 import { Box, Text } from "./components";
@@ -17,7 +25,7 @@ export function Link({ href, children, style, onClick }: LinkProps) {
   return (
     <Box
       style={{ ...(plain ? undefined : style), pointerShape: "pointer" }}
-      onClick={(event) => (onClick ? onClick(event) : void shell.openExternal(href))}
+      onClick={(event) => (onClick ? onClick(event) : void openLink(href))}
     >
       {plain ? <Text style={{ selectable: false, ...style }}>{children}</Text> : children}
     </Box>

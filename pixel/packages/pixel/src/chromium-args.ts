@@ -1,1 +1,0 @@
-export const CHROMIUM_ARGS_ENV = "PIXEL_CHROMIUM_ARGS";

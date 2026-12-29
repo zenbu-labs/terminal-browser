@@ -11,8 +11,7 @@ use crate::wrapper::Wrapper;
 const FIRST_NOTE_ID: u32 = 20_000;
 pub(super) const STATUS_ID: u32 = 20_100;
 const MAX_NOTES: usize = 6;
-// overflow protection
-const Z: i32 = (1 << 30) + 1;
+const Z: i32 = crate::kitty::TOP_Z;
 const NOTE_LIFETIME: Duration = Duration::from_millis(1600);
 const MARGIN: u32 = 8;
 const PAD: u32 = 6;
@@ -47,8 +46,8 @@ impl Overlay {
 
 fn render(font: &pixel_core::fonts::Font, text: &str, px: f32, fg: [u8; 4], bg: [u8; 4]) -> (u32, u32, Vec<u8>) {
     let metrics = font.horizontal_line_metrics(px);
-    let ascent = metrics.map_or(px * 0.8, |m| m.ascent);
-    let line = metrics.map_or(px * 1.4, |m| m.ascent - m.descent + m.line_gap);
+    let ascent = metrics.ascent;
+    let line = metrics.new_line_size;
     let width = pixel_core::backend::measure_text(font, text, px).ceil().max(1.0) as u32 + PAD * 2;
     let height = line.ceil().max(1.0) as u32 + PAD;
     let mut canvas = Canvas::new(width, height);

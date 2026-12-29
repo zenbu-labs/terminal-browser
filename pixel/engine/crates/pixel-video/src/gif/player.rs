@@ -206,13 +206,13 @@ impl Player for GifPlayer {
     }
 
     fn seek(&mut self, ms: f64, _tolerance: Tolerance) {
-        let us = (ms * 1000.0).clamp(0.0, self.index.duration_us as f64);
+        let us = (ms * 1000.0).round().clamp(0.0, self.index.duration_us as f64);
         self.go(self.index.frame_at(us as u64), us);
     }
 
     fn step(&mut self, frames: i64, (low, high): (f64, f64)) {
         self.set_playing(false);
-        let first = self.index.frame_at((low * 1000.0).max(0.0) as u64);
+        let first = self.index.frame_at(crate::us_of(low));
         let last = self.index.frame_at((high * 1000.0 - 1.0).max(0.0) as u64).max(first);
         let frame = (self.target as i64 + frames).clamp(first as i64, last as i64) as usize;
         self.go(frame, self.index.start_us(frame) as f64);

@@ -11,7 +11,8 @@ const dest = path.join(electronDir, "dist");
 const typesFile = path.join(electronDir, "electron.d.ts");
 const typesMarker = path.join(electronDir, ".electron.d.ts.source");
 const marker = path.join(dest, ".zenbu-electron-sha256");
-const skipBinary = process.env.PIXEL_SKIP_DOWNLOAD === "1";
+const engineOnly = process.argv[2] !== undefined;
+const skipBinary = !engineOnly && process.env.PIXEL_SKIP_DOWNLOAD === "1";
 
 const platforms = {
   "darwin-arm64": "darwin-arm64",
@@ -19,9 +20,10 @@ const platforms = {
   "linux-x64": "linux-x64",
   "linux-arm64": "linux-arm64",
 };
-const platform = platforms[`${process.platform}-${process.arch}`];
+const target = process.argv[2] ?? `${process.platform}-${process.arch}`;
+const platform = platforms[target];
 if (!platform) {
-  process.stderr.write(`pixel: unsupported platform ${process.platform}-${process.arch}\n`);
+  process.stderr.write(`pixel: unsupported platform ${target}\n`);
   process.exit(1);
 }
 
@@ -40,6 +42,10 @@ async function fetchBytes(url) {
   const response = await fetch(url, { redirect: "follow" });
   if (!response.ok || !response.body) throw new Error(`${url}: ${response.status}`);
   return Buffer.from(await response.arrayBuffer());
+}
+
+function reason(error) {
+  return error.cause?.message || error.cause?.code || error.message;
 }
 
 function sha256(bytes) {
@@ -62,7 +68,7 @@ function readMarker(file) {
   }
 }
 
-fs.mkdirSync(electronDir, { recursive: true });
+fs.mkdirSync(path.dirname(dest), { recursive: true });
 
 let shasums;
 let lastError;
@@ -78,10 +84,7 @@ for (const candidate of mirrors) {
 if (!shasums) {
   const error = lastError;
   if (skipBinary && fs.existsSync(typesFile)) process.exit(0);
-  process.stderr.write(
-    `pixel: no patched electron v${version} is published (${error.message}). ` +
-      `This release of pixel is built against electron ${version}; a newer pixel may be needed.\n`,
-  );
+  process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
 }
 const listed = (name) =>
@@ -94,7 +97,7 @@ const listed = (name) =>
 // releases predate that asset, so fall back to upstream's types for the version.
 const typesSha = listed("electron.d.ts");
 const wantedSource = typesSha ? `${version} ${typesSha}` : `${version} npm`;
-if (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile)) {
+if (!engineOnly && (readMarker(typesMarker) !== wantedSource || !fs.existsSync(typesFile))) {
   let bytes;
   if (typesSha) {
     bytes = await fetchBytes(`${mirror}/electron.d.ts`);
@@ -124,18 +127,21 @@ if (!expected) {
 const frameworkBinary = path.join(
   dest, "Electron.app", "Contents", "Frameworks", "Electron Framework.framework", "Electron Framework",
 );
-const intact = process.platform !== "darwin" || isSymlink(frameworkBinary);
-if (readMarker(marker) === expected && intact) process.exit(0);
+const installed = () => readMarker(marker) === expected && (!target.startsWith("darwin") || isSymlink(frameworkBinary));
+if (installed()) process.exit(0);
 
 // Package managers that copy this package (pnpm file: links, fresh installs)
 // run this script again, so downloaded zips are kept per user and reused.
 const cacheDir = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache"), "pixel");
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pixel-"));
+const tmp = fs.mkdtempSync(path.join(path.dirname(dest), ".pixel-"));
+process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => process.exit(1));
 try {
   const cached = path.join(cacheDir, zipName);
   let bytes = fs.existsSync(cached) ? fs.readFileSync(cached) : null;
   if (!bytes || sha256(bytes) !== expected) {
-    process.stderr.write(`pixel: downloading patched electron v${version} (${platform})\n`);
+    // fixme: placeholder copy
+    process.stdout.write("Downloading browser engine...\n");
     bytes = await fetchBytes(`${mirror}/${zipName}`);
     const actual = sha256(bytes);
     if (actual !== expected) {
@@ -148,18 +154,23 @@ try {
   fs.writeFileSync(zip, bytes);
   const unpacked = path.join(tmp, "app");
   fs.mkdirSync(unpacked);
-  execFileSync("unzip", ["-q", zip, "-d", unpacked], { stdio: "inherit" });
+  try {
+    execFileSync("unzip", ["-q", zip, "-d", unpacked], { stdio: "inherit" });
+  } catch (error) {
+    // fixme: placeholder copy
+    if (error.code === "ENOENT") throw new Error("unzip is not installed. Install it with your package manager, then try again.");
+    throw error;
+  }
   const stamped = fs.readFileSync(path.join(unpacked, "version"), "utf8").trim();
   if (stamped !== version) {
     throw new Error(`fetched electron stamps itself ${stamped}, expected ${version}`);
   }
-  fs.rmSync(dest, { recursive: true, force: true });
-  fs.renameSync(unpacked, dest);
-  fs.writeFileSync(marker, expected);
-  process.stderr.write(`pixel: installed patched electron v${version} into ${dest}\n`);
+  fs.writeFileSync(path.join(unpacked, path.basename(marker)), expected);
+  if (!installed()) {
+    if (fs.existsSync(dest)) fs.renameSync(dest, path.join(tmp, "previous"));
+    fs.renameSync(unpacked, dest);
+  }
 } catch (error) {
-  process.stderr.write(`pixel: ${error.message}\n`);
+  process.stderr.write(`Could not download the browser engine: ${reason(error)}\n`);
   process.exit(1);
-} finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
 }

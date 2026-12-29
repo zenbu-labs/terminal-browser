@@ -1,6 +1,7 @@
+import type { SurfaceSink } from "../react/surface";
 import { nativeImage } from "electron";
 import type { BrowserWindow } from "electron";
-import type { PointerShape, Surface } from "../react";
+import type { PointerShape } from "../react";
 import { cursorShapeFor } from "./cursor";
 import { PageInput } from "./input";
 import { scaleZoom, stepZoom } from "./zoom";
@@ -19,7 +20,7 @@ export class PopupWindow {
   cursorShape: PointerShape = "default";
   onCursorChange: (() => void) | null = null;
   private readonly window: BrowserWindow;
-  private surface: Surface | null;
+  private surface: SurfaceSink | null;
   private readonly onChange: () => void;
   private readonly renderScale: number;
   private stateValue: PopupState;
@@ -31,7 +32,7 @@ export class PopupWindow {
 
   constructor(
     window: BrowserWindow,
-    surface: Surface | null,
+    surface: SurfaceSink | null,
     size: { width: number; height: number },
     renderScale: number,
     scale: () => number,
@@ -120,7 +121,7 @@ export class PopupWindow {
     this.syncScreencast(streamed);
   }
 
-  setSurface(surface: Surface | null) {
+  setSurface(surface: SurfaceSink | null) {
     if (this.destroyed) return;
     const streamed = this.streams();
     this.surface = surface;

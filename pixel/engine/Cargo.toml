@@ -20,7 +20,7 @@ pixel-video = { path = "crates/pixel-video" }
 rustix = { version = "1", features = ["termios", "stdio", "event", "fs", "shm", "mm", "process", "pipe"] }
 libc = "0.2"
 base64 = "0.22"
-fontdue = "0.9"
+skrifa = "0.50"
 miniz_oxide = "0.8"
 taffy = "0.10"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd"] }

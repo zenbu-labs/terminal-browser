@@ -14,7 +14,7 @@ pub(super) const LAST_ID: u32 = FIRST_ID + (MAX_FLASHES * STRIPS) as u32;
 const THICKNESS: u32 = 3;
 const LIFETIME: Duration = Duration::from_millis(700);
 const DIMMED_ALPHA: u8 = 110;
-const Z: i32 = 1 << 30;
+const Z: i32 = crate::kitty::TOP_Z - 1;
 const WHOLE_FRAME: [u8; 3] = [255, 200, 40];
 const PATCH: [u8; 3] = [255, 40, 220];
 
@@ -108,6 +108,7 @@ impl Kitty {
         }
         let mut frame = b"\x1b[?2026h".to_vec();
         frame.extend_from_slice(&out);
+        frame.extend_from_slice(&self.caret_position());
         frame.extend_from_slice(b"\x1b[?2026l");
         self.io.out().write_all(&frame)?;
         self.io.out().flush()

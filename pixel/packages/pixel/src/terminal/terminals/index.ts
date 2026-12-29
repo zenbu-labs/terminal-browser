@@ -2,6 +2,7 @@ import type { Detect } from "../terminal";
 import { cmux } from "./cmux";
 import { ghostty } from "./ghostty";
 import { herdr } from "./herdr";
+import { herdrApp } from "./herdr-app";
 import { iterm2 } from "./iterm2";
 import { kitty } from "./kitty";
 import { rex } from "./rex";
@@ -18,6 +19,7 @@ import { wezterm } from "./wezterm";
 export const TERMINALS: Detect[] = [
   herdr,
   tmux,
+  herdrApp,
   tty7,
   rex,
   wezterm,

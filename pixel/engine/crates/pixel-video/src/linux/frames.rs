@@ -26,7 +26,7 @@ pub struct Frames {
 
 pub fn frames(path: &Path, from_ms: f64) -> Result<Frames, String> {
     let (movie, file) = Movie::open(path)?;
-    let first = movie.frame_at((from_ms * 1000.0) as u64);
+    let first = movie.frame_at(crate::us_of(from_ms));
     let entry = movie.entry_before(first);
     let colors = Colors::new(movie.sps.matrix(), movie.sps.full_range);
     let movie = Arc::new(movie);

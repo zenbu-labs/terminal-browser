@@ -25,7 +25,7 @@ function App({ ready }) {
           onChange: (state) => {
             if (state.title !== "ready" || loaded.current.has(index)) return;
             loaded.current.add(index);
-            views[index].current.webContents.on("paint", () => stats.paints++);
+            views[index].current.recording.onFrame(() => stats.paints++);
             if (loaded.current.size === VIEWS) ready();
           },
         }),
@@ -42,7 +42,7 @@ function App({ ready }) {
 start(App, {
   collect: async () => {
     let pageFrames = 0;
-    for (const view of views) pageFrames += (await view.current?.webContents.executeJavaScript("window.__benchFrames")) ?? 0;
+    for (const view of views) pageFrames += (await view.current?.executeJavaScript("window.__benchFrames")) ?? 0;
     return { pageFrames, paints: stats.paints };
   },
 });

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { app, screen } from "electron";
+import { app, screen } from "@zenbu-labs/pixel/electron";
 
 import { runDaemon } from "./daemon";
 import { ConfigStore, LOGS_DIR, SETTINGS_FILE, SHORTCUTS_FILE, ensureDataDir, installedVersion } from "shared";

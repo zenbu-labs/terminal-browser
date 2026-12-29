@@ -446,6 +446,22 @@ fn reading_frames_in_order_matches_the_frame_times() {
     assert!((from_middle[1].0 - times[46]).abs() < 0.01, "{from_middle:?} {:?}", &times[44..48]);
 }
 
+fn every_listed_frame_time_shows_its_own_frame() {
+    let Some(source) = barcode_clip() else { return };
+    let film = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000"];
+    let clip = ffmpeg("film-rate.mp4", &["-r", "24000/1001"], source, &film);
+    let times = pixel_video::frame_times(&clip).unwrap();
+    assert_eq!(times.len(), FRAMES as usize);
+    let mut hub = Hub::open(&clip);
+    for (frame, &ms) in (0..FRAMES).zip(&times) {
+        assert_eq!(still_number(&pixel_video::still(&clip, ms, 320, 240, true).unwrap()), frame, "still at {ms}");
+        if frame % 4 == 3 {
+            hub.command(pixel_video::Command::Seek { id: 1, ms, exact: true });
+            assert_eq!(hub.settle(), frame, "seek to {ms}");
+        }
+    }
+}
+
 fn read_frames_are_turned_and_follow_edit_lists() {
     let Some(source) = barcode_clip() else { return };
     let rotated = rotated_clip().unwrap();
@@ -613,6 +629,7 @@ fn main() {
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
         ("reading_frames_in_order_matches_the_frame_times", reading_frames_in_order_matches_the_frame_times),
+        ("every_listed_frame_time_shows_its_own_frame", every_listed_frame_time_shows_its_own_frame),
         ("read_frames_are_turned_and_follow_edit_lists", read_frames_are_turned_and_follow_edit_lists),
         (
             "the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame",

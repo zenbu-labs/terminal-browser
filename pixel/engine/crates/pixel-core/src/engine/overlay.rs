@@ -53,7 +53,7 @@ impl Engine {
         if visible.w <= 0.0 || visible.h <= 0.0 {
             return;
         }
-        let Some(abs) = v.tree.rect(id) else {
+        let Some(abs) = v.tree.rect(id).map(|rect| v.tree.lens_of(id).rect(rect)) else {
             return;
         };
         let metrics = v.tree.box_metrics(id).unwrap_or_default();
@@ -107,23 +107,23 @@ impl Engine {
         let label_box = PxRect { x: lx, y: ly, w, h };
         frame.push(Op::Rect { rect: label_box, radius: [4.0; 4], color: [24, 26, 32, 245] });
         frame.push(Op::Border { rect: label_box, radius: [4.0; 4], width: 1.0, color: [72, 75, 86, 255] });
-        if let Some(metrics) = font.horizontal_line_metrics(px) {
-            frame.push(Op::Text(Text {
-                text: label,
-                font: 0,
-                face: 0,
-                px,
-                x: lx + pad,
-                top: ly + pad / 2.0,
-                ascent: metrics.ascent,
-                width: text_w,
-                color: [186, 210, 255, 255],
-                bold: false,
-                italic: false,
-                style: TextStyle::Label,
-                marks: Vec::new(),
-            }));
-        }
+        let metrics = font.horizontal_line_metrics(px);
+        frame.push(Op::Text(Text {
+            text: label,
+            font: 0,
+            face: 0,
+            px,
+            zoom: 1.0,
+            x: lx + pad,
+            top: ly + pad / 2.0,
+            ascent: metrics.ascent,
+            width: text_w,
+            color: [186, 210, 255, 255],
+            bold: false,
+            italic: false,
+            style: TextStyle::Label,
+            marks: Vec::new(),
+        }));
     }
 }
 

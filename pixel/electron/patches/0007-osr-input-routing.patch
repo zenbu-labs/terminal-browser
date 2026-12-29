@@ -1,7 +1,7 @@
 diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/electron_api_web_contents.cc
 --- a/shell/browser/api/electron_api_web_contents.cc
 +++ b/shell/browser/api/electron_api_web_contents.cc
-@@ -4568,7 +4568,14 @@ void WebContents::SendInputEvent(v8::Isolate* isolate,
+@@ -4618,7 +4618,14 @@ void WebContents::SendInputEvent(v8::Isolate* isolate,
        // For backwards compatibility, convert `kKeyDown` to `kRawKeyDown`.
        if (keyboard_event.GetType() == blink::WebKeyboardEvent::Type::kKeyDown)
          keyboard_event.SetType(blink::WebKeyboardEvent::Type::kRawKeyDown);

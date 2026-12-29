@@ -21,7 +21,7 @@ function App({ ready }) {
         if (scroll && announced.current) scrolled({ offset: Number(scroll[1]), max: Number(scroll[2]) });
         if (!state.title?.startsWith("ready") || announced.current) return;
         announced.current = true;
-        view.current.webContents.on("paint", () => stats.paints++);
+        view.current.recording.onFrame(() => stats.paints++);
         ready();
       },
     }),
@@ -29,5 +29,5 @@ function App({ ready }) {
 }
 
 start(App, {
-  collect: async () => ({ pageFrames: await view.current.webContents.executeJavaScript("window.__benchFrames"), paints: stats.paints }),
+  collect: async () => ({ pageFrames: await view.current.executeJavaScript("window.__benchFrames"), paints: stats.paints }),
 });

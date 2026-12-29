@@ -39,7 +39,18 @@ function wordmarkCells() {
 
 const CELLS = wordmarkCells();
 
+function wordmarkText() {
+  const lines: string[] = [];
+  for (let y = 0; y < ROWS; y += 2) {
+    lines.push(CELLS.map((col) => (col[y] ? (col[y + 1] ? "█" : "▀") : col[y + 1] ? "▄" : " ")).join(""));
+  }
+  return lines.join("\n");
+}
+
 function Wordmark({ cell, color }: { cell: number; color: Theme["fg"] }) {
+  if (root.info.device.name === "cells") {
+    return <Text style={{ color, wrap: false, flexShrink: 0, selectable: false }}>{wordmarkText()}</Text>;
+  }
   const gap = Math.max(1, Math.round(cell / 15));
   return (
     <Box style={{ width: CELLS.length * cell, height: ROWS * cell, flexShrink: 0 }}>

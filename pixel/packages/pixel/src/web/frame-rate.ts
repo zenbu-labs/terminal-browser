@@ -1,4 +1,4 @@
-import { screen } from "electron";
+
 
 let requested = 0;
 const listeners = new Set<() => void>();
@@ -31,7 +31,7 @@ export function frameRate() {
   }
   const fastest = Math.max(
     0,
-    ...screen.getAllDisplays().map((display) => display.displayFrequency),
+    ...(require("electron") as typeof import("electron")).screen.getAllDisplays().map((display) => display.displayFrequency),
   );
   return fastest > 0 ? Math.min(240, Math.round(fastest)) : 60;
 }

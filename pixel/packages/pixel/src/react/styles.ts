@@ -149,6 +149,13 @@ export interface Style {
    */
   selectionMode?: "text" | "unified";
   pointerShape?: PointerShape;
+  // fixme: placeholder copy
+  /**
+   * Lets a trackpad pinch over the box magnify what is inside it, up to `max` times its size, the way a browser zooms a page.
+   *
+   * The box keeps its size and clips its content. Nothing inside is laid out again, so lines keep their breaks and `useRect` keeps its values.
+   */
+  pinchZoom?: { max: number };
 }
 
 export function parseColor(color: Color | undefined): Rgba | undefined {
@@ -237,6 +244,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     selectionColor: parseColor(style.selectionColor),
     selectionMode: style.selectionMode,
     pointerShape: style.pointerShape,
+    pinchZoom: style.pinchZoom?.max,
     scrollbar: style.scrollbar && {
       width: style.scrollbar.width,
       hoverWidth: style.scrollbar.hoverWidth,

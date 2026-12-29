@@ -75,7 +75,7 @@ diff --git a/docs/api/structures/offscreen-software-frame.md b/docs/api/structur
 diff --git a/patches/chromium/.patches b/patches/chromium/.patches
 --- a/patches/chromium/.patches
 +++ b/patches/chromium/.patches
-@@ -259,6 +259,7 @@ cherry-pick-d9fcba36b9c9.patch
+@@ -238,6 +238,7 @@ cherry-pick-d9fcba36b9c9.patch
  cherry-pick-ceae6307946c.patch
  cherry-pick-4b95848e7725.patch
  cherry-pick-042b1cede3d4.patch
@@ -725,7 +725,7 @@ new file mode 100644
 diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_event.h
 --- a/shell/browser/osr/osr_paint_event.h
 +++ b/shell/browser/osr/osr_paint_event.h
-@@ -15,6 +15,7 @@
+@@ -16,6 +16,7 @@
  #include <cstdint>
  
  #include "base/memory/read_only_shared_memory_region.h"
@@ -733,7 +733,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
  #include "ui/gfx/geometry/point_f.h"
  
  namespace electron {
-@@ -96,6 +97,8 @@ struct OffscreenSharedTextureValue {
+@@ -107,6 +108,8 @@ struct OffscreenSharedTextureValue {
    std::optional<gfx::PointF> root_scroll_offset;
    std::optional<double> page_scale_factor;
    std::optional<double> device_scale_factor;
@@ -742,7 +742,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
  
    // The capture timestamp, microseconds since capture start
    int64_t timestamp = 0;
-@@ -160,6 +163,8 @@ struct OffscreenSoftwareFrameValue {
+@@ -171,6 +174,8 @@ struct OffscreenSoftwareFrameValue {
    std::optional<gfx::PointF> root_scroll_offset;
    std::optional<double> page_scale_factor;
    std::optional<double> device_scale_factor;
@@ -750,7 +750,7 @@ diff --git a/shell/browser/osr/osr_paint_event.h b/shell/browser/osr/osr_paint_e
 +  std::optional<std::vector<viz::DrawnLayer>> drawn_layers;
  
    // Releaser holder
-   raw_ptr<OffscreenReleaserHolder> releaser_holder = nullptr;
+   scoped_refptr<OffscreenReleaserHolder> releaser_holder;
 diff --git a/shell/browser/osr/osr_video_consumer.cc b/shell/browser/osr/osr_video_consumer.cc
 --- a/shell/browser/osr/osr_video_consumer.cc
 +++ b/shell/browser/osr/osr_video_consumer.cc
@@ -818,7 +818,7 @@ diff --git a/shell/browser/osr/osr_video_consumer.cc b/shell/browser/osr/osr_vid
      texture.widget_type = view_->GetWidgetType();
  
  #if BUILDFLAG(IS_WIN)
-@@ -254,6 +304,8 @@ void OffScreenVideoConsumer::OnFrameCaptured(
+@@ -255,6 +305,8 @@ void OffScreenVideoConsumer::OnFrameCaptured(
      frame.root_scroll_offset = RootScrollOffset(info->metadata);
      frame.page_scale_factor = info->metadata.page_scale_factor;
      frame.device_scale_factor = info->metadata.device_scale_factor;
@@ -838,7 +838,7 @@ diff --git a/shell/common/gin_converters/osr_converter.cc b/shell/common/gin_con
  #include "v8-external.h"
  #include "v8-function.h"
  
-@@ -23,6 +24,69 @@
+@@ -24,6 +25,69 @@
  namespace gin {
  
  namespace {
@@ -908,7 +908,7 @@ diff --git a/shell/common/gin_converters/osr_converter.cc b/shell/common/gin_con
  std::string OsrVideoPixelFormatToString(media::VideoPixelFormat format) {
    switch (format) {
      case media::PIXEL_FORMAT_ARGB:
-@@ -119,6 +183,10 @@ v8::Local<v8::Value> Converter<electron::OffscreenSharedTextureValue>::ToV8(
+@@ -130,6 +194,10 @@ v8::Local<v8::Value> Converter<electron::OffscreenSharedTextureValue>::ToV8(
    metadata.Set("rootScrollOffset", val.root_scroll_offset);
    metadata.Set("pageScaleFactor", val.page_scale_factor);
    metadata.Set("deviceScaleFactor", val.device_scale_factor);
@@ -919,7 +919,7 @@ diff --git a/shell/common/gin_converters/osr_converter.cc b/shell/common/gin_con
    dict.Set("metadata", ConvertToV8(isolate, metadata));
  
    gin::Dictionary sharedTexture(isolate, v8::Object::New(isolate));
-@@ -241,6 +309,10 @@ v8::Local<v8::Value> Converter<electron::OffscreenSoftwareFrameValue>::ToV8(
+@@ -253,6 +321,10 @@ v8::Local<v8::Value> Converter<electron::OffscreenSoftwareFrameValue>::ToV8(
    metadata.Set("rootScrollOffset", val.root_scroll_offset);
    metadata.Set("pageScaleFactor", val.page_scale_factor);
    metadata.Set("deviceScaleFactor", val.device_scale_factor);
