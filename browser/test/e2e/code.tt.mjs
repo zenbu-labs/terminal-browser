@@ -116,3 +116,36 @@ test("a markdown link to a very large code file opens it as text", async ({ laun
     await box.cleanup();
   }
 });
+
+test("a wide diagram opens at full size and closes again", async ({ launch }) => {
+  const steps = Array.from({ length: 24 }, (_, index) => `s${index}[Step number ${index}]`).join(" --> ");
+  const { box, file } = project({
+    "wide.md": `\`\`\`mermaid\nflowchart LR\n${steps}\nstyle s0 fill:${KEYWORD}\nstyle s23 fill:${ACCENT}\n\`\`\`\n`,
+  });
+  const colorWidth = async (term, color) => {
+    const start = await findColor(term, color);
+    if (!start) return 0;
+    const wanted = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+    const { rgba, width } = await term.pixels();
+    let end = start.x;
+    while (end < width && wanted.every((value, channel) => rgba[(start.y * width + end) * 4 + channel] === value)) end++;
+    return end - start.x;
+  };
+  try {
+    const term = box.open(launch, [file("wide.md")], { theme });
+    await expect(term).toHaveTitle(/^wide\.md$/, { timeout: 60000 });
+    const first = await waitForColor(term, KEYWORD);
+    await waitForColor(term, ACCENT);
+    await term.waitForStable(300);
+    const small = await colorWidth(term, KEYWORD);
+    await term.click(first);
+    // fixme: placeholder copy
+    await until(async () => (await colorWidth(term, KEYWORD)) > small * 3, "the first step at full size");
+    expect(await findColor(term, ACCENT)).toBe(null);
+    await term.press("Escape");
+    // fixme: placeholder copy
+    await until(async () => (await colorWidth(term, KEYWORD)) === small && (await findColor(term, ACCENT)), "the whole diagram in the page");
+  } finally {
+    await box.cleanup();
+  }
+});
