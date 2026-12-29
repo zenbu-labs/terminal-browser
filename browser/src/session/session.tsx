@@ -882,6 +882,7 @@ class Session {
           notification.sticky ? null : NOTIFICATION_TOAST_MS,
         ),
       requestRender: () => {
+        if (this.extensions?.menuOpen) this.closeEmptyNewTab();
         if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
         this.render();
       },
@@ -1060,7 +1061,7 @@ class Session {
 
   private render() {
     if (!this.root || !this.layout) return;
-    if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
+    if (this.needsNewTab()) queueMicrotask(() => this.reopenNewTabIfEmpty());
     const root = this.root;
     const tab = this.tabs.active;
     const tabRows = this.tabs.view(this.renamingTab, (shown) => this.shownUrl(shown));
@@ -1322,6 +1323,7 @@ class Session {
 
   private async openActionMenu(extensionId: string, x: number, y: number) {
     const items = (await this.extensions?.actionMenuItems(extensionId)) ?? [];
+    this.closeEmptyNewTab();
     if (this.modalOpen()) return;
     this.extensions?.toggleMenu(false);
     this.extensions?.closeActionPopup();
@@ -2040,14 +2042,22 @@ class Session {
       this.closePageMenu();
       return;
     }
-    if (this.newTab && this.tabs.count === 0) this.closeNewTabModal();
+    this.closeEmptyNewTab();
     if (this.modalOpen()) return;
     this.pageMenu = { kind: "toolbar" };
     this.render();
   }
 
+  private closeEmptyNewTab() {
+    if (this.newTab && this.tabs.count === 0) this.closeNewTabModal();
+  }
+
+  private needsNewTab(): boolean {
+    return this.tabs.count === 0 && !this.overlayOpen() && !this.extensions?.menuOpen;
+  }
+
   private reopenNewTabIfEmpty() {
-    if (this.tabs.count === 0 && !this.overlayOpen()) this.openNewTabModal();
+    if (this.needsNewTab()) this.openNewTabModal();
   }
 
   private overlayOpen(): boolean {
