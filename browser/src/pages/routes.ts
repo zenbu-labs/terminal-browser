@@ -1,5 +1,5 @@
 import { canonicalUrl } from "../canonical-url";
-import { escape } from "./scheme";
+import { escape } from "./style";
 import type { PageContext } from "./scheme";
 import { pageHtml } from "./shell";
 import { renderStartPage } from "./start";

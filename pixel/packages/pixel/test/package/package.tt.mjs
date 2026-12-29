@@ -133,6 +133,10 @@ async function engineMirror() {
       response.writeHead(200, { "content-type": "text/html" }).end(`<title>${page} page</title><h1>${page} page</h1>`);
       return;
     }
+    if (request.url === "/favicon.ico") {
+      response.writeHead(404).end();
+      return;
+    }
     requests++;
     waiting.push({ url: request.url, response });
     flush();

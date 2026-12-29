@@ -25,7 +25,6 @@ tree-sitter-bash = "0.25.1"
 similar = { version = "3.1.1", features = ["text", "inline"] }
 
 [dev-dependencies]
-fontdue = { workspace = true }
 
 [lints]
 workspace = true

@@ -17,7 +17,7 @@ fn host() -> HostColors {
 }
 
 fn fonts() -> FontRegistry {
-    let face = |bytes: &[u8]| pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -241,7 +241,7 @@ fn wheel_scrolling_a_list_lets_the_terminal_move_its_rows() {
         y: 30,
     }));
     settle(&mut engine);
-    let shown: Vec<String> = handle.snapshot().lines().map(|l| l.trim_end_matches([' ', '▐']).to_string()).collect();
+    let shown: Vec<String> = handle.snapshot().lines().map(|l| l.trim_end().to_string()).collect();
     let expected: Vec<String> = ["title".to_string()].into_iter().chain((3..9).map(line)).chain(["footer".to_string()]).collect();
     assert_eq!(shown[..8], expected[..]);
     let text = String::from_utf8_lossy(&handle.frames()[before..].concat()).into_owned();
@@ -252,6 +252,65 @@ fn wheel_scrolling_a_list_lets_the_terminal_move_its_rows() {
     for uncovered in 6..9 {
         assert!(text.contains(&line(uncovered)), "uncovered row {uncovered} is written: {text:?}");
     }
+}
+
+fn scrolled_list(tier: ColorTier) -> (String, String) {
+    scrolled(tier, None)
+}
+
+fn scrolled(tier: ColorTier, border: Option<Border>) -> (String, String) {
+    let (mut engine, handle) = engine(12, 6, tier);
+    let list = Desc {
+        key: Some("list".into()),
+        style: Style {
+            width: Dimension::Px(120.0),
+            height: Dimension::Px(120.0),
+            overflow: pixel_core::Overflow::Scroll,
+            flex_direction: FlexDirection::Column,
+            border,
+            ..Style::default()
+        },
+        children: (0..12).map(|i| text(&format!("row {i}"))).collect(),
+        ..Desc::default()
+    };
+    show(&mut engine, list);
+    let before = handle.frames().len();
+    handle.send(Event::Mouse(pixel_core::Mouse {
+        kind: pixel_core::MouseKind::ScrollDown,
+        button: pixel_core::MouseButton::Middle,
+        mods: pixel_core::Mods::default(),
+        x: 15,
+        y: 30,
+    }));
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(16));
+        settle(&mut engine);
+    }
+    (handle.snapshot(), String::from_utf8_lossy(&handle.frames()[before..].concat()).into_owned())
+}
+
+#[test]
+fn a_scrollbar_fills_its_cells_so_no_gap_shows_between_rows() {
+    let (shown, written) = scrolled_list(ColorTier::TrueColor);
+    assert!(!shown.contains('▐'), "{shown}");
+    let background = |[r, g, b, _]: Color| format!("48;2;{r};{g};{b}");
+    assert!(written.split("48;2;").skip(1).any(|rest| !format!("48;2;{rest}").starts_with(&background(BG))), "{written:?}");
+}
+
+#[test]
+fn a_scrollbar_with_few_colors_is_drawn_with_a_glyph() {
+    for tier in [ColorTier::Mono, ColorTier::Ansi16] {
+        let (shown, _) = scrolled_list(tier);
+        assert!(shown.contains('▐'), "{shown}");
+    }
+}
+
+#[test]
+fn a_scrollbar_leaves_the_border_of_its_list_whole() {
+    let (shown, _) = scrolled(ColorTier::TrueColor, Some(Border::hairline(FG)));
+    let rows: Vec<&str> = shown.lines().collect();
+    assert!(!shown.contains("row 0"), "the list scrolled: {shown}");
+    assert!(rows[1..5].iter().all(|row| row.starts_with('│') && row.ends_with('│')), "{shown}");
 }
 
 #[test]

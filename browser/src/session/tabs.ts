@@ -4,7 +4,7 @@ import { initialWebViewState } from "@zenbu-labs/pixel";
 import type { OpenWindowDecision, Page, PageHandle, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 
 import type { TabRow } from "../ui/types";
-import { DOC_SCHEME, displayUrl, isLocalhost, isMarkdownDocument } from "../url";
+import { DOC_SCHEME, displayUrl, isLocalhost, isRenderedDocument } from "../url";
 
 export interface Tab {
   readonly id: number;
@@ -91,7 +91,7 @@ export class TabManager {
       // intentionally don't detect if a new .md tab was loaded because it would force us to destroy the webview and
       // recreate it to apply transparency. The most clever implementation simply rebuilds browser state when this
       // happens, but it's a little complex and this case is much less often than initially spawning on .md for our users
-      transparent: first && isMarkdownDocument(url),
+      transparent: first && isRenderedDocument(url),
       state: initialWebViewState(url),
       customTitle: null,
       targetId: null,
@@ -298,17 +298,16 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  private showsUrl(tab: Tab, fullUrlWhenActive: boolean, url: string): boolean {
+  private showsUrl(tab: Tab, url: string): boolean {
     if (!url) return false;
-    if (fullUrlWhenActive && tab.id === this.activeId) return true;
     return tab.customTitle === null && isLocalhost(tab.state.url);
   }
 
-  view(renamingId: number | null, fullUrlWhenActive: boolean, shownUrl: (tab: Tab) => string): TabRow[] {
+  view(renamingId: number | null, shownUrl: (tab: Tab) => string): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        tab.id !== renamingId && this.showsUrl(tab, fullUrlWhenActive, shownUrl(tab))
+        tab.id !== renamingId && this.showsUrl(tab, shownUrl(tab))
           ? displayUrl(shownUrl(tab))
           : this.label(tab),
       renaming: tab.id === renamingId,

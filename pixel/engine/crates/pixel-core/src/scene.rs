@@ -173,6 +173,7 @@ pub struct Surface {
     pub radius: [f32; 4],
     pub surface: u32,
     pub empty: bool,
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -373,6 +374,32 @@ pub struct Frame<'a> {
     pub divider: Option<Divider>,
     pub overlay: &'a [Op],
     pub relayout: bool,
+    pub input: Option<(usize, u64)>,
+}
+
+impl Frame<'_> {
+    pub fn input_start(&self) -> Option<PxRect> {
+        let (view, node) = self.input?;
+        let view = self.views.iter().find(|each| each.view == view)?;
+        Some(view.scene.root.input_start(node)?.offset(view.origin_x as f32, 0.0))
+    }
+}
+
+impl Item {
+    fn input_start(&self, node: u64) -> Option<PxRect> {
+        if self.node != node {
+            return self.children.iter().find_map(|child| child.input_start(node));
+        }
+        self.ops.iter().chain(&self.inner).chain(&self.after).find_map(|op| match op {
+            Op::Caret(Caret { rect, .. }) | Op::Selection { rect, .. } => {
+                let field = self.bounds;
+                let right = (field.x + field.w - rect.w).max(field.x);
+                let bottom = (field.y + field.h - rect.h).max(field.y);
+                Some(PxRect { x: rect.x.min(right).max(field.x), y: rect.y.min(bottom).max(field.y), ..*rect })
+            }
+            _ => None,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -381,6 +408,24 @@ mod tests {
 
     fn bar(radius: Option<f32>) -> Scrollbar {
         Scrollbar { axis: Axis::Y, track: None, thumb: (PxRect { x: 0.0, y: 0.0, w: 6.0, h: 40.0 }, [0; 4]), radius }
+    }
+
+    #[test]
+    fn text_goes_in_at_the_caret_or_at_the_start_of_the_selection() {
+        let caret = |x| Op::Caret(Caret { rect: PxRect { x, y: 5.0, w: 2.0, h: 20.0 }, shape: CaretShape::Bar, color: [0; 4], under: None, font: 0, px: 16.0, ascent: 12.0 });
+        let selected = |x| Op::Selection { rect: PxRect { x, y: 5.0, w: 30.0, h: 20.0 }, color: [0; 4] };
+        let start = |ops: Vec<Op>, input| {
+            let field = Item { node: 7, bounds: PxRect { x: 10.0, y: 0.0, w: 300.0, h: 40.0 }, ops, ..Item::default() };
+            let page = Item { node: 1, ops: vec![selected(500.0)], children: vec![Arc::new(field)], ..Item::default() };
+            let scene = Scene { root: Arc::new(page) };
+            let views = [ViewFrame { view: 0, origin_x: 100, size: (800, 600), clear: [0; 4], scene: &scene, damage: Damage::Whole, shift: None }];
+            let frame = Frame { window: (900, 600), fonts: &[], views: &views, divider: None, overlay: &[], relayout: false, input };
+            frame.input_start().map(|rect| rect.x)
+        };
+        assert_eq!(start(vec![caret(40.0)], Some((0, 7))), Some(140.0));
+        assert_eq!(start(vec![selected(20.0), selected(60.0)], Some((0, 7))), Some(120.0));
+        assert_eq!(start(vec![selected(-90.0)], Some((0, 7))), Some(110.0), "a selection that starts out of view");
+        assert_eq!(start(vec![caret(40.0)], None), None);
     }
 
     #[test]

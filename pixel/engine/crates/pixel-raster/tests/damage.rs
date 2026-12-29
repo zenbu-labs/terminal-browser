@@ -8,7 +8,7 @@ use pixel_raster::{Raster, RasterOptions};
 const CLEAR: Color = [12, 14, 18, 255];
 
 fn fonts() -> FontRegistry {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -120,7 +120,7 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
 
 fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
     let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
-    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false };
+    let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
     let mut pixels = shown.canvas.pixels.clone();

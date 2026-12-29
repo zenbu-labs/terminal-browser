@@ -61,7 +61,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
  #endif
  
  #if BUILDFLAG(ENABLE_PRINTING)
-@@ -4019,6 +4020,32 @@ bool WebContents::IsCurrentlyAudible() {
+@@ -4069,6 +4070,32 @@ bool WebContents::IsCurrentlyAudible() {
    return web_contents()->IsCurrentlyAudible();
  }
  
@@ -94,7 +94,7 @@ diff --git a/shell/browser/api/electron_api_web_contents.cc b/shell/browser/api/
  #if BUILDFLAG(ENABLE_PRINTING)
  namespace {
  
-@@ -5787,6 +5814,9 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
+@@ -5842,6 +5869,9 @@ void WebContents::FillObjectTemplate(v8::Isolate* isolate,
        gin::CreateFunctionTemplate(
            isolate, base::BindRepeating(&gin_helper::Destroyable::IsDestroyed),
            options));
@@ -349,7 +349,7 @@ new file mode 100644
 diff --git a/shell/browser/web_contents_permission_helper.cc b/shell/browser/web_contents_permission_helper.cc
 --- a/shell/browser/web_contents_permission_helper.cc
 +++ b/shell/browser/web_contents_permission_helper.cc
-@@ -19,6 +19,7 @@
+@@ -18,6 +18,7 @@
  #include "shell/browser/electron_browser_context.h"
  #include "shell/browser/electron_permission_manager.h"
  #include "shell/browser/media/media_capture_devices_dispatcher.h"
@@ -357,7 +357,7 @@ diff --git a/shell/browser/web_contents_permission_helper.cc b/shell/browser/web
  #include "third_party/blink/public/common/mediastream/media_stream_request.h"
  #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
  
-@@ -158,6 +159,10 @@ void OnMediaStreamRequestResponse(
+@@ -157,6 +158,10 @@ void OnMediaStreamRequestResponse(
  void MediaAccessAllowed(const content::MediaStreamRequest& request,
                          content::MediaResponseCallback callback,
                          bool allowed) {

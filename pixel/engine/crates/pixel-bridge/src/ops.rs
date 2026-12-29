@@ -272,11 +272,7 @@ struct RichClipMarkDto {
 }
 
 fn register_font(engine: &mut Engine, request: u64, family: &str, path: &str, weight: u16, italic: bool) -> String {
-    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| {
-        let font = pixel_core::fontdue::Font::from_bytes(bytes.as_slice(), pixel_core::fontdue::FontSettings::default()).map_err(str::to_string)?;
-        pixel_core::kerning::remember(&bytes, &font);
-        Ok(font)
-    });
+    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(pixel_core::face::FontFace::parse);
     match loaded {
         Ok(font) => {
             engine.add_font_face(family, weight, italic, font, path);
@@ -1535,7 +1531,7 @@ mod set_render_tests {
 mod removed_subtree_tests {
     use super::{IdMap, Op, apply_tree_op};
     use pixel_core::fonts::FontRegistry;
-    use pixel_core::{Tree, fontdue};
+    use pixel_core::Tree;
 
     #[test]
     fn ops_on_nodes_inside_a_removed_subtree_are_ignored() {
@@ -1543,7 +1539,7 @@ mod removed_subtree_tests {
         let mut map = IdMap::new(tree.root());
         let face = || {
             let bytes = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-            fontdue::Font::from_bytes(&bytes[..], fontdue::FontSettings::default()).unwrap()
+            pixel_core::face::FontFace::parse(&bytes[..]).unwrap()
         };
         let mut fonts = FontRegistry::new(face(), face());
         let ops = [
@@ -1965,11 +1961,12 @@ mod paste_tests {
     }
 
     #[test]
-    fn ctrl_v_with_a_copied_video_pastes_its_path() {
+    fn the_paste_key_with_a_copied_video_pastes_its_path() {
         let file = copied_video("ctrl-v");
         let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
-        let ctrl_v = Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
-        let events = prompt.send(vec![ctrl_v]);
+        let mac = cfg!(target_os = "macos");
+        let paste = Event::Key(KeyEvent { mods: Mods { ctrl: !mac, sup: mac, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
+        let events = prompt.send(vec![paste]);
         assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
     }
 
@@ -2473,7 +2470,7 @@ mod effect_style_tests {
 
     #[test]
     fn mask_stops_read_fractions_and_pixel_distances_and_backdrop_filters_drop_empty_blurs() {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         let mut fonts = pixel_core::fonts::FontRegistry::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),

@@ -3,6 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { splitLineAnchor } from "shared";
+
+import { MAX_CODE_BYTES, codeLanguage } from "./pages/languages";
+
 // local files are served through this scheme so markdown can be rendered and
 // html previews can be sandboxed
 export const DOC_SCHEME = "terminal-browser-file";
@@ -11,7 +15,15 @@ export function documentUrl(file: string): string {
   return `${DOC_SCHEME}://file${file.split(path.sep).map(encodeURIComponent).join("/")}`;
 }
 
-function localFile(input: string, cwd?: string): string | null {
+function localFile(input: string, cwd?: string): { file: string; anchor: string } | null {
+  const whole = existingPath(input, cwd);
+  if (whole) return { file: whole, anchor: "" };
+  const { file, anchor } = splitLineAnchor(input);
+  const target = anchor ? existingPath(file, cwd) : null;
+  return target ? { file: target, anchor } : null;
+}
+
+function existingPath(input: string, cwd?: string): string | null {
   const expanded =
     input === "~" || input.startsWith("~/") ? path.join(os.homedir(), input.slice(1)) : input;
   let absolute: string | null = null;
@@ -48,15 +60,17 @@ export function normalizeUrl(value: string, cwd: string | undefined, search: Sea
       if (url.protocol === "chrome:" && CHROME_PAGES.has(url.hostname)) {
         return `terminal-browser://${url.hostname}${url.pathname}${url.search}${url.hash}`;
       }
-      if (url.protocol === "file:" && MARKDOWN.test(url.pathname)) {
+      if (url.protocol === "file:" && isRenderedFile(fileURLToPath(url))) {
         return `${documentUrl(fileURLToPath(url))}${url.search}${url.hash}`;
       }
       return url.toString();
     } catch {}
   }
-  const file = localFile(input, cwd);
-  if (file && MARKDOWN.test(file)) return documentUrl(file);
-  if (file) return pathToFileURL(file).toString();
+  const local = localFile(input, cwd);
+  if (local) {
+    const url = isRenderedFile(local.file) ? documentUrl(local.file) : pathToFileURL(local.file).toString();
+    return `${url}${local.anchor}`;
+  }
   if (/^[\w.-]+(?::\d+)?(?:\/.*)?$/.test(input)) {
     const host = input.split(/[:/]/)[0].toLowerCase();
     const scheme = host === "localhost" || host === "127.0.0.1" ? "http" : "https";
@@ -88,8 +102,17 @@ function homeRelative(url: string): string {
   }
 }
 
-export function isMarkdownDocument(url: string): boolean {
-  return url.startsWith(`${DOC_SCHEME}://`) && MARKDOWN.test(url.split(/[?#]/)[0]);
+function isRenderedFile(file: string): boolean {
+  const markdown = MARKDOWN.test(file);
+  if (!markdown && !codeLanguage(file)) return false;
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat?.isFile() === true && (markdown || stat.size <= MAX_CODE_BYTES);
+}
+
+export function isRenderedDocument(url: string): boolean {
+  if (!url.startsWith(`${DOC_SCHEME}://`)) return false;
+  const file = url.split(/[?#]/)[0];
+  return MARKDOWN.test(file) || codeLanguage(file) !== null;
 }
 
 export function isLocalhost(url: string): boolean {

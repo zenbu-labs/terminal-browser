@@ -20,9 +20,8 @@ import type { ViewEntry } from "./registry";
 import { WebView } from "./webview";
 import type { WebViewHandle, WebViewProps } from "./webview";
 import { zoomPagesByHost } from "./web/client";
-import { PageScaler, displayHz, electronDisplays, hostDisplayScale } from "./scale";
+import { PageScaler, displayHz } from "./scale";
 import { detect } from "./terminal";
-import { terminalWindowBounds } from "./terminal-window";
 import { streamFromEnv, terminalFromEnv } from "./terminal/stream";
 import { initOffscreenMode } from "./web/offscreen";
 import { SCREEN_SOCKET_ENV, serveScreen } from "./screen";
@@ -48,7 +47,7 @@ export interface RootOptions
   onExit?: (code: number) => void;
 }
 
-export type LoadOptions = Omit<WebViewProps, "src" | "style" | "hidden" | "autoFocus">;
+export type LoadOptions = Omit<WebViewProps, "id" | "src" | "style" | "hidden" | "autoFocus">;
 
 export interface Root extends Omit<PixelRoot, "render" | "flushSync" | "stop"> {
   readonly displayScale: number;
@@ -130,6 +129,11 @@ export function createRoot(options: RootOptions = {}): Root {
           view.release();
         } catch {}
       }
+      for (const page of [...registry.sharedPages.values()]) {
+        try {
+          page.close();
+        } catch {}
+      }
     }
     browserHost?.flushSessions();
     try {
@@ -148,7 +152,7 @@ export function createRoot(options: RootOptions = {}): Root {
     ...options,
     tty: embed ? undefined : tty,
     stream: stream ?? undefined,
-    sessionEnv: options.sessionEnv ?? (stream ? terminalFromEnv(env) : undefined),
+    sessionEnv: options.sessionEnv ?? (stream ? { ...terminalFromEnv(env), ...(env.PIXEL_DISPLAY_SCALE && { PIXEL_DISPLAY_SCALE: env.PIXEL_DISPLAY_SCALE }) } : undefined),
     host: embed && tty ? { socket: embed, pane: randomBytes(8).toString("hex"), name, tty } : undefined,
     wrapper: options.wrapper ?? (embed ? undefined : terminal?.wrapper),
     keyEventTypes: true,
@@ -197,9 +201,9 @@ export function createRoot(options: RootOptions = {}): Root {
     },
   });
   if (browserHost) initOffscreenMode(engineRoot.sharedTextures);
-  const terminalScale = hostDisplayScale(terminal, env);
+  const terminalScale = engineRoot.info.displayScale;
   const displayScale = options.pageScale ?? terminalScale;
-  scaler = new PageScaler(electronDisplays, displayScale, terminalScale);
+  scaler = new PageScaler(displayScale, terminalScale);
   scaler.resized(engineRoot.info);
 
   const quit = (entry: ViewEntry | null) => {
@@ -215,13 +219,6 @@ export function createRoot(options: RootOptions = {}): Root {
   );
   const views = registry;
   views.pageZoom = scaler.pageZoom;
-  if (tty && !embed && !env.PIXEL_DISPLAY_SCALE && !terminal?.reportsCssPixels && new Set(electronDisplays.scaleFactors()).size > 1) {
-    void terminalWindowBounds().then((bounds) => {
-      const ratio = bounds && !stopping ? scaler!.located(bounds) : null;
-      if (ratio != null) zoomPages(views, ratio, scaler!.pageZoom);
-    });
-  }
-
   embedder = {
     hosts: () => views.localHosts(),
     theme: () => views.theme(),

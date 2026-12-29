@@ -66,6 +66,7 @@ function create(view: number, config: Create) {
   host.onDevtoolsAction = action => send({ type: "callback", name: "onDevtoolsAction", args: [action] });
   host.onContextMenu = params => send({ type: "callback", name: "onContextMenu", args: [{ ...params, frame: undefined }] });
   host.onDownload = progress => send({ type: "callback", name: "onDownload", args: [progress] });
+  host.onMessage = (channel, data) => send({ type: "callback", name: "onMessage", args: [channel, data] });
   host.onQuit = () => send({ type: "callback", name: "onQuit", args: [] });
   host.onDialog = request => link.request(view, { type: "callback", name: "onDialog", args: [request] });
   host.onPermission = {

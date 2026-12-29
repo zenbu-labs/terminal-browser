@@ -356,6 +356,7 @@ export function createPage(...args: [...PageArgs, Options]): Page {
     pasteEvent: (...args) => call("pasteEvent", ...args),
     invalidate: (...args) => call("invalidate", ...args),
     pinFrameRate: (...args) => call("pinFrameRate", ...args),
+    setBackgroundThrottling: (...args) => call("setBackgroundThrottling", ...args),
     closeDevtools: (...args) => call("closeDevtools", ...args),
     sendToPage: (...args) => call("sendToPage", ...args),
     restartPainting: (...args) => call("restartPainting", ...args),

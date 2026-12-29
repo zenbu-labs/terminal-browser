@@ -45,7 +45,6 @@ export interface Terminal {
    * When terminal-browser is rendered, it is scaled by the DPI of the display
    * Terminals that report css based pixels when queried already perform that normalization, so we need an explicit flag to avoid rescaling
    */
-  readonly reportsCssPixels?: boolean;
   /**
    * Allows code to be ran at startup, useful for preparing the terminal environment for terminal-browser
    */

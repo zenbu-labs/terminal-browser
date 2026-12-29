@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Theme } from "../ui/theme";
-import { escape, pageColors } from "./scheme";
+import { escape, pageColors } from "./style";
 
 const scripts = new Map<string, string>();
 

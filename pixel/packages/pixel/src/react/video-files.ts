@@ -30,6 +30,11 @@ export function videoInfo(path: string): Promise<VideoInfo> {
   return info(path).then((json) => JSON.parse(json) as VideoInfo);
 }
 
+export function videoFrameTimes(path: string): Promise<number[]> {
+  const times = requireBinding().videoFrameTimes;
+  if (!times) return Promise.reject(new Error("this engine can't read video files"));
+  return times(path).then((json) => JSON.parse(json) as number[]);
+}
 
 export function videoStill(path: string, ms: number, options: StillOptions): Promise<VideoStill> {
   const still = requireBinding().videoStill;

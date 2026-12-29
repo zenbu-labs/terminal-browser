@@ -69,6 +69,19 @@ exec "$APP/bin/terminal-browser" "\$@"
 EOF
 chmod +x "$BIN_HOME/terminal-browser"
 
+TB="$BIN_HOME/tb"
+FOUND_TB="$(command -v tb || true)"
+short=1
+if [ "$(readlink "$TB" 2>/dev/null)" != terminal-browser ]; then
+  if [ -e "$TB" ] || [ -L "$TB" ] || [ -n "$FOUND_TB" ]; then
+    short=0
+  else
+    ln -s terminal-browser "$TB"
+  fi
+elif [ -n "$FOUND_TB" ] && ! [ "$FOUND_TB" -ef "$TB" ]; then
+  short=0
+fi
+
 echo "installed terminal-browser $(cat "$APP/VERSION")${CHANNEL:+ ($CHANNEL)}"
 
 ready=1
@@ -94,5 +107,10 @@ case ":$PATH:" in
 esac
 if [ "$ready" = 1 ]; then
   echo
-  echo "terminal-browser open terminal-browser.com"
+  if [ "$short" = 1 ]; then
+    echo "Run terminal-browser or tb to start"
+  else
+    # fixme: placeholder copy
+    echo "Run terminal-browser to start"
+  fi
 fi

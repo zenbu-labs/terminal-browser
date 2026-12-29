@@ -1,7 +1,33 @@
 diff --git a/shell/browser/electron_browser_client.cc b/shell/browser/electron_browser_client.cc
 --- a/shell/browser/electron_browser_client.cc
 +++ b/shell/browser/electron_browser_client.cc
-@@ -1729,7 +1729,9 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
+@@ -1693,16 +1693,15 @@ void ElectronBrowserClient::CreateWebSocket(
+   DCHECK(web_request);
+ 
+ #if BUILDFLAG(ENABLE_ELECTRON_EXTENSIONS)
+-  if (!web_request->HasListener()) {
+-    auto* web_request_api = extensions::BrowserContextKeyedAPIFactory<
+-        extensions::WebRequestAPI>::Get(browser_context);
+-
+-    if (web_request_api && web_request_api->MayHaveProxies()) {
+-      web_request_api->ProxyWebSocket(
+-          frame, std::move(factory), url, site_for_cookies, user_agent,
+-          std::move(handshake_client), std::move(options.header_client));
+-      return;
+-    }
++  // A handshake has a single proxy, so extensions that can block requests take
++  // it ahead of session.webRequest listeners.
++  auto* web_request_api = extensions::BrowserContextKeyedAPIFactory<
++      extensions::WebRequestAPI>::Get(browser_context);
++  if (web_request_api && web_request_api->MayHaveProxies()) {
++    web_request_api->ProxyWebSocket(
++        frame, std::move(factory), url, site_for_cookies, user_agent,
++        std::move(handshake_client), std::move(options.header_client));
++    return;
+   }
+ #endif
+ 
+@@ -1747,7 +1746,9 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
         type == URLLoaderFactoryType::kWorkerMainResource) &&
        render_process_id == content::ChildProcessHost::kInvalidUniqueID &&
        !frame_host;
@@ -12,7 +38,7 @@ diff --git a/shell/browser/electron_browser_client.cc b/shell/browser/electron_b
      auto* web_request_api = extensions::BrowserContextKeyedAPIFactory<
          extensions::WebRequestAPI>::Get(browser_context);
  
-@@ -1742,7 +1744,7 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
+@@ -1760,7 +1761,7 @@ void ElectronBrowserClient::WillCreateURLLoaderFactory(
  
      if (bypass_redirect_checks)
        *bypass_redirect_checks = used_proxy_for_web_request;

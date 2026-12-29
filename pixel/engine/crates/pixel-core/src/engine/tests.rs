@@ -61,7 +61,7 @@ pub(super) fn engine() -> Engine {
 }
 
 fn engine_on(backend: Box<dyn Backend>) -> Engine {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -407,6 +407,100 @@ fn keys_typed_while_one_waits_for_the_app_all_land_in_order() {
         tokens.extend(token_of(&pump(&mut engine)));
     }
     assert_eq!(engine.comp.views[0].tree.input_text(input), Some("needle"));
+}
+
+fn scrolls_while_typing_at_the_end(text: &str) -> Vec<(f32, f32)> {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_shrink: 0.0, flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: text.into(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut events = Vec::new();
+    for c in "abc".chars() {
+        events.extend(send(&mut engine, typed(c)));
+        events.extend(pump(&mut engine));
+    }
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some(format!("{text}abc").as_str()));
+    events.iter().filter_map(|event| match event {
+        EngineEvent::Scroll { offset, max, .. } => Some((*offset, *max)),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn typing_on_the_last_row_of_an_input_that_fits_does_not_scroll() {
+    let scrolls = scrolls_while_typing_at_the_end("one\ntwo\n");
+    assert!(scrolls.iter().all(|&(offset, max)| offset == 0.0 && max == 0.0), "{scrolls:?}");
+}
+
+#[test]
+fn typing_on_the_last_row_of_a_tall_input_scrolls_to_the_end_and_no_further() {
+    let scrolls = scrolls_while_typing_at_the_end(&"row\n".repeat(20));
+    assert!(scrolls.last().is_some_and(|&(offset, max)| max > 0.0 && offset == max), "{scrolls:?}");
+    assert!(scrolls.iter().all(|&(offset, max)| offset <= max), "{scrolls:?}");
+}
+
+#[test]
+fn every_new_line_in_a_tall_input_scrolls_its_caret_into_view() {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: "row\n".repeat(20), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    for c in "\n\na\nb\n".chars() {
+        engine.splice_input(0, input, usize::MAX, usize::MAX, &c.to_string());
+        pump(&mut engine);
+        let tree = &mut engine.comp.views[0].tree;
+        tree.flush_layout(&mut engine.fonts, engine.base_px);
+        let state = tree.input(input).unwrap();
+        let caret = tree.input_geometry(input).unwrap().caret_rect(state.text(), state.marks(), state.cursor(), &engine.fonts);
+        let view = tree.scroll_area(scroller).unwrap();
+        assert!(caret.y >= view.rect.y && caret.y + caret.h <= view.rect.y + view.rect.h + 0.5, "after {c:?} the caret {caret:?} is outside {view:?}");
+    }
+}
+
+#[test]
+fn arrows_visit_every_row_when_the_caret_has_its_own_row_after_the_text() {
+    let mut engine = engine();
+    let advance = crate::text_metrics::measure_text(&engine.fonts[0], "a", engine.base_px);
+    let style = Style { width: Dimension::Px((12.0 * advance).ceil()), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let text = format!("{}{} ", "a".repeat(12), "b".repeat(12));
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, ..Style::default() }, input: Some(InputProps { initial: text.clone(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut press = |key: Key, shift: bool| {
+        let mods = crate::input::Mods { shift, ..Default::default() };
+        send(&mut engine, crate::backend::Event::Key(KeyEvent { mods, ..KeyEvent::plain(key) }));
+        let state = engine.comp.views[0].tree.input(input).unwrap();
+        (state.cursor(), state.selection())
+    };
+    let end = text.len();
+    press(Key::End, false);
+    assert_eq!(press(Key::Up, false).0, 12, "up lands on the last row of text");
+    assert_eq!(press(Key::Up, false).0, 0, "up again lands on the first row");
+    assert_eq!(press(Key::Down, false).0, 12);
+    assert_eq!(press(Key::Down, false).0, end, "down returns to the caret's own row");
+    assert_eq!(press(Key::Up, true).1, Some(12..end), "shift and up selects one row");
+}
+
+#[test]
+fn a_block_caret_on_an_empty_last_line_stays_there_in_an_input_narrower_than_a_character() {
+    let mut engine = engine();
+    let style = Style { width: Dimension::Px(3.0), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let props = InputProps { initial: "a\n".into(), caret_shape: crate::text_input::CaretShape::Block, ..InputProps::default() };
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, height: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() }, input: Some(props), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    send(&mut engine, crate::backend::Event::Key(KeyEvent { mods: crate::input::Mods { sup: true, ..Default::default() }, ..KeyEvent::plain(Key::Down) }));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 2);
+    let geometry = engine.comp.views[0].tree.input_geometry(input).unwrap();
+    assert_eq!(geometry.end_row("a\n", &[], &engine.fonts), None);
+    send(&mut engine, crate::backend::Event::Key(KeyEvent::plain(Key::Up)));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 0);
 }
 
 #[test]
@@ -997,7 +1091,7 @@ fn copies(events: &[EngineEvent]) -> Vec<Copied> {
 
 #[test]
 fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the_clipboard_is_written() {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1043,7 +1137,7 @@ fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the
 }
 
 fn copy_engine() -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1251,4 +1345,89 @@ fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_o
         let drawn = Rect { x: x as u32, y: y as u32, w: 20, h: 30 };
         assert!(damage.iter().any(|part| part.contains(drawn)), "top {top}: drawn at {drawn:?}, repainted {damage:?}");
     }
+}
+
+struct MovingBackend {
+    scales: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Backend for MovingBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        Ok(HostInfo { metrics: Metrics { window: (1000, 600), cell: (10, 19) }, colors: Default::default(), device: Default::default() })
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn display_scales(&mut self) -> Vec<f32> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.scales.lock().unwrap().clone()
+    }
+}
+
+fn moving(scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let (scales, asked) = (std::sync::Arc::new(std::sync::Mutex::new(scales.to_vec())), std::sync::Arc::default());
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
+    let fonts = crate::fonts::FontRegistry::new(face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")));
+    let backend = Box::new(MovingBackend { scales: scales.clone(), asked: std::sync::Arc::clone(&asked) });
+    (Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap(), scales, asked)
+}
+
+#[test]
+fn the_display_scale_is_asked_again_only_when_the_cells_change_size() {
+    let (mut engine, scales, asked) = moving(&[2.0]);
+    let asks = || asked.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!((engine.display_scale, asks()), (2.0, 1));
+
+    engine.apply_metrics(Metrics { window: (1100, 600), cell: (10, 19) });
+    assert_eq!(asks(), 1);
+
+    *scales.lock().unwrap() = vec![1.0];
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 38) });
+    assert_eq!((engine.display_scale, asks()), (1.0, 2));
+    let reported = engine.pending.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
+        _ => None,
+    });
+    assert_eq!(reported, Some(1.0));
+}
+
+#[test]
+fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window() {
+    let (mut engine, _, _) = moving(&[1.0, 2.0]);
+    assert_eq!(engine.display_scale, 1.0);
+
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (16, 30) });
+    assert_eq!(engine.display_scale, 1.0, "a font zoom stays on its display");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+
+    engine.apply_metrics(Metrics { window: (2000, 1200), cell: (20, 38) });
+    assert_eq!(engine.display_scale, 2.0, "everything doubled, so the window moved");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+    assert_eq!(engine.display_scale, 1.0);
+}
+
+#[test]
+fn pressing_a_box_that_takes_the_pointer_still_clicks_outside_an_open_menu() {
+    let mut engine = engine();
+    let menu = add(&mut engine, None, Props { style: sized(100.0, 20.0), outside_click_events: true, pointer_events: true, ..Props::default() });
+    add(&mut engine, None, Props { style: sized(100.0, 60.0), pointer_events: true, ..Props::default() });
+    pump(&mut engine);
+    let events = press(&mut engine, MouseKind::Down, 10, 50);
+    let pressed = events.iter().position(|event| matches!(event, EngineEvent::Pointer { kind: MouseKind::Down, .. }));
+    let outside = events.iter().position(|event| matches!(event, EngineEvent::ClickOutside { node, .. } if *node == menu));
+    assert!(pressed.is_some() && pressed < outside, "{events:?}");
+    press(&mut engine, MouseKind::Up, 10, 50);
+    let inside = press(&mut engine, MouseKind::Down, 10, 10);
+    assert!(!inside.iter().any(|event| matches!(event, EngineEvent::ClickOutside { .. })), "{inside:?}");
 }

@@ -15,7 +15,7 @@ Paths are relative to this directory (`pixel/`). Source: `packages/pixel/src/`. 
 | `packages/pixel/src/react/components.ts` | component definitions, `NodeHandle` |
 | `packages/pixel/src/react/styles.ts` | `Style`, `Color`, borders, gradients |
 | `packages/pixel/src/react/surface.ts` | `Surface`, `SurfaceCapture` |
-| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoStill`: read a video file without playing it |
+| `packages/pixel/src/react/video-files.ts` | `videoInfo`, `videoFrameTimes`, `videoStill`: read a video file without playing it |
 | `packages/pixel/src/canvas-transform.ts` | `CanvasTransform` maps world points to local canvas coordinates with `toCanvas` and back with `toWorld`. Use `place(worldPoint, canvasPoint, scale)` to position the view and `zoomTo(canvasPoint, scale)` to keep a point fixed. On each render, `project(rect)` returns the transformed rectangle and `style(rect)` returns absolute layout props for a child of the canvas. |
 | `packages/pixel/src/video.tsx` | `Video`, `VideoHandle`, `useVideoTime`, `useVideoState`, `useVideoInfo` |
 | `packages/pixel/src/react/native.ts` | `EngineInfo`, `TerminalColors`, `highlight`, `diff`, `parseMarkdown`, recording encoders |
@@ -120,8 +120,8 @@ function createRoot(options?: RootOptions): Root
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
 | `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
-| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd/ctrl+c or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
-| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd/ctrl+c does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
+| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd+c on macOS and ctrl+c or super+c elsewhere, or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
+| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd+c (ctrl+c outside macOS) does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
 | `shaderFps?: number` | default `0`, no cap. When above 0, every running shader steps its time `t` in whole frames of `1 / shaderFps` seconds and the engine repaints a shader only when its frame changes, so shaders animate at most that many times a second while everything else keeps the frame rate cap from `setRender`. A shader still ends at its real end time. A shader whose `ShaderUse` sets `fps` follows its own cap instead. Change it at runtime with `root.setShaderFps(fps)` |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
@@ -447,7 +447,7 @@ Hooks for siblings (a scrubber, a time label, a key handler) take the ref: `useV
 
 ### Files without a player
 
-`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
+`videoInfo(path): Promise<VideoInfo>` and `videoStill(path, ms, { width, height, exact? }): Promise<{ path, width, height }>` take a video file or a GIF and need no `<Video>` and no root: they run on a worker shared by the whole process. `videoFrameTimes(path): Promise<number[]>` lists when each frame starts, in milliseconds from the start of the video. `frameRate` is an average, so use the frame times to find the frame shown at a moment in a video whose frames last different lengths of time. A still is a PNG fitting `width` by `height` (never upscaled, rotation applied) for posters, image pills, filmstrip tiles and export frames; show it with `<Image src={path} />`. `exact: false` takes the nearest keyframe, much faster. Files live in a temp folder removed when the process exits. A poster or filmstrip tile can also be an `<Image src="clip.mp4#t=1.5">`: the engine decodes the frame at the drawn size and caches it like an image, with no file written.
 
 ### How a frame travels
 
@@ -471,8 +471,11 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | prop | what it does |
 | --- | --- |
 | `src: string` | url to load |
+| `id: string` | shares one page between the views of a root that have the same `id`. See Shared pages |
+| `placeholder: ReactNode` | with an `id`, drawn in the view until the page has painted at the view's size. Nothing is drawn without it |
 | `style` | layout style |
-| `preload` | preload script path |
+| `preload` | preload script path. It runs in the page and in its iframes |
+| `onMessage(channel, data)` | called when the preload script runs `ipcRenderer.send(channel, data)`. `data` has to survive `JSON.stringify`. Channels starting with `pixel:` are reserved |
 | `partition` | session name, made persistent |
 | `persist` | `false` keeps the partition in memory: nothing it stores reaches disk, and it is gone when the app quits; its pages get no favicon  |
 | `proxy` | proxy rules, e.g. `socks5://127.0.0.1:1080` |
@@ -480,15 +483,38 @@ A WebView that loads pages the app doesn't control needs the Chromium sandbox; s
 | `browserWindowOptions` | Electron `BrowserWindow` options except size and offscreen flags |
 | `autoFocus` | focuses on mount |
 | `devtools: boolean \| "bottom" \| "right"` | opens Chrome DevTools |
-| `hidden` | hides without unloading |
+| `hidden` | hides without unloading. With `position: "absolute"` the page keeps following its style's size, 150 ms after the last change, so it is ready when shown. In flow layout it takes no space and keeps its last size. Once it has loaded, a page that is hidden, or whose terminal reports itself hidden, behaves like a background tab in Chrome: `document.visibilityState` is `hidden`, animation frames and painting stop, and timers run at most once a second. A resize wakes it until it has drawn at the new size |
+| `backgroundThrottling` | `false` keeps the page running while it or its terminal is hidden, still reporting itself visible. Default `true` |
 | `keepFrame` | keeps the last frame while hidden |
 | `onChange(state: WebViewState)` | navigation and page state changes |
 | `onPointer(event)` | pointer events over the page |
+| `passWheel: boolean \| (event: WheelEvent) => boolean` | who scrolls when the wheel turns over the page. By default the page does and nothing around the `<WebView>` scrolls. With `true` the page gets no wheel events and the scrollable `Box` around it scrolls, without waiting for JavaScript. A function runs for every wheel event and returns `true` to pass that event to the `Box`; it has to answer synchronously, so base it on what the page sent earlier through `onMessage` |
 | `onContextMenu(params)` | right click in the page, Electron `ContextMenuParams` |
 | `onOpenWindow: OpenWindowPolicy` | `"popup" \| "deny" \| "navigate"` or a function returning one |
 | `onDownload(progress: DownloadProgress)` | `{ name, savePath, received, total, state }` |
 
 Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `defaultOpenWindow` (`web/host.ts:25`) returns `"popup"` for new windows, else `"navigate"`.
+
+### Shared pages
+
+`packages/pixel/src/shared-page.ts`. Views with the same `id` show one page, so a page can move between places in the app without loading again, for example from a card to full screen and back.
+
+```tsx
+<WebView id="preview" src={url} style={{ width: "100%", height: 300 }} />
+{fullScreen && (
+  <Box style={{ position: "absolute", inset: { top: 0, left: 0 }, width: "100%", height: "100%" }}>
+    <WebView id="preview" src={url} style={{ width: "100%", height: "100%" }} />
+  </Box>
+)}
+```
+
+- One view shows the page at a time: the last mounted view that isn't `hidden`. The other views keep their layout and draw nothing.
+- When that view unmounts or becomes `hidden`, the page returns to the view mounted before it. When no view with the `id` is left, the page closes. A view that unmounts in the same commit another one mounts hands the page over.
+- The page keeps its renderer process, scroll position, form values, navigation history and keyboard focus. It takes the size of the view that shows it, and the view draws only its `placeholder` until the page has laid out and painted at that size.
+- The first view to mount creates the page from its `src`, `partition`, `persist`, `preload`, `proxy`, `clipboardRead`, `navigationPrefix` and `browserWindowOptions`. Later views don't load their `src`; a change of `src` on the view that shows the page navigates it.
+- Handlers are called on the view that shows the page. `onChange` runs with the current state each time a view gets the page.
+- A `WebViewHandle` from any of the views controls the page, except `focus()`, which does nothing while another view shows it.
+- An `id` belongs to one root. `id` is ignored when `page` is set.
 
 ### WebViewState (`packages/pixel/src/web/types.ts:5`)
 
@@ -521,6 +547,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 | `focus()`, `blur()` | keyboard focus |
 | `zoom(1 \| -1 \| 0): number` | zoom in, out, reset; returns zoom level |
 | `find(text)`, `findNext(forward)`, `stopFind()` | find in page |
+| `copySelection()` | copies the selected text to the clipboard |
 | `cdp(method, params?)` | sends a Chrome DevTools Protocol command |
 | `openDevtools()`, `closeDevtools()` | Chrome DevTools |
 | `closePopup()` | closes the open popup |
@@ -736,7 +763,7 @@ Terminals without kitty graphics get the cell backend (`engine/crates/pixel-cell
 
 - **Device:** `cell_device(cell, tier)` (`device.rs`): cell text metrics, the cell lattice, `Step` scrolling of three rows per wheel tick, the color tier, a coarse pointer.
 - **Grid:** parallel arrays; a cell's character is a tagged u32 (character, pooled grapheme, the covered half of a wide one, or unknown after a scroll); colors are terminal default, palette index or RGB (`grid.rs`).
-- **Painter:** scene to grid with alpha blending (a translucent fill keeps the glyph under it and tints it), clips, box-drawing for `Border`, line glyphs for `Rule`, an `Icon`'s glyph, `■` for dots, `▐` for scrollbars, half blocks for images, a box labelled "live view" for web views and videos; the `Caret` becomes the hardware cursor (`paint.rs`).
+- **Painter:** scene to grid with alpha blending (a translucent fill keeps the glyph under it and tints it), clips, box-drawing for `Border`, line glyphs for `Rule`, an `Icon`'s glyph, `■` for dots, a filled cell for a vertical scrollbar thumb and track (`▐` with 16 colors or fewer), `▄` for a horizontal one, half blocks for images, a box labelled "live view" for web views and videos; the `Caret` becomes the hardware cursor (`paint.rs`).
 - **Scroll regions:** the presenter follows each scroll layer's offset. When one moved by whole rows, it sets `DECSTBM` over the layer's rows, scrolls them with `SU`/`SD` and resets the region, if that leaves fewer cells to write than repainting (whatever beside the layer shares its rows moves too and counts against it). Then it diffs as usual (`lib.rs`, `encode.rs`, `CellGrid::stale_cells`).
 - **Encoder:** diffs against the last grid (one compare skips an unchanged row), resends SGR and cursor moves only when they change, handles wide and variation-selector glyphs, wraps frames in `CSI ?2026h/l`, places the hardware cursor last with `DECSCUSR` for the caret shape, and writes nothing for an unchanged frame (`encode.rs`).
 - **Colors:** truecolor, 256, 16 (matched against the terminal's own palette from OSC 4, with its default colors as candidates) or none, from `NO_COLOR`, `COLORTERM`, `TERM`, `TERM_PROGRAM`; `PIXEL_COLORS=truecolor|256|16|mono` overrides (`color.rs`).

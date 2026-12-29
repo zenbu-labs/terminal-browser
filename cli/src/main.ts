@@ -14,6 +14,7 @@ import {
   LAUNCH_ENV,
   socketTerminal,
   terminalSocket,
+  splitLineAnchor,
 } from "shared";
 import {
   callerTty,
@@ -575,7 +576,9 @@ function chooseBrowser(found: Browser[], key: string | undefined): Browser | und
 }
 
 function localFileOrUrl(arg: string): string {
-  return fs.existsSync(arg) ? path.resolve(arg) : arg;
+  if (fs.existsSync(arg)) return path.resolve(arg);
+  const { file, anchor } = splitLineAnchor(arg);
+  return fs.existsSync(file) ? `${path.resolve(file)}${anchor}` : arg;
 }
 
 async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {

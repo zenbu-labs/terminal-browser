@@ -284,7 +284,7 @@ pub fn info(path: &Path) -> Result<Info, String> {
 
 pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32) -> Result<Still, String> {
     let index = Arc::new(Index::open(path)?);
-    let target = index.frame_at((ms * 1000.0) as u64);
+    let target = index.frame_at(crate::us_of(ms));
     let mut reader = Reader::open(path, index.clone(), 0, None)?;
     while reader.position() <= target {
         reader.advance()?;
@@ -308,7 +308,7 @@ pub struct Frames {
 
 pub fn frames(path: &Path, from_ms: f64) -> Result<Frames, String> {
     let index = Arc::new(Index::open(path)?);
-    let first = index.frame_at((from_ms * 1000.0) as u64);
+    let first = index.frame_at(crate::us_of(from_ms));
     let reader = Reader::open(path, index.clone(), 0, None)?;
     Ok(Frames { index, reader, first, failed: false })
 }

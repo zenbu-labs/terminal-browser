@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::face::{FontFace, LineMetrics, Metrics};
 use crate::text_metrics::{FontMetrics, TextMetrics};
 
-pub type Face = Arc<fontdue::Font>;
+pub type Face = Arc<FontFace>;
 
 pub const REGULAR: u16 = 400;
 pub const BOLD: u16 = 700;
@@ -13,6 +14,7 @@ const BOLD_THRESHOLD: u16 = 600;
 #[derive(Clone)]
 pub struct Font {
     faces: Vec<Face>,
+    pixels_per_point: f32,
     id: usize,
     pub synthetic_bold: bool,
     pub synthetic_italic: bool,
@@ -29,40 +31,53 @@ fn next_id() -> usize {
 }
 
 impl Font {
-    pub fn single(face: fontdue::Font) -> Font {
-        Font { faces: vec![Arc::new(face)], id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
+    pub fn single(face: FontFace) -> Font {
+        Font { faces: vec![Arc::new(face)], pixels_per_point: 1.0, id: next_id(), synthetic_bold: false, synthetic_italic: false, bold: false, italic: false, metrics: Arc::new(FontMetrics), variants: [0; 4] }
     }
 
-    pub fn primary(&self) -> &fontdue::Font {
+    pub fn primary(&self) -> &FontFace {
         &self.faces[0]
     }
 
-    pub fn fallback_for(&self, ch: char) -> Option<&fontdue::Font> {
-        self.faces[1..].iter().map(|face| face.as_ref()).find(|face| face.lookup_glyph_index(ch) != 0)
+    fn points(&self, px: f32) -> f32 {
+        px / self.pixels_per_point
     }
 
-    pub fn id(&self) -> usize {
-        self.id
+    pub fn fallback_for(&self, ch: char) -> Option<&FontFace> {
+        self.faces[1..].iter().map(|face| face.as_ref()).find(|face| face.glyph_index(ch) != 0)
+    }
+
+    pub fn id(&self) -> u64 {
+        let scale = if self.primary().follows_size() { self.pixels_per_point.to_bits() } else { 0 };
+        (self.id as u64) << 32 | u64::from(scale)
     }
 
     pub fn variant(&self, bold: bool, italic: bool) -> usize {
         self.variants[usize::from(bold) | usize::from(italic) << 1]
     }
 
-    pub fn metrics(&self, ch: char, px: f32) -> fontdue::Metrics {
-        self.primary().metrics(ch, px)
+    pub fn advance(&self, ch: char, px: f32) -> f32 {
+        self.primary().advance(ch, px, self.points(px))
     }
 
-    pub fn rasterize(&self, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
-        self.primary().rasterize(ch, px)
+    pub fn cell_advance(&self, px: f32) -> Option<f32> {
+        self.primary().cell_advance(px, self.points(px))
     }
 
-    pub fn lookup_glyph_index(&self, ch: char) -> u16 {
-        self.primary().lookup_glyph_index(ch)
+    pub fn kern(&self, left: char, right: char, px: f32) -> f32 {
+        self.primary().kern(left, right, px, self.points(px))
     }
 
-    pub fn horizontal_line_metrics(&self, px: f32) -> Option<fontdue::LineMetrics> {
-        Some(self.metrics.line(self, px))
+    pub fn rasterize(&self, ch: char, px: f32, zoom: f32, shift: f32) -> (Metrics, Vec<u8>) {
+        self.primary().rasterize(ch, px * zoom, self.points(px), shift)
+    }
+
+    pub fn glyph_index(&self, ch: char) -> u32 {
+        self.primary().glyph_index(ch)
+    }
+
+    pub fn horizontal_line_metrics(&self, px: f32) -> LineMetrics {
+        self.metrics.line(self, px)
     }
 
     pub fn text_metrics(&self) -> &dyn TextMetrics {
@@ -92,6 +107,7 @@ pub struct FontRegistry {
     stacks: Vec<Font>,
     interned: HashMap<StackKey, usize>,
     metrics: Arc<dyn TextMetrics>,
+    pixels_per_point: f32,
 }
 
 pub const DEFAULT_FAMILIES: usize = 0;
@@ -101,8 +117,8 @@ pub const SANS_SERIF: &str = "sans-serif";
 const GENERIC_ALIASES: [(&str, &str); 2] = [("system-ui", SANS_SERIF), ("ui-monospace", MONOSPACE)];
 
 impl FontRegistry {
-    pub fn new(monospace: fontdue::Font, sans_serif: fontdue::Font) -> Self {
-        let mut registry = Self { faces: Vec::new(), family_lists: Vec::new(), family_ids: HashMap::new(), stacks: Vec::new(), interned: HashMap::new(), metrics: Arc::new(FontMetrics) };
+    pub fn new(monospace: impl Into<Face>, sans_serif: impl Into<Face>) -> Self {
+        let mut registry = Self { faces: Vec::new(), family_lists: Vec::new(), family_ids: HashMap::new(), stacks: Vec::new(), interned: HashMap::new(), metrics: Arc::new(FontMetrics), pixels_per_point: 1.0 };
         registry.add_face(MONOSPACE, REGULAR, false, monospace, "bundled:monospace");
         registry.add_face(SANS_SERIF, REGULAR, false, sans_serif, "bundled:sans-serif");
         registry.families(&[MONOSPACE.to_string()]);
@@ -110,12 +126,12 @@ impl FontRegistry {
         registry
     }
 
-    pub fn add_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) -> bool {
+    pub fn add_face(&mut self, family: &str, weight: u16, italic: bool, face: impl Into<Face>, source: &str) -> bool {
         let family = normalize(family);
         if self.faces.iter().any(|r| r.family == family && r.weight == weight && r.italic == italic && r.source == source) {
             return false;
         }
-        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: Arc::new(face) });
+        self.faces.push(Registered { family, weight, italic, source: source.to_string(), face: face.into() });
         self.rebuild();
         true
     }
@@ -123,6 +139,17 @@ impl FontRegistry {
     pub fn set_text_metrics(&mut self, metrics: Arc<dyn TextMetrics>) {
         self.metrics = metrics;
         self.rebuild();
+    }
+
+    pub fn set_pixels_per_point(&mut self, pixels_per_point: f32) -> bool {
+        if self.pixels_per_point == pixels_per_point {
+            return false;
+        }
+        self.pixels_per_point = pixels_per_point;
+        for stack in &mut self.stacks {
+            stack.pixels_per_point = pixels_per_point;
+        }
+        true
     }
 
     fn rebuild(&mut self) {
@@ -173,6 +200,7 @@ impl FontRegistry {
         let primary = picked.first().copied();
         Font {
             faces: picked.iter().map(|r| r.face.clone()).collect(),
+            pixels_per_point: self.pixels_per_point,
             id: next_id(),
             synthetic_bold: weight >= BOLD_THRESHOLD && primary.is_some_and(|r| r.weight < BOLD_THRESHOLD),
             synthetic_italic: italic && primary.is_some_and(|r| !r.italic),
@@ -195,7 +223,7 @@ impl FontRegistry {
 #[cfg(test)]
 impl FontRegistry {
     pub fn bundled() -> Self {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| FontFace::parse(bytes).unwrap();
         Self::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),
@@ -237,8 +265,8 @@ mod tests {
     const MONO: &[u8] = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
     const SANS: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 
-    fn face(bytes: &[u8]) -> fontdue::Font {
-        fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap()
+    fn face(bytes: &'static [u8]) -> FontFace {
+        FontFace::parse(bytes).unwrap()
     }
 
     fn registry() -> FontRegistry {
@@ -322,5 +350,27 @@ mod tests {
         assert!(weight_preference(500, 400) < weight_preference(500, 600));
         assert!(weight_preference(300, 200) < weight_preference(300, 400));
         assert!(weight_preference(700, 800) < weight_preference(700, 600));
+    }
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    #[test]
+    fn returning_to_a_scale_returns_to_the_ids_it_had() {
+        const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+        let mut fonts = FontRegistry::bundled();
+        fonts.add_face(SANS_SERIF, REGULAR, false, FontFace::system(INTER, REGULAR).unwrap(), "system:sans-serif");
+        let families = fonts.families(&[SANS_SERIF.to_string()]);
+        let sans = fonts.resolve(families, REGULAR, false);
+        let ids = |fonts: &FontRegistry| (fonts[0].id(), fonts[sans].id());
+        let at_one = ids(&fonts);
+        assert!(fonts.set_pixels_per_point(2.0));
+        let at_two = ids(&fonts);
+        assert_eq!(at_one.0, at_two.0);
+        assert_ne!(at_one.1, at_two.1);
+        assert!(fonts.set_pixels_per_point(1.0));
+        assert_eq!(ids(&fonts), at_one);
     }
 }

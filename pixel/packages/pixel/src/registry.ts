@@ -3,6 +3,7 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
+import type { SharedPage } from "./shared-page";
 import type { Page } from "./web/page";
 import { browserHost } from "./web/provider";
 import type { PageHost } from "./web/host";
@@ -29,6 +30,7 @@ export interface RegistryHooks {
 
 export class ViewRegistry {
   readonly views = new Set<ViewEntry>();
+  readonly sharedPages = new Map<string, SharedPage>();
   focused: ViewEntry | null = null;
   readonly rectWatchers = new Set<() => number | undefined>();
 
@@ -188,11 +190,21 @@ export class ViewRegistry {
   ) {
     if (event.kind !== "press") return;
     if (this.clipboardHeld(event) && event.key === "v") this.root.requestClipboardImage();
-    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) {
-      void target.selectionText().then((text) => {
-        if (text) this.root.setClipboard(text);
-      });
-    }
+    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) this.copyFrom(target);
+  }
+
+  copySelection(entry: ViewEntry) {
+    const host = entry.host;
+    if (!host) return;
+    if (host.popup) this.copyFrom(host.popup.input);
+    else if (host.devtoolsFocused && host.devtools) this.copyFrom(host.devtools.input);
+    else this.copyFrom(host);
+  }
+
+  private copyFrom(target: { selectionText(): Promise<string> }) {
+    void target.selectionText().then((text) => {
+      if (text) this.root.setClipboard(text);
+    });
   }
 
   private cmdHeld(event: EngineKeyEvent): boolean {

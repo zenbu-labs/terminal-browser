@@ -318,7 +318,7 @@ pub(crate) struct Resolved {
     pub weight: u16,
     pub italic: bool,
     pub font: usize,
-    pub font_id: usize,
+    pub font_id: u64,
     pub selectable: bool,
     pub selection_color: Color,
     pub hit_testable: bool,
@@ -556,8 +556,8 @@ impl RNode {
         background || border || self.text.is_some() || self.image.is_some() || self.shape.is_some() || self.surface.is_some() || self.input.is_some()
     }
 
-    fn cell_caret(&self) -> bool {
-        self.input.as_ref().is_some_and(|state| state.caret_shape != CaretShape::Bar)
+    fn caret_shape(&self) -> Option<CaretShape> {
+        self.input.as_ref().map(|state| state.caret_shape)
     }
 
     pub(crate) fn marks(&self) -> &[crate::text_input::Mark] {
@@ -650,7 +650,7 @@ pub(crate) const DEFAULT_RESOLVED: Resolved = Resolved {
     weight: crate::fonts::REGULAR,
     italic: false,
     font: 0,
-    font_id: usize::MAX,
+    font_id: u64::MAX,
     selectable: true,
     selection_color: DEFAULT_SELECTION_COLOR,
     hit_testable: true,
@@ -2343,7 +2343,7 @@ impl Tree {
         let families = node.style.font_family.unwrap_or(inherited.families);
         let weight = node.style.font_weight.unwrap_or(inherited.weight);
         let italic = node.style.font_italic.unwrap_or(inherited.italic);
-        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != usize::MAX {
+        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != u64::MAX {
             inherited.font
         } else {
             registry.resolve(families, weight, italic)
@@ -2376,7 +2376,7 @@ impl Tree {
         };
         let image_max = (px(node.style.max_width), px(node.style.max_height));
         let is_input = node.input.is_some();
-        let cell_caret = node.cell_caret();
+        let caret = node.caret_shape();
         let marks = node.marks().to_vec();
         let node_text = node.text.clone();
         if restyled {
@@ -2420,7 +2420,7 @@ impl Tree {
                 font_id: resolved.font_id,
                 wrap,
                 marks,
-                cell_caret,
+                caret,
             }) };
         if self.taffy.get_node_context(taffy) != want.as_ref() {
             self.taffy
@@ -2524,7 +2524,7 @@ impl Tree {
             font_id: node.resolved.font_id,
             wrap: node.style.wrap,
             marks: node.marks().to_vec(),
-            cell_caret: node.cell_caret(),
+            caret: node.caret_shape(),
         };
         let taffy = node.taffy;
         if self.taffy.get_node_context(taffy) != Some(&ctx) {

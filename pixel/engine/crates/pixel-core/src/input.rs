@@ -37,6 +37,12 @@ pub struct Mods {
     pub sup: bool,
 }
 
+impl Mods {
+    pub(crate) fn edits_text(self) -> bool {
+        self.sup || (self.ctrl && !cfg!(target_os = "macos"))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
     Char(char),

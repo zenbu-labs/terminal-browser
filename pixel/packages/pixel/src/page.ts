@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { electronDisplays } from "./scale";
+import { installedBinding } from "./react/binding";
 import { decideOpenWindow, memoryPartition, persistentPartition, unansweredDialog } from "./web/policy";
 import { browserHost } from "./web/provider";
 import type { Page as ViewHost } from "./web/page";
@@ -30,6 +30,7 @@ export interface PageHandlers {
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
   onClose?(): void;
+  onMessage?(channel: string, data: unknown): void;
 }
 
 interface PageSource {
@@ -143,6 +144,7 @@ export function connectHandlers(
     request: (request) => handlers().onPermissionRequest?.(request) ?? Promise.resolve(false),
     check: (check) => handlers().onPermissionCheck?.(check) ?? false,
   };
+  host.onMessage = (channel, data) => handlers().onMessage?.(channel, data);
   host.onDialog = (request) => handlers().onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
   host.onClosed = () => handlers().onClose?.();
 }
@@ -157,7 +159,7 @@ export class Page implements PageHandle {
     private readonly options: PageOptions,
     surface: string | null = null,
   ) {
-    this.scale = options.scale ?? electronDisplays.cursorScale();
+    this.scale = options.scale ?? installedBinding()?.displayScale?.() ?? 1;
     const tab = surface === null ? tabPlace(options) : null;
     const placement: Placement | null = tab ? { kind: "tab", tab } : surface === null ? null : { kind: "surface", key: surface };
     this.host = createPageHost(this.layout(), {

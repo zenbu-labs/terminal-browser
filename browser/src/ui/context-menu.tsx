@@ -22,11 +22,13 @@ export function PageContextMenu({
   const rem = layout.rem;
   const metrics = menuMetrics(rem);
   const maxWidth = layout.width - 6;
-  const itemsWidth = menuWidth(view.items, metrics, view.zoom === undefined ? rem * 10 : rem * 16.5);
+  const items = menuItems(view.groups);
+  const itemsWidth = menuWidth(items, metrics, view.zoom === undefined ? rem * 10 : rem * 16.5);
   const zoomHintWidth = view.zoom ? rem * 16.5 + view.zoom.shortcut.length * metrics.shortcutW : 0;
   const zoomHint = view.zoom && zoomHintWidth <= maxWidth ? view.zoom.shortcut : "";
   const width = Math.round(Math.min(maxWidth, Math.max(itemsWidth, zoomHint ? zoomHintWidth : 0)));
-  const height = menuHeight(view.items, metrics) + (view.zoom === undefined ? 0 : metrics.rowH + metrics.dividerH);
+  const contentHeight = menuHeight(items, metrics) + (view.zoom === undefined ? 0 : metrics.rowH + metrics.dividerH);
+  const height = Math.min(contentHeight, layout.height - 6);
   const x = Math.max(2, Math.min(view.x, layout.width - width - 4));
   const y = Math.max(2, Math.min(view.y, layout.height - height - 4));
   return (
@@ -41,10 +43,12 @@ export function PageContextMenu({
         onClick={() => actions.pageMenuClose()}
       />
       <MenuCard
-        items={view.items}
+        items={items}
         x={x}
         y={y}
         width={width}
+        height={height}
+        scrolls={contentHeight > height}
         metrics={metrics}
         layout={layout}
         theme={theme}
@@ -92,6 +96,12 @@ function menuMetrics(rem: number): MenuMetrics {
   };
 }
 
+export function menuItems(groups: PageMenuItem[][]): PageMenuItem[] {
+  return groups.flatMap((group, index) =>
+    index === 0 ? group : [{ id: `group-${index}`, label: "", enabled: false, shortcut: "", separator: true }, ...group],
+  );
+}
+
 const hasChecks = (items: PageMenuItem[]) => items.some((item) => item.checked !== undefined);
 const hasIcons = (items: PageMenuItem[]) => items.some((item) => item.icon !== undefined);
 const iconSize = (rem: number) => Math.round(rem);
@@ -112,7 +122,7 @@ function menuWidth(items: PageMenuItem[], m: MenuMetrics, min: number): number {
 }
 
 function menuHeight(items: PageMenuItem[], m: MenuMetrics): number {
-  return items.reduce((sum, item) => sum + (item.separator ? m.dividerH : m.rowH), m.pad * 2);
+  return items.reduce((sum, item) => sum + (item.separator ? m.dividerH : m.rowH), m.pad * 2 + 2);
 }
 
 function MenuCard({
@@ -120,6 +130,8 @@ function MenuCard({
   x,
   y,
   width,
+  height,
+  scrolls,
   metrics,
   layout,
   theme,
@@ -132,6 +144,8 @@ function MenuCard({
   x: number;
   y: number;
   width: number;
+  height: number;
+  scrolls: boolean;
   metrics: MenuMetrics;
   layout: ChromeLayout;
   theme: Theme;
@@ -155,7 +169,8 @@ function MenuCard({
   const child = (cursor.length > 1 ? items[keyed] : undefined) ?? items.find((item) => item.id === open && item.children);
   const childAt = child ? tops[items.indexOf(child)] : 0;
   const childWidth = child?.children ? menuWidth(child.children, metrics, rem * 8) : 0;
-  const childHeight = child?.children ? menuHeight(child.children, metrics) : 0;
+  const childContent = child?.children ? menuHeight(child.children, metrics) : 0;
+  const childHeight = Math.min(childContent, layout.height - 6);
   const rightSide = x + width - metrics.pad;
   const childX = rightSide + childWidth <= layout.width - 4 ? rightSide : Math.max(2, x - childWidth + metrics.pad);
   const childY = Math.max(2, Math.min(y + childAt - metrics.pad, layout.height - childHeight - 4));
@@ -167,11 +182,12 @@ function MenuCard({
           position: "absolute",
           inset: { top: y, left: x },
           width,
+          height,
           flexDirection: "column",
           padding: metrics.pad,
           background: theme.overlay,
           border: { width: 1, color: theme.fieldBorder },
-          overflow: "hidden",
+          overflow: scrolls ? "scroll" : "hidden",
         }}
         onMouseEnter={onEnter}
         onMouseMove={aim.move}
@@ -209,6 +225,8 @@ function MenuCard({
           x={childX}
           y={childY}
           width={childWidth}
+          height={childHeight}
+          scrolls={childContent > childHeight}
           metrics={metrics}
           layout={layout}
           theme={theme}

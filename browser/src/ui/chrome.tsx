@@ -27,6 +27,7 @@ import {
   RecordToolbarPill,
   ReviewToolbar,
 } from "./record-bar";
+import { AddressField, splitAddress } from "./address-field";
 import { TabStrip } from "./tab-strip";
 import { makeTheme, mix, veilExponentFor, withAlpha } from "./theme";
 import type { Theme } from "./theme";
@@ -212,6 +213,7 @@ export function Chrome({
           popup={extensions.popup}
           anchor={popupAnchor}
           chrome={root}
+          iconToggles={extensions.onToolbar}
           scale={extensions.scale}
           layout={layout}
           theme={theme}
@@ -401,95 +403,80 @@ function Toolbar({
 }) {
   const rem = layout.rem;
   const stopIcon = useStopIcon(state.loading);
-  const nav = state.canGoBack || state.canGoForward;
-  const fullStripWidth =
+  const rowHeight = Math.min(layout.toolbarRow, layout.toolbarHeight);
+  const last = layout.sidePanel ?? (layout.devtools?.dock === "right" ? layout.devtools : layout.page);
+  const tabRowLeft = layout.page.x - layout.frame;
+  const tabRowRight = Math.max(safeRight, layout.width - last.x - last.width - layout.frame);
+  const strip = (
+    <TabStrip
+      tabs={tabs}
+      address={splitAddress(state.url)}
+      actions={actions}
+      rem={rem}
+      width={layout.width - tabRowLeft - tabRowRight}
+      theme={theme}
+      scroll={tabScroll}
+      stroke={layout.stroke}
+    />
+  );
+  const actionRoom =
     layout.width -
-    rem * 0.8 -
-    rem * 3.3 -
-    rem * 3.5 -
-    (nav ? rem * 3.5 : 0) -
+    rem * 24.6 -
     (record ? rem * 7.25 : 0) -
     (profiling ? rem * 6.5 : 0) -
-    safeRight;
-  const extensionSlots = toolbarActions(extensions, rem, fullStripWidth - rem * 12);
-  const stripWidth = fullStripWidth - extensionSlots.width;
+    (layout.tabRow ? 0 : safeRight);
+  const extensionSlots = toolbarActions(extensions, rem, actionRoom);
   return (
-    <Box
-      style={{
-        height: layout.toolbarHeight,
-        flexShrink: 0,
-        alignItems: "center",
-        gap: rem * 0.25,
-        padding: { left: rem * 0.4, right: rem * 0.4 + safeRight },
-      }}
-    >
-      {(state.canGoBack || state.canGoForward) && (
-        <>
-          <ToolbarButton
-            icon="back"
-            enabled={state.canGoBack}
-            rem={rem}
-            theme={theme}
-            onClick={actions.back}
-          />
-          <ToolbarButton
-            icon="forward"
-            enabled={state.canGoForward}
-            rem={rem}
-            theme={theme}
-            onClick={actions.forward}
-          />
-        </>
+    <>
+      {layout.tabRow && (
+        <Box style={{ height: rowHeight, flexShrink: 0, padding: { left: tabRowLeft, right: tabRowRight } }}>{strip}</Box>
       )}
-      <ToolbarButton
-        icon={stopIcon ? "close" : "reload"}
-        enabled
-        rem={rem}
-        theme={theme}
-        onClick={actions.reload}
-      />
-      <TabStrip
-        tabs={tabs}
-        actions={actions}
-        rem={rem}
-        width={stripWidth}
-        theme={theme}
-        scroll={tabScroll}
-        stroke={layout.stroke}
-        frame={layout.frame}
-      />
-      {extensions?.onToolbar && extensions.actions.length > 0 && (
-        <ExtensionToolbar
-          view={extensions}
-          shown={extensionSlots.shown}
-          actions={actions.extensions}
-          anchor={extensionAnchors.popup}
-          puzzle={extensionAnchors.puzzle}
-          onTooltip={extensionAnchors.onTooltip}
+      <Box
+        style={{
+          height: rowHeight,
+          flexShrink: 0,
+          alignItems: "center",
+          gap: rem * 0.25,
+          padding: { left: rem * 0.4, right: rem * 0.4 + (layout.tabRow ? 0 : safeRight) },
+        }}
+      >
+        <ToolbarButton icon="back" enabled={state.canGoBack} rem={rem} theme={theme} onClick={actions.back} />
+        <ToolbarButton icon="forward" enabled={state.canGoForward} rem={rem} theme={theme} onClick={actions.forward} />
+        <ToolbarButton icon={stopIcon ? "close" : "reload"} enabled rem={rem} theme={theme} onClick={actions.reload} />
+        {layout.tabRow ? <AddressField url={state.url} actions={actions} rem={rem} theme={theme} /> : strip}
+        {extensions?.onToolbar && extensions.actions.length > 0 && (
+          <ExtensionToolbar
+            view={extensions}
+            shown={extensionSlots.shown}
+            actions={actions.extensions}
+            anchor={extensionAnchors.popup}
+            puzzle={extensionAnchors.puzzle}
+            onTooltip={extensionAnchors.onTooltip}
+            rem={rem}
+            theme={theme}
+          />
+        )}
+        <ToolbarButton
+          icon="select"
+          iconSize={rem * 0.95}
+          enabled
+          active={grabActive}
           rem={rem}
           theme={theme}
+          onClick={actions.grab}
         />
-      )}
-      <ToolbarButton
-        icon="select"
-        iconSize={rem * 0.95}
-        enabled
-        active={grabActive}
-        rem={rem}
-        theme={theme}
-        onClick={actions.grab}
-      />
-      <ToolbarButton
-        icon="more"
-        enabled
-        rem={rem}
-        theme={theme}
-        nodeRef={extensions && !extensions.onToolbar ? extensionAnchors.popup : undefined}
-        onClick={actions.tabMenu}
-      />
-      {record && <RecordToolbarPill view={record} actions={actions} rem={rem} theme={theme} />}
-      {profiling && <ProfilingPill actions={actions} rem={rem} theme={theme} />}
-    </Box>
+        <ToolbarButton
+          icon="more"
+          enabled
+          rem={rem}
+          theme={theme}
+          nodeRef={extensions && !extensions.onToolbar ? extensionAnchors.popup : undefined}
+          onClick={actions.tabMenu}
+        />
+        {record && <RecordToolbarPill view={record} actions={actions} rem={rem} theme={theme} />}
+        {profiling && <ProfilingPill actions={actions} rem={rem} theme={theme} />}
+      </Box>
+    </>
   );
 }
 
@@ -662,41 +649,46 @@ function BrowserTabContents({
           }}
         />
       )}
-      {tabs.map((tab) => (
-        <WebView
-          key={tab.id}
-          ref={tab.ref}
-          src={tab.url}
-          page={tab.page ?? undefined}
-          hidden={!tab.active || coveredByReview}
-          autoFocus={tab.active}
-          devtools={false}
-          partition={tab.partition ?? undefined}
-          proxy={tab.proxy ?? undefined}
-          preload={tab.preload ?? undefined}
-          clipboardRead={tab.clipboardRead}
-          extensions={tab.extensions ?? undefined}
-          tab={tab.tab ?? undefined}
-          browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
-          style={{
-            position: "absolute",
-            inset: { top: layout.page.y, left: layout.page.x },
-            width: layout.page.width,
-            height: layout.page.height,
-            cornerRadius: seamRadius(pageRadius, dock, "page"),
-            background: theme.bg,
-          }}
-          onChange={(state) => tabActions.state(tab.id, state)}
-          onOpenWindow={(details) => tabActions.openWindow(tab.id, details)}
-          onContextMenu={(params) => tabActions.contextMenu(tab.id, params)}
-          onDownload={(progress) => tabActions.download(progress)}
-          onPointer={(event) => tabActions.pointer(tab.id, event)}
-          onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
-          onPermissionCheck={(check) => tabActions.permissionCheck(check)}
-          onDialog={(request) => tabActions.dialog(tab.id, request)}
-          onClose={() => tabActions.closed(tab.id)}
-        />
-      ))}
+      {tabs.map((tab) => {
+        const hidden = !tab.active || coveredByReview;
+        const rect = hidden ? tab.rect : layout.page;
+        return (
+          <WebView
+            key={tab.id}
+            ref={tab.ref}
+            src={tab.url}
+            page={tab.page ?? undefined}
+            hidden={hidden}
+            backgroundThrottling={!tab.agentControlled}
+            autoFocus={tab.active}
+            devtools={false}
+            partition={tab.partition ?? undefined}
+            proxy={tab.proxy ?? undefined}
+            preload={tab.preload ?? undefined}
+            clipboardRead={tab.clipboardRead}
+            extensions={tab.extensions ?? undefined}
+            tab={tab.tab ?? undefined}
+            browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
+            style={{
+              position: "absolute",
+              inset: { top: rect.y, left: rect.x },
+              width: rect.width,
+              height: rect.height,
+              cornerRadius: seamRadius(pageRadius, dock, "page"),
+              background: theme.bg,
+            }}
+            onChange={(state) => tabActions.state(tab.id, state)}
+            onOpenWindow={(details) => tabActions.openWindow(tab.id, details)}
+            onContextMenu={(params) => tabActions.contextMenu(tab.id, params)}
+            onDownload={(progress) => tabActions.download(progress)}
+            onPointer={(event) => tabActions.pointer(tab.id, event)}
+            onPermissionRequest={(request) => tabActions.permissionRequest(tab.id, request)}
+            onPermissionCheck={(check) => tabActions.permissionCheck(check)}
+            onDialog={(request) => tabActions.dialog(tab.id, request)}
+            onClose={() => tabActions.closed(tab.id)}
+          />
+        );
+      })}
     </>
   );
 }
