@@ -11,6 +11,7 @@ const STAMP = path.resolve(import.meta.dirname, "extensions/stamp");
 const COUNTER = path.resolve(import.meta.dirname, "extensions/counter");
 const MAGENTA = "#ff00ff";
 const STAMPED = "#00c853";
+const STAMP_ICON = "#ffa000";
 const POPUP = "#fff8e1";
 const GROW = "#00bcd4";
 const CLOSE = "#e91e63";
@@ -395,6 +396,61 @@ test("toolbar icons pin and unpin, have a right-click menu and ask before removi
     await pause();
   } finally {
     await browser.close();
+  }
+});
+
+test("with no tabs open, the new tab card makes way for extension menus", async ({ launch }) => {
+  const setup = new Browser(launch);
+  await setup.ready();
+  await setup.box.cli(["config", "set", "toolbar.extensions", "on"]);
+  await setup.cli(["load", STAMP]);
+  await setup.screen.node("7");
+  await setup.term.press("ctrl+q");
+  await expect(setup.term).toHaveExited();
+  setup.screen.close();
+
+  const socket = screenSocketPath();
+  const term = setup.box.open(launch, [], { env: { PIXEL_SCREEN_SOCKET: socket } });
+  const screen = new Screen(socket);
+  const card = "first";
+  try {
+    await screen.node(card, 20000);
+    const stamp = await waitForColorBox(term, STAMP_ICON, "the Stamp icon");
+    const icon = { x: stamp.cx, y: stamp.cy };
+    const puzzle = { x: stamp.cx + stamp.w * 1.7, y: stamp.cy };
+    await pause();
+
+    await term.click(puzzle);
+    await screen.node("Manage extensions");
+    await screen.nodeGone(card);
+    await pause();
+    await term.click(puzzle);
+    await screen.nodeGone("Manage extensions");
+    await screen.node(card);
+    await pause();
+
+    await term.click(puzzle);
+    await screen.node("Manage extensions");
+    await term.press("Escape");
+    await screen.nodeGone("Manage extensions");
+    await screen.node(card);
+    await pause();
+
+    await term.click(icon, { button: "right" });
+    await screen.node("Unpin");
+    await screen.nodeGone(card);
+    await pause();
+    await term.press("Escape");
+    await screen.nodeGone("Unpin");
+    await screen.node(card);
+    await pause();
+
+    await term.type("zz");
+    await screen.nodeGone(card);
+  } finally {
+    screen.close();
+    fs.rmSync(path.dirname(socket), { recursive: true, force: true });
+    await setup.close();
   }
 });
 
