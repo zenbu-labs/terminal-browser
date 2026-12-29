@@ -121,27 +121,26 @@ impl Engine {
                 {
                     if !aligned {
                         whole_node = true;
-                    } else if !whole_rect.is_empty() {
-                        shift_rects.push(crate::surfaces::SurfaceShift { rect: whole_rect, dy: s.dy });
-                        let top = (top_radius.ceil() as u32).min(whole_rect.h);
-                        let bottom = (bottom_radius.ceil() as u32).min(whole_rect.h);
-                        if top > 0 {
-                            mapped.push(Rect { h: top, ..whole_rect });
-                            let moved = Rect { y: whole_rect.y.saturating_add_signed(s.dy), h: top, ..whole_rect };
-                            let clipped = Rect { x: moved.x, y: moved.y.max(whole_rect.y), w: moved.w, h: 0 };
-                            let end = (moved.y + moved.h).min(whole_rect.y + whole_rect.h);
-                            if end > clipped.y {
-                                mapped.push(Rect { h: end - clipped.y, ..clipped });
+                    } else {
+                        let shifted = offset(s.rect, abs, visible).clamped(view_size.0, view_size.1);
+                        if !shifted.is_empty() {
+                            shift_rects.push(crate::surfaces::SurfaceShift { rect: shifted, dy: s.dy });
+                            let top = (top_radius.ceil() as u32).min(whole_rect.h);
+                            let bottom = (bottom_radius.ceil() as u32).min(whole_rect.h);
+                            let mut band = |y: i64, h: u32| {
+                                let start = y.max(i64::from(shifted.y)).max(i64::from(whole_rect.y));
+                                let end = (y + i64::from(h)).min(i64::from(shifted.y + shifted.h)).min(i64::from(whole_rect.y + whole_rect.h));
+                                if end > start {
+                                    mapped.push(Rect { x: shifted.x, y: start as u32, w: shifted.w, h: (end - start) as u32 });
+                                }
+                            };
+                            if top > 0 {
+                                band(i64::from(whole_rect.y), top);
+                                band(i64::from(whole_rect.y).saturating_add(i64::from(s.dy)), top);
                             }
-                        }
-                        if bottom > 0 {
-                            mapped.push(Rect { y: whole_rect.y + whole_rect.h - bottom, h: bottom, ..whole_rect });
-                            let moved_y = whole_rect.y + whole_rect.h - bottom;
-                            let moved_y = moved_y.saturating_add_signed(s.dy);
-                            let top = moved_y.max(whole_rect.y);
-                            let end = (moved_y + bottom).min(whole_rect.y + whole_rect.h);
-                            if end > top {
-                                mapped.push(Rect { y: top, h: end - top, ..whole_rect });
+                            if bottom > 0 {
+                                band(i64::from(whole_rect.y + whole_rect.h - bottom), bottom);
+                                band(i64::from(whole_rect.y + whole_rect.h - bottom).saturating_add(i64::from(s.dy)), bottom);
                             }
                         }
                     }

@@ -239,34 +239,54 @@ thread_local! {
     static SURFACES: RefCell<HashMap<u32, Surface>> = RefCell::new(HashMap::new());
 }
 
-fn outer_translation(tree: &ScrollTree) -> Option<(u64, (f32, f32))> {
-    let mut found = None;
-    for node in tree.nodes.iter().filter(|node| node.scrolls_outer_viewport) {
-        if found.is_some() || node.transform_id < 0 {
-            return None;
-        }
-        let m = node.to_screen;
-        let linear = m[0] == 1.0 && m[1] == 0.0 && m[3] == 0.0 && m[4] == 0.0 && m[5] == 1.0 && m[7] == 0.0 && m[15] == 1.0;
-        if !linear {
-            return None;
-        }
-        found = Some((node.element_id, (m[12], m[13])));
-    }
-    found
+fn translation(m: &[f32; 16]) -> Option<(f32, f32)> {
+    let linear = m[0] == 1.0 && m[1] == 0.0 && m[3] == 0.0 && m[4] == 0.0 && m[5] == 1.0 && m[7] == 0.0 && m[15] == 1.0;
+    linear.then_some((m[12], m[13]))
 }
 
-fn scroll_shift(old: Option<&ScrollTree>, new: Option<&ScrollTree>, height: u32) -> Option<i32> {
-    let (was_id, (was_x, was_y)) = outer_translation(old?)?;
-    let (now_id, (now_x, now_y)) = outer_translation(new?)?;
-    if was_id != now_id || (now_x - was_x).abs() > 1e-3 {
+fn scroll_node_region(node: &ScrollNode, width: u32, height: u32) -> Option<Rect> {
+    let (tx, ty) = translation(&node.container_to_screen)?;
+    let x = tx + node.container_origin.0 as f32;
+    let y = ty + node.container_origin.1 as f32;
+    if (x - x.round()).abs() > 1e-3 || (y - y.round()).abs() > 1e-3 {
         return None;
     }
-    let dy = now_y - was_y;
-    if dy.fract().abs() > 1e-3 {
-        return None;
+    let (x0, y0) = (x.round() as i64, y.round() as i64);
+    let right = (x0 + i64::from(node.container_bounds.0)).clamp(0, i64::from(width));
+    let bottom = (y0 + i64::from(node.container_bounds.1)).clamp(0, i64::from(height));
+    let left = x0.clamp(0, i64::from(width));
+    let top = y0.clamp(0, i64::from(height));
+    (right > left && bottom > top).then_some(Rect {
+        x: left as u32,
+        y: top as u32,
+        w: (right - left) as u32,
+        h: (bottom - top) as u32,
+    })
+}
+
+fn scroll_shift(old: Option<&ScrollTree>, new: Option<&ScrollTree>, width: u32, height: u32) -> Option<SurfaceShift> {
+    let (old, new) = (old?, new?);
+    let mut best: Option<SurfaceShift> = None;
+    for node in new.nodes.iter().filter(|node| node.transform_id >= 0 && node.is_composited && !node.scrolls_inner_viewport) {
+        let Some(was) = old.nodes.iter().find(|was| was.element_id == node.element_id) else { continue };
+        let moved = (node.scroll_offset.0 - was.scroll_offset.0).abs() > 1e-3 || (node.scroll_offset.1 - was.scroll_offset.1).abs() > 1e-3;
+        if !moved {
+            continue;
+        }
+        let (Some((now_x, now_y)), Some((was_x, was_y))) = (translation(&node.to_screen), translation(&was.to_screen)) else { continue };
+        if (now_x - was_x).abs() > 1e-3 {
+            continue;
+        }
+        let dy = (now_y - was_y).round() as i32;
+        if dy == 0 || dy.unsigned_abs() >= height {
+            continue;
+        }
+        let Some(rect) = scroll_node_region(node, width, height) else { continue };
+        if best.is_none_or(|best| rect.area() > best.rect.area()) {
+            best = Some(SurfaceShift { rect, dy });
+        }
     }
-    let dy = dy.round() as i32;
-    (dy != 0 && dy.unsigned_abs() < height).then_some(dy)
+    best
 }
 
 pub fn write(
@@ -311,12 +331,15 @@ pub fn write_with_scroll(
             return SurfaceUpdate { changed: vec![whole], shift: None };
         }
         let whole = [Rect::sized(width, height)];
-        if let Some(dy) = scroll_shift(surface.scroll_tree.as_deref(), scroll_tree.as_deref(), height) {
+        if let Some(shift) = scroll_shift(surface.scroll_tree.as_deref(), scroll_tree.as_deref(), width, height) {
             let row_bytes = width as usize * 4;
-            crate::parallel::move_rows(&mut surface.pixels, row_bytes, 0..row_bytes, 0..height as usize, dy as isize, 1 << 20);
+            let left = shift.rect.x as usize * 4;
+            let right = (shift.rect.x + shift.rect.w) as usize * 4;
+            let top = shift.rect.y as usize;
+            crate::parallel::move_rows(&mut surface.pixels, row_bytes, left..right, top..top + shift.rect.h as usize, shift.dy as isize, 1 << 20);
             let changed = convert::region_tight_full(&mut surface.pixels, width, bgra, stride);
             surface.scroll_tree = scroll_tree;
-            return SurfaceUpdate { changed, shift: Some(SurfaceShift { rect: whole[0], dy }) };
+            return SurfaceUpdate { changed, shift: Some(shift) };
         }
         let regions: &[Rect] = damage.unwrap_or(&whole);
         let mut changed: Vec<Rect> = Vec::new();
@@ -419,6 +442,33 @@ mod tests {
         let changed = update.changed;
         assert!(changed.iter().any(|r| r.y <= 0 && r.y + r.h > 0), "{changed:?}");
         assert!(changed.iter().any(|r| r.y <= 6 && r.y + r.h > 7), "{changed:?}");
+        let stored = with(id, |surface| surface.pixels.clone()).unwrap();
+        assert_eq!(stored, frame(&next));
+        remove(id);
+    }
+
+    fn inner_tree(translation_y: f32) -> Option<Arc<ScrollTree>> {
+        let mut tree = (**outer_tree(translation_y).as_ref().unwrap()).clone();
+        let node = &mut tree.nodes[0];
+        node.scrolls_outer_viewport = false;
+        node.container_origin = (0, 2);
+        node.container_bounds = (1, 4);
+        Some(Arc::new(tree))
+    }
+
+    #[test]
+    fn a_scrolled_inner_container_shifts_only_its_own_region() {
+        let old: Vec<[u8; 4]> = (0..8).map(|y| [y * 10, y * 10 + 1, y * 10 + 2, 255]).collect();
+        let mut next = old.clone();
+        for y in 2..6 {
+            next[y * 1] = old[(y + 2) * 1];
+        }
+        next[4] = [100, 100, 100, 255];
+        next[5] = [101, 101, 101, 255];
+        let id = 0x5c00_0003;
+        write_with_scroll(id, 1, 8, None, &frame(&old), 4, inner_tree(0.0));
+        let update = write_with_scroll(id, 1, 8, None, &frame(&next), 4, inner_tree(-2.0));
+        assert_eq!(update.shift, Some(SurfaceShift { rect: Rect { x: 0, y: 2, w: 1, h: 4 }, dy: -2 }));
         let stored = with(id, |surface| surface.pixels.clone()).unwrap();
         assert_eq!(stored, frame(&next));
         remove(id);
