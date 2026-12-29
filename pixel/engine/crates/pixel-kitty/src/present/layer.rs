@@ -601,7 +601,15 @@ impl Kitty {
         let unmoved = layer.under.is_empty() && state.compared.as_ref().is_some_and(|(origin, was, was_holes)| *origin == layer.origin_y && same_place(was, was_holes));
         let changed_rows = |rects: &[Rect]| -> Vec<Rect> { rects.iter().chain(frame.ui_over_surfaces).map(|r| intersect(*r, area)).filter(|r| !r.is_empty()).collect() };
         let damaged: Option<Vec<Rect>> = match trusted {
-            Some(m) => Some(changed_rows(&m.changed)),
+            Some(m) => {
+                let mut rects = changed_rows(&m.changed);
+                let entered = (m.dy.unsigned_abs() as u32).min(area.h);
+                if entered > 0 {
+                    let y = if m.dy < 0 { area.y + area.h - entered } else { area.y };
+                    rects.push(Rect { x: area.x, y, w: area.w, h: entered });
+                }
+                Some(rects)
+            }
             None => unmoved.then(|| changed_rows(frame.painted)),
         };
         let checking = pixel_core::verify::enabled() && trusted.is_some();

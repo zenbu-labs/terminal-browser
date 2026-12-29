@@ -83,12 +83,16 @@ impl Engine {
         let (surface_w, surface_h) = size;
         for view in self.comp.active_views() {
             let view_size = self.comp.views[view].size;
+            let pending = self.comp.views[view].has_surface_shift(surface);
+            let busy = !self.comp.views[view].damage_parts.is_empty()
+                || !self.comp.views[view].surface_shifts.is_empty()
+                || self.comp.views[view].tree.dirty();
             let tree = &self.comp.views[view].tree;
             let mut mapped: Vec<Rect> = Vec::new();
             let mut whole_node = false;
             let mut shift_rects: Vec<crate::surfaces::SurfaceShift> = Vec::new();
-            let pending = self.comp.views[view].has_surface_shift(surface);
             let zoomed = tree.any_zoomed();
+            let stale = busy && shift.is_some();
             let (top_radius, bottom_radius) = tree.surface_corner_radius(surface);
             for (abs, visible) in tree.surface_rects(surface) {
                 let aligned = abs.w == surface_w as f32
@@ -107,12 +111,13 @@ impl Engine {
                 if pending && !whole_rect.is_empty() {
                     mapped.push(whole_rect);
                 }
-                if shift.is_some() && zoomed {
+                if shift.is_some() && (zoomed || stale) {
                     whole_node = true;
                 }
                 if let Some(s) = shift
                     && !pending
                     && !zoomed
+                    && !stale
                 {
                     if !aligned {
                         whole_node = true;

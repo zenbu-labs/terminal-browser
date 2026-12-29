@@ -1341,6 +1341,39 @@ fn scroll_tree(y: f32) -> std::sync::Arc<crate::surfaces::ScrollTree> {
 }
 
 #[test]
+fn a_queued_surface_change_forces_a_full_repaint_before_a_scroll() {
+    let surface = 0x5c00_0011;
+    let (width, height) = (100, 100);
+    let mut engine = engine();
+    engine.comp.views[0].tree.reconcile(Desc {
+        children: vec![Desc {
+            surface: Some(surface),
+            style: Style {
+                position: Position::Absolute,
+                inset: Inset::top_left(0.0, 0.0),
+                width: Dimension::Px(width as f32),
+                height: Dimension::Px(height as f32),
+                ..Style::default()
+            },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let stride = width as usize * 4;
+    let frame = |shade: u8| -> Vec<u8> { std::iter::repeat_n([shade, shade, shade, 255], (width * height) as usize).flatten().collect() };
+    engine.ingest_surface(surface, width, height, &frame(10), stride, None, Some(scroll_tree(0.0))).unwrap();
+    pump(&mut engine);
+    engine.comp.views[0].damage_parts.clear();
+    engine.comp.views[0].surface_shifts.clear();
+    engine.ingest_surface(surface, width, height, &frame(20), stride, Some(&[Rect { x: 10, y: 40, w: 20, h: 10 }]), Some(scroll_tree(0.0))).unwrap();
+    engine.ingest_surface(surface, width, height, &frame(30), stride, None, Some(scroll_tree(-10.0))).unwrap();
+    let view = &engine.comp.views[0];
+    assert!(view.surface_shifts.is_empty());
+    assert!(view.damage_parts.iter().any(|r| r == &Rect { x: 0, y: 0, w: 100, h: 100 }) || view.tree.dirty(), "{:?}", view.damage_parts);
+    crate::surfaces::remove(surface);
+}
+
+#[test]
 fn scrolling_a_surface_shifts_its_view_rect_and_keeps_corner_bands_painted() {
     let surface = 0x5c00_0010;
     let (width, height) = (100, 100);

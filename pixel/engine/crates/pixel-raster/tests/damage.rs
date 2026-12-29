@@ -256,17 +256,31 @@ fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
     pixel_core::surfaces::write_with_scroll(surface, width, height, None, &old, stride, Some(scroll_tree(0.0)));
     let mut tree = Tree::new((width as f32, height as f32));
     tree.reconcile(Desc {
-        children: vec![Desc {
-            surface: Some(surface),
-            style: Style {
-                width: px(width as f32),
-                height: px(height as f32),
-                flex_shrink: 0.0,
-                corner_radius: [6.0, 6.0, 8.0, 8.0],
-                ..Style::default()
+        children: vec![
+            Desc {
+                surface: Some(surface),
+                style: Style {
+                    width: px(width as f32),
+                    height: px(height as f32),
+                    flex_shrink: 0.0,
+                    corner_radius: [6.0, 6.0, 8.0, 8.0],
+                    ..Style::default()
+                },
+                ..Desc::default()
             },
-            ..Desc::default()
-        }],
+            Desc {
+                style: Style {
+                    position: Position::Absolute,
+                    inset: Inset::top_left(30.0, 40.0),
+                    width: px(40.0),
+                    height: px(20.0),
+                    background: solid([250, 20, 20, 255]),
+                    corner_radius: [3.0; 4],
+                    ..Style::default()
+                },
+                ..Desc::default()
+            },
+        ],
         ..Desc::default()
     });
     let mut fonts = fonts();

@@ -101,9 +101,12 @@ impl Raster {
                 parts.extend(shift.over.iter().copied());
             }
             let surface_shifts = if whole { &[][..] } else { view.surface_shifts };
+            let mut overlays = Vec::new();
             for shifted in surface_shifts {
                 pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shifted.rect, shifted.dy));
+                collect_overlays(&view.scene.root, shifted.rect, &mut overlays);
             }
+            parts.extend(overlays.into_iter().map(|rect| pixel_core::surfaces::Rect::covering(rect).clamped(view.size.0, view.size.1)).filter(|rect| !rect.is_empty()));
             let root = &view.scene.root;
             if !whole {
                 parts = effects::widen_to_backdrops(root, parts, view.size);
@@ -336,6 +339,32 @@ fn surface_items(item: &Item, clip: Option<pixel_core::PxRect>, out: &mut Vec<(u
     let inner = if item.clips { Some(clip.map_or(item.bounds, |c| c.intersect(item.bounds))) } else { clip };
     for child in &item.children {
         surface_items(child, inner, out);
+    }
+}
+
+fn has_surface(item: &Item) -> bool {
+    item.surface.is_some() || item.children.iter().any(|child| has_surface(child))
+}
+
+fn collect_overlays(item: &Item, shift: Rect, out: &mut Vec<pixel_core::PxRect>) {
+    let bounds = pixel_core::surfaces::Rect::covering(item.bounds);
+    if item.surface.is_some() {
+        if bounds.contains(shift) {
+            return;
+        }
+        if bounds.intersects(shift) {
+            out.push(item.extent);
+        }
+        return;
+    }
+    if !has_surface(item) {
+        if bounds.intersects(shift) {
+            out.push(item.extent);
+        }
+        return;
+    }
+    for child in &item.children {
+        collect_overlays(child, shift, out);
     }
 }
 
