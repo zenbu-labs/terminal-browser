@@ -71,7 +71,7 @@ function rectByText(text) {
     const smallest = all.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height)[0];
     if (!smallest) return null;
     const box = smallest.getBoundingClientRect();
-    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio };
+    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
   })()`;
 }
 
@@ -91,6 +91,7 @@ class Browser {
     const magenta = await colorBox(this.term, MAGENTA);
     this.page = { x: magenta.x0, y: magenta.y0 };
     this.cdpPort = (await this.box.browsers())[0].cdpPort;
+    this.page.bottom = this.page.y + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
   }
 
   cli(args) {
@@ -110,7 +111,7 @@ class Browser {
 
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
-    await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr }, { button });
+    await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: (origin.bottom ? origin.bottom - rect.viewport * rect.dpr : origin.y) + (rect.y + rect.h / 2) * rect.dpr }, { button });
   }
 
   pageText(urlPrefix) {

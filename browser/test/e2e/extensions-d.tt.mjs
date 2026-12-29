@@ -65,7 +65,7 @@ function rectByText(text) {
     const smallest = all.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height)[0];
     if (!smallest) return null;
     const box = smallest.getBoundingClientRect();
-    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio };
+    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
   })()`;
 }
 
@@ -85,6 +85,7 @@ class Browser {
     const magenta = await colorBox(this.term, MAGENTA);
     this.page = { x: magenta.x0, y: magenta.y0 };
     this.cdpPort = (await this.box.browsers())[0].cdpPort;
+    this.page.bottom = this.page.y + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
   }
 
   cli(args) {
@@ -104,7 +105,7 @@ class Browser {
 
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
-    await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr }, { button });
+    await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: (origin.bottom ? origin.bottom - rect.viewport * rect.dpr : origin.y) + (rect.y + rect.h / 2) * rect.dpr }, { button });
   }
 
   pageText(urlPrefix) {
@@ -216,13 +217,13 @@ async function dismissChromePromo(browser) {
         return /^Don.t\\s+use\\s+Chrome$/.test((element.textContent || "").trim()) && box.width > 0 && box.height > 0;
       });
       const box = shown.pop()?.getBoundingClientRect();
-      if (box) return { x: box.x + dx, y: box.y + dy, w: box.width, h: box.height, dpr: devicePixelRatio };
+      if (box) return { x: box.x + dx, y: box.y + dy, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
     }
     return null;
   })()`;
   const rect = await evaluate(browser.cdpPort, STORE, find);
   if (!rect) return;
-  await browser.term.click({ x: browser.page.x + (rect.x + rect.w / 2) * rect.dpr, y: browser.page.y + (rect.y + rect.h / 2) * rect.dpr });
+  await browser.term.click({ x: browser.page.x + (rect.x + rect.w / 2) * rect.dpr, y: browser.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
   await until(async () => !(await evaluate(browser.cdpPort, STORE, find)), "the store's Chrome card to close");
   await pause();
 }
@@ -235,7 +236,7 @@ const VISIBLE_ADD_BUTTON = `(() => {
     for (const fx of [0.5, 0.2, 0.8, 0.05, 0.95]) {
       const x = box.x + box.width * fx;
       const y = box.y + box.height * fy;
-      if (button.contains(document.elementFromPoint(x, y))) return { x, y, dpr: devicePixelRatio };
+      if (button.contains(document.elementFromPoint(x, y))) return { x, y, dpr: devicePixelRatio, viewport: innerHeight };
     }
   }
   return null;
@@ -244,7 +245,7 @@ const VISIBLE_ADD_BUTTON = `(() => {
 async function addFromStore(browser) {
   await dismissChromePromo(browser);
   const point = await until(() => evaluate(browser.cdpPort, STORE, VISIBLE_ADD_BUTTON), "a visible part of the Add button");
-  await browser.term.click({ x: browser.page.x + point.x * point.dpr, y: browser.page.y + point.y * point.dpr });
+  await browser.term.click({ x: browser.page.x + point.x * point.dpr, y: browser.page.bottom + (point.y - point.viewport) * point.dpr });
   if (await browser.screen.node('Add "Dark Reader"?', 8000).catch(() => null)) return;
   await dismissChromePromo(browser);
   await browser.screen.node('Add "Dark Reader"?', 60000);

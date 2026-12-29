@@ -174,6 +174,7 @@ test("the side panel opens from the action, follows tabs, has tab-specific panel
     await waitForColor(term, { x: 0.2, y: 0.5 }, CYAN);
     await browser.waitForPageText(panelUrl, "second");
     await pause(PAUSE_MS * 2);
+    panel = await colorBox(term, PANEL);
 
     await browser.clickInPage(panelUrl, "Only this tab", { x: panel.x0, y: panel.y0 });
     await waitForColorBox(term, TAB_PANEL, "the tab-specific panel");

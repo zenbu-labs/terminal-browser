@@ -166,11 +166,11 @@ function Popup({ extensions, page, style, hidden, maxSize, onLayout, onOpenWindo
   );
 }
 
-function openPanel(controller: ExtensionController, extensions: Extensions, page: ExtensionPage, zoomFactor: number): Page {
+function openPanel(controller: ExtensionController, extensions: Extensions, page: ExtensionPage, scale: number, zoomFactor: number): Page {
   const { panels } = controller;
   const existing = panels.pages.get(page.key);
   if (existing && !existing.host.closed) return existing;
-  const opened = new Page({ extensions, src: page.url, size: PANEL_SIZE, zoomFactor }, page.key);
+  const opened = new Page({ extensions, src: page.url, size: PANEL_SIZE, scale, zoomFactor }, page.key);
   panels.pages.set(page.key, opened);
   panels.onDispose.set(page.key, () => {
     panels.onDispose.delete(page.key);
@@ -184,11 +184,12 @@ function SidePanel({ extensions, page, style, hidden, onOpenWindow, onChange }: 
   const controller = controllerOf(extensions);
   const { panels } = controller;
   const zoomFactor = useZoom();
+  const scale = useScale();
   const view = useRef<WebViewHandle>(null);
   const held = useHeldPage(() => {
     panels.mounted.add(page.key);
     return {
-      page: openPanel(controller, extensions, page, zoomFactor),
+      page: openPanel(controller, extensions, page, scale, zoomFactor),
       release() {
         panels.mounted.delete(page.key);
         setImmediate(() => {

@@ -77,7 +77,7 @@ function rectByAria(label) {
     const element = document.querySelector(${JSON.stringify(`[aria-label="${label}"]`)});
     if (!element) return null;
     const box = element.getBoundingClientRect();
-    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, checked: element.getAttribute("aria-checked") };
+    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight, checked: element.getAttribute("aria-checked") };
   })()`;
 }
 
@@ -90,7 +90,7 @@ function rectByText(text) {
     const smallest = all.sort((a, b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width)[0];
     if (!smallest) return null;
     const box = smallest.getBoundingClientRect();
-    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio };
+    return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
   })()`;
 }
 
@@ -161,6 +161,7 @@ class Browser {
     const [browser] = await this.box.browsers();
     this.cdpPort = browser.cdpPort;
     this.pid = browser.pid;
+    this.page.bottom = this.page.y0 + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
   }
 
   async restart() {
@@ -204,12 +205,12 @@ class Browser {
 
   async clickText(urlPrefix, text) {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} on ${urlPrefix}`);
-    await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.y0 + (rect.y + rect.h / 2) * rect.dpr });
+    await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
   }
 
   async clickSwitch(urlPrefix, label) {
     const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByAria(label)), `the ${label} switch`);
-    await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.y0 + (rect.y + rect.h / 2) * rect.dpr });
+    await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
     const wanted = rect.checked === "true" ? "false" : "true";
     await until(async () => (await evaluate(this.cdpPort, urlPrefix, rectByAria(label)))?.checked === wanted, `${label} to turn ${wanted === "true" ? "on" : "off"}`);
   }
@@ -283,7 +284,7 @@ test("an extension's rules block web sockets as well as requests", async ({ laun
     await browser.ready();
     await browser.typeUrl(url);
     await browser.waitForPageText(url, "no user script");
-    expect(await socketOutcome(browser.cdpPort, url, "/blocked")).toBe("open");
+    await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "open", "a web socket to open without the extension");
     await browser.load(SOCKET_GUARD);
     await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "failed", "the blocked socket to fail");
     expect(await socketOutcome(browser.cdpPort, url, "/allowed")).toBe("open");
