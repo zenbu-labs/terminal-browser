@@ -1961,11 +1961,12 @@ mod paste_tests {
     }
 
     #[test]
-    fn ctrl_v_with_a_copied_video_pastes_its_path() {
+    fn the_paste_key_with_a_copied_video_pastes_its_path() {
         let file = copied_video("ctrl-v");
         let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
-        let ctrl_v = Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
-        let events = prompt.send(vec![ctrl_v]);
+        let mac = cfg!(target_os = "macos");
+        let paste = Event::Key(KeyEvent { mods: Mods { ctrl: !mac, sup: mac, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
+        let events = prompt.send(vec![paste]);
         assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
     }
 
