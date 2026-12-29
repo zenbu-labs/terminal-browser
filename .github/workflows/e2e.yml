@@ -82,6 +82,12 @@ jobs:
 
       - run: >
           ~/.local/bin/testingterm run
+          browser/test/e2e/headless.tt.mjs
+          browser/test/e2e/agent.tt.mjs
+          browser/test/e2e/chrome.tt.mjs
+          browser/test/e2e/context-menu.tt.mjs
+          browser/test/e2e/background-tabs.tt.mjs
+          browser/test/e2e/dialogs.tt.mjs
           pixel/packages/pixel/test/e2e/*.tt.mjs
           browser/test/e2e/*.tt.mjs
           --test-timeout 90000 --video retain-on-failure --out e2e-artifacts
