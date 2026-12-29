@@ -304,13 +304,14 @@ impl TerminalBackend {
             }),
             terminal::Event::Key(key) => Some(Event::Key(key)),
             terminal::Event::Mouse(mouse) => {
-                self.pointer = Some((mouse.x as f32, mouse.y as f32));
-                self.last_pointer_activity = Some(Instant::now());
+                let previous = self.pointer.replace((mouse.x as f32, mouse.y as f32));
+                let last_activity = self.last_pointer_activity.replace(Instant::now());
                 let extent = self.pane_extent();
-                if self.presenter.swallows(&mouse, extent, self.term.reports_pixel_mouse()) {
-                    return Ok(None);
+                let pixel_mouse = self.term.reports_pixel_mouse();
+                if !self.presenter.swallows(&mouse, extent, pixel_mouse, previous, last_activity, &mut self.queued) {
+                    self.queued.push_back(Event::Mouse(mouse));
                 }
-                Some(Event::Mouse(mouse))
+                self.queued.pop_front()
             }
             terminal::Event::Paste(text) => Some(Event::Paste(text)),
             terminal::Event::ClipboardText(text) => Some(Event::ClipboardText(text)),

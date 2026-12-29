@@ -34,10 +34,12 @@ function List({ name, zoomable, onPick }) {
 function App() {
   const [picked, setPicked] = React.useState("nothing");
   const { cellHeight: ch, cellWidth: cw } = root.info;
-  React.useEffect(() => root.setTitle(`picked:${picked}`));
+  const [pinched, setPinched] = React.useState(1);
+  const onWheel = (event) => event.mods.ctrl && setPinched((total) => total * (1 - event.deltaY / 100));
+  React.useEffect(() => root.setTitle(`picked:${picked} pinched:${pinched.toFixed(1)}`));
   return h(
     Box,
-    { style: { width: "100%", height: "100%", flexDirection: "column", padding: cw, gap: ch / 2, background: "#16161e" } },
+    { onWheel, style: { width: "100%", height: "100%", flexDirection: "column", padding: cw, gap: ch / 2, background: "#16161e" } },
     h(Box, { style: { flexGrow: 1, flexBasis: 0, flexDirection: "row", gap: cw } }, h(List, { name: "zoomable", zoomable: true, onPick: setPicked }), h(List, { name: "plain", zoomable: false, onPick: setPicked })),
     h(Text, { style: { height: ch, flexShrink: 0, color: "#9ece6a" } }, `Picked ${picked}`),
   );

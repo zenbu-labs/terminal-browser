@@ -63,6 +63,7 @@ export interface NewTabView {
   results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  earlyKeys: number;
   browsing: boolean;
   query: string;
   empty: string | null;

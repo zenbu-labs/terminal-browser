@@ -35,7 +35,7 @@ import type {
 } from "./react";
 import { RootContext, handleEntries, useRegistryColors, useTerminalVisible } from "./registry";
 import type { ViewEntry } from "./registry";
-import { SharedPage, laidOutScript } from "./shared-page";
+import { SharedPage } from "./shared-page";
 import type { PageSurfaces } from "./shared-page";
 import { makeTheme } from "./theme";
 import type {
@@ -49,6 +49,7 @@ import type { BrowserWindowOptions, OpenWindowDecision, OpenWindowPolicy } from 
 import type { ProxySetting } from "./web/browser-session";
 import { connectHandlers, createPageHost } from "./page";
 import type { Page, PageHandlers } from "./page";
+import { laidOutScript } from "./web/laid-out";
 import { frameFits, frameSizeFor, initialWebViewState, renderScaleFor, snapToCssGrid } from "./web/types";
 import type { DevtoolsDock, MediaCapture, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
