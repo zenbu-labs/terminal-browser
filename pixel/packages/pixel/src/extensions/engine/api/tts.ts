@@ -149,7 +149,7 @@ export function installTts(service: ExtensionService): TtsController {
       const voices: VoiceData[] = [];
       for (const extension of service.loaded.values()) {
         if (!extension.hasApiPermission("ttsEngine")) continue;
-        if (!(listens(extension.id, "onSpeak") || listens(extension.id, "onSpeakWithAudioStream")) || !listens(extension.id, "onStop")) continue;
+        if (!listens(extension.id, "onSpeak") || !listens(extension.id, "onStop")) continue;
         for (const voice of engineVoices(extension)) {
           const events = new Set(voice.eventTypes.filter(isEventType));
           if (events.has("end")) {

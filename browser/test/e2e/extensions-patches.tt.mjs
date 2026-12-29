@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -8,6 +9,7 @@ import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SCRIPTER = path.resolve(import.meta.dirname, "extensions/scripter");
+const SOCKET_GUARD = path.resolve(import.meta.dirname, "extensions/socket-guard");
 const MAGENTA = "#ff00ff";
 const NAVY = "#1d3557";
 const PAINTED = "#2d6a4f";
@@ -104,6 +106,29 @@ function serve(routes) {
     response.end(body);
   });
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+function acceptSockets(server) {
+  server.on("upgrade", (request, socket) => {
+    const accept = crypto
+      .createHash("sha1")
+      .update(`${request.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+      .digest("base64");
+    socket.on("error", () => {});
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  });
+}
+
+function socketOutcome(port, url, name) {
+  return evaluate(
+    port,
+    url,
+    `new Promise((resolve) => {
+      const socket = new WebSocket(location.origin.replace("http", "ws") + ${JSON.stringify(name)});
+      socket.onopen = () => { socket.close(); resolve("open"); };
+      socket.onerror = () => resolve("failed");
+    })`,
+  );
 }
 
 const TARGET_PAGE = `<!doctype html><title>target</title>
@@ -246,6 +271,26 @@ test("chrome.userScripts only exists once Allow User Scripts is on, and its scri
   } finally {
     await browser.close();
     server.close();
+  }
+});
+
+test("an extension's rules block web sockets as well as requests", async ({ launch }) => {
+  const server = await serve({ "/": TARGET_PAGE });
+  acceptSockets(server);
+  const url = `http://127.0.0.1:${server.address().port}/`;
+  const browser = new Browser(launch);
+  try {
+    await browser.ready();
+    await browser.typeUrl(url);
+    await browser.waitForPageText(url, "no user script");
+    expect(await socketOutcome(browser.cdpPort, url, "/blocked")).toBe("open");
+    await browser.load(SOCKET_GUARD);
+    await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "failed", "the blocked socket to fail");
+    expect(await socketOutcome(browser.cdpPort, url, "/allowed")).toBe("open");
+  } finally {
+    await browser.close();
+    server.close();
+    server.closeAllConnections();
   }
 });
 

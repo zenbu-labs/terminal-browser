@@ -60,6 +60,36 @@ test("an update that asks for more turns the extension off without a prompt, and
   assert.equal(controller.get(pkg.id).disabledReason, null);
 });
 
+async function changeDuringDownload(change) {
+  const pkg = readCrxFile(CRX);
+  serveStore(pkg);
+  const { controller, calls } = setup();
+  const older = extensionDir({ name: pkg.name, version: "0.10.1", permissions: ["storage"], host_permissions: ["<all_urls>"] });
+  controller.records.save({ ...newRecord(pkg.id, older, Date.now()), version: "0.10.1", name: pkg.name, source: "store" });
+  const serve = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const response = await serve(url);
+    if (String(url) === STORE_PACKAGE) await change(controller, pkg.id);
+    return response;
+  };
+  const results = await controller.update();
+  return { controller, calls, results, id: pkg.id, version: pkg.version };
+}
+
+test("an extension turned off while its update downloads stays off", async () => {
+  const { controller, calls, results, id, version } = await changeDuringDownload((controller, id) => controller.setEnabled(id, false));
+  assert.deepEqual(results.map((result) => result.status), ["updated"]);
+  assert.equal(controller.get(id).version, version);
+  assert.equal(controller.get(id).enabled, false);
+  assert.equal(calls.some(([method]) => method === "load"), false);
+});
+
+test("an extension removed while its update downloads stays removed", async () => {
+  const { controller, results, id } = await changeDuringDownload((controller, id) => controller.remove(id));
+  assert.deepEqual(results, []);
+  assert.equal(controller.get(id), null);
+});
+
 test("an install that was already approved elsewhere skips the prompt, unless the package asks for more", async () => {
   const pkg = readCrxFile(CRX);
   const everything = { api: ["storage"], hosts: ["<all_urls>"], scriptableHosts: ["<all_urls>"] };

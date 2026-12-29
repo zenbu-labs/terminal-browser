@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { Box, ExtensionView, Text, WebView } from "@zenbu-labs/pixel";
+import { Box, ExtensionView, Text, WebView, useRect } from "@zenbu-labs/pixel";
 import type { DragEvent, ExtensionPage, Extensions, NodeHandle, PopupLayout, Rgba, WebViewHandle } from "@zenbu-labs/pixel";
 import { alignToAnchor, useAnchor } from "./anchor";
 import { Icon } from "./icons";
@@ -74,6 +74,7 @@ type PopupProps = {
   extensions: Extensions;
   anchor: RefObject<NodeHandle | null>;
   chrome: RefObject<NodeHandle | null>;
+  iconToggles: boolean;
   scale: number;
   layout: ChromeLayout;
   theme: Theme;
@@ -106,6 +107,7 @@ function ActionPopup({
   extensions,
   anchor,
   chrome,
+  iconToggles,
   scale,
   layout,
   theme,
@@ -113,6 +115,9 @@ function ActionPopup({
 }: PopupProps & { popup: ExtensionPage; closing: boolean }) {
   const rem = layout.rem;
   const button = useAnchor(anchor, chrome);
+  const icon = useRect(anchor);
+  const onIcon = ({ x, y }: { x: number; y: number }) =>
+    iconToggles && !!icon && x >= icon.x && y >= icon.y && x <= icon.x + icon.width && y <= icon.y + icon.height;
   const [page, setPage] = useState<PopupLayout>({ width: 0, height: 0, visible: false });
   const margin = Math.round(rem * 0.4);
   const radius = Math.round(rem * 0.6);
@@ -135,7 +140,9 @@ function ActionPopup({
           border: { width: inset, color: theme.overlay },
           overflow: "hidden",
         }}
-        onClickOutside={closing ? undefined : actions.popupClose}
+        onClickOutside={(event) => {
+          if (!closing && !onIcon(event)) actions.popupClose();
+        }}
       >
         <ExtensionView
           extensions={extensions}

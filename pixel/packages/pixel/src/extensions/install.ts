@@ -248,7 +248,9 @@ export class Installer {
       const base = { id: current.id, name: current.name, previousVersion: current.version, version: update.version };
       try {
         const pkg = packageFromCrx(await downloadUpdate(update), { expectedId: current.id, requireWebStore: true });
-        results.push({ ...base, version: pkg.version, status: await this.guard(current.id, () => this.applyUpdate(pkg, current)) });
+        const latest = records.get(current.id);
+        if (latest?.source !== "store" || latest.version !== current.version) continue;
+        results.push({ ...base, version: pkg.version, status: await this.guard(current.id, () => this.applyUpdate(pkg, latest)) });
       } catch (error) {
         results.push({ ...base, status: "failed", error: error instanceof Error ? error.message : String(error) });
       }

@@ -218,8 +218,9 @@ export class DeclarativeContentStore {
         if (first.join("\\n") !== known) return resolve(first);
         let timer = 0;
         const observer = new MutationObserver(() => {
-          clearTimeout(timer);
+          if (timer) return;
           timer = setTimeout(() => {
+            timer = 0;
             const now = check();
             if (now.join("\\n") === known) return;
             observer.disconnect();

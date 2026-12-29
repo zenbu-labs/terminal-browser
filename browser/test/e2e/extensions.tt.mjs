@@ -300,6 +300,13 @@ test("the action popup sits under its icon, grows with its content and closes", 
 
     await openPopup();
     await pause();
+    await browser.clickNode("7");
+    await waitForNoColor(term, POPUP, "a second click on the icon to close the popup");
+    await pause();
+    expect(await colorBox(term, POPUP)).toBe(null);
+
+    await openPopup();
+    await pause();
     const close = await waitForColorBox(term, CLOSE, "the popup's Close button");
     await term.click({ x: close.cx, y: close.cy });
     await waitForNoColor(term, POPUP, "window.close() to close the popup");
