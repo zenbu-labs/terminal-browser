@@ -1646,6 +1646,15 @@ impl Tree {
             .map(|node| (node.abs, node.visible))
     }
 
+    pub(crate) fn surface_corner_radius(&self, surface: u32) -> (f32, f32) {
+        self.nodes()
+            .filter(|(_, node)| node.surface == Some(surface))
+            .fold((0.0, 0.0), |(top, bottom), (_, node)| {
+                let r = node.style.corner_radius;
+                (top.max(r[0]).max(r[1]), bottom.max(r[2]).max(r[3]))
+            })
+    }
+
     pub(crate) fn take_changed_surfaces(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.changed_surfaces)
     }

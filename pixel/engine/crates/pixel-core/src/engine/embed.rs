@@ -40,10 +40,10 @@ impl Engine {
         crate::profiler::count("surface.damage_px", || incoming);
         let cpu = crate::profiler::cpu_us();
         let first = crate::surfaces::with(surface, |_| ()).is_none();
-        let changed = crate::profiler::span("surface.convert", || {
-            crate::surfaces::write(surface, width, height, damage, bgra, stride)
+        let update = crate::profiler::span("surface.convert", || {
+            crate::surfaces::write_with_scroll(surface, width, height, damage, bgra, stride, scroll_tree)
         });
-        crate::surfaces::set_scroll_tree(surface, scroll_tree);
+        let changed = update.changed;
         if let Some((thread_before, _)) = cpu
             && let Some((thread_after, _)) = crate::profiler::cpu_us()
         {
@@ -56,7 +56,7 @@ impl Engine {
                 view.tree.invalidate_surface(surface);
             }
         }
-        self.damage_surface_views(surface, &changed);
+        self.damage_surface_views(surface, &changed, update.shift, (width, height));
         Ok(row_bytes * height as usize)
     }
 
@@ -79,20 +79,67 @@ impl Engine {
         Ok(())
     }
 
-    fn damage_surface_views(&mut self, surface: u32, parts: &[Rect]) {
-        let size = crate::surfaces::with(surface, |s| (s.width, s.height));
-        let Some((surface_w, surface_h)) = size else {
-            return;
-        };
+    fn damage_surface_views(&mut self, surface: u32, parts: &[Rect], shift: Option<crate::surfaces::SurfaceShift>, size: (u32, u32)) {
+        let (surface_w, surface_h) = size;
         for view in self.comp.active_views() {
             let view_size = self.comp.views[view].size;
             let tree = &self.comp.views[view].tree;
             let mut mapped: Vec<Rect> = Vec::new();
             let mut whole_node = false;
+            let mut shift_rects: Vec<crate::surfaces::SurfaceShift> = Vec::new();
+            let pending = self.comp.views[view].has_surface_shift(surface);
+            let zoomed = tree.any_zoomed();
+            let (top_radius, bottom_radius) = tree.surface_corner_radius(surface);
             for (abs, visible) in tree.surface_rects(surface) {
+                let aligned = abs.w == surface_w as f32
+                    && abs.h == surface_h as f32
+                    && abs.x.fract() == 0.0
+                    && abs.y.fract() == 0.0
+                    && visible.x.fract() == 0.0
+                    && visible.y.fract() == 0.0
+                    && visible.w.fract() == 0.0
+                    && visible.h.fract() == 0.0;
                 if abs.w.round() as u32 != surface_w || abs.h.round() as u32 != surface_h {
                     whole_node = true;
                     continue;
+                }
+                let whole_rect = offset(Rect::sized(surface_w, surface_h), abs, visible).clamped(view_size.0, view_size.1);
+                if pending && !whole_rect.is_empty() {
+                    mapped.push(whole_rect);
+                }
+                if shift.is_some() && zoomed {
+                    whole_node = true;
+                }
+                if let Some(s) = shift
+                    && !pending
+                    && !zoomed
+                {
+                    if !aligned {
+                        whole_node = true;
+                    } else if !whole_rect.is_empty() {
+                        shift_rects.push(crate::surfaces::SurfaceShift { rect: whole_rect, dy: s.dy });
+                        let top = (top_radius.ceil() as u32).min(whole_rect.h);
+                        let bottom = (bottom_radius.ceil() as u32).min(whole_rect.h);
+                        if top > 0 {
+                            mapped.push(Rect { h: top, ..whole_rect });
+                            let moved = Rect { y: whole_rect.y.saturating_add_signed(s.dy), h: top, ..whole_rect };
+                            let clipped = Rect { x: moved.x, y: moved.y.max(whole_rect.y), w: moved.w, h: 0 };
+                            let end = (moved.y + moved.h).min(whole_rect.y + whole_rect.h);
+                            if end > clipped.y {
+                                mapped.push(Rect { h: end - clipped.y, ..clipped });
+                            }
+                        }
+                        if bottom > 0 {
+                            mapped.push(Rect { y: whole_rect.y + whole_rect.h - bottom, h: bottom, ..whole_rect });
+                            let moved_y = whole_rect.y + whole_rect.h - bottom;
+                            let moved_y = moved_y.saturating_add_signed(s.dy);
+                            let top = moved_y.max(whole_rect.y);
+                            let end = (moved_y + bottom).min(whole_rect.y + whole_rect.h);
+                            if end > top {
+                                mapped.push(Rect { y: top, h: end - top, ..whole_rect });
+                            }
+                        }
+                    }
                 }
                 for &part in parts {
                     let rect = offset(part, abs, visible).clamped(view_size.0, view_size.1);
@@ -102,12 +149,20 @@ impl Engine {
                 }
             }
             let view = &mut self.comp.views[view];
-            if whole_node {
+            if pending || (shift.is_some() && shift_rects.is_empty()) {
+                view.clear_surface_shifts(surface);
+            }
+            if whole_node || pending {
                 view.tree.mark_surface_changed(surface);
                 view.tree.invalidate_surface(surface);
             }
             for rect in mapped {
                 view.add_damage(rect);
+            }
+            if !whole_node && !pending {
+                for shift in shift_rects {
+                    view.surface_shifts.push((surface, shift));
+                }
             }
         }
     }

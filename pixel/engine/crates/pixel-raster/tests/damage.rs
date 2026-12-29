@@ -119,7 +119,7 @@ fn explain(root: &Item, drawn: &[u8], expected: &[u8], width: u32) {
 }
 
 fn render(raster: &mut Raster, fonts: &FontRegistry, scene: &Scene, size: (u32, u32), damage: Damage<'_>, shift: Option<Shift>, layered: bool) -> Vec<u8> {
-    let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref() }];
+    let views = [ViewFrame { view: 0, origin_x: 0, size, clear: CLEAR, scene, damage, shift: shift.as_ref(), surface_shifts: &[] }];
     let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let options = RasterOptions { scroll_layer: layered, direct: layered, host_surfaces: false };
     let shown = raster.render(&frame, options);
@@ -203,6 +203,112 @@ fn text(key: &str, words: &str) -> Desc {
 
 fn boxed(key: &str, style: Style, children: Vec<Desc>) -> Desc {
     Desc { key: Some(key.into()), style, children, ..Desc::default() }
+}
+
+fn scroll_tree(translation_y: f32) -> std::sync::Arc<pixel_core::surfaces::ScrollTree> {
+    let mut identity = [0.0f32; 16];
+    identity[0] = 1.0;
+    identity[5] = 1.0;
+    identity[10] = 1.0;
+    identity[15] = 1.0;
+    let mut to_screen = identity;
+    to_screen[13] = translation_y;
+    std::sync::Arc::new(pixel_core::surfaces::ScrollTree {
+        nodes: vec![pixel_core::surfaces::ScrollNode {
+            element_id: 11,
+            id: 2,
+            parent_id: 1,
+            transform_id: 2,
+            container_scroll_node_id: -1,
+            container_origin: (0, 0),
+            container_bounds: (120, 100),
+            bounds: (120, 900),
+            scroll_offset: (0.0, -translation_y),
+            user_scrollable_horizontal: false,
+            user_scrollable_vertical: true,
+            is_composited: true,
+            scrolls_inner_viewport: false,
+            scrolls_outer_viewport: true,
+            to_screen,
+            container_to_screen: identity,
+        }],
+        drawn_layers: Vec::new(),
+    })
+}
+
+#[test]
+fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
+    let surface = 0x5c00_0020;
+    let (width, height) = (120u32, 100u32);
+    let stride = width as usize * 4;
+    let pixels = |offset: u32| -> Vec<u8> {
+        (0..height)
+            .flat_map(|y| {
+                (0..width).flat_map(move |x| {
+                    let row = y + offset;
+                    [((row * 3 + x) % 251) as u8, ((row * 7 + x * 2) % 241) as u8, ((row * 11 + x * 3) % 239) as u8, 255]
+                })
+            })
+            .collect()
+    };
+    let old = pixels(0);
+    let new = pixels(20);
+    pixel_core::surfaces::write_with_scroll(surface, width, height, None, &old, stride, Some(scroll_tree(0.0)));
+    let mut tree = Tree::new((width as f32, height as f32));
+    tree.reconcile(Desc {
+        children: vec![Desc {
+            surface: Some(surface),
+            style: Style {
+                width: px(width as f32),
+                height: px(height as f32),
+                flex_shrink: 0.0,
+                corner_radius: [6.0, 6.0, 8.0, 8.0],
+                ..Style::default()
+            },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let mut fonts = fonts();
+    tree.flush_layout(&mut fonts, 16.0);
+    let scene = record_scene(&tree, &fonts);
+    let options = RasterOptions { scroll_layer: false, direct: false, host_surfaces: false };
+    let render = |raster: &mut Raster, damage: Damage<'_>, shifts: &[pixel_core::surfaces::SurfaceShift]| {
+        let views = [ViewFrame { view: 0, origin_x: 0, size: (width, height), clear: CLEAR, scene: &scene, damage, shift: None, surface_shifts: shifts }];
+        let frame = Frame { window: (width, height), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
+        raster.render(&frame, options).canvas.pixels.clone()
+    };
+    let mut raster = Raster::new();
+    let first = render(&mut raster, Damage::Whole, &[]);
+    assert_eq!(first.len(), (width * height * 4) as usize);
+    let update = pixel_core::surfaces::write_with_scroll(surface, width, height, None, &new, stride, Some(scroll_tree(-20.0)));
+    let mut parts = update.changed;
+    let whole = Rect::sized(width, height);
+    parts.push(Rect { h: 6, ..whole });
+    parts.push(Rect { y: height - 8, h: 8, ..whole });
+    let dy = update.shift.unwrap().dy;
+    let moved_top = dy.max(0) as u32;
+    let moved_bottom = (height as i32 - 8 + dy).clamp(0, height as i32) as u32;
+    if moved_top < height {
+        parts.push(Rect { y: moved_top, h: 6.min(height - moved_top), ..whole });
+    }
+    if moved_bottom < height {
+        parts.push(Rect { y: moved_bottom, h: 8.min(height - moved_bottom), ..whole });
+    }
+    let parts = merge_damage(parts);
+    let shifts: Vec<_> = update.shift.into_iter().collect();
+    let shifted = render(&mut raster, Damage::Parts(&parts), &shifts);
+    let mut fresh = Raster::new();
+    let expected = render(&mut fresh, Damage::Whole, &[]);
+    let wrong: Vec<(u32, u32)> = shifted
+        .chunks_exact(4)
+        .zip(expected.chunks_exact(4))
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| (i as u32 % width, i as u32 / width))
+        .collect();
+    assert!(wrong.is_empty(), "{} pixels differ, first {:?}", wrong.len(), &wrong[..wrong.len().min(20)]);
+    pixel_core::surfaces::remove(surface);
 }
 
 #[test]

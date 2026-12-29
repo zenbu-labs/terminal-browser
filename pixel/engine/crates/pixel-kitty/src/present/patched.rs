@@ -461,7 +461,7 @@ mod tests {
     }
 
     fn draw(kitty: &mut Kitty, model: &mut ScreenModel, canvas: &Canvas, opaque: &[OpaqueArea]) -> Vec<u8> {
-        let frame = Frame { canvas, premultiplied: false, changed: &[Rect::sized(SIZE.0, SIZE.1)], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[Rect::sized(SIZE.0, SIZE.1)], painted: &[Rect::sized(SIZE.0, SIZE.1)], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
         let mut out = Vec::new();
         kitty.draw_patched(frame, &mut out).unwrap();
         model.feed(&out, kitty.cell());
@@ -469,7 +469,7 @@ mod tests {
     }
 
     fn idle_flatten(kitty: &mut Kitty, model: &mut ScreenModel, canvas: &Canvas, opaque: &[OpaqueArea]) {
-        let frame = Frame { canvas, premultiplied: false, changed: &[], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[], painted: &[], opaque, ui_over_surfaces: &[], layers: &[], surfaces: None };
         let mut out = Vec::new();
         kitty.flatten(frame, Flatten::Idle, &mut out).unwrap();
         model.feed(&out, kitty.cell());
@@ -486,7 +486,7 @@ mod tests {
 
     fn draw_layer(kitty: &mut Kitty, model: &mut ScreenModel, canvas: &Canvas, area: Rect) -> String {
         let layers = [pixel_raster::ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() }];
-        let frame = Frame { canvas, premultiplied: false, changed: &[Rect::sized(canvas.width, canvas.height)], opaque: &[], ui_over_surfaces: &[], layers: &layers, surfaces: None };
+        let frame = Frame { canvas, premultiplied: false, changed: &[Rect::sized(canvas.width, canvas.height)], painted: &[Rect::sized(canvas.width, canvas.height)], opaque: &[], ui_over_surfaces: &[], layers: &layers, surfaces: None };
         let mut out = Vec::new();
         kitty.draw_patched(frame, &mut out).unwrap();
         model.feed(&out, kitty.cell());

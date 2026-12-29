@@ -156,7 +156,7 @@ impl Engine {
             .filter_map(|&i| {
                 let view = &self.comp.views[i];
                 let resized = view.scene_size != view.size;
-                (resized || view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass).then_some((i, resized))
+                (resized || view.tree.dirty() || !view.damage_parts.is_empty() || !view.surface_shifts.is_empty() || view.shader_pass).then_some((i, resized))
             })
             .collect();
         if self.backend.pending_present() {
@@ -173,6 +173,7 @@ impl Engine {
             let slot = slot_for(self.frame_slot, interval, start);
             self.backend.schedule_present((!interval.is_zero()).then(|| slot + self.present_after));
             let mut damage: Vec<(usize, Option<Vec<Rect>>, Option<Shift>)> = Vec::new();
+            let mut shifts: Vec<(usize, Vec<crate::surfaces::SurfaceShift>)> = Vec::new();
             for (i, resized) in work {
                 let size = self.comp.views[i].size;
                 if size.0 == 0 || size.1 == 0 {
@@ -183,6 +184,7 @@ impl Engine {
                 let base_px = self.base_px;
                 let view = &mut self.comp.views[i];
                 let mut parts = std::mem::take(&mut view.damage_parts);
+                let surface_shifts: Vec<crate::surfaces::SurfaceShift> = std::mem::take(&mut view.surface_shifts).into_iter().map(|(_, shift)| shift).collect();
                 let shader_pass = std::mem::take(&mut view.shader_pass);
                 view.tree.flush_layout(fonts, base_px);
                 view.tree.start_image_sweep();
@@ -232,11 +234,12 @@ impl Engine {
                         crate::verify::report(&format!("view {i} whole: {why} ({area}px in {} rects)", parts.len()), true);
                     }
                     damage.push((i, None, None));
-                } else if !parts.is_empty() || shader_pass {
+                } else if !parts.is_empty() || shader_pass || !surface_shifts.is_empty() {
                     if let Some(shift) = &shift {
                         crate::profiler::count("shift.px", || shift.rect.area());
                     }
                     damage.push((i, Some(parts), shift));
+                    shifts.push((i, surface_shifts));
                 }
             }
             self.comp.dirty |= !damage.is_empty();
@@ -255,7 +258,8 @@ impl Engine {
                         Some((_, Some(parts), shift)) => (Damage::Parts(parts), shift.as_ref()),
                         None => (Damage::None, None),
                     };
-                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: view.zoomed.scene().unwrap_or(&view.scene), damage, shift }
+                    let surface_shifts = shifts.iter().find(|(v, _)| *v == i).map_or(&[][..], |(_, shifts)| shifts.as_slice());
+                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: view.zoomed.scene().unwrap_or(&view.scene), damage, shift, surface_shifts }
                 })
                 .collect();
             let frame = Frame {

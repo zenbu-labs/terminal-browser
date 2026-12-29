@@ -354,6 +354,7 @@ pub struct ViewFrame<'a> {
     pub scene: &'a Scene,
     pub damage: Damage<'a>,
     pub shift: Option<&'a Shift>,
+    pub surface_shifts: &'a [crate::surfaces::SurfaceShift],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -417,7 +418,7 @@ mod tests {
             let field = Item { node: 7, bounds: PxRect { x: 10.0, y: 0.0, w: 300.0, h: 40.0 }, ops, ..Item::default() };
             let page = Item { node: 1, ops: vec![selected(500.0)], children: vec![Arc::new(field)], ..Item::default() };
             let scene = Scene { root: Arc::new(page) };
-            let views = [ViewFrame { view: 0, origin_x: 100, size: (800, 600), clear: [0; 4], scene: &scene, damage: Damage::Whole, shift: None }];
+            let views = [ViewFrame { view: 0, origin_x: 100, size: (800, 600), clear: [0; 4], scene: &scene, damage: Damage::Whole, shift: None, surface_shifts: &[] }];
             let frame = Frame { window: (900, 600), fonts: &[], views: &views, divider: None, overlay: &[], relayout: false, input };
             frame.input_start().map(|rect| rect.x)
         };

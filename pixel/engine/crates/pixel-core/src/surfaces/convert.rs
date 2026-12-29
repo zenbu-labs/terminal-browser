@@ -60,6 +60,49 @@ pub(super) fn region_tight(
     super::rects_from_rows(changes)
 }
 
+pub(super) fn region_tight_full(
+    dst: &mut [u8],
+    dst_width: u32,
+    src: &[u8],
+    src_stride: usize,
+) -> Vec<Rect> {
+    let dst_stride = dst_width as usize * 4;
+    if dst_stride == 0 {
+        return Vec::new();
+    }
+    let rows = dst.len() / dst_stride;
+    let mut changes = crate::parallel::row_bands(
+        dst,
+        dst_stride,
+        rows,
+        dst_width as usize,
+        1 << 19,
+        |band, first, count| {
+            let mut out = Vec::new();
+            for r in 0..count {
+                let y = first + r;
+                let src_row = &src[y * src_stride..][..dst_stride.min(src_stride)];
+                let dst_row = &mut band[r * dst_stride..][..dst_stride];
+                if let Some((x0, x1)) = row_diff(src_row, dst_row) {
+                    out.push(RowChange {
+                        y: y as u32,
+                        x0,
+                        x1,
+                    });
+                }
+            }
+            out
+        },
+        |mut a, mut b| {
+            a.append(&mut b);
+            a
+        },
+    )
+    .unwrap_or_default();
+    changes.sort_unstable_by_key(|c| (c.y, c.x0));
+    super::rects_from_rows(changes)
+}
+
 fn row_diff(source: &[u8], target: &mut [u8]) -> Option<(u32, u32)> {
     if source == target {
         return None;

@@ -903,7 +903,7 @@ fn a_translucent_copy_fill_keeps_its_color_in_a_composed_frame_and_opens_the_opa
     let scene = record_scene(&tree, &[font()]);
     let covered = pixel_core::surfaces::Rect { x: 0, y: 0, w: 20, h: 20 };
     assert!(crate::opaque_areas(&scene.root).areas.iter().all(|area| !area.rect.intersects(covered)), "the page is no longer opaque where the fill replaced it");
-    let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 40), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
+    let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 40), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None, surface_shifts: &[] }];
     let frame = pixel_core::scene::Frame { window: (40, 40), fonts: &[font()], views: &views, divider: None, overlay: &[], relayout: false, input: None };
     let mut raster = crate::Raster::new();
     let shown = raster.render(&frame, crate::RasterOptions::default());

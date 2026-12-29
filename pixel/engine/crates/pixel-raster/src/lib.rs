@@ -44,6 +44,7 @@ struct ViewPixels {
 struct Painted {
     view: usize,
     parts: Vec<Rect>,
+    painted: Vec<Rect>,
 }
 
 #[derive(Default)]
@@ -51,6 +52,7 @@ pub struct Raster {
     views: Vec<ViewPixels>,
     frame: Canvas,
     changed: Vec<Rect>,
+    painted: Vec<Rect>,
     direct: Option<usize>,
     opaque: Vec<OpaqueArea>,
     ui_over_surfaces: Vec<Rect>,
@@ -98,6 +100,10 @@ impl Raster {
                 pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shift.rect, shift.dy));
                 parts.extend(shift.over.iter().copied());
             }
+            let surface_shifts = if whole { &[][..] } else { view.surface_shifts };
+            for shifted in surface_shifts {
+                pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shifted.rect, shifted.dy));
+            }
             let root = &view.scene.root;
             if !whole {
                 parts = effects::widen_to_backdrops(root, parts, view.size);
@@ -107,7 +113,7 @@ impl Raster {
             if verify::enabled() {
                 verify::check(view.view, &pixels.canvas, root, frame.fonts, options.host_surfaces, view.clear, &parts, shift, &pixels.shaders);
             }
-            let changed: Vec<Rect> = parts.iter().copied().chain(shift.map(|s| s.rect)).collect();
+            let changed: Vec<Rect> = parts.iter().copied().chain(shift.map(|s| s.rect)).chain(surface_shifts.iter().map(|s| s.rect)).collect();
             let opaque = opaque_areas(root);
             pixels.opaque = opaque.areas;
             pixels.ui_over_surfaces = opaque.ui_over_surfaces;
@@ -157,7 +163,7 @@ impl Raster {
             }
             pixels.rendered_for = plans.iter().map(|plan| plan.reuse_key(view.clear)).collect();
             pixels.drawn_from = (!plans.is_empty()).then(|| root.clone());
-            painted.push(Painted { view: view.view, parts: changed });
+            painted.push(Painted { view: view.view, parts: changed, painted: parts });
         }
         pixel_core::profiler::set_view(0);
         let overlays = !frame.overlay.is_empty();
@@ -183,6 +189,7 @@ impl Raster {
             canvas: self.direct.map_or(&self.frame, |view| &self.views[view].canvas),
             premultiplied: self.direct.is_some(),
             changed: &self.changed,
+            painted: &self.painted,
             opaque: &self.opaque,
             ui_over_surfaces: &self.ui_over_surfaces,
             layers: self.layers_of.map_or(&[], |view| &self.views[view].layers),
@@ -217,6 +224,7 @@ impl Raster {
         };
         self.direct = alone.then(|| frame.views[0].view);
         self.changed.clear();
+        self.painted.clear();
         let mut divider = None;
         if !alone {
             for view in frame.views {
@@ -244,13 +252,16 @@ impl Raster {
         self.collect_opaque(frame);
         let (width, height) = (self.frame.width, self.frame.height);
         if everything {
-            self.changed.push(Rect::sized(width, height));
+            let whole = Rect::sized(width, height);
+            self.changed.push(whole);
+            self.painted.push(whole);
             return;
         }
         for p in painted {
             let origin = frame.views.iter().find(|v| v.view == p.view).map_or(0, |v| v.origin_x);
             let moved = |part: &Rect| Rect { x: part.x + origin, ..*part }.clamped(width, height);
             self.changed.extend(p.parts.iter().map(moved).filter(|r| !r.is_empty()));
+            self.painted.extend(p.painted.iter().map(moved).filter(|r| !r.is_empty()));
         }
         self.changed.extend(divider);
     }

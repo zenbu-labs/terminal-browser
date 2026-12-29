@@ -1309,6 +1309,86 @@ fn damage_after_a_surface_change(surface: u32, left: f32, top: f32, changed: Rec
     (view.damage_parts.clone(), drawn_at)
 }
 
+fn scroll_tree(y: f32) -> std::sync::Arc<crate::surfaces::ScrollTree> {
+    let mut identity = [0.0f32; 16];
+    identity[0] = 1.0;
+    identity[5] = 1.0;
+    identity[10] = 1.0;
+    identity[15] = 1.0;
+    let mut to_screen = identity;
+    to_screen[13] = y;
+    std::sync::Arc::new(crate::surfaces::ScrollTree {
+        nodes: vec![crate::surfaces::ScrollNode {
+            element_id: 9,
+            id: 2,
+            parent_id: 1,
+            transform_id: 2,
+            container_scroll_node_id: -1,
+            container_origin: (0, 0),
+            container_bounds: (100, 100),
+            bounds: (100, 500),
+            scroll_offset: (0.0, -y),
+            user_scrollable_horizontal: false,
+            user_scrollable_vertical: true,
+            is_composited: true,
+            scrolls_inner_viewport: false,
+            scrolls_outer_viewport: true,
+            to_screen,
+            container_to_screen: identity,
+        }],
+        drawn_layers: Vec::new(),
+    })
+}
+
+#[test]
+fn scrolling_a_surface_shifts_its_view_rect_and_keeps_corner_bands_painted() {
+    let surface = 0x5c00_0010;
+    let (width, height) = (100, 100);
+    let mut engine = engine();
+    engine.comp.views[0].tree.reconcile(Desc {
+        children: vec![Desc {
+            surface: Some(surface),
+            style: Style {
+                position: Position::Absolute,
+                inset: Inset::top_left(0.0, 0.0),
+                width: Dimension::Px(width as f32),
+                height: Dimension::Px(height as f32),
+                corner_radius: [6.0, 6.0, 8.0, 8.0],
+                ..Style::default()
+            },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let rows = |offset: u8| -> Vec<u8> {
+        (0..height)
+            .flat_map(|y| std::iter::repeat_n([offset.wrapping_add(y as u8), 7, 9, 255], width as usize).flatten())
+            .collect()
+    };
+    let old = rows(0);
+    let next: Vec<u8> = (0..height)
+        .flat_map(|y| {
+            let shade = if y < height - 10 { y as u8 + 10 } else { 200 };
+            std::iter::repeat_n([shade, 7, 9, 255], width as usize).flatten()
+        })
+        .collect();
+    let stride = width as usize * 4;
+    engine.ingest_surface(surface, width, height, &old, stride, None, Some(scroll_tree(0.0))).unwrap();
+    pump(&mut engine);
+    engine.comp.views[0].damage_parts.clear();
+    engine.comp.views[0].surface_shifts.clear();
+    engine.ingest_surface(surface, width, height, &next, stride, None, Some(scroll_tree(-10.0))).unwrap();
+    let view = &engine.comp.views[0];
+    assert_eq!(view.surface_shifts.len(), 1);
+    assert_eq!(view.surface_shifts[0].1.dy, -10);
+    assert_eq!(view.surface_shifts[0].1.rect, Rect { x: 0, y: 0, w: 100, h: 100 });
+    assert!(view.damage_parts.iter().any(|r| r == &Rect { x: 0, y: 0, w: 100, h: 6 }), "{:?}", view.damage_parts);
+    assert!(view.damage_parts.iter().any(|r| r == &Rect { x: 0, y: 92, w: 100, h: 8 }), "{:?}", view.damage_parts);
+    let painted: u64 = view.damage_parts.iter().map(|r| r.area()).sum();
+    assert!(painted < u64::from(width * height) / 2, "scrolling painted {painted}px of the surface: {:?}", view.damage_parts);
+    crate::surfaces::remove(surface);
+}
+
 #[test]
 fn a_change_in_a_surface_that_starts_above_the_screen_repaints_where_it_is_drawn() {
     let changed = Rect { x: 10, y: 150, w: 20, h: 30 };

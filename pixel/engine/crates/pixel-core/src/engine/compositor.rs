@@ -14,6 +14,7 @@ pub struct View {
     pub origin_x: u32,
     pub size: (u32, u32),
     pub damage_parts: Vec<Rect>,
+    pub surface_shifts: Vec<(u32, crate::surfaces::SurfaceShift)>,
     pub scene: crate::scene::Scene,
     pub zoomed: crate::zoom::Zoomed,
     pub scene_size: (u32, u32),
@@ -32,6 +33,7 @@ impl View {
             origin_x: 0,
             size: window,
             damage_parts: Vec::new(),
+            surface_shifts: Vec::new(),
             scene: crate::scene::Scene::default(),
             zoomed: crate::zoom::Zoomed::default(),
             scene_size: (0, 0),
@@ -46,6 +48,14 @@ impl View {
         if self.damage_parts.len() > PENDING_DAMAGE_FOLD_AT {
             self.damage_parts = crate::surfaces::merge_damage(std::mem::take(&mut self.damage_parts));
         }
+    }
+
+    pub(crate) fn clear_surface_shifts(&mut self, surface: u32) {
+        self.surface_shifts.retain(|(id, _)| *id != surface);
+    }
+
+    pub(crate) fn has_surface_shift(&self, surface: u32) -> bool {
+        self.surface_shifts.iter().any(|(id, _)| *id == surface)
     }
 
     fn contains(&self, x: f32) -> bool {
