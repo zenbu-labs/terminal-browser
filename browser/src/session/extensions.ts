@@ -12,7 +12,6 @@ import type {
   WindowRequest,
 } from "@zenbu-labs/pixel";
 
-import { listStep } from "shared";
 
 import { addWindow, browserExtensions, removeWindow, windowFocused } from "../extensions";
 import type { ExtensionsView, PopupWindowView } from "../ui/extension-types";
@@ -78,8 +77,6 @@ export class SessionExtensions {
   popupWindows: PopupWindowView[] = [];
   sidePanel: ExtensionPage | null = null;
   prompts: PromptState[] = [];
-  menuOpen = false;
-  menuIndex = -1;
   private readonly stopListening: () => void;
   private readonly menuClicks = new Map<string, () => void>();
   private focusedPopupWindow: WindowId | null = null;
@@ -198,8 +195,6 @@ export class SessionExtensions {
     return {
       extensions: this.extensions,
       actions,
-      menuOpen: this.menuOpen,
-      menuIndex: this.menuIndex,
       popup,
       popupWindows,
       sidePanel,
@@ -210,7 +205,6 @@ export class SessionExtensions {
   }
 
   private extensionsChanged() {
-    if (this.menuOpen && this.toolbar().length === 0) this.menuOpen = false;
     this.hooks.requestRender();
   }
 
@@ -219,7 +213,6 @@ export class SessionExtensions {
       this.closeActionPopup();
       return;
     }
-    this.menuOpen = false;
     this.action(extensionId)?.click();
     this.hooks.requestRender();
   }
@@ -232,28 +225,12 @@ export class SessionExtensions {
     this.extensions.setOnToolbar(extensionId, onToolbar);
   }
 
-  toggleMenu(open = !this.menuOpen) {
-    if (open && this.toolbar().length === 0) return;
-    this.menuOpen = open;
-    this.menuIndex = -1;
-    if (open) this.closeActionPopup();
-    this.hooks.requestRender();
-  }
-
-  hoverMenu(index: number) {
-    if (this.menuIndex === index) return;
-    this.menuIndex = index;
-    this.hooks.requestRender();
-  }
-
   openManager(extensionId?: string) {
-    this.menuOpen = false;
     this.hooks.openPage(extensionId ? `${EXTENSIONS_PAGE}/?id=${extensionId}` : EXTENSIONS_PAGE);
     this.hooks.requestRender();
   }
 
   openImport() {
-    this.menuOpen = false;
     this.closeActionPopup();
     this.hooks.openImport();
   }
@@ -276,7 +253,6 @@ export class SessionExtensions {
 
   openPopup(popup: ExtensionPage) {
     this.requireTerminal("Popups");
-    this.menuOpen = false;
     this.popup = popup;
     this.hooks.blurPage();
     this.hooks.requestRender();
@@ -337,7 +313,6 @@ export class SessionExtensions {
 
   openSidePanel(panel: ExtensionPage) {
     this.requireTerminal("Side panels");
-    this.menuOpen = false;
     this.popup = null;
     this.showSidePanel(panel);
   }
@@ -359,7 +334,6 @@ export class SessionExtensions {
     return new Promise((resolve) => {
       if (this.prompts.length === 0) this.promptShownAt = Date.now();
       this.prompts.push({ ...request, key: this.seq++, resolve });
-      this.menuOpen = false;
       this.closeActionPopup();
       this.hooks.blurPage();
       this.hooks.requestRender();
@@ -393,14 +367,6 @@ export class SessionExtensions {
       else this.lastPromptInputAt = Date.now();
       return true;
     }
-    if (this.menuOpen) {
-      const count = this.toolbar().length + 1;
-      const step = listStep(event);
-      if (event.key === "escape") this.toggleMenu(false);
-      else if (step) this.hoverMenu(this.menuIndex < 0 ? (step > 0 ? 0 : count - 1) : (this.menuIndex + step + count) % count);
-      else if (event.key === "enter" && this.menuIndex >= 0) this.pickMenu(this.menuIndex);
-      return true;
-    }
     return false;
   }
 
@@ -415,12 +381,6 @@ export class SessionExtensions {
       return true;
     }
     return false;
-  }
-
-  pickMenu(index: number) {
-    const action = this.toolbar()[index];
-    if (action) this.clickAction(action.id);
-    else this.openManager();
   }
 
   private pageMenu(items: ExtensionMenuItem[]): PageMenuItem[] {
@@ -568,7 +528,6 @@ export class SessionExtensions {
 
   private dismissAll() {
     for (const prompt of this.prompts.splice(0)) prompt.resolve(false);
-    this.menuOpen = false;
     this.popup = null;
     this.popupWindows = [];
     this.focusedPopupWindow = null;

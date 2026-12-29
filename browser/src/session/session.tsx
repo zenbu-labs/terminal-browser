@@ -882,7 +882,6 @@ class Session {
           notification.sticky ? null : NOTIFICATION_TOAST_MS,
         ),
       requestRender: () => {
-        if (this.extensions?.menuOpen) this.closeEmptyNewTab();
         if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
         this.render();
       },
@@ -1284,10 +1283,6 @@ class Session {
       contextMenu: (id, x, y) => {
         void this.openActionMenu(id, x, y);
       },
-      setOnToolbar: (id, onToolbar) => this.extensions?.setOnToolbar(id, onToolbar),
-      toggleMenu: () => this.extensions?.toggleMenu(),
-      menuHover: (index) => this.extensions?.hoverMenu(index),
-      openManager: () => this.extensions?.openManager(),
       popupClose: () => this.extensions?.closeActionPopup(),
       popupWindowClose: (id) => void this.extensions?.closePopupWindow(id),
       popupWindowFocus: (id) => this.extensions?.focusPopupWindow(id),
@@ -1325,7 +1320,6 @@ class Session {
     const items = (await this.extensions?.actionMenuItems(extensionId)) ?? [];
     this.closeEmptyNewTab();
     if (this.modalOpen()) return;
-    this.extensions?.toggleMenu(false);
     this.extensions?.closeActionPopup();
     this.pageMenu = { kind: "action", x, y, extensionId, items };
     this.render();
@@ -1853,7 +1847,6 @@ class Session {
   private extensionKeyCapture(): string[] {
     const extensions = this.extensions;
     if (!extensions) return [];
-    if (extensions.menuOpen) return ["escape", "up", "down", "enter"];
     return extensions.popup ? ["escape"] : [];
   }
 
@@ -2053,7 +2046,7 @@ class Session {
   }
 
   private needsNewTab(): boolean {
-    return this.tabs.count === 0 && !this.overlayOpen() && !this.extensions?.menuOpen;
+    return this.tabs.count === 0 && !this.overlayOpen();
   }
 
   private reopenNewTabIfEmpty() {

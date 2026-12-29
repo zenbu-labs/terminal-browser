@@ -22,8 +22,6 @@ export interface PopupWindowView {
 export interface ExtensionsView {
   extensions: Extensions;
   actions: ExtensionAction[];
-  menuOpen: boolean;
-  menuIndex: number;
   popup: ExtensionPage | null;
   popupWindows: PopupWindowView[];
   sidePanel: ExtensionPage | null;
@@ -35,10 +33,6 @@ export interface ExtensionsView {
 export interface ExtensionActions {
   click(extensionId: string): void;
   contextMenu(extensionId: string, x: number, y: number): void;
-  setOnToolbar(extensionId: string, onToolbar: boolean): void;
-  toggleMenu(): void;
-  menuHover(index: number): void;
-  openManager(): void;
   popupClose(): void;
   popupWindowClose(id: WindowId): void;
   popupWindowFocus(id: WindowId): void;
