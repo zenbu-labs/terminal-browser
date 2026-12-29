@@ -149,6 +149,8 @@ function createRoot(options?: RootOptions): Root
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setStatus(status: ProgramStatus)` | tells the terminal what the app is doing via OSC 7501, so a tab can show it; `{ state: "idle" \| "working" \| "done" \| "blocked" \| "error" \| "clear", id?, kind?: "permission" \| "question" \| "auth", progress?, app?, title?, msg? }`. `id` names a record (up to 8 `/` separated parts of letters, digits, `-`, `_`, `.`), so one app can report several, and `clear` removes it; `kind` only applies to `blocked`, `progress` (0 to 100) to `working` and `blocked`. A status with an unknown state or a malformed `id` or `app` is dropped |
+| `statusSupported(): boolean` | whether the terminal said it understands `setStatus`. Pixel asks once at startup without waiting, so it starts `false` and turns `true` when the answer arrives. It stays `false` in a terminal that never answers, in tmux unless tmux itself answers, and when hosted |
+| `onStatusSupportedChange(listener): () => void` | runs when `statusSupported()` changes; returns the unsubscribe function. In React, `useStatusSupported()` reads the same value |
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |

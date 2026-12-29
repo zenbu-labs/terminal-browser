@@ -10,6 +10,7 @@ use pixel_kitty::{HerdrTarget, Wrapper};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    StatusSupported,
     HostClosed,
     Wheel {
         x: u32,
@@ -173,6 +174,7 @@ pub struct Terminal {
     host_target: Option<HerdrTarget>,
     pointer_shape_written: bool,
     status_written: bool,
+    status_supported: bool,
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
     mouse_held: Option<(MouseButton, (i32, i32))>,
@@ -437,6 +439,7 @@ impl Terminal {
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
         }
+        terminal.io.out().write_all(STATUS_SUPPORT_QUERY)?;
         terminal.io.out().write_all(b"\x1b[?2033h")?;
         terminal.io.out().flush()?;
         Ok(terminal)
@@ -450,6 +453,7 @@ impl Terminal {
             host_target: None,
             pointer_shape_written: false,
             status_written: false,
+            status_supported: false,
             mouse_pixels: false,
             mouse_pixels_pending: false,
             mouse_held: None,
@@ -577,6 +581,13 @@ impl Terminal {
                     RawEvent::LateReply => {
                         self.note_answer();
                         continue;
+                    }
+                    RawEvent::StatusSupported => {
+                        self.note_answer();
+                        if std::mem::replace(&mut self.status_supported, true) {
+                            continue;
+                        }
+                        Event::StatusSupported
                     }
                     RawEvent::MousePixels(pixels) => {
                         if pixels && self.mouse_pixels_pending {
@@ -1395,6 +1406,7 @@ enum RawEvent {
     Visible(bool),
     MousePixels(bool),
     ClipboardMode(bool),
+    StatusSupported,
     LateReply,
 }
 
@@ -1495,6 +1507,7 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
                 Some(text) => (RawEvent::ClipboardText(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
                     Some((slot, rgba)) => (RawEvent::Color(slot, rgba), end),
+                    None if is_status_support_reply(&buf[..end]) => (RawEvent::StatusSupported, end),
                     None => (RawEvent::LateReply, end),
                 },
             })
@@ -2023,6 +2036,12 @@ fn parse_decrqm_1016(buf: &[u8]) -> Report<bool> {
 
 fn parse_decrqm_5522(buf: &[u8]) -> Report<bool> {
     parse_decrqm(buf, b"5522").map(|(ps, range)| (ps == b'1' || ps == b'2' || ps == b'3', range))
+}
+
+const STATUS_SUPPORT_QUERY: &[u8] = b"\x1b]7501;?\x1b\\";
+
+fn is_status_support_reply(seq: &[u8]) -> bool {
+    seq.strip_prefix(b"\x1b]7501;?").is_some_and(|rest| rest.first().is_some_and(|b| b":\x07\x1b".contains(b)))
 }
 
 const STATUS_STATES: [&str; 6] = ["idle", "working", "done", "blocked", "error", "clear"];
@@ -3124,6 +3143,107 @@ mod tty_tests {
         drop(term);
         (&slave).write_all(b"end of session").unwrap();
         heard.join().unwrap()
+    }
+
+    #[test]
+    fn status_support_replies_are_told_apart_from_status_reports() {
+        for reply in [
+            b"\x1b]7501;?\x1b\\".as_slice(),
+            b"\x1b]7501;?\x07",
+            b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\",
+            b"\x1b]7501;?:later=1\x1b\\",
+        ] {
+            assert_eq!(parse_event(reply), Some((RawEvent::StatusSupported, reply.len())));
+            for cut in 1..reply.len() {
+                assert!(!matches!(parse_event(&reply[..cut]), Some((RawEvent::StatusSupported, _))), "cut at {cut}");
+            }
+        }
+        for other in [b"\x1b]7501;state=idle\x1b\\".as_slice(), b"\x1b]7501;?x\x1b\\", b"\x1b]75011;?\x1b\\"] {
+            assert_eq!(parse_event(other), Some((RawEvent::LateReply, other.len())));
+        }
+    }
+
+    fn events_after_startup(wrapper: Wrapper, reply: &'static [&'static [u8]], delay: Duration) -> (Vec<Event>, Vec<u8>, Duration) {
+        let (master, _slave, path) = open_pty();
+        let mut reader = master.try_clone().unwrap();
+        let (asked, heard) = std::sync::mpsc::channel();
+        let (answered, sent) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut byte = [0u8; 1];
+            while reader.read_exact(&mut byte).is_ok() {
+                seen.push(byte[0]);
+                let answer: &[u8] = if seen.ends_with(b"\x1b[?u") {
+                    b"\x1b[?0u"
+                } else if seen.ends_with(b"\x1b[?1016$p") {
+                    b"\x1b[?1016;0$y"
+                } else if seen.ends_with(b"\x1b[?5522$p") {
+                    b"\x1b[?5522;0$y"
+                } else if seen.ends_with(b"\x1b[?2031$p") {
+                    b"\x1b[?2031;0$y"
+                } else if seen.ends_with(b"\x1b]7501;?\x1b\\") {
+                    let mut late = reader.try_clone().unwrap();
+                    let answered = answered.clone();
+                    std::thread::spawn(move || {
+                        for part in reply {
+                            std::thread::sleep(delay);
+                            late.write_all(part).unwrap();
+                        }
+                        answered.send(()).unwrap();
+                    });
+                    asked.send(seen.clone()).unwrap();
+                    continue;
+                } else {
+                    continue;
+                };
+                reader.write_all(answer).unwrap();
+            }
+        });
+        let started = Instant::now();
+        let mut term = open(&path, wrapper);
+        let startup = started.elapsed();
+        let mut events = Vec::new();
+        while sent.try_recv().is_err() {
+            events.extend(term.poll_event(Some(Duration::from_millis(20))).unwrap());
+        }
+        while let Some(event) = term.poll_event(Some(Duration::from_millis(100))).unwrap() {
+            events.push(event);
+        }
+        (events, heard.recv().unwrap(), startup)
+    }
+
+    #[test]
+    fn a_status_support_reply_is_reported_once_however_it_arrives() {
+        let whole: &[&[u8]] = &[b"\x1b]7501;?:states=idle,working\x1b\\"];
+        let split: &[&[u8]] = &[b"\x1b]75", b"01;?:sta", b"tes=idle\x1b", b"\\"];
+        let twice: &[&[u8]] = &[b"\x1b]7501;?\x07\x1b]7501;?\x07"];
+        for (reply, delay) in [(whole, 0), (whole, 700), (split, 10), (twice, 0)] {
+            let (events, _, _) = events_after_startup(Wrapper::None, reply, Duration::from_millis(delay));
+            assert!(matches!(events.as_slice(), [Event::StatusSupported]), "{reply:?} after {delay} ms: {events:?}");
+        }
+    }
+
+    #[test]
+    fn keys_typed_around_a_status_support_reply_are_kept() {
+        let (events, _, _) = events_after_startup(Wrapper::None, &[b"a\x1b]7501;?\x1b\\b"], Duration::ZERO);
+        let [Event::Key(a), Event::StatusSupported, Event::Key(b)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!((a.key, b.key), (Key::Char('a'), Key::Char('b')));
+    }
+
+    #[test]
+    fn startup_does_not_wait_for_a_status_support_reply() {
+        let (events, _, startup) = events_after_startup(Wrapper::None, &[], Duration::ZERO);
+        assert!(events.is_empty(), "{events:?}");
+        let (_, _, late) = events_after_startup(Wrapper::None, &[b"\x1b]7501;?\x07"], Duration::from_secs(2));
+        assert!(startup < Duration::from_secs(1) && late < Duration::from_secs(1), "{startup:?} {late:?}");
+    }
+
+    #[test]
+    fn tmux_is_asked_for_status_support_itself() {
+        let (_, written, _) = events_after_startup(Wrapper::Tmux, &[], Duration::ZERO);
+        assert!(!written.windows(7).any(|w| w == b"\x1bPtmux;"), "a reply relayed by tmux would be typed into a pane");
     }
 
     #[test]
