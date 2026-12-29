@@ -16,6 +16,16 @@ impl Pages {
         let ptr = unsafe { rustix::mm::mmap_anonymous(std::ptr::null_mut(), len, flags, rustix::mm::MapFlags::PRIVATE) }.expect("memory for a stripe");
         Self { ptr: ptr as usize, len }
     }
+
+    #[allow(unsafe_code)]
+    pub fn pixels(&self) -> &[u32] {
+        if self.len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.ptr as *const u32, self.len / 4) } }
+    }
+
+    #[allow(unsafe_code)]
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        if self.len == 0 { &mut [] } else { unsafe { std::slice::from_raw_parts_mut(self.ptr as *mut u32, self.len / 4) } }
+    }
 }
 
 impl Deref for Pages {

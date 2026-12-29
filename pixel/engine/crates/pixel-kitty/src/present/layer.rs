@@ -19,6 +19,7 @@ const MAX_HOLD_FRAMES: u32 = 4;
 const PATCH_Z: i32 = TILE_Z;
 const OVERLAY_Z: i32 = TILE_Z + 1;
 pub(super) const KEEP_SCREENS: i64 = 3;
+const STRIPS_PACKED_AT_ONCE: usize = 8;
 const HIDDEN_STRIPS_PACKED_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) const HIDDEN_STRIPS_BUDGET_BYTES: u64 = super::transmit_strategy::TERMINAL_IMAGE_BUDGET_BYTES / 4;
 const DEPTH_Z: i32 = PATCH_Z + MAX_PATCHES as i32;
@@ -56,7 +57,7 @@ pub(crate) struct Layer {
 #[derive(Debug)]
 struct Stripe {
     pixels: Pages,
-    packed: Option<Box<[u8]>>,
+    packed: Option<Box<[u32]>>,
     uploaded: Uploaded,
     unknown: Vec<Rect>,
     pending: Vec<Rect>,
@@ -196,10 +197,11 @@ impl Layer {
     }
 
     pub(super) fn pack_hidden(&mut self) {
-        self.hid_unpacked_at = None;
         let (first, last) = self.visible;
-        for (_, entry) in self.stripes.iter_mut().filter(|(k, _)| **k < first || **k > last) {
-            entry.pack();
+        let mut raw = self.stripes.iter_mut().filter(|(k, entry)| (**k < first || **k > last) && entry.packed.is_none()).map(|(_, entry)| entry);
+        raw.by_ref().take(STRIPS_PACKED_AT_ONCE).for_each(Stripe::pack);
+        if raw.next().is_none() {
+            self.hid_unpacked_at = None;
         }
     }
 
@@ -259,7 +261,8 @@ impl Layer {
                 cost += if uploads_whole(band, area.w, stripe_px, 0, self.whole_at_percent) { stripe_bytes } else { row_len * band.h as usize };
                 continue;
             };
-            let pixels = entry.packed.as_deref().map_or(std::borrow::Cow::Borrowed(&*entry.pixels), |packed| std::borrow::Cow::Owned(lz4_flex::decompress_size_prepended(packed).expect("a stripe unpacks to what pack() stored")));
+            let unpacked = entry.packed.as_deref().map(|packed| unpacked(packed, stripe_bytes));
+            let pixels: &[u8] = unpacked.as_deref().unwrap_or(&entry.pixels);
             let mut diff = entry.pending.iter().copied().reduce(union);
             let hidden = local_holes(holes, area, y0, band);
             for unseen in entry.unknown.iter().map(|u| intersect(*u, band)).filter(|u| !u.is_empty()) {
@@ -344,19 +347,21 @@ impl ImageIds {
     }
 }
 
+fn unpacked(packed: &[u32], len: usize) -> Pages {
+    let mut pages = Pages::zeroed(len);
+    crate::runs::unpack(packed, pages.pixels_mut());
+    pages
+}
+
 impl Stripe {
     fn pack(&mut self) {
-        if self.packed.is_none() {
-            self.packed = Some(lz4_flex::compress_prepend_size(&self.pixels).into_boxed_slice());
-            self.pixels = Pages::default();
-        }
+        self.packed = Some(crate::runs::pack(self.pixels.pixels()));
+        self.pixels = Pages::default();
     }
 
-    fn unpack(&mut self) {
+    fn unpack(&mut self, len: usize) {
         if let Some(packed) = self.packed.take() {
-            let (len, packed) = lz4_flex::block::uncompressed_size(&packed).expect("a stripe unpacks to what pack() stored");
-            self.pixels = Pages::zeroed(len);
-            lz4_flex::decompress_into(packed, &mut self.pixels).expect("a stripe unpacks to what pack() stored");
+            self.pixels = unpacked(&packed, len);
         }
     }
 
@@ -685,7 +690,7 @@ impl Kitty {
             let screen = Rect { x: area.x, y: shown_top as u32, w: area.w, h: band.h };
             let unders: Vec<_> = layer.under.iter().filter(|u| !intersect(u.rect, screen).is_empty()).collect();
             let entry = state.stripes.get_mut(&k).expect("inserted above");
-            entry.unpack();
+            entry.unpack((area.w * stripe_px * 4) as usize);
             let mut diff = std::mem::take(&mut entry.pending);
             for r in 0..band.h {
                 let y = screen.y + r;

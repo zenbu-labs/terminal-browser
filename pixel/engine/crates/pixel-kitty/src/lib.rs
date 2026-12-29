@@ -8,6 +8,7 @@ mod host;
 mod kitty;
 pub mod native;
 mod pages;
+mod runs;
 mod payload;
 mod present;
 mod screen_model;

@@ -1060,7 +1060,6 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "libc",
- "lz4_flex",
  "miniz_oxide",
  "pixel-core",
  "pixel-raster",
