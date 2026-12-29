@@ -237,6 +237,14 @@ export function useTerminalVisible(): boolean {
   return useSyncExternalStore(root?.onVisibleChange ?? noVisibilityChanges, root?.visible ?? alwaysVisible);
 }
 
+const neverSupported = () => false;
+const noStatusSupportedChanges = () => () => {};
+
+export function useStatusSupported(): boolean {
+  const root = useContext(RootContext)?.root;
+  return useSyncExternalStore(root?.onStatusSupportedChange ?? noStatusSupportedChanges, root?.statusSupported ?? neverSupported);
+}
+
 export function useRegistryColors(registry: ViewRegistry): TerminalColors {
   return useSyncExternalStore(registry.colors.subscribe, registry.colors.get, registry.colors.get);
 }

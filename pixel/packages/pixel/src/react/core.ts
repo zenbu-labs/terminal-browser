@@ -303,6 +303,8 @@ export interface PixelRoot {
   setClipboard(text: string): void;
   setTitle(text: string): void;
   setStatus(status: ProgramStatus): void;
+  statusSupported(): boolean;
+  onStatusSupportedChange(listener: () => void): () => void;
 }
 
 export interface EngineRoot extends PixelRoot {
@@ -473,6 +475,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       visibleListeners.delete(listener);
     };
   };
+  let statusSupported = false;
+  const statusSupportedListeners = new Set<() => void>();
   let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
@@ -849,6 +853,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           bridge.flush();
         }
         break;
+      case "statusSupported":
+        statusSupported = true;
+        for (const listener of [...statusSupportedListeners]) listener();
+        break;
       case "devtools":
         enableDevtools();
         attachDevtools(bridge);
@@ -985,6 +993,13 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
     visible: isVisible,
     onVisibleChange,
+    statusSupported: () => statusSupported,
+    onStatusSupportedChange(listener) {
+      statusSupportedListeners.add(listener);
+      return () => {
+        statusSupportedListeners.delete(listener);
+      };
+    },
     render(element: ReactNode) {
       const wrapped = devtoolsEnabled
         ? createElement(ReactProfiler, { id: "pixel-app", onRender: onAppRender }, element)

@@ -296,6 +296,7 @@ impl TerminalBackend {
     fn translate(&mut self, event: terminal::Event) -> io::Result<Option<Event>> {
         Ok(match event {
             terminal::Event::HostClosed => Some(Event::Closed),
+            terminal::Event::StatusSupported => Some(Event::Message(json!({ "type": "statusSupported" }))),
             terminal::Event::Devtools => Some(Event::Message(json!({ "type": "devtools" }))),
             terminal::Event::Wheel { x, y, delta_x, delta_y, mods } => Some(Event::Wheel {
                 at: Some((x as f32, y as f32)),
