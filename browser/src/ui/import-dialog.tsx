@@ -30,6 +30,7 @@ const COPY = {
   logins: "Logins",
   extensions: "Extensions",
   sites: (count: number) => `${count} ${count === 1 ? "site" : "sites"}`,
+  unpacked: "Unpacked",
   notImported: "Not imported",
   counted: (count: number, total: number) => `${count} of ${total}`,
   offIn: (browser: string) => `Off in ${browser.replace(/^(Google|Microsoft) /, "")}`,
@@ -52,7 +53,6 @@ const BLOCKED: Record<ImportBlocked, (browser: string) => string> = {
 
 const UNAVAILABLE: Record<NonNullable<ImportExtensionView["blocked"]>, string> = {
   installed: "Already installed",
-  unpacked: "Unpacked",
   not_on_store: "Not on the Chrome Web Store",
 };
 
@@ -405,7 +405,7 @@ function ExtensionRow({
   theme: Theme;
 }) {
   if (row.step === null) {
-    const note = row.blocked ? UNAVAILABLE[row.blocked] : row.off ? COPY.offIn(browser) : "";
+    const note = row.blocked ? UNAVAILABLE[row.blocked] : row.off ? COPY.offIn(browser) : row.unpacked ? COPY.unpacked : "";
     return (
       <CheckRow
         label={row.name}

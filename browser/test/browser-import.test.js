@@ -6,7 +6,7 @@ const { ImportError } = require("../dist/import/cookie.js");
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-const item = (id, extra = {}) => ({ id, name: id.toUpperCase(), enabled: true, icon: null, status: "ready", reason: null, ...extra });
+const item = (id, extra = {}) => ({ id, name: id.toUpperCase(), enabled: true, icon: null, folder: null, status: "ready", ...extra });
 const login = (id, dir) => ({ id, name: dir, cookies: `/data/${dir}/Network/Cookies` });
 const source = (id, name, profiles) => ({ browser: { id, name, kind: "chromium", installs: [], key: { kind: "none" } }, profiles });
 const extensionBrowser = (key, name, profiles) => ({ key, name, profiles });
@@ -28,7 +28,7 @@ function setup({ items = [item("a"), item("b", { enabled: false })], sites = 3, 
             find: async () => [extensionBrowser("chrome", "Google Chrome", [extensionProfile("Work", items)])],
             checkStore: async (checked) => {
               calls.storeChecks++;
-              for (const entry of checked) if (entry.id === "gone") Object.assign(entry, { status: "unavailable", reason: "not_on_store" });
+              for (const entry of checked) if (entry.id === "gone") Object.assign(entry, { status: "unavailable" });
             },
             install: async (browser, profile, id) => {
               calls.installs.push([browser, profile, id]);
@@ -126,6 +126,13 @@ test("ticking one extension while the group is off imports just that one", async
   assert.deepEqual(importer.view().extensions.rows.filter((row) => row.checked).map((row) => row.id), ["b"]);
 });
 
+test("an unpacked extension can be ticked and says it is unpacked", async () => {
+  const { importer } = setup({ items: [item("a", { folder: "/code/a" })] });
+  await importer.open();
+  const [row] = importer.view().extensions.rows;
+  assert.deepEqual([row.checked, row.unpacked, row.blocked], [true, true, null]);
+});
+
 test("reasons for a row that can't be used", async () => {
   const blocked = async (items) => {
     const { importer } = setup({ items });
@@ -134,7 +141,7 @@ test("reasons for a row that can't be used", async () => {
   };
   assert.equal(await blocked([]), "none");
   assert.equal(await blocked([item("a", { status: "installed" })]), "installed");
-  assert.equal(await blocked([item("a", { status: "installed" }), item("c", { status: "unavailable", reason: "unpacked" })]), null);
+  assert.equal(await blocked([item("a", { status: "installed" }), item("c", { status: "unavailable" })]), null);
   const { importer } = setup();
   await importer.open();
   importer.pickBrowser("safari");

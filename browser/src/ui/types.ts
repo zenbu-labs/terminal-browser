@@ -148,7 +148,8 @@ export interface ImportExtensionView {
   icon: string | null;
   checked: boolean;
   off: boolean;
-  blocked: "installed" | "unpacked" | "not_on_store" | null;
+  unpacked: boolean;
+  blocked: "installed" | "not_on_store" | null;
   step: ImportStep | null;
   error: string | null;
 }

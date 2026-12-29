@@ -5,6 +5,7 @@ export interface ExtensionCommand {
   action: string;
   id?: string;
   dir?: string;
+  enabled?: boolean;
 }
 
 function requireId(message: ExtensionCommand): string {
@@ -26,7 +27,7 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
     }
     case "load": {
       if (!message.dir) throw new Error("load needs a directory");
-      return extensions.loadUnpacked(message.dir);
+      return extensions.loadUnpacked(message.dir, { enabled: message.enabled });
     }
     case "reload": {
       const ids = message.id

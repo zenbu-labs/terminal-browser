@@ -70,9 +70,15 @@ test("reads every Chrome profile and skips built-in, default, theme and broken e
   assert.equal(personal.find((item) => item.name === "Localized Name").enabled, true);
   const work = chrome.profiles[1].items;
   assert.equal(work.length, 1);
-  assert.equal(work[0].status, "unavailable");
-  assert.equal(work[0].reason, "unpacked");
-  assert.deepEqual(importableItems(work), []);
+  assert.equal(path.basename(work[0].folder), "tool");
+  assert.deepEqual(importableItems(work), work);
+});
+
+test("an unpacked extension whose folder is gone is left out", async () => {
+  const home = fakeHome();
+  fs.rmSync(path.join(home, "code"), { recursive: true });
+  const [chrome] = await findImports({ installed: () => false, home, checkStore: false });
+  assert.deepEqual(chrome.profiles[1].items, []);
 });
 
 test("lists only browsers with a readable Local State and profile", async () => {
@@ -102,6 +108,8 @@ test("only asks the Web Store about other browsers' extensions when told to", as
     assert.equal(importableItems(chrome.profiles[0].items).length, 2);
     await findImports({ installed: () => false, home });
     assert.ok(asked.some((url) => url.startsWith("https://clients2.google.com/")));
+    const [checked] = await findImports({ installed: () => false, home });
+    assert.deepEqual(checked.profiles.map((profile) => profile.items.map((item) => item.status)), [["unavailable", "unavailable"], ["ready"]]);
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -111,9 +119,9 @@ test("an import source is re-read from that one profile, with what the user gran
   const home = fakeHome();
   const a = "a".repeat(32);
   const source = findImportSource("chrome", "Default", a, home);
-  assert.deepEqual(source.item, { id: a, name: "Localized Name", enabled: true, icon: null, status: "ready", reason: null });
+  assert.deepEqual(source.item, { id: a, name: "Localized Name", enabled: true, icon: null, folder: null, status: "ready" });
   assert.deepEqual(source.accepted, { api: ["storage", "socket", "tabs"], hosts: ["https://a.test/*"], scriptableHosts: ["https://b.test/*"] });
-  assert.equal(findImportSource("chrome", "Profile 1", a, home).item.status, "unavailable");
+  assert.equal(findImportSource("chrome", "Profile 1", a, home).item.folder, path.join(home, "code", "tool"));
   assert.equal(findImportSource("chrome", "Default", "9".repeat(32), home), null);
   assert.equal(findImportSource("chrome", "Nope", a, home), null);
   assert.equal(findImportSource("brave", "Default", a, home), null);

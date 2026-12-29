@@ -219,13 +219,18 @@ async function installCommand(args: string[]): Promise<number> {
   return 0;
 }
 
+async function loadFolder(dir: string, enabled: boolean): Promise<InstallResult> {
+  const loaded = (await inBrowser({ action: "load", dir, enabled })) as InstallResult | undefined;
+  return loaded ?? extensions.loadUnpacked(dir, { enabled });
+}
+
 async function loadCommand(args: string[]): Promise<number> {
   const [target, ...rest] = args;
   rejectExtra(rest);
   if (!target) throw new UsageError("load needs the extension's directory");
   const dir = path.resolve(target);
   if (!fs.existsSync(path.join(dir, "manifest.json"))) throw new UsageError(`no manifest.json in ${dir}`);
-  const loaded = ((await inBrowser({ action: "load", dir })) as InstallResult | undefined) ?? (await extensions.loadUnpacked(dir));
+  const loaded = await loadFolder(dir, true);
   out(`loaded ${loaded.name} ${loaded.version} (${loaded.id})`);
   return 0;
 }
@@ -319,8 +324,7 @@ const IMPORT_STATUS = {
   add: "will be installed",
   addOff: "will be installed, off",
   installed: "already installed",
-  unpacked: "unpacked",
-  not_on_store: "not on the Chrome Web Store",
+  unavailable: "not on the Chrome Web Store",
 };
 
 interface ImportSource {
@@ -340,8 +344,7 @@ function importSourceLabel(source: ImportSource): string {
 
 function itemLabel(item: ImportItem, adding: boolean): string {
   if (adding) return item.enabled ? IMPORT_STATUS.add : IMPORT_STATUS.addOff;
-  if (item.status === "installed") return IMPORT_STATUS.installed;
-  return IMPORT_STATUS[item.reason ?? "not_on_store"];
+  return item.status === "installed" ? IMPORT_STATUS.installed : IMPORT_STATUS.unavailable;
 }
 
 function pickSources(browsers: ImportBrowser[], from: string | undefined, profile: string | undefined, all: boolean): ImportSource[] {
@@ -414,10 +417,11 @@ async function importCommand(args: string[]): Promise<number> {
       }
       const found = findImportSource(source.browser.key, source.profile.key, item.id);
       if (!found || found.item.status !== "ready") throw new Error(`it is no longer in ${importSourceLabel(source)}`);
-      const installed = await install(item.id, { accepted: found.accepted, enabled: found.item.enabled });
+      const { folder, enabled } = found.item;
+      const installed = folder ? await loadFolder(folder, enabled) : await install(item.id, { accepted: found.accepted, enabled });
       if (!installed) throw new Error("the install was cancelled");
       if (!installed.enabled) await inBrowser({ action: "refresh" });
-      out(`installed ${installed.name} ${installed.version}${importNote(installed, found.item.enabled)}`);
+      out(`installed ${installed.name} ${installed.version}${importNote(installed, enabled)}`);
     } catch (error) {
       failed = true;
       out(`could not install ${item.name}: ${friendly(error)}`);

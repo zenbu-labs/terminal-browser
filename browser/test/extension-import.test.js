@@ -27,12 +27,16 @@ function setup(install) {
       installs.push([id, options]);
       return install(options);
     },
+    loadUnpacked: async (folder, options) => {
+      installs.push([folder, options]);
+      return install(options);
+    },
   };
   return { importer: new Importer(extensions), installs };
 }
 
-function source(id, { enabled = true, status = "ready" } = {}) {
-  sources.set(`chrome/Default/${id}`, { item: { id, name: "Dark Reader", enabled, icon: null, status, reason: null }, accepted: GRANTED });
+function source(id, { enabled = true, status = "ready", folder = null } = {}) {
+  sources.set(`chrome/Default/${id}`, { item: { id, name: "Dark Reader", enabled, icon: null, folder, status }, accepted: GRANTED });
 }
 
 const installed = (options) => ({ id: ID, name: "Dark Reader", version: "4.9", enabled: options.enabled });
@@ -48,6 +52,17 @@ test("an import installs from the store with what the source profile granted, on
     [ID, { acceptedPermissions: GRANTED, enabled: true }],
   ]);
   assert.equal(importer.justImported(ID), true);
+});
+
+test("an unpacked extension is loaded from its folder, on or off as it was there", async () => {
+  const { importer, installs } = setup(installed);
+  const id = "b".repeat(32);
+  source(id, { folder: "/code/tool", enabled: false });
+  assert.equal((await importer.install("chrome", "Default", id)).needsApproval, false);
+  assert.deepEqual(installs, [["/code/tool", { enabled: false }]]);
+  source(ID, { folder: "/code/tool" });
+  await assert.rejects(importer.install("chrome", "Default", ID), { message: "Already installed" });
+  assert.equal(installs.length, 1);
 });
 
 test("an extension that was on but asks for more than the source profile granted waits for approval", async () => {

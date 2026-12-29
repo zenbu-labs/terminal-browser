@@ -6,15 +6,14 @@ import { directoryDisplayName, isExtensionId, pickIcon, storeAvailability } from
 import type { Permissions } from "@zenbu-labs/pixel/extensions";
 
 export type ImportStatus = "ready" | "installed" | "unavailable";
-export type ImportUnavailable = "unpacked" | "not_on_store";
 
 export interface ImportItem {
   id: string;
   name: string;
   enabled: boolean;
   icon: string | null;
+  folder: string | null;
   status: ImportStatus;
-  reason: ImportUnavailable | null;
 }
 
 export interface ImportSource {
@@ -161,18 +160,19 @@ function chromiumEntries(profileDir: string): ImportSource[] {
     if (!isExtensionId(id) || location === LOCATION_COMPONENT || location === LOCATION_EXTERNAL_COMPONENT) continue;
     if (entry.was_installed_by_default === true || typeof entry.path !== "string") continue;
     const dir = path.isAbsolute(entry.path) ? entry.path : path.join(profileDir, "Extensions", entry.path);
-    const manifest = Object.keys(object(entry.manifest)).length > 0 ? object(entry.manifest) : readJson(path.join(dir, "manifest.json"));
+    const unpacked = location === LOCATION_UNPACKED || location === LOCATION_COMMAND_LINE;
+    const saved = object(entry.manifest);
+    const manifest = !unpacked && Object.keys(saved).length > 0 ? saved : readJson(path.join(dir, "manifest.json"));
     if (!manifest || typeof manifest.name !== "string") continue;
     if ("theme" in manifest || "app" in manifest) continue;
-    const unpacked = location === LOCATION_UNPACKED || location === LOCATION_COMMAND_LINE;
     items.push({
       item: {
         id,
         name: directoryDisplayName(dir, manifest),
         enabled: chromiumEnabled(entry),
         icon: iconIn(dir, manifest.icons),
-        status: unpacked ? "unavailable" : "ready",
-        reason: unpacked ? "unpacked" : null,
+        folder: unpacked ? dir : null,
+        status: "ready",
       },
       accepted: acceptedIn(entry),
     });
@@ -226,14 +226,12 @@ export async function findImports(options: FindImportsOptions): Promise<ImportBr
 }
 
 export async function checkStore(items: ImportItem[], chromeVersion?: string): Promise<void> {
-  const ready = importableItems(items);
+  const ready = importableItems(items).filter((item) => !item.folder);
   if (ready.length === 0) return;
   const available = await storeAvailability(ready.map((item) => item.id), chromeVersion).catch(() => null);
   if (!available) return;
   for (const item of ready) {
-    if (available.has(item.id)) continue;
-    item.status = "unavailable";
-    item.reason = "not_on_store";
+    if (!available.has(item.id)) item.status = "unavailable";
   }
 }
 

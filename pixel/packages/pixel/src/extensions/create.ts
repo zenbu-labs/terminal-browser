@@ -42,7 +42,7 @@ export interface Extensions {
   list(): ExtensionInfo[];
   get(id: string): ExtensionInfo | null;
   install(target: string, options?: InstallOptions): Promise<InstallResult | null>;
-  loadUnpacked(directory: string): Promise<InstallResult>;
+  loadUnpacked(directory: string, options?: { enabled?: boolean }): Promise<InstallResult>;
   setEnabled(id: string, enabled: boolean, options?: { windowId?: WindowId | null }): Promise<boolean>;
   reload(id: string): Promise<void>;
   remove(id: string): Promise<void>;
@@ -244,7 +244,7 @@ export class ExtensionController implements Extensions, AppCalls {
     return this.installer.install(target, options);
   }
 
-  async loadUnpacked(directory: string): Promise<InstallResult> {
+  async loadUnpacked(directory: string, { enabled = true }: { enabled?: boolean } = {}): Promise<InstallResult> {
     const dir = fs.realpathSync(path.resolve(directory));
     const manifest = readManifestFile(dir);
     checkManifest(manifest, path.join(dir, "manifest.json"), true);
@@ -260,21 +260,22 @@ export class ExtensionController implements Extensions, AppCalls {
       version: String(manifest.version),
       name: directoryDisplayName(dir, manifest),
       source: "unpacked",
-      enabled: true,
-      disabledReason: null,
+      enabled,
+      disabledReason: enabled ? null : "user",
       acceptedPermissions: grantedByInstall(asManifest(manifest)),
       updatedAt: now,
     };
     this.records.save(record);
     try {
-      await this.engine?.load(id, existing ? "update" : "install", existing?.version ?? null);
+      if (enabled) await this.engine?.load(id, existing ? "update" : "install", existing?.version ?? null);
+      else await this.engine?.setEnabled(id, false);
     } catch (error) {
       if (!existing) await this.remove(id);
       else await this.installer.putBack(existing);
       throw error;
     }
     this.notifyChanged();
-    return { id, name: this.records.get(id)?.name ?? record.name, version: record.version, enabled: true };
+    return { id, name: this.records.get(id)?.name ?? record.name, version: record.version, enabled };
   }
 
   async setEnabled(id: string, enabled: boolean, options: { windowId?: WindowId | null } = {}): Promise<boolean> {
