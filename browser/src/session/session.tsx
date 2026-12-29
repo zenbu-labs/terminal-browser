@@ -2301,9 +2301,11 @@ class Session {
 
   private typeBeforeNewTabInput(event: EngineKeyEvent) {
     const session = this.newTab;
-    if (!session || !event.text || event.mods.ctrl || event.mods.alt || event.mods.super) return;
+    const erase = event.key === "backspace";
+    if (!session || (!erase && !event.text) || event.mods.ctrl || event.mods.alt || event.mods.super) return;
+    const typed = session.browsing?.filter ?? session.query;
     session.earlyKeys++;
-    this.newTabQuery((session.browsing?.filter ?? session.query) + event.text);
+    this.newTabQuery(erase ? [...typed].slice(0, -1).join("") : typed + event.text);
   }
 
   private newTabQuery(text: string) {

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use super::hover::{HoverOracle, Verdict};
+use super::hover::{HoverOracle, Point, Verdict};
 use crate::native::{NativeEvent, PHASE_BEGAN};
 
 const PAIR_WINDOW: Duration = Duration::from_millis(250);
@@ -31,6 +31,7 @@ pub(crate) struct NativePairing {
     swipes: Vec<usize>,
     zoom: f32,
     unsure_zoom: f32,
+    zoomed_at: Option<Point>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +63,7 @@ impl NativePairing {
             swipes: Vec::new(),
             zoom: 1.0,
             unsure_zoom: 1.0,
+            zoomed_at: None,
         }
     }
 
@@ -107,6 +109,7 @@ impl NativePairing {
                     if !self.trusted || self.maybe_hidden {
                         continue;
                     }
+                    self.zoomed_at = hover.local_cursor();
                     match hover.verdict(now, pane, pad) {
                         Verdict::Deliver => self.zoom *= 1.0 + magnification,
                         Verdict::Unknown => self.unsure_zoom *= 1.0 + magnification,
@@ -235,6 +238,10 @@ impl NativePairing {
 
     pub fn take_scrolls(&mut self) -> Vec<(f32, f32)> {
         std::mem::take(&mut self.ready)
+    }
+
+    pub fn zoomed_at(&self) -> Option<Point> {
+        self.zoomed_at
     }
 
     pub fn take_zoom(&mut self) -> (f32, f32) {

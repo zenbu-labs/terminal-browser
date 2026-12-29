@@ -7,7 +7,7 @@ use pixel_core::{Mods, Mouse, MouseKind};
 
 use super::{NativeScroll, TrackpadHelper};
 use super::Waker;
-use super::hover::HoverOracle;
+use super::hover::{HoverOracle, apart};
 use super::pairing::{Mark, NativePairing};
 
 const PINCH_HOVER_WINDOW: Duration = Duration::from_millis(2000);
@@ -179,7 +179,11 @@ impl NativeInput {
         );
         self.pairing.on_pointer_report();
         self.ingest_native(extent, pixel_mouse);
-        self.queue_pinch(previous_pointer, last_pointer_activity, queued);
+        if let (Some(pinched), Some(previous)) = (self.pairing.zoomed_at(), previous_pointer)
+            && apart(pinched, previous) < apart(pinched, point)
+        {
+            self.queue_pinch(previous_pointer, last_pointer_activity, queued);
+        }
         self.pairing.on_pointer_report();
         let located = pixel_mouse.then_some(point);
         if scrolling && mouse.mods == Mods::default() {
@@ -306,6 +310,18 @@ mod tests {
         assert!(!input.note_report(&moved, PANE, true, Some((400.0, 300.0)), None, &mut queued));
         assert!(matches!(queued.pop_front(), Some(Event::Pinch { at: Some((400.0, 300.0)), .. })));
         assert_eq!(pinches(&mut input), 0, "it zooms once");
+    }
+
+    #[test]
+    fn a_pinch_after_a_move_that_arrive_together_zooms_where_the_pointer_went() {
+        let mut input = on_screen();
+        feed(&mut input, vec![NativeEvent::Cursor { point: (800.0, 500.0), at: Instant::now() }, pinch((800.0, 500.0))]);
+        let moved = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Mods::default(), x: 700, y: 300 };
+        let mut queued = VecDeque::new();
+        assert!(!input.note_report(&moved, PANE, true, Some((400.0, 300.0)), None, &mut queued));
+        assert!(queued.is_empty(), "the pinch waits for the move it followed");
+        input.drain_native(PANE, true, Some((700.0, 300.0)), None, &mut queued);
+        assert!(matches!(queued.pop_front(), Some(Event::Pinch { at: Some((700.0, 300.0)), .. })));
     }
 
     #[test]

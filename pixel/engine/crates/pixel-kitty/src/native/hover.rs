@@ -64,6 +64,11 @@ impl HoverOracle {
         })
     }
 
+    pub fn local_cursor(&self) -> Option<Point> {
+        let (origin, cursor) = (self.origin?, self.cursor?.point);
+        Some((cursor.0 - origin.0, cursor.1 - origin.1))
+    }
+
     pub fn note_cursor(&mut self, point: Point, now: Instant) {
         self.previous = self.cursor;
         self.cursor = Some(Sample { point, at: now });
@@ -198,7 +203,7 @@ impl HoverOracle {
     }
 }
 
-fn apart(a: Point, b: Point) -> f32 {
+pub(crate) fn apart(a: Point, b: Point) -> f32 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
