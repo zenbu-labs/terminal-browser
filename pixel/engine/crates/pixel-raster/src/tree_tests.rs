@@ -1616,3 +1616,33 @@ fn rendering_a_node_leaves_a_scrolled_list_next_to_it_as_it_was() {
     let after = painted(&mut tree, (40, 60), None).pixels.clone();
     assert!(before == after, "the screen paints the same list after the capture");
 }
+
+#[test]
+fn layer_canvases_are_let_go_a_while_after_layers_were_last_painted() {
+    let mut list = list_of(300, |_| 20.0, Style::default());
+    list[0].style.height = Dimension::Px(250.0);
+    let mut tree = tree_of((40.0, 100.0), list);
+    let fonts = crate::tests::fonts();
+    let mut raster = crate::Raster::new();
+    let frame = |raster: &mut crate::Raster, tree: &Tree| {
+        let scene = record_scene(tree, &[font()]);
+        let views = [pixel_core::scene::ViewFrame { view: 0, origin_x: 0, size: (40, 100), clear: [0, 0, 0, 255], scene: &scene, damage: pixel_core::scene::Damage::Whole, shift: None }];
+        let frame = pixel_core::scene::Frame { window: (40, 100), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
+        raster.render(&frame, crate::RasterOptions { scroll_layer: true, direct: true, host_surfaces: false }).layers.len()
+    };
+    frame(&mut raster, &tree);
+    assert_eq!(frame(&mut raster, &tree), 1);
+    assert!(raster.views[0].layer_canvases.is_some());
+    let due = raster.layer_canvases_release_at().expect("held canvases are let go later");
+    raster.release_idle_layer_canvases();
+    assert!(raster.views[0].layer_canvases.is_some(), "not before they have sat unused for a while");
+
+    raster.layers_painted_at = raster.layers_painted_at.map(|at| at - (due - at));
+    raster.release_idle_layer_canvases();
+    assert!(raster.views[0].layer_canvases.is_none());
+    assert_eq!(raster.layer_canvases_release_at(), None, "nothing left to wake up for");
+
+    scroll_list(&mut tree, 300.0);
+    assert_eq!(frame(&mut raster, &tree), 1);
+    assert!(raster.views[0].layer_canvases.is_some(), "painting a layer again makes them again");
+}

@@ -1,3 +1,4 @@
+use crate::pages::Pages;
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 
@@ -18,6 +19,8 @@ const MAX_HOLD_FRAMES: u32 = 4;
 const PATCH_Z: i32 = TILE_Z;
 const OVERLAY_Z: i32 = TILE_Z + 1;
 pub(super) const KEEP_SCREENS: i64 = 3;
+const STRIPS_PACKED_AT_ONCE: usize = 8;
+const HIDDEN_STRIPS_PACKED_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 pub(super) const HIDDEN_STRIPS_BUDGET_BYTES: u64 = super::transmit_strategy::TERMINAL_IMAGE_BUDGET_BYTES / 4;
 const DEPTH_Z: i32 = PATCH_Z + MAX_PATCHES as i32;
 const STRIP_IDS: std::ops::Range<u32> = 1_000_000..2_000_000;
@@ -47,16 +50,49 @@ pub(crate) struct Layer {
     hidden_budget_bytes: u64,
     compared: Option<(i64, Rect, Vec<Rect>)>,
     serial: u64,
+    visible: (i64, i64),
+    hid_unpacked_at: Option<std::time::Instant>,
 }
 
 #[derive(Debug)]
 struct Stripe {
-    pixels: Vec<u8>,
-    sent: Vec<u8>,
+    pixels: Pages,
+    packed: Option<Box<[u32]>>,
+    uploaded: Uploaded,
     unknown: Vec<Rect>,
     pending: Vec<Rect>,
     images: Vec<Piece>,
     patches: Vec<Patch>,
+}
+
+#[derive(Debug, Default)]
+struct Uploaded {
+    columns: Vec<std::ops::Range<u32>>,
+    changed_rows: Vec<Option<Box<[u8]>>>,
+}
+
+impl Uploaded {
+    fn of_columns(columns: Vec<std::ops::Range<u32>>) -> Self {
+        Self { columns, changed_rows: Vec::new() }
+    }
+
+    fn keep_row(&mut self, y: u32, rows: u32, row: &[u8]) {
+        if self.columns.is_empty() {
+            return;
+        }
+        if self.changed_rows.is_empty() {
+            self.changed_rows.resize_with(rows as usize, || None);
+        }
+        self.changed_rows[y as usize].get_or_insert_with(|| row.into());
+    }
+
+    fn changed_row(&self, y: u32) -> Option<&[u8]> {
+        self.changed_rows.get(y as usize)?.as_deref()
+    }
+
+    fn columns_within(&self, from: u32, to: u32) -> impl Iterator<Item = std::ops::Range<u32>> + '_ {
+        self.columns.iter().map(move |c| c.start.max(from)..c.end.min(to)).filter(|c| c.start < c.end)
+    }
 }
 
 #[derive(Debug)]
@@ -112,6 +148,8 @@ impl Layer {
             hidden_budget_bytes: HIDDEN_STRIPS_BUDGET_BYTES,
             compared: None,
             serial: 0,
+            visible: (0, 0),
+            hid_unpacked_at: None,
             area,
             stripes: BTreeMap::new(),
             overlays: Vec::new(),
@@ -152,6 +190,19 @@ impl Layer {
         ids.give_back(std::mem::take(&mut self.overlays).into_iter().map(|o| o.id));
         self.holding = 0;
         self.compared = None;
+    }
+
+    pub(super) fn pack_hidden_at(&self) -> Option<std::time::Instant> {
+        self.hid_unpacked_at.map(|at| at + HIDDEN_STRIPS_PACKED_AFTER)
+    }
+
+    pub(super) fn pack_hidden(&mut self) {
+        let (first, last) = self.visible;
+        let mut raw = self.stripes.iter_mut().filter(|(k, entry)| (**k < first || **k > last) && entry.packed.is_none()).map(|(_, entry)| entry);
+        raw.by_ref().take(STRIPS_PACKED_AT_ONCE).for_each(Stripe::pack);
+        if raw.next().is_none() {
+            self.hid_unpacked_at = None;
+        }
     }
 
     pub(super) fn share_hidden_budget(&mut self, bytes: u64) {
@@ -210,6 +261,8 @@ impl Layer {
                 cost += if uploads_whole(band, area.w, stripe_px, 0, self.whole_at_percent) { stripe_bytes } else { row_len * band.h as usize };
                 continue;
             };
+            let unpacked = entry.packed.as_deref().map(|packed| unpacked(packed, stripe_bytes));
+            let pixels: &[u8] = unpacked.as_deref().unwrap_or(&entry.pixels);
             let mut diff = entry.pending.iter().copied().reduce(union);
             let hidden = local_holes(holes, area, y0, band);
             for unseen in entry.unknown.iter().map(|u| intersect(*u, band)).filter(|u| !u.is_empty()) {
@@ -224,7 +277,7 @@ impl Layer {
                 let at = (band.y + r) as usize * row_len;
                 for span in open_spans(area, holes, y) {
                     let bytes = span.start as usize * 4..span.end as usize * 4;
-                    let stored = &entry.pixels[at + bytes.start..at + bytes.end];
+                    let stored = &pixels[at + bytes.start..at + bytes.end];
                     let row = &row[bytes];
                     if stored != row {
                         let first = stored.chunks_exact(4).zip(row.chunks_exact(4)).position(|(p, q)| p != q).unwrap_or(0) as u32;
@@ -294,7 +347,24 @@ impl ImageIds {
     }
 }
 
+fn unpacked(packed: &[u32], len: usize) -> Pages {
+    let mut pages = Pages::zeroed(len);
+    crate::runs::unpack(packed, pages.pixels_mut());
+    pages
+}
+
 impl Stripe {
+    fn pack(&mut self) {
+        self.packed = Some(crate::runs::pack(self.pixels.pixels()));
+        self.pixels = Pages::default();
+    }
+
+    fn unpack(&mut self, len: usize) {
+        if let Some(packed) = self.packed.take() {
+            self.pixels = unpacked(&packed, len);
+        }
+    }
+
     fn image_bytes(&self, stripe_px: u32) -> u64 {
         let pieces: u64 = self.images.iter().map(|p| u64::from(p.w) * u64::from(stripe_px)).sum();
         let patches: u64 = self.patches.iter().map(|p| u64::from(p.rect.w) * u64::from(p.rect.h)).sum();
@@ -338,17 +408,6 @@ fn seen_columns(unknown: &[Rect], width: u32, stripe_px: u32, image_cost: u64) -
     column_runs((0..width).filter(|x| unseen_rows[*x as usize] < stripe_px), stripe_px, image_cost)
 }
 
-fn only_columns(pixels: &[u8], width: u32, columns: &[std::ops::Range<u32>]) -> Vec<u8> {
-    let mut kept = vec![0u8; pixels.len()];
-    for (row, out) in pixels.chunks_exact(width as usize * 4).zip(kept.chunks_exact_mut(width as usize * 4)) {
-        for columns in columns {
-            let bytes = columns.start as usize * 4..columns.end as usize * 4;
-            out[bytes.clone()].copy_from_slice(&row[bytes]);
-        }
-    }
-    kept
-}
-
 fn column_runs(columns: impl Iterator<Item = u32>, height: u32, image_cost: u64) -> Vec<std::ops::Range<u32>> {
     let mut runs: Vec<std::ops::Range<u32>> = Vec::new();
     for x in columns {
@@ -386,15 +445,29 @@ fn closed_spans(width: u32, open: &[std::ops::Range<u32>]) -> Vec<std::ops::Rang
     closed
 }
 
-fn covers(now: &[u8], sent: &[u8], rect: Rect, row_len: usize) -> bool {
-    if sent.is_empty() {
-        return true;
-    }
+fn covers(now: &[u8], uploaded: &Uploaded, rect: Rect, row_len: usize) -> bool {
     (rect.y..rect.y + rect.h).all(|y| {
-        let at = y as usize * row_len + rect.x as usize * 4;
-        let len = rect.w as usize * 4;
-        now[at..at + len].chunks_exact(4).zip(sent[at..at + len].chunks_exact(4)).all(|(n, o)| n[3] == 255 || o[3] == 0 || n == o)
+        let Some(was) = uploaded.changed_row(y) else { return true };
+        let row = &now[y as usize * row_len..(y as usize + 1) * row_len];
+        uploaded.columns_within(rect.x, rect.x + rect.w).all(|c| {
+            let bytes = c.start as usize * 4..c.end as usize * 4;
+            row[bytes.clone()].chunks_exact(4).zip(was[bytes].chunks_exact(4)).all(|(n, o)| n[3] == 255 || o[3] == 0 || n == o)
+        })
     })
+}
+
+fn patch_row(part: &mut [u8], line: &[u8], y: u32, rect: Rect, under: Option<&Uploaded>) {
+    part.copy_from_slice(&line[rect.x as usize * 4..(rect.x + rect.w) as usize * 4]);
+    let Some(under) = under else { return };
+    let below = under.changed_row(y).unwrap_or(line);
+    for c in under.columns_within(rect.x, rect.x + rect.w) {
+        let shown = &mut part[(c.start - rect.x) as usize * 4..(c.end - rect.x) as usize * 4];
+        for (px, below) in shown.chunks_exact_mut(4).zip(below[c.start as usize * 4..c.end as usize * 4].chunks_exact(4)) {
+            if px[3] != 255 && px == below {
+                px.copy_from_slice(&[0, 0, 0, 0]);
+            }
+        }
+    }
 }
 
 fn uploads_whole(rect: Rect, width: u32, stripe_px: u32, patches: usize, whole_at_percent: u64) -> bool {
@@ -534,21 +607,13 @@ impl Kitty {
         }
     }
 
-    fn send_part(&mut self, out: &mut Vec<u8>, id: u32, rect: Rect, stripe: &[u8], under: &[u8], width: u32, premultiplied: bool) -> io::Result<()> {
+    fn send_part(&mut self, out: &mut Vec<u8>, id: u32, rect: Rect, stripe: &[u8], under: Option<&Uploaded>, width: u32, premultiplied: bool) -> io::Result<()> {
         let row_len = width as usize * 4;
         let part_len = rect.w as usize * 4;
         let fill = |b: &mut [u8]| {
             for row in 0..rect.h as usize {
-                let from = (rect.y as usize + row) * row_len + rect.x as usize * 4;
-                let part = &mut b[row * part_len..(row + 1) * part_len];
-                part.copy_from_slice(&stripe[from..from + part_len]);
-                if !under.is_empty() {
-                    for (px, below) in part.chunks_exact_mut(4).zip(under[from..from + part_len].chunks_exact(4)) {
-                        if px[3] != 255 && px == below {
-                            px.copy_from_slice(&[0, 0, 0, 0]);
-                        }
-                    }
-                }
+                let y = rect.y + row as u32;
+                patch_row(&mut b[row * part_len..(row + 1) * part_len], &stripe[y as usize * row_len..(y as usize + 1) * row_len], y, rect, under);
             }
             super::straighten(b, premultiplied);
         };
@@ -620,11 +685,12 @@ impl Kitty {
             let (y0, shown_top, band) = band_of(k);
             if !state.stripes.contains_key(&k) {
                 let unknown = vec![Rect::sized(area.w, stripe_px)];
-                state.stripes.insert(k, Stripe { pixels: vec![0; (area.w * stripe_px * 4) as usize], sent: Vec::new(), unknown, pending: Vec::new(), images: Vec::new(), patches: Vec::new() });
+                state.stripes.insert(k, Stripe { pixels: Pages::zeroed((area.w * stripe_px * 4) as usize), packed: None, uploaded: Uploaded::default(), unknown, pending: Vec::new(), images: Vec::new(), patches: Vec::new() });
             }
             let screen = Rect { x: area.x, y: shown_top as u32, w: area.w, h: band.h };
             let unders: Vec<_> = layer.under.iter().filter(|u| !intersect(u.rect, screen).is_empty()).collect();
             let entry = state.stripes.get_mut(&k).expect("inserted above");
+            entry.unpack((area.w * stripe_px * 4) as usize);
             let mut diff = std::mem::take(&mut entry.pending);
             for r in 0..band.h {
                 let y = screen.y + r;
@@ -669,14 +735,19 @@ impl Kitty {
                 let wanted = open.into_iter().map(|span| (span.clone(), &row[span.start as usize * 4..span.end as usize * 4], true));
                 let cleared = closed.into_iter().map(|span| (span.clone(), &clear[span.start as usize * 4..span.end as usize * 4], false));
                 for (span, pixels, shown) in wanted.chain(cleared) {
-                    let stored = &mut entry.pixels[at + span.start as usize * 4..at + span.end as usize * 4];
+                    let bytes = at + span.start as usize * 4..at + span.end as usize * 4;
+                    let changed = entry.pixels[bytes.clone()] != *pixels;
+                    if changed {
+                        entry.uploaded.keep_row(band.y + r, stripe_px, &entry.pixels[at..at + row_len]);
+                    }
+                    let stored = &mut entry.pixels[bytes];
                     let see_through_in = |from: u32, to: u32| {
                         watched_cols.iter().any(|&(a, b)| {
                             let (a, b) = (a.max(from), b.min(to));
                             a < b && !all_opaque(&row[a as usize * 4..b as usize * 4])
                         })
                     };
-                    if stored != pixels {
+                    if changed {
                         for (first, last) in changed_runs(stored, pixels, image_cost) {
                             see_through |= shown && see_through_in(span.start + first, span.start + last + 1);
                             add_changed(&mut diff, Rect { x: span.start + first, y: band.y + r, w: last + 1 - first, h: 1 }, image_cost);
@@ -748,7 +819,7 @@ impl Kitty {
                 }
                 let level = stack_level.unwrap_or(1);
                 let counted = if stacks { entry.patches.len() / 2 } else { entry.patches.len() };
-                let whole = uploads_whole(rect, area.w, stripe_px, counted, whole_at_percent) || !covers(&entry.pixels, &entry.sent, rect, row_len);
+                let whole = uploads_whole(rect, area.w, stripe_px, counted, whole_at_percent) || !covers(&entry.pixels, &entry.uploaded, rect, row_len);
                 let cost = if whole { stripe_bytes } else { rect.area() as usize * 4 };
                 if jump && *spent > spent_before && *spent + cost > budget {
                     entry.pending.extend_from_slice(&rects[index..]);
@@ -768,19 +839,19 @@ impl Kitty {
                         let id = old.pop().or_else(|| freed.pop()).unwrap_or_else(|| self.patches.ids.take());
                         let part = Rect { x: columns.start, y: 0, w: columns.end - columns.start, h: stripe_px };
                         let entry = state.stripes.get_mut(&k).expect("inserted above");
-                        self.send_part(out, id, part, &entry.pixels, &[], area.w, premultiplied)?;
+                        self.send_part(out, id, part, &entry.pixels, None, area.w, premultiplied)?;
                         self.flash_stripe_upload(out, area, stripe_top, part);
                         images.push(Piece { x: part.x, w: part.w, placed: Placed { id, shown: None } });
                     }
                     freed.extend(old);
                     let entry = state.stripes.get_mut(&k).expect("inserted above");
-                    entry.sent = only_columns(&entry.pixels, area.w, &images.iter().map(|p| p.x..p.x + p.w).collect::<Vec<_>>());
+                    entry.uploaded = Uploaded::of_columns(images.iter().map(|p| p.x..p.x + p.w).collect());
                     entry.images = images;
                     report.stripes_sent += 1;
                 } else {
                     let id = freed.pop().unwrap_or_else(|| self.patches.ids.take());
                     let entry = state.stripes.get_mut(&k).expect("inserted above");
-                    self.send_part(out, id, rect, &entry.pixels, &entry.sent, area.w, premultiplied)?;
+                    self.send_part(out, id, rect, &entry.pixels, Some(&entry.uploaded), area.w, premultiplied)?;
                     self.flash_stripe_upload(out, area, stripe_top, rect);
                     entry.patches.push(Patch { rect, placed: Placed { id, shown: None }, level });
                     report.overlays_sent += 1;
@@ -842,6 +913,7 @@ impl Kitty {
             .map(|(_, k)| k)
             .collect();
         let mut dropped = Vec::new();
+        let mut unpacked = false;
         for (&k, entry) in state.stripes.iter_mut() {
             if visible.contains(&k) {
                 continue;
@@ -857,8 +929,12 @@ impl Kitty {
                         out.extend_from_slice(&crate::kitty::kitty_delete_placement(placed.id));
                     }
                 }
+                unpacked |= entry.packed.is_none();
             }
         }
+        let scrolled = std::mem::replace(&mut state.visible, (first, last)) != (first, last);
+        let since = state.hid_unpacked_at.filter(|_| !scrolled);
+        state.hid_unpacked_at = unpacked.then(|| since.unwrap_or_else(std::time::Instant::now));
         for k in dropped {
             if let Some(entry) = state.stripes.remove(&k) {
                 self.patches.ids.give_back(entry.ids());
@@ -1151,6 +1227,52 @@ mod tests {
     }
 
     #[test]
+    fn hidden_stripes_are_packed_once_scrolling_stops_and_come_back_the_same() {
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
+        let mut model = crate::screen_model::ScreenModel::default();
+        let area = Rect::sized(64, 2 * STRIPE_PX);
+        kitty.patches.layers = vec![Layer::new(area, STRIPE_PX)];
+        let page = |top: u32| {
+            let mut canvas = Canvas::new(64, area.h);
+            for (i, px) in canvas.pixels.chunks_exact_mut(4).enumerate() {
+                let y = top + i as u32 / 64;
+                px.copy_from_slice(&[y as u8, (y >> 8) as u8, i as u8 & 63, 255]);
+            }
+            canvas
+        };
+        let mut serial = 0;
+        let mut show = |kitty: &mut Kitty, top: u32| {
+            serial += 1;
+            let canvas = page(top);
+            let layers = [ScrollLayer { unchanged: false, area, origin_y: -i64::from(top), serial, moved: None, under: Vec::new(), overlays: Vec::new() }];
+            let changed = [area];
+            let mut out = Vec::new();
+            kitty.draw_layers(Frame { canvas: &canvas, premultiplied: false, changed: &changed, opaque: &[], ui_over_surfaces: &[], layers: &layers, surfaces: None }, &layers, &mut out).unwrap();
+            model.feed(&out, kitty.cell());
+            assert_eq!(model.mismatch(&canvas, false), None, "at {top}");
+        };
+        let packed = |kitty: &Kitty| kitty.patches.layers[0].stripes.values().filter(|s| s.packed.is_some()).count();
+        show(&mut kitty, 0);
+        assert_eq!(kitty.pack_hidden_strips_at(), None, "nothing is hidden yet");
+        show(&mut kitty, 2 * STRIPE_PX);
+        assert_eq!(packed(&kitty), 0, "scrolling packs nothing");
+        assert!(kitty.pack_hidden_strips_at().is_some());
+        let due = kitty.pack_hidden_strips_at();
+        show(&mut kitty, 2 * STRIPE_PX);
+        assert_eq!(kitty.pack_hidden_strips_at(), due, "drawing again without scrolling does not put it off");
+        show(&mut kitty, 3 * STRIPE_PX);
+        assert!(kitty.pack_hidden_strips_at() > due, "scrolling does");
+        show(&mut kitty, 2 * STRIPE_PX);
+        kitty.patches.layers[0].hid_unpacked_at = std::time::Instant::now().checked_sub(HIDDEN_STRIPS_PACKED_AFTER);
+        kitty.pack_hidden_strips_if_idle();
+        assert_eq!(packed(&kitty), kitty.patches.layers[0].stripes.len() - 2);
+        assert_eq!(kitty.pack_hidden_strips_at(), None, "nothing left to wake up for");
+        show(&mut kitty, STRIPE_PX / 2);
+        show(&mut kitty, 0);
+        assert!(kitty.patches.layers[0].stripes[&0].packed.is_none());
+    }
+
+    #[test]
     fn hidden_stripes_beyond_the_shared_budget_are_deleted_not_kept() {
         let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
         let area = Rect::sized(64, 2 * STRIPE_PX);
@@ -1165,6 +1287,107 @@ mod tests {
         let out = draw(&mut kitty, &content(64, area.h, away.origin_y), &away);
         assert!(out.contains(&format!("a=d,d=i,i={second_id},p=1")), "the nearer hidden stripe fits the budget and is kept");
         assert!(out.contains(&format!("a=d,d=I,i={first_id}")), "the farther one would exceed what the terminal can hold, so it is deleted");
+    }
+
+    #[test]
+    fn keeping_only_changed_rows_matches_keeping_a_copy_of_the_whole_upload() {
+        let (width, rows) = (37u32, 9u32);
+        let row_len = width as usize * 4;
+        let mut seed = 11u32;
+        let mut next = |below: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % below
+        };
+        let palette: [[u8; 4]; 5] = [[0, 0, 0, 0], [10, 20, 30, 255], [40, 50, 60, 120], [5, 5, 5, 255], [40, 50, 60, 60]];
+        for _ in 0..300 {
+            let mut pixels: Vec<u8> = (0..width * rows).flat_map(|_| palette[next(5) as usize]).collect();
+            let mut columns = Vec::new();
+            let mut x = next(4);
+            while x < width {
+                let end = (x + 1 + next(9)).min(width);
+                columns.push(x..end);
+                x = end + 1 + next(6);
+            }
+            let mut sent = vec![0u8; pixels.len()];
+            for (row, out) in pixels.chunks_exact(row_len).zip(sent.chunks_exact_mut(row_len)) {
+                for c in &columns {
+                    out[c.start as usize * 4..c.end as usize * 4].copy_from_slice(&row[c.start as usize * 4..c.end as usize * 4]);
+                }
+            }
+            let mut uploaded = Uploaded::of_columns(columns.clone());
+            for _ in 0..next(12) {
+                let (x, y) = (next(width), next(rows));
+                let at = y as usize * row_len;
+                uploaded.keep_row(y, rows, &pixels[at..at + row_len]);
+                pixels[at + x as usize * 4..at + x as usize * 4 + 4].copy_from_slice(&palette[next(5) as usize]);
+            }
+            for _ in 0..20 {
+                let (x, y) = (next(width), next(rows));
+                let rect = Rect { x, y, w: 1 + next(width - x), h: 1 + next(rows - y) };
+                let reference = (rect.y..rect.y + rect.h).all(|y| {
+                    let at = y as usize * row_len + rect.x as usize * 4;
+                    let len = rect.w as usize * 4;
+                    pixels[at..at + len].chunks_exact(4).zip(sent[at..at + len].chunks_exact(4)).all(|(n, o)| n[3] == 255 || o[3] == 0 || n == o)
+                });
+                assert_eq!(covers(&pixels, &uploaded, rect, row_len), reference, "covers {rect:?} columns {columns:?}");
+                for y in rect.y..rect.y + rect.h {
+                    let at = y as usize * row_len + rect.x as usize * 4;
+                    let mut want = pixels[at..at + rect.w as usize * 4].to_vec();
+                    for (px, below) in want.chunks_exact_mut(4).zip(sent[at..].chunks_exact(4)) {
+                        if px[3] != 255 && px == below {
+                            px.copy_from_slice(&[0, 0, 0, 0]);
+                        }
+                    }
+                    let mut part = vec![0u8; rect.w as usize * 4];
+                    patch_row(&mut part, &pixels[y as usize * row_len..(y as usize + 1) * row_len], y, rect, Some(&uploaded));
+                    assert_eq!(part, want, "row {y} of {rect:?} columns {columns:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stripe_keeps_copies_only_of_rows_that_changed_since_it_was_uploaded() {
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(io::sink()), None), crate::wrapper::Wrapper::None, None);
+        let mut model = crate::screen_model::ScreenModel::default();
+        let area = Rect::sized(64, 2 * STRIPE_PX);
+        kitty.patches.layers = vec![Layer::new(area, STRIPE_PX)];
+        let see_through = |canvas: &mut Canvas, y: u32, x: std::ops::Range<u32>, px: [u8; 4]| {
+            for x in x {
+                let at = ((y * 64 + x) * 4) as usize;
+                canvas.pixels[at..at + 4].copy_from_slice(&px);
+            }
+        };
+        let mut canvas = Canvas::new(64, area.h);
+        for y in (0..area.h).step_by(3) {
+            see_through(&mut canvas, y, 0..40, [30, 60, 90, 140]);
+        }
+        let layer = ScrollLayer { unchanged: false, area, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() };
+        let mut serial = 0;
+        let mut frame = |kitty: &mut Kitty, canvas: &Canvas| {
+            serial += 1;
+            let layer = ScrollLayer { serial, ..layer.clone() };
+            let layers = std::slice::from_ref(&layer);
+            let changed = [Rect::sized(canvas.width, canvas.height)];
+            let pixels = Frame { canvas, premultiplied: false, changed: &changed, opaque: &[], ui_over_surfaces: &[], layers, surfaces: None };
+            let mut out = Vec::new();
+            kitty.draw_layers(pixels, layers, &mut out).unwrap();
+            model.feed(&out, kitty.cell());
+            assert_eq!(model.mismatch(canvas, false), None);
+        };
+        frame(&mut kitty, &canvas);
+        let kept = |kitty: &Kitty| -> Vec<usize> { kitty.patches.layers[0].stripes.values().map(|s| s.uploaded.changed_rows.iter().flatten().count()).collect() };
+        assert_eq!(kept(&kitty), vec![0, 0], "nothing changed since the upload, so no rows are copied");
+
+        see_through(&mut canvas, 4, 2..6, [30, 60, 90, 200]);
+        see_through(&mut canvas, 5, 2..6, [200, 10, 10, 255]);
+        frame(&mut kitty, &canvas);
+        assert_eq!(kept(&kitty), vec![2, 0]);
+
+        see_through(&mut canvas, 3, 0..2, [30, 60, 90, 90]);
+        frame(&mut kitty, &canvas);
+        assert_eq!(kitty.patches.layers[0].stripes[&0].patches.len(), 0, "a see-through change over uploaded pixels uploads the stripe again");
+        assert_eq!(kept(&kitty), vec![0, 0]);
     }
 
     #[test]
