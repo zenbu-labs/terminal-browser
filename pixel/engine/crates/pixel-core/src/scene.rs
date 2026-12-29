@@ -173,6 +173,7 @@ pub struct Surface {
     pub radius: [f32; 4],
     pub surface: u32,
     pub empty: bool,
+    pub opaque: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
