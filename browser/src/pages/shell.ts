@@ -56,7 +56,6 @@ export function pageStyles(theme: Theme | null): string {
   button.fixed-status { min-width: calc(10ch + 22px); }
   button.fixed-shortcut { min-width: calc(17ch + 22px); }
   button.recording { border-color: var(--accent); color: var(--accent); }
-  button.fixed-import { min-width: calc(11ch + 22px); }
   h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; }
   h2 { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 6px; }
   section + section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--hairline); }
@@ -109,15 +108,6 @@ export function pageStyles(theme: Theme | null): string {
   .bar { height: 3px; border-radius: 2px; background: var(--hairline); overflow: hidden; margin-top: 4px; }
   .bar > div { height: 100%; background: var(--accent); }
   .empty { color: var(--muted); padding: 7px 0; }
-  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-  .chips button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-  .unavailable { color: var(--muted); cursor: default; }
-  .unavailable .icon { opacity: 0.5; }
-  .item + .item { border-top: 1px solid var(--hairline); }
-  .import-status { max-width: 60%; min-height: 1.6em; }
-  .spinner { display: block; margin: 0.3em 0 0 auto; animation: spin 0.8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   `;
 }
 

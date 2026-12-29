@@ -1,7 +1,7 @@
 import { CrxError, ExtensionError, isExtensionId } from "@zenbu-labs/pixel";
 import type { Extensions } from "@zenbu-labs/pixel";
-import { findImportSource, findImports } from "shared";
-import type { ImportBrowser } from "shared";
+import { checkStore, findImportSource, findImports } from "shared";
+import type { ImportBrowser, ImportItem } from "shared";
 
 export interface ImportResult {
   id: string;
@@ -29,7 +29,15 @@ export class Importer {
   constructor(private readonly extensions: Extensions) {}
 
   find(): Promise<ImportBrowser[]> {
-    return findImports({ installed: (id) => this.extensions.get(id) !== null, chromeVersion: process.versions.chrome });
+    return findImports({ installed: (id) => this.extensions.get(id) !== null, checkStore: false });
+  }
+
+  checkStore(items: ImportItem[]): Promise<void> {
+    return checkStore(items, process.versions.chrome);
+  }
+
+  enable(id: string, windowId: string): Promise<boolean> {
+    return this.extensions.setEnabled(id, true, { windowId });
   }
 
   async install(browser: string, profile: string, id: string): Promise<ImportResult> {

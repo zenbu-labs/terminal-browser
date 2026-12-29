@@ -2,13 +2,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { WebContents } from "electron";
 import { isExtensionId } from "@zenbu-labs/pixel";
 import type { ExtensionInfo } from "@zenbu-labs/pixel";
 import { extensionsDeveloperMode, setExtensionsDeveloperMode } from "shared";
 
 import { canonicalUrl, extensionIdOfUrl } from "../canonical-url";
-import { browserExtensions, extensionImporter, tabOfContents } from "../extensions";
+import { browserExtensions, tabOfContents } from "../extensions";
 import type { InternalHandlers } from "./internal";
 import { notifyPages } from "./internal";
 
@@ -25,18 +24,6 @@ const ICON_TYPES: Record<string, string> = {
 };
 const MAX_COMPLETIONS = 30;
 const sizes = new Map<string, number>();
-const importsStarted = new WeakMap<WebContents, { browser: string; profile: string; ids: Set<string> }>();
-const importPages = new WeakSet<WebContents>();
-
-function startImport(contents: WebContents, browser: string, profile: string, ids: string[]) {
-  if (!importPages.has(contents)) {
-    importPages.add(contents);
-    contents.on("did-start-navigation", (details) => {
-      if (details.isMainFrame && !details.isSameDocument) importsStarted.delete(contents);
-    });
-  }
-  importsStarted.set(contents, { browser, profile, ids: new Set(ids) });
-}
 
 function fileDataUrl(file: string): string | null {
   const type = ICON_TYPES[path.extname(file).toLowerCase()];
@@ -122,7 +109,6 @@ function asId(value: unknown): string {
 
 export function extensionsHandlers(): InternalHandlers["extensions"] {
   const extensions = browserExtensions();
-  const importer = extensionImporter();
   return {
     list: () => ({
       developerMode: extensionsDeveloperMode(),
@@ -171,24 +157,6 @@ export function extensionsHandlers(): InternalHandlers["extensions"] {
       if (typeof command !== "string" || typeof shortcut !== "string") throw new Error("Invalid shortcut");
       extensions.setShortcut(asId(id), command, shortcut);
     },
-    importFind: async () => {
-      const browsers = await importer.find();
-      return browsers.map((browser) => ({
-        ...browser,
-        profiles: browser.profiles.map((profile) => ({
-          ...profile,
-          items: profile.items.map((item) => ({ ...item, icon: item.icon ? fileDataUrl(item.icon) : null })),
-        })),
-      }));
-    },
-    importStart: (sender, browser, profile, ids) => {
-      if (typeof browser !== "string" || typeof profile !== "string" || !Array.isArray(ids)) throw new Error("Invalid source");
-      startImport(sender, browser, profile, ids.map(asId));
-    },
-    importInstall: (sender, browser, profile, id) => {
-      const started = importsStarted.get(sender);
-      if (!started || started.browser !== browser || started.profile !== profile || !started.ids.delete(asId(id))) throw new Error("Not allowed");
-      return importer.install(started.browser, started.profile, asId(id));
-    },
+    openImport: (sender) => tabOfContents(sender.id)?.window.openImport(),
   };
 }

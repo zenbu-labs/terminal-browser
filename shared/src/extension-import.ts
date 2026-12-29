@@ -25,6 +25,7 @@ export interface ImportSource {
 export interface ImportProfile {
   key: string;
   name: string;
+  dir: string;
   items: ImportItem[];
 }
 
@@ -213,23 +214,27 @@ export async function findImports(options: FindImportsOptions): Promise<ImportBr
     browsers.push({
       key: location.key,
       name: location.name,
-      profiles: profiles.map((profile) => ({ key: profile.key, name: profile.name, items: chromiumItems(profile.dir) })),
+      profiles: profiles.map((profile) => ({ ...profile, items: chromiumItems(profile.dir) })),
     });
   }
 
   const candidates = browsers.flatMap((browser) => browser.profiles.flatMap((profile) => profile.items));
-  const lookup = candidates.filter((item) => item.status === "ready" && !options.installed(item.id)).map((item) => item.id);
-  const available = lookup.length > 0 && options.checkStore !== false ? await storeAvailability(lookup, options.chromeVersion).catch(() => null) : new Set<string>();
-  for (const item of candidates) {
-    if (item.status !== "ready") continue;
-    if (options.installed(item.id)) item.status = "installed";
-    else if (available && !available.has(item.id)) {
-      item.status = "unavailable";
-      item.reason = "not_on_store";
-    }
-  }
+  for (const item of candidates) if (item.status === "ready" && options.installed(item.id)) item.status = "installed";
+  if (options.checkStore !== false) await checkStore(candidates, options.chromeVersion);
   for (const browser of browsers) for (const profile of browser.profiles) sortItems(profile.items);
   return browsers;
+}
+
+export async function checkStore(items: ImportItem[], chromeVersion?: string): Promise<void> {
+  const ready = importableItems(items);
+  if (ready.length === 0) return;
+  const available = await storeAvailability(ready.map((item) => item.id), chromeVersion).catch(() => null);
+  if (!available) return;
+  for (const item of ready) {
+    if (available.has(item.id)) continue;
+    item.status = "unavailable";
+    item.reason = "not_on_store";
+  }
 }
 
 export function importableItems(items: ImportItem[]): ImportItem[] {

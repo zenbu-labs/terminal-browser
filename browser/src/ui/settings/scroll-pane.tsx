@@ -12,12 +12,14 @@ export function ScrollPane({
   rem,
   resetKey,
   paneRef,
+  showOffset,
   children,
 }: {
   style: Style;
   rem: number;
   resetKey: number;
   paneRef?: RefObject<NodeHandle | null>;
+  showOffset?: number;
   children: ReactNode;
 }) {
   const box = useRef<NodeHandle | null>(null);
@@ -28,6 +30,11 @@ export function ScrollPane({
     max.current = Infinity;
     box.current?.scrollTo(0);
   }, [resetKey]);
+  useEffect(() => {
+    if (showOffset === undefined) return;
+    target.current = Math.min(Math.max(0, showOffset), max.current);
+    box.current?.scrollTo(target.current, true);
+  }, [showOffset]);
   return (
     <Box
       ref={(node: NodeHandle | null) => {

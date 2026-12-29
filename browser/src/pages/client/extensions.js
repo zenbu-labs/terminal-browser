@@ -1,5 +1,4 @@
 import { api, backLink, bytes, h, linkButton, live, mount, toggle } from "./dom.js";
-import { startImportPage } from "./extensions-import.js";
 
 const COPY = {
   title: "Extensions",
@@ -274,11 +273,6 @@ function extensionRow(extension) {
   );
 }
 
-const pageLinks = [
-  { href: "terminal-browser://extensions/shortcuts", label: SHORTCUTS_COPY.title },
-  { href: "terminal-browser://extensions/import", label: COPY.import },
-];
-
 function listView() {
   return [
     header(COPY.title, developerToggle()),
@@ -286,7 +280,12 @@ function listView() {
       "nav",
       { class: "subbar" },
       h("span", { class: state.developerMode ? "tools" : "tools invisible" }, developerButtons()),
-      h("span", { class: "links" }, pageLinks.map(({ href, label }) => h("a", { href }, label))),
+      h(
+        "span",
+        { class: "links" },
+        h("a", { href: "terminal-browser://extensions/shortcuts" }, SHORTCUTS_COPY.title),
+        linkButton(COPY.import, () => run(() => api.openImport())),
+      ),
       state.developerMode && state.loadOpen ? loadField() : null,
     ),
     errorBanner(),
@@ -461,5 +460,4 @@ function render() {
   else mount(detailsId ? detailsView() : listView());
 }
 
-if (location.pathname.startsWith("/import")) startImportPage();
-else live(load);
+live(load);

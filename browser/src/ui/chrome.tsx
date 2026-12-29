@@ -289,6 +289,7 @@ export function Chrome({
         <ExtensionPrompt
           key={extensions.prompt.key}
           prompt={extensions.prompt}
+          overDialog={browserImport !== null}
           layout={layout}
           theme={theme}
           onAnswer={actions.extensions.answerPrompt}

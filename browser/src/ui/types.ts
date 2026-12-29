@@ -114,8 +114,43 @@ export interface ImportView {
   browser: string | null;
   profiles: SettingChoiceView[];
   profile: string | null;
-  importing: boolean;
-  failure: { kind: ImportFailure | "unknown"; detail: string } | null;
+  phase: ImportPhase;
+  canStart: boolean;
+  stop: "available" | "stopping" | null;
+  logins: ImportLoginsView;
+  extensions: ImportExtensionsView | null;
+  failure: ImportFailure | "unknown" | null;
+}
+
+export type ImportPhase = "pick" | "running" | "finished";
+export type ImportStep = "queued" | "working" | "done" | "off" | "skipped" | "approval" | "failed";
+export type ImportBlocked = "unsupported" | "none" | "installed";
+
+export interface ImportLoginsView {
+  checked: boolean;
+  blocked: ImportBlocked | null;
+  step: ImportStep | null;
+  sites: number;
+}
+
+export interface ImportExtensionsView {
+  checked: boolean;
+  blocked: ImportBlocked | null;
+  open: boolean;
+  selected: number;
+  total: number;
+  rows: ImportExtensionView[];
+}
+
+export interface ImportExtensionView {
+  id: string;
+  name: string;
+  icon: string | null;
+  checked: boolean;
+  off: boolean;
+  blocked: "installed" | "unpacked" | "not_on_store" | null;
+  step: ImportStep | null;
+  error: string | null;
 }
 
 export interface KeywordView {
@@ -241,8 +276,15 @@ export interface ChromeActions {
   clearDataCancel(): void;
   importPickBrowser(id: string): void;
   importPickProfile(id: string): void;
-  importConfirm(): void;
-  importCancel(): void;
+  importToggleLogins(): void;
+  importToggleExtensions(): void;
+  importToggleExtension(id: string): void;
+  importToggleList(): void;
+  importApprove(id: string): void;
+  importStart(): void;
+  importStop(): void;
+  importRetryLogins(): void;
+  importClose(): void;
   importOpenPrivacySettings(): void;
   settings: SettingsActions;
   extensions: ExtensionActions;

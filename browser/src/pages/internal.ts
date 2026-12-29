@@ -18,7 +18,7 @@ export const INTERNAL_SCHEME = "terminal-browser";
 type InternalMethod<H extends InternalHost> = (typeof INTERNAL_API)[H][number];
 
 export const CALLS_WITHOUT_USER_ACTIVATION: { [H in InternalHost]: readonly InternalMethod<H>[] } = {
-  extensions: ["list", "developerMode", "completePath", "importFind", "importInstall"],
+  extensions: ["list", "developerMode", "completePath"],
 };
 
 function preloadPath(): string {

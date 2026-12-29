@@ -173,6 +173,7 @@ function grantsFor(pkg) {
 }
 
 async function fakeChrome(home) {
+  fakeApp(home, "Google Chrome", "google-chrome");
   const root = MAC ? path.join(home, "Library/Application Support/Google/Chrome") : path.join(home, ".config/google-chrome");
   write(path.join(root, "Local State"), { profile: { info_cache: { Default: { name: "Personal" } }, profiles_order: ["Default"] } });
   const settings = {};
@@ -201,6 +202,35 @@ async function fakeChrome(home) {
   settings["c".repeat(32)] = { location: 4, path: unpacked, disable_reasons: [] };
   write(path.join(root, "Default", "Secure Preferences"), { extensions: { settings } });
   write(path.join(root, "Default", "Preferences"), { extensions: { settings: {} } });
+}
+
+function cookiesFile(home) {
+  return path.join(home, MAC ? "Library/Application Support/Google/Chrome" : ".config/google-chrome", "Default", "Cookies");
+}
+
+function fakeCookies(home, hosts) {
+  const db = new DatabaseSync(cookiesFile(home));
+  db.exec(`CREATE TABLE meta(key LONGVARCHAR NOT NULL UNIQUE PRIMARY KEY, value LONGVARCHAR);
+    INSERT INTO meta VALUES ('version', '24');
+    CREATE TABLE cookies(creation_utc INTEGER NOT NULL, host_key TEXT NOT NULL, top_frame_site_key TEXT NOT NULL,
+      name TEXT NOT NULL, value TEXT NOT NULL, encrypted_value BLOB NOT NULL, path TEXT NOT NULL,
+      expires_utc INTEGER NOT NULL, is_secure INTEGER NOT NULL, is_httponly INTEGER NOT NULL,
+      last_access_utc INTEGER NOT NULL, has_expires INTEGER NOT NULL, is_persistent INTEGER NOT NULL,
+      priority INTEGER NOT NULL, samesite INTEGER NOT NULL, source_scheme INTEGER NOT NULL)`);
+  const insert = db.prepare("INSERT INTO cookies VALUES (?, ?, '', 'session', 'yes', x'', '/', ?, 1, 1, ?, 1, 1, 1, 1, 2)");
+  const chromeTime = (seconds) => BigInt(Math.round(Date.now() / 1000) + seconds + 11644473600) * 1000000n;
+  for (const host of hosts) insert.run(chromeTime(-100), host, chromeTime(86400), chromeTime(-10));
+  db.close();
+}
+
+function fakeApp(home, macName, desktopId) {
+  if (MAC) fs.mkdirSync(path.join(home, "Applications", `${macName}.app`), { recursive: true });
+  else write(path.join(home, ".local/share/applications", `${desktopId}.desktop`), `[Desktop Entry]\nType=Application\nName=${macName}\n`);
+}
+
+function fakeFirefox(home) {
+  fakeApp(home, "Firefox", "firefox");
+  write(path.join(home, MAC ? "Library/Application Support/Firefox" : ".mozilla/firefox", "Profiles", "a1.default", "cookies.sqlite"), "");
 }
 
 async function dismissChromePromo(browser) {
@@ -379,52 +409,160 @@ test("an update that asks for more turns the extension off until the user approv
   }
 });
 
-test("extensions import from another browser's profile with per-row outcomes", async ({ launch }) => {
+async function chooseCount(browser, count) {
+  await browser.clickNode(count);
+  await browser.screen.node("Not on the Chrome Web Store", 30000);
+  await pause(PAUSE_MS * 2);
+}
+
+const listedExtensions = async (browser) => JSON.parse(await browser.cli(["list", "--json"]));
+
+test("Import from browser brings over logins and extensions, and asks before new permissions", async ({ launch }) => {
   const browser = new Browser(launch, [FIRST], { cols: 140, rows: 40 });
   const { term, screen } = browser;
   try {
     await browser.ready();
-    await fakeChrome(browser.term.home);
+    await fakeChrome(term.home);
+    fakeCookies(term.home, ["one.test", "two.test"]);
+    fakeFirefox(term.home);
     await pause();
     await browser.openMoreMenu();
-    await browser.hoverExtensionsRow();
     await pause();
-    await browser.clickNode("Import extensions…");
-    const page = `${EXTENSIONS_PAGE}/import`;
-    await browser.waitForPageText(page, "React Developer Tools", 30000);
-    const listed = await browser.pageText(page);
-    expect(listed).toContain("Google Chrome");
-    expect(listed).toContain("Off in Google Chrome");
-    expect(listed).toContain("Not on the Chrome Web Store");
-    expect(listed).toContain("Unpacked");
-    await pause(PAUSE_MS * 3);
+    await browser.clickNode("Import from browser");
+    await screen.node("Logins");
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Google Chrome");
+    await browser.clickNode("Firefox");
+    await screen.node("Not available from Firefox");
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Firefox");
+    await browser.clickNode("Google Chrome");
+    await chooseCount(browser, "4");
+    await screen.node("Off in Chrome");
+    await screen.node("Unpacked");
+    await screen.node("3");
 
-    await browser.clickInPage(page, "Import");
-    await browser.waitForPageText(page, "Done", 120000);
-    const done = await browser.pageText(page);
-    expect(done).toMatch(/Dark Reader\s+Installed\n/);
-    expect(done).toContain("Installed, off");
-    expect(done).toContain("Needs approval");
+    await browser.clickNode("Import");
+    await screen.node("2 sites", 30000);
+    await screen.node("Stop");
+    await screen.node("Done", 120000);
+    await screen.node("Installed");
+    await screen.node("Installed, off");
     await pause(PAUSE_MS * 3);
-    const states = JSON.parse(await browser.cli(["list", "--json"]));
+    const states = await listedExtensions(browser);
     const state = (id) => states.find((entry) => entry.id === id);
     expect(state(DARK_READER).enabled).toBe(true);
     expect(state(TRANSLATE).disabledReason).toBe("user");
     expect(state(REACT_TOOLS).disabledReason).toBe("permissions");
     expect(state(REMOVED_FROM_STORE)).toBe(undefined);
 
-    await browser.clickInPage(page, "Needs approval");
+    await browser.clickNode("Needs approval");
     await screen.node(/needs new permissions$/, 20000);
     await pause(PAUSE_MS * 2);
     await browser.clickNode("Allow");
-    await until(async () => JSON.parse(await browser.cli(["list", "--json"])).find((entry) => entry.id === REACT_TOOLS).enabled, "React Developer Tools on");
-    await until(async () => !(await browser.pageText(page)).includes("Needs approval"), "the row to read Installed");
+    await screen.node("Imported logins for 2 sites and 3 extensions from Google Chrome", 20000);
+    await screen.nodeGone("Logins");
+    expect((await listedExtensions(browser)).find((entry) => entry.id === REACT_TOOLS).enabled).toBe(true);
+    await pause(PAUSE_MS * 3);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("extensions still import when logins can't be read, and the logins can be tried again", async ({ launch }) => {
+  const browser = new Browser(launch, [FIRST], { cols: 140, rows: 40 });
+  const { term, screen } = browser;
+  try {
+    await browser.ready();
+    await term.press("ctrl+shift+o");
+    await screen.node("No other browsers were found.");
     await pause(PAUSE_MS * 2);
-    await browser.clickInPage(page, "Done");
+    await browser.clickNode("Close");
+    await screen.nodeGone("No other browsers were found.");
+
+    await fakeChrome(term.home);
+    write(cookiesFile(term.home), "not a database".repeat(400));
+    await term.press("ctrl+shift+o");
+    await chooseCount(browser, "4");
+    await browser.clickNode("React Developer Tools");
+    await browser.clickNode("Google Translate");
+    await screen.node("1 of 3");
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Import");
+    await screen.node("Not imported", 30000);
+    await screen.node("Installed", 60000);
+    await screen.node("Try again");
+    await pause(PAUSE_MS * 3);
+
+    fs.rmSync(cookiesFile(term.home));
+    fakeCookies(term.home, ["one.test"]);
+    await browser.clickNode("Try again");
+    await screen.node("Imported logins for 1 site and 1 extension from Google Chrome", 20000);
+    await pause(PAUSE_MS * 3);
+    expect((await listedExtensions(browser)).map((entry) => entry.id)).toEqual([DARK_READER]);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("Import on the extensions page only imports extensions, and keeps going while hidden", async ({ launch }) => {
+  const browser = new Browser(launch, [FIRST], { cols: 140, rows: 40 });
+  const { screen } = browser;
+  try {
+    await browser.ready();
+    await fakeChrome(browser.term.home);
+    fakeCookies(browser.term.home, ["one.test"]);
+    await openExtensionsPage(browser);
+    await browser.waitForPageText(EXTENSIONS_PAGE, "Import");
+    await pause();
+    await browser.clickInPage(EXTENSIONS_PAGE, "Import");
+    await screen.node("Dark Reader");
+    await screen.node("Not on the Chrome Web Store", 30000);
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Import");
+    await screen.node("Stop");
+    await browser.term.press("Escape");
+    await screen.node("Importing from Google Chrome…");
+    await screen.nodeGone("Import from browser");
+    await screen.node("1 extension needs approval", 120000);
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Review");
+    await screen.node("Needs approval");
+    await screen.nodeGone("Logins");
+    await pause(PAUSE_MS * 2);
+    await browser.clickNode("Done");
+    await screen.node("Imported 2 extensions from Google Chrome");
     await browser.waitForPageText(EXTENSIONS_PAGE, "Google Translate");
     await pause(PAUSE_MS * 3);
   } finally {
     await browser.close();
+  }
+});
+
+test("Import from browser only offers logins with --ssh", async ({ launch }) => {
+  const box = sandbox();
+  const bin = path.join(box.dir, "bin");
+  fs.mkdirSync(bin);
+  fs.symlinkSync(path.resolve(import.meta.dirname, "fake-ssh.mjs"), path.join(bin, "ssh"));
+  const socket = screenSocketPath();
+  const env = { PATH: `${bin}:${process.env.PATH}`, FAKE_SSH_LOG: path.join(box.dir, "ssh.log"), PIXEL_SCREEN_SOCKET: socket };
+  const term = box.open(launch, ["--ssh", "dev@box.test", "http://box.test/first"], { cols: 140, rows: 40, env });
+  const screen = new Screen(socket);
+  try {
+    await expect(term).toHaveTitle("over ssh: /first", { timeout: 60000 });
+    await fakeChrome(term.home);
+    fakeCookies(term.home, ["one.test"]);
+    await term.press("ctrl+shift+o");
+    const drawn = await screen.waitForText("Logins");
+    expect(drawn.nodes.some((node) => node.text === "Extensions")).toBe(false);
+    await pause(PAUSE_MS * 2);
+    await term.press("Enter");
+    await screen.node("Imported logins for 1 site from Google Chrome", 30000);
+    await pause(PAUSE_MS * 2);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(socket), { recursive: true, force: true });
   }
 });
 

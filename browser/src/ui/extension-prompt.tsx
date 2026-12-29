@@ -3,7 +3,7 @@ import { Box, Image, Text, useRect } from "@zenbu-labs/pixel";
 import type { NodeHandle } from "@zenbu-labs/pixel";
 import { Backdrop } from "./modals";
 import { ScrollPane } from "./settings/scroll-pane";
-import { mix } from "./theme";
+import { mix, withAlpha } from "./theme";
 import type { Theme } from "./theme";
 import type { ExtensionsView } from "./extension-types";
 import type { ChromeLayout } from "./types";
@@ -11,6 +11,7 @@ import type { ChromeLayout } from "./types";
 type Prompt = NonNullable<ExtensionsView["prompt"]>;
 
 const NAME_LIMIT = 45;
+const DIM_ALPHA = 110;
 const LINE_BREAK = /[\n\r\u2028\u2029]/;
 const BIDI_CONTROLS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
@@ -44,12 +45,14 @@ const CANCEL = "Cancel";
 
 export function ExtensionPrompt({
   prompt,
+  overDialog,
   layout,
   theme,
   onAnswer,
   onFullyShown,
 }: {
   prompt: Prompt;
+  overDialog: boolean;
   layout: ChromeLayout;
   theme: Theme;
   onAnswer(accepted: boolean): void;
@@ -57,7 +60,7 @@ export function ExtensionPrompt({
 }) {
   const rem = layout.rem;
   const width = Math.min(rem * 26, layout.width - rem * 2);
-  const top = layout.toolbarHeight + rem * 0.9;
+  const top = layout.toolbarHeight + rem * (overDialog ? 3.6 : 0.9);
   const iconSize = Math.round(rem * 1.6);
   const titleSize = rem * 1.1;
   const titleWidth = Math.max(0, width - rem * 2.4 - (prompt.icon ? iconSize + rem * 0.75 : 0));
@@ -84,7 +87,7 @@ export function ExtensionPrompt({
   useEffect(() => onFullyShown(prompt.key, fullyShown), [prompt.key, fullyShown]);
   return (
     <>
-      <Backdrop layout={layout} onClose={() => {}} />
+      <Backdrop layout={layout} background={overDialog ? withAlpha([0, 0, 0, 255], DIM_ALPHA) : undefined} onClose={() => {}} />
       <Box
         ref={card}
         style={{

@@ -97,8 +97,9 @@ test("only asks the Web Store about other browsers' extensions when told to", as
   };
   try {
     const home = fakeHome();
-    await findImports({ installed: () => false, home, checkStore: false });
+    const [chrome] = await findImports({ installed: () => false, home, checkStore: false });
     assert.deepEqual(asked, []);
+    assert.equal(importableItems(chrome.profiles[0].items).length, 2);
     await findImports({ installed: () => false, home });
     assert.ok(asked.some((url) => url.startsWith("https://clients2.google.com/")));
   } finally {

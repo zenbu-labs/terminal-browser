@@ -39,8 +39,8 @@ test("relative URLs resolve against an extension base like Chromium resolves the
 
 test("internal pages lowercase their host like Chromium", () => {
   assert.deepEqual(
-    { scheme: canonicalUrl("TERMINAL-BROWSER://EXTENSIONS/import").scheme, href: canonicalUrl("TERMINAL-BROWSER://EXTENSIONS/import").href },
-    { scheme: "terminal-browser", href: "terminal-browser://extensions/import" },
+    { scheme: canonicalUrl("TERMINAL-BROWSER://EXTENSIONS/shortcuts").scheme, href: canonicalUrl("TERMINAL-BROWSER://EXTENSIONS/shortcuts").href },
+    { scheme: "terminal-browser", href: "terminal-browser://extensions/shortcuts" },
   );
   assert.equal(canonicalUrl("terminal-browser://extensions").href, "terminal-browser://extensions/");
   assert.equal(canonicalUrl("terminal-browser:\\\\settings").host, "settings");

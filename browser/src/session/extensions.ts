@@ -64,6 +64,7 @@ export interface SessionHooks {
   activate(): void;
   blurPage(): void;
   openPage(url: string): void;
+  openImport(): void;
   notify(notification: ExtensionNotification): void;
   requestRender(): void;
   layoutChanged(): void;
@@ -89,7 +90,7 @@ export class SessionExtensions {
   menuIndex = -1;
   readonly menuActions: ExtensionMenuAction[] = [
     { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, run: () => this.openManager() },
-    { id: IMPORT_ITEM, label: ACTION_MENU.importAll, run: () => this.openImporter() },
+    { id: IMPORT_ITEM, label: ACTION_MENU.importAll, run: () => this.openImport() },
   ];
   private readonly stopListening: () => void;
   private readonly menuClicks = new Map<string, () => void>();
@@ -263,10 +264,10 @@ export class SessionExtensions {
     this.hooks.requestRender();
   }
 
-  openImporter() {
+  openImport() {
     this.menuOpen = false;
-    this.hooks.openPage(`${EXTENSIONS_PAGE}/import`);
-    this.hooks.requestRender();
+    this.closeActionPopup();
+    this.hooks.openImport();
   }
 
   private openOptions(extensionId: string) {

@@ -15,9 +15,7 @@ export const INTERNAL_API = {
     "completePath",
     "setShortcut",
     "update",
-    "importFind",
-    "importStart",
-    "importInstall",
+    "openImport",
   ],
 } as const satisfies Record<string, readonly string[]>;
 

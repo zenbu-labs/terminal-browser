@@ -11,11 +11,13 @@ export function Backdrop({
   layout,
   top = 0,
   area = { x: 0, y: top, width: layout.width, height: layout.height - top },
+  background,
   onClose,
 }: {
   layout: ChromeLayout;
   top?: number;
   area?: { x: number; y: number; width: number; height: number };
+  background?: Rgba;
   onClose(): void;
 }) {
   return (
@@ -25,6 +27,7 @@ export function Backdrop({
         inset: { top: area.y, left: area.x },
         width: area.width,
         height: area.height,
+        background,
       }}
       onClick={onClose}
     />
