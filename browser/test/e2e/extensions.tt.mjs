@@ -70,6 +70,7 @@ function rectByText(text) {
     });
     const smallest = all.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height)[0];
     if (!smallest) return null;
+    smallest.scrollIntoView({ block: "nearest" });
     const box = smallest.getBoundingClientRect();
     return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
   })()`;

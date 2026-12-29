@@ -11,6 +11,7 @@ import { colorBox } from "./color-box.mjs";
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const MAGENTA = "#ff00ff";
 const MORE_BUTTON = { col: 138, row: 0 };
+const MORE_BUTTON_UNDER_TABS = { col: 138, row: 2 };
 const PALETTE_KEY = MAC ? "cmd+p" : "ctrl+k";
 const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 900);
 
@@ -64,6 +65,7 @@ function rectByText(text) {
     });
     const smallest = all.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height)[0];
     if (!smallest) return null;
+    smallest.scrollIntoView({ block: "nearest" });
     const box = smallest.getBoundingClientRect();
     return { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
   })()`;
@@ -124,8 +126,8 @@ class Browser {
     await this.term.move({ x: this.padding + row.x + row.w / 2, y: this.padding + row.y + row.h / 2 });
   }
 
-  async openMoreMenu() {
-    await this.term.click(MORE_BUTTON);
+  async openMoreMenu(button = MORE_BUTTON) {
+    await this.term.click(button);
     await this.screen.node("Extensions");
     await pause(400);
   }
@@ -341,7 +343,7 @@ test("an update that asks for more turns the extension off until the user approv
     const listed = await browser.cli(["list"]);
     expect(listed).toMatch(/Dark Reader\s+4\.9\.1\d\d\s+disabled \(needs new permissions\)/);
 
-    await browser.openMoreMenu();
+    await browser.openMoreMenu(MORE_BUTTON_UNDER_TABS);
     await browser.hoverExtensionsRow();
     await screen.node(/Needs approval/);
     await pause(PAUSE_MS * 3);
@@ -349,7 +351,7 @@ test("an update that asks for more turns the extension off until the user approv
     await screen.nodeGone(/Needs approval/);
     await pause();
 
-    await browser.openMoreMenu();
+    await browser.openMoreMenu(MORE_BUTTON_UNDER_TABS);
     for (const key of ["Up", "Up", "Right"]) {
       await term.press(key);
       await pause(PAUSE_MS / 2);
