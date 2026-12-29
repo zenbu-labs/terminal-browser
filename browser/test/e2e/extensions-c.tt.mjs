@@ -292,7 +292,7 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     await browser.clickInPage(cardUrl, "window.open", { x: card.x0, y: card.y0 });
     await screen.node(/^localhost:\d+\/opened$/);
     await waitForColorBox(term, WEB_PAGE, "the page window.open opened in a new tab");
-    await waitForColorBox(term, CARD, "the card still open");
+    card = await waitForColorBox(term, CARD, "the card still open");
     await pause(PAUSE_MS * 2);
 
     await browser.clickInPage(cardUrl, "Close", { x: card.x0, y: card.y0 });
