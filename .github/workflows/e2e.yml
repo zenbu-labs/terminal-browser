@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: blacksmith-4vcpu-ubuntu-2404
             native: pixel/packages/native/linux-x64/pixel.node
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             native: |
               pixel/packages/native/darwin-arm64/pixel.node
               pixel/packages/native/darwin-arm64/native-scroll-helper
@@ -98,9 +98,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: blacksmith-4vcpu-ubuntu-2404
             native: pixel/packages/native/linux-x64/pixel.node
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             native: |
               pixel/packages/native/darwin-arm64/pixel.node
               pixel/packages/native/darwin-arm64/native-scroll-helper
