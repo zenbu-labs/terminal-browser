@@ -728,7 +728,7 @@ export function TabStrip({
         )
       : 0;
   const placeOf = (id: number) => {
-    if (!scrolling) {
+    if (!scroll) {
       const rect = tabRects.get(id);
       return rect && stripRect ? { left: rect.x - stripRect.x, width: rect.width } : null;
     }
@@ -737,7 +737,7 @@ export function TabStrip({
     return { left: entries.slice(0, at).reduce((total, entry) => total + entry.width, lead), width: entries[at].width };
   };
   const dropIndexOf = (current: TabDrag) => {
-    const left = floatingLeftOf(current) + (scrolling ? scrollX : 0);
+    const left = floatingLeftOf(current) + scrollX;
     const right = left + current.width;
     const source = tabs.findIndex((tab) => tab.id === current.id);
     return tabs.filter((tab, index) => {

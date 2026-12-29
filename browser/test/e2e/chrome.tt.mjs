@@ -35,6 +35,25 @@ function showsRows(titles) {
   };
 }
 
+async function dropsAtMarker(term, screen, titles, held, at) {
+  const { padding } = await term.info();
+  const { width } = await term.pixels();
+  const following = (x) =>
+    screen.latest.nodes
+      .filter((node) => titles.includes(node.text) && node.text !== held && node.x > x)
+      .sort((a, b) => a.x - b.x)[0]?.text;
+  const { rgba } = await term.pixels({ region: { x: 0, y: Math.round(at.y), w: width, h: 1 } });
+  const marker = Array.from({ length: width }, (_, x) => x).find((x) => rgba[x * 4 + 2] - rgba[x * 4] > 60);
+  expect(marker ?? 0).toBeGreaterThan(0);
+  const pointedAt = following(marker - padding);
+  await term.up(at);
+  // fixme: placeholder copy
+  await screen.until((drawn) => {
+    const moved = drawn.nodes.find((node) => node.text === held);
+    return moved && following(moved.x) === pointedAt;
+  }, `the dropped tab right before ${pointedAt}, where the marker was`);
+}
+
 test("browser chrome shows the address, tabs, new tab card, palette, page menu and settings", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
@@ -453,26 +472,59 @@ test("with scrollable tabs, a tab held past the left edge stays still while the 
 
     const { width } = await term.pixels();
     const middle = { x: width / 2 + (second.x - first.x) * 0.35, y };
-    const following = (x) =>
-      screen.latest.nodes
-        .filter((node) => titles.includes(node.text) && node.text !== "hotel" && node.x > x)
-        .sort((a, b) => a.x - b.x)[0].text;
     await term.down({ x: padding + first.x, y });
     await term.move({ x: width / 3, y });
     await term.move(middle);
     await term.wheel(6, middle);
     await screen.nodeGone("alpha");
     await screen.settledNode("delta");
-    const { rgba } = await term.pixels({ region: { x: 0, y: Math.round(y), w: width, h: 1 } });
-    const marker = Array.from({ length: width }, (_, x) => x).find((x) => rgba[x * 4 + 2] - rgba[x * 4] > 60);
-    expect(marker ?? 0).toBeGreaterThan(0);
-    const pointedAt = following(marker - padding);
-    await term.up(middle);
+    await dropsAtMarker(term, screen, titles, "hotel", middle);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("with scrollable tabs, a tab dragged right after closing another drops where the marker is", async ({ launch }) => {
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on" }));
+  const titles = ["alpha", "bravo", "charlie", "delta", "echo"];
+  const files = titles.map((title) => path.join(home, `${title}.html`));
+  titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [files[0]], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle("alpha", { timeout: 60000 });
+    for (let i = 1; i < files.length; i++) {
+      await term.press("ctrl+t");
+      await term.type(files[i]);
+      await term.press("Enter");
+      await expect(term).toHaveTitle(titles[i]);
+    }
+    const delta = await screen.settledNode("delta");
+    const y = padding + delta.y + delta.h / 2;
+    const close = { x: padding + delta.x - delta.h * 0.8, y };
+    await term.move(close);
+    await term.click(close);
+    await screen.nodeGone("delta");
+    const echo = await screen.settledNode("echo");
+    const charlie = await screen.settledNode("charlie");
+    const bravo = await screen.settledNode("bravo");
+    const target = { x: padding + bravo.x + (charlie.x - bravo.x) / 4, y };
+    await term.down({ x: padding + echo.x, y });
+    await term.move({ x: padding + charlie.x, y });
+    await term.move(target);
     // fixme: placeholder copy
-    await screen.until((drawn) => {
-      const moved = drawn.nodes.find((node) => node.text === "hotel");
-      return moved && following(moved.x) === pointedAt;
-    }, `the dropped tab right before ${pointedAt}, where the marker was`);
+    await screen.until((drawn) => drawn.nodes.some((node) => node.text === "echo" && node.x < charlie.x), "the held tab over the second tab");
+    await dropsAtMarker(term, screen, titles, "echo", target);
   } finally {
     screen.close();
     await box.cleanup();
