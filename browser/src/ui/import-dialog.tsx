@@ -56,15 +56,13 @@ const UNAVAILABLE: Record<NonNullable<ImportExtensionView["blocked"]>, string> =
   not_on_store: "Not on the Chrome Web Store",
 };
 
-const STEPS: Record<ImportStep, string> = {
+const STEPS: Record<Exclude<ImportStep, "failed">, string> = {
   queued: "",
   working: "",
   done: "Installed",
   off: "Installed, off",
   skipped: "Skipped",
   approval: "Needs approval",
-  // fixme: placeholder copy
-  failed: "Couldn't install",
 };
 
 const KEY_STORE = process.platform === "darwin" ? "Keychain" : "keyring";
@@ -435,7 +433,7 @@ function ExtensionRow({
       theme={theme}
       onClick={row.step === "approval" ? () => actions.importApprove(row.id) : undefined}
     >
-      <Note text={row.error ?? STEPS[row.step]} color={row.step === "approval" ? theme.accent : undefined} rem={rem} theme={theme} />
+      <Note text={row.step === "failed" ? (row.error ?? "") : STEPS[row.step]} color={row.step === "approval" ? theme.accent : undefined} rem={rem} theme={theme} />
     </RowLayout>
   );
 }
