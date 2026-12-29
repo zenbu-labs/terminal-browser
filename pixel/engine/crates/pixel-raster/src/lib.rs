@@ -104,9 +104,20 @@ impl Raster {
             let mut overlays = Vec::new();
             for shifted in surface_shifts {
                 pixel_core::profiler::span("paint.shift", || pixels.canvas.shift_rows(shifted.rect, shifted.dy));
-                collect_overlays(&view.scene.root, shifted.rect, &mut overlays);
+                let mut fixed = Vec::new();
+                collect_overlays(&view.scene.root, shifted.rect, &mut fixed);
+                for rect in fixed {
+                    let rect = pixel_core::surfaces::Rect::covering(rect);
+                    overlays.push(rect);
+                    let moved = pixel_core::surfaces::Rect { y: rect.y.saturating_add_signed(shifted.dy), ..rect };
+                    let top = moved.y.max(shifted.rect.y);
+                    let end = (moved.y + moved.h).min(shifted.rect.y + shifted.rect.h);
+                    if end > top {
+                        overlays.push(pixel_core::surfaces::Rect { y: top, h: end - top, ..moved });
+                    }
+                }
             }
-            parts.extend(overlays.into_iter().map(|rect| pixel_core::surfaces::Rect::covering(rect).clamped(view.size.0, view.size.1)).filter(|rect| !rect.is_empty()));
+            parts.extend(overlays.into_iter().map(|rect| rect.clamped(view.size.0, view.size.1)).filter(|rect| !rect.is_empty()));
             let root = &view.scene.root;
             if !whole {
                 parts = effects::widen_to_backdrops(root, parts, view.size);
@@ -342,29 +353,77 @@ fn surface_items(item: &Item, clip: Option<pixel_core::PxRect>, out: &mut Vec<(u
     }
 }
 
-fn has_surface(item: &Item) -> bool {
-    item.surface.is_some() || item.children.iter().any(|child| has_surface(child))
+fn contains_node(item: &Item, node: u64) -> bool {
+    item.node == node || item.children.iter().any(|child| contains_node(child, node))
+}
+
+fn target_surface(item: &Item, shift: Rect) -> Option<u64> {
+    if item.surface.is_some() {
+        return pixel_core::surfaces::Rect::covering(item.bounds).contains(shift).then_some(item.node);
+    }
+    item.children.iter().find_map(|child| target_surface(child, shift))
+}
+
+fn op_rects(op: &pixel_core::scene::Op, out: &mut Vec<pixel_core::PxRect>) {
+    if let pixel_core::scene::Op::Border { rect, width, .. } = op {
+        let pad = *width + 2.0;
+        let outer = rect.outset(pad);
+        let top = outer.y + pad + *width;
+        let bottom = outer.y + outer.h - pad - *width;
+        let left = outer.x + pad + *width;
+        let right = outer.x + outer.w - pad - *width;
+        out.extend([
+            pixel_core::PxRect { h: top - outer.y, ..outer },
+            pixel_core::PxRect { y: bottom, h: outer.y + outer.h - bottom, ..outer },
+            pixel_core::PxRect { y: top, h: (bottom - top).max(0.0), w: left - outer.x, ..outer },
+            pixel_core::PxRect { x: right, y: top, w: outer.x + outer.w - right, h: (bottom - top).max(0.0), ..outer },
+        ]);
+        return;
+    }
+    if let Some(reach) = op.reach() {
+        out.push(reach);
+    }
+}
+
+fn collect_painted(item: &Item, shift: Rect, out: &mut Vec<pixel_core::PxRect>) {
+    let mut rects = Vec::new();
+    for op in item.ops.iter().chain(&item.inner).chain(&item.after) {
+        op_rects(op, &mut rects);
+    }
+    for rect in rects {
+        let cut = pixel_core::PxRect {
+            x: rect.x.max(shift.x as f32),
+            y: rect.y.max(shift.y as f32),
+            w: (rect.x + rect.w).min((shift.x + shift.w) as f32) - rect.x.max(shift.x as f32),
+            h: (rect.y + rect.h).min((shift.y + shift.h) as f32) - rect.y.max(shift.y as f32),
+        };
+        if cut.w > 0.0 && cut.h > 0.0 {
+            out.push(cut);
+        }
+    }
+    for child in &item.children {
+        collect_painted(child, shift, out);
+    }
 }
 
 fn collect_overlays(item: &Item, shift: Rect, out: &mut Vec<pixel_core::PxRect>) {
-    let bounds = pixel_core::surfaces::Rect::covering(item.bounds);
     if item.surface.is_some() {
-        if bounds.contains(shift) {
-            return;
-        }
-        if bounds.intersects(shift) {
-            out.push(item.extent);
+        let bounds = pixel_core::surfaces::Rect::covering(item.bounds);
+        if !bounds.contains(shift) && bounds.intersects(shift) {
+            out.push(item.bounds);
         }
         return;
     }
-    if !has_surface(item) {
-        if bounds.intersects(shift) {
-            out.push(item.extent);
+    match target_surface(item, shift) {
+        Some(target) if contains_node(item, target) => {
+            if item.node == target {
+                return;
+            }
+            for child in &item.children {
+                collect_overlays(child, shift, out);
+            }
         }
-        return;
-    }
-    for child in &item.children {
-        collect_overlays(child, shift, out);
+        _ => collect_painted(item, shift, out),
     }
 }
 

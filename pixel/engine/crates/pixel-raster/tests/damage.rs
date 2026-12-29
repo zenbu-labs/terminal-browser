@@ -221,8 +221,8 @@ fn scroll_tree(translation_y: f32) -> std::sync::Arc<pixel_core::surfaces::Scrol
             transform_id: 2,
             container_scroll_node_id: -1,
             container_origin: (0, 0),
-            container_bounds: (120, 100),
-            bounds: (120, 900),
+            container_bounds: (400, 100),
+            bounds: (400, 900),
             scroll_offset: (0.0, -translation_y),
             user_scrollable_horizontal: false,
             user_scrollable_vertical: true,
@@ -239,7 +239,7 @@ fn scroll_tree(translation_y: f32) -> std::sync::Arc<pixel_core::surfaces::Scrol
 #[test]
 fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
     let surface = 0x5c00_0020;
-    let (width, height) = (120u32, 100u32);
+    let (width, height) = (400u32, 100u32);
     let stride = width as usize * 4;
     let pixels = |offset: u32| -> Vec<u8> {
         (0..height)
@@ -271,6 +271,18 @@ fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
             Desc {
                 style: Style {
                     position: Position::Absolute,
+                    inset: Inset::top_left(0.0, 0.0),
+                    width: px(width as f32),
+                    height: px(height as f32),
+                    border: Some(Border::all(2.0, [30, 60, 90, 255])),
+                    corner_radius: [6.0, 6.0, 8.0, 8.0],
+                    ..Style::default()
+                },
+                ..Desc::default()
+            },
+            Desc {
+                style: Style {
+                    position: Position::Absolute,
                     inset: Inset::top_left(30.0, 40.0),
                     width: px(40.0),
                     height: px(20.0),
@@ -290,10 +302,11 @@ fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
     let render = |raster: &mut Raster, damage: Damage<'_>, shifts: &[pixel_core::surfaces::SurfaceShift]| {
         let views = [ViewFrame { view: 0, origin_x: 0, size: (width, height), clear: CLEAR, scene: &scene, damage, shift: None, surface_shifts: shifts }];
         let frame = Frame { window: (width, height), fonts: &fonts, views: &views, divider: None, overlay: &[], relayout: false, input: None };
-        raster.render(&frame, options).canvas.pixels.clone()
+        let shown = raster.render(&frame, options);
+        (shown.canvas.pixels.clone(), shown.painted.to_vec())
     };
     let mut raster = Raster::new();
-    let first = render(&mut raster, Damage::Whole, &[]);
+    let (first, _) = render(&mut raster, Damage::Whole, &[]);
     assert_eq!(first.len(), (width * height * 4) as usize);
     let update = pixel_core::surfaces::write_with_scroll(surface, width, height, None, &new, stride, Some(scroll_tree(-20.0)));
     let mut parts = update.changed;
@@ -311,9 +324,11 @@ fn a_scrolled_surface_with_rounded_corners_draws_like_a_fresh_frame() {
     }
     let parts = merge_damage(parts);
     let shifts: Vec<_> = update.shift.into_iter().collect();
-    let shifted = render(&mut raster, Damage::Parts(&parts), &shifts);
+    let (shifted, painted) = render(&mut raster, Damage::Parts(&parts), &shifts);
+    let quiet = Rect { x: 300, y: 40, w: 40, h: 20 };
+    assert!(painted.iter().all(|rect| !rect.intersects(quiet)), "border interior repainted: {painted:?} parts {parts:?}");
     let mut fresh = Raster::new();
-    let expected = render(&mut fresh, Damage::Whole, &[]);
+    let (expected, _) = render(&mut fresh, Damage::Whole, &[]);
     let wrong: Vec<(u32, u32)> = shifted
         .chunks_exact(4)
         .zip(expected.chunks_exact(4))
