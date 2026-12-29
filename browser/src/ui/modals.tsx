@@ -183,7 +183,7 @@ function TrimmedIcon({
   );
 }
 
-const FIELD_INSET = 0.6;
+const FIELD_INSET = 0.8;
 const FIELD_ICON = 1.05;
 
 export function UrlCard({
