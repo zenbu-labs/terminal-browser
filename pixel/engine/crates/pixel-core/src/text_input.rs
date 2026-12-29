@@ -829,7 +829,7 @@ impl TextInput {
         use Granularity::{Char, Line, Word};
         let m = key.mods;
         let associated = key.text.as_deref();
-        let combo = m.ctrl || m.sup;
+        let combo = m.edits_text();
         let horizontal = if m.alt {
             Word
         } else if m.sup {
@@ -932,6 +932,10 @@ impl TextInput {
             }
             Key::Char('k') if m.ctrl => {
                 self.delete_forward(Line);
+                InputReply::Edited
+            }
+            Key::Char('h') if m.ctrl => {
+                self.delete_backward(Char);
                 InputReply::Edited
             }
             Key::Char('w') if m.ctrl => {
@@ -1562,13 +1566,37 @@ mod tests {
         );
         assert_eq!(i.text(), "one two");
         assert_eq!(
-            i.handle_key(key(Key::Char('v'), CTRL), &f, 16.0, None, false),
+            i.handle_key(key(Key::Char('v'), SUPER), &f, 16.0, None, false),
             InputReply::RequestPaste
         );
         assert_eq!(
             i.handle_key(key(Key::Char('!'), Mods::default()), &f, 16.0, None, false),
             InputReply::Edited
         );
+    }
+
+    #[test]
+    fn ctrl_edits_text_everywhere_but_macos() {
+        let f = font();
+        let mac = cfg!(target_os = "macos");
+        let press = |i: &mut TextInput, c| i.handle_key(key(Key::Char(c), CTRL), &f, 16.0, None, false);
+        let on_ctrl = |reply| if mac { InputReply::None } else { reply };
+
+        let mut i = input("one two", 7);
+        i.select_all();
+        assert_eq!(press(&mut i, 'c'), on_ctrl(InputReply::Copy("one two".into(), Vec::new())));
+        assert_eq!(press(&mut i, 'x'), on_ctrl(InputReply::Cut("one two".into(), Vec::new())));
+        assert_eq!(i.text(), if mac { "one two" } else { "" });
+        assert_eq!(press(&mut i, 'v'), on_ctrl(InputReply::RequestPaste));
+
+        let mut i = input("one two", 7);
+        assert_eq!(press(&mut i, 'h'), InputReply::Edited);
+        assert_eq!(i.text(), "one tw", "ctrl-h is backspace everywhere");
+
+        let mut i = input("one two", 7);
+        i.insert("!");
+        assert_eq!(press(&mut i, 'z'), on_ctrl(InputReply::Edited));
+        assert_eq!(i.text(), if mac { "one two!" } else { "one two" });
     }
 
     #[test]

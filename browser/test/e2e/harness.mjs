@@ -34,6 +34,7 @@ export function sandbox(extra = {}, options = {}) {
   );
   const env = {
     ...hostTerminal,
+    PIXEL_ELECTRON_APP: process.env.PIXEL_ELECTRON_APP,
     XDG_RUNTIME_DIR: dir,
     TERMINAL_BROWSER_APPDATA: path.join(dir, "appdata"),
     ...extra,
@@ -128,6 +129,24 @@ export function alive(pid) {
     return true;
   } catch {
     return false;
+  }
+}
+
+let clipboardFree = Promise.resolve();
+
+// Test files run at the same time, in one process, and share the system clipboard, so tests that write to it take turns
+export function withClipboard(run) {
+  const turn = clipboardFree.then(run);
+  clipboardFree = turn.catch(() => {});
+  return turn;
+}
+
+export async function whilePaused(pid, act) {
+  process.kill(pid, "SIGSTOP");
+  try {
+    await act();
+  } finally {
+    process.kill(pid, "SIGCONT");
   }
 }
 

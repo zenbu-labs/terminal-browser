@@ -1,0 +1,20 @@
+<!doctype html>
+<title>loading</title>
+<style>
+  html, body { margin: 0; background: #ff00ff; }
+  body { height: 6000px; }
+  button { position: absolute; left: 100px; top: 3000px; width: 500px; height: 300px; border: 0; background: #ffff00; font: 40px sans-serif; }
+</style>
+<button>Pick me</button>
+<script>
+  const button = document.querySelector("button");
+  addEventListener("load", () => {
+    scrollTo(0, 2950);
+    const width = innerWidth;
+    setInterval(() => {
+      const grab = window.__REACT_GRAB__;
+      const state = !grab?.isActive() ? "off" : grab.getState().targetElement === button ? "on button" : "on";
+      document.title = `grab ${state}, ${innerWidth < width ? "zoomed" : "normal size"}`;
+    }, 50);
+  });
+</script>

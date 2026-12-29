@@ -357,7 +357,7 @@ impl Recorder<'_> {
         }
         if let Some(surface) = node.surface {
             let empty = node.children.is_empty() && crate::surfaces::with(surface, |_| ()).is_none();
-            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty }));
+            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty, opaque: node.style.opaque }));
         }
         let animating = node.surface.is_some_and(|surface| crate::surfaces::with(surface, |_| ()).is_some());
         if let Some(image) = node.image.as_ref().filter(|_| !animating) {

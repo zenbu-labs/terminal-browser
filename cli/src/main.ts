@@ -11,6 +11,7 @@ import {
   ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
+  LAUNCH_ENV,
   socketTerminal,
   terminalSocket,
   splitLineAnchor,
@@ -24,6 +25,7 @@ import {
 } from "@zenbu-labs/pixel/terminal";
 import type { Direction, Terminal, TerminalCheck } from "@zenbu-labs/pixel/terminal";
 import { actionCommand } from "./action";
+import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
 import { devAppExecutable } from "./dev-app";
@@ -43,7 +45,7 @@ import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
-const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX"]);
+const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX", "PIXEL_SILENT_SPEECH"]);
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -199,6 +201,7 @@ function connectDaemon(): Promise<net.Socket> {
 }
 
 const DAEMON_START_LIMIT_MS = 120_000;
+const DAEMON_STOP_LIMIT_MS = 5_000;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -379,6 +382,18 @@ async function gone(pid: number, within: number): Promise<boolean> {
   return false;
 }
 
+async function daemonStopped(within: number): Promise<void> {
+  const deadline = Date.now() + within;
+  while (Date.now() < deadline) {
+    try {
+      (await connectDaemon()).destroy();
+    } catch {
+      return;
+    }
+    await sleep(50);
+  }
+}
+
 async function shutdownDaemon(): Promise<number> {
   let socket: net.Socket | null = null;
   try {
@@ -407,6 +422,7 @@ async function shutdownDaemon(): Promise<number> {
     if (pid === null) fail("the daemon did not answer and no browser names its process");
     return kill(pid, "it did not answer");
   }
+  await daemonStopped(DAEMON_STOP_LIMIT_MS);
   const browsers = answer.sessions ?? 0;
   process.stdout.write(
     browsers === 0 ? "daemon stopped\n" : `daemon stopped, with ${browsers} open\n`,
@@ -870,8 +886,30 @@ function withLocalFiles(args: string[]): string[] {
   return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
 
+async function claimLaunch(token: string): Promise<string[]> {
+  const reply = await new Promise<{ ok?: boolean; argv?: unknown } | null>((resolve) => {
+    connectDaemon().then((socket) => {
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(null);
+      }, 10_000);
+      nextReply(socket, (line) => {
+        clearTimeout(timer);
+        socket.end();
+        resolve(line as unknown as { ok?: boolean; argv?: unknown });
+      });
+      socket.write(`${JSON.stringify({ cmd: "claim-launch", token })}\n`);
+    }, () => resolve(null));
+  });
+  const argv = reply?.ok && Array.isArray(reply.argv) ? reply.argv.filter((arg): arg is string => typeof arg === "string") : null;
+  if (!argv) fail("this pane's browser launch expired or was already used");
+  return argv;
+}
+
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  const launch = process.env[LAUNCH_ENV];
+  if (launch && args.length === 0) return openHere(await claimLaunch(launch));
   const tabKey = takeTabKeyFlag(args);
   if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
@@ -978,6 +1016,7 @@ async function main(): Promise<number> {
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();
+  if (command === "extensions") return extensionsCommand(args);
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");

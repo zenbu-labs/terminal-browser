@@ -1290,6 +1290,7 @@ impl Canvas {
         src_w: u32,
         src_h: u32,
         radius: [f32; 4],
+        opaque: bool,
     ) {
         let (cx1, cy1, cx2, cy2) = self.clip_bounds();
         let x0 = x.round() as i64;
@@ -1321,11 +1322,22 @@ impl Canvas {
                     dst_row,
                     src_row,
                     |dst, src| {
+                        let solid = opaque || src.chunks_exact(4).fold(255, |alpha, px| alpha & px[3]) == 255;
                         for (dst, px) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                            dst.copy_from_slice(&swizzle(px));
+                            if solid || px[3] == 255 {
+                                dst.copy_from_slice(&swizzle(px));
+                            } else if px[3] > 0 {
+                                blend_pixel(dst, &swizzle(px), px[3]);
+                            }
                         }
                     },
-                    |dst, px, coverage| lerp_pixel(dst, &swizzle(px), coverage),
+                    |dst, px, coverage| {
+                        if opaque {
+                            lerp_pixel(dst, &swizzle(px), coverage);
+                        } else {
+                            blend_covered_pixel(dst, &swizzle(px), coverage);
+                        }
+                    },
                 );
             }
         };
@@ -1914,11 +1926,24 @@ mod tests {
     }
 
     #[test]
+    fn a_see_through_surface_is_blended_over_what_is_behind_it() {
+        let source = [[0, 0, 0, 0], [0, 0, 128, 128], [10, 20, 30, 255]].concat();
+        let shown = |opaque| {
+            let mut canvas = Canvas::new(3, 1);
+            canvas.fill([200, 100, 50, 255]);
+            canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, 3, 1, [0.0; 4], opaque);
+            canvas.pixels
+        };
+        assert_eq!(shown(false), [[200, 100, 50, 255], [228, 50, 25, 255], [30, 20, 10, 255]].concat());
+        assert_eq!(shown(true), [[0, 0, 0, 0], [128, 0, 0, 128], [30, 20, 10, 255]].concat());
+    }
+
+    #[test]
     fn rounded_blits_anti_alias_their_corners() {
         let side = 20;
         let mut canvas = Canvas::new(side, side);
         let source = vec![255u8; (side * side * 4) as usize];
-        canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, side, side, [8.0; 4]);
+        canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, side, side, [8.0; 4], true);
         let red = |x: u32, y: u32| canvas.pixels[((y * side + x) * 4) as usize];
         assert_eq!(red(0, 0), 0, "outside the arc stays clear");
         assert_eq!(red(3, 3), 255, "inside the arc copies the source");

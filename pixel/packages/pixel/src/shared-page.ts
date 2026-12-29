@@ -1,3 +1,4 @@
+import type { PlacedTab } from "./page";
 import type { Surface } from "./react";
 import type { ViewEntry, ViewRegistry } from "./registry";
 import type { Page as ViewHost } from "./web/page";
@@ -16,21 +17,6 @@ export interface SharedView {
   detach(): void;
 }
 
-const LAYOUT_FRAMES = 60;
-
-export function laidOutScript(width: number, height: number) {
-  return `new Promise((done) => {
-    let frames = 0;
-    const check = () => {
-      const ratio = devicePixelRatio;
-      const fits = Math.abs(innerWidth * ratio - ${width}) <= ratio + 1 && Math.abs(innerHeight * ratio - ${height}) <= ratio + 1;
-      if (fits || ++frames > ${LAYOUT_FRAMES}) requestAnimationFrame(() => done(true));
-      else requestAnimationFrame(check);
-    };
-    requestAnimationFrame(check);
-  })`;
-}
-
 export class SharedPage {
   private readonly views: SharedView[] = [];
   private holder: SharedView | null = null;
@@ -41,6 +27,7 @@ export class SharedPage {
     private readonly registry: ViewRegistry,
     private readonly id: string,
     readonly host: ViewHost,
+    readonly placed: PlacedTab,
     readonly surfaces: PageSurfaces,
     readonly renderScale: number,
     private readonly held: (props: () => WebViewProps) => void,
@@ -77,6 +64,7 @@ export class SharedPage {
     if (this.closed) return;
     this.closed = true;
     if (this.registry.sharedPages.get(this.id) === this) this.registry.sharedPages.delete(this.id);
+    this.host.onClosed = null;
     this.host.stop();
     for (const surface of Object.values(this.surfaces)) surface.close();
   }

@@ -1,3 +1,4 @@
+import type { StartEngine } from "../extensions/link";
 import type { PageHost } from "./host";
 
 interface BrowserHost extends Pick<typeof import("electron"), "app" | "screen" | "clipboard"> {
@@ -6,6 +7,7 @@ interface BrowserHost extends Pick<typeof import("electron"), "app" | "screen" |
   installEmbedderApi: typeof import("./session").installEmbedderApi;
   uninstallEmbedderApi: typeof import("./session").uninstallEmbedderApi;
   broadcastTheme: typeof import("./session").broadcastTheme;
+  startExtensions: StartEngine;
   flushSessions: typeof import("./session").flushSessions;
 }
 

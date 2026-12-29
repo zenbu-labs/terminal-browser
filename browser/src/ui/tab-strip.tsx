@@ -214,6 +214,7 @@ function TabLeading({
   compact,
   dotPulse,
   armed,
+  showClose,
   metrics: { rem, slotW, radius },
   theme,
   onClose,
@@ -224,6 +225,7 @@ function TabLeading({
   compact: boolean;
   dotPulse: number;
   armed: boolean;
+  showClose: boolean;
   metrics: TabMetrics;
   theme: Theme;
   onClose?(): void;
@@ -233,12 +235,12 @@ function TabLeading({
       style={{
         width,
         height: "100%",
-        padding: { left: onClose ? 0 : sidePad },
+        padding: { left: showClose ? 0 : sidePad },
         alignItems: "center",
-        justifyContent: onClose || compact ? "center" : undefined,
+        justifyContent: showClose || compact ? "center" : undefined,
         cornerRadius: { topLeft: radius, bottomLeft: radius },
-        background: onClose && armed ? theme.hoverStrong : undefined,
-        hoverBackground: onClose && theme.hoverStrong,
+        background: showClose && armed ? theme.hoverStrong : undefined,
+        hoverBackground: showClose ? theme.hoverStrong : undefined,
         flexShrink: 0,
       }}
       onClick={
@@ -250,7 +252,7 @@ function TabLeading({
           : undefined
       }
     >
-      {onClose ? (
+      {showClose ? (
         <Icon icon="close" size={rem * 0.8} color={theme.muted} />
       ) : tab.agentControlled && !tab.active ? (
         <Box
@@ -346,7 +348,7 @@ function TabFace({
   if (rect) onRect?.({ ...rect, width: rect.width + spacing });
   const visible = !ghost && !lifted;
   const compact = isCompact(tab, width, single, metrics);
-  const closable = hovered && (!compact || closing);
+  const closable = !floating && (!compact || closing);
   const sidePad = compact ? 0 : Math.min(padX, width * 0.25);
   const raised = floating || (!single && tab.active && visible);
   const fill = floating
@@ -369,6 +371,7 @@ function TabFace({
         gap: innerGap,
         padding: { right: sidePad },
         position: floating ? "absolute" : undefined,
+        pointerEvents: floating ? "none" : undefined,
         inset,
         cornerRadius: radius,
         background: single ? undefined : fill ?? undefined,
@@ -402,6 +405,7 @@ function TabFace({
             compact={compact}
             dotPulse={dotPulse}
             armed={armed}
+            showClose={Boolean(hovered && closable)}
             metrics={metrics}
             theme={theme}
             onClose={closable ? (onClose ?? (() => actions.tabClose(tab.id))) : undefined}
@@ -556,7 +560,8 @@ export function TabStrip({
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [drag, setDrag] = useState<TabDrag | null>(null);
-  const [scrollX, setScrollX] = useState(0);
+  const [scrolledX, setScrolledX] = useState(0);
+  const scrollX = scroll ? scrolledX : 0;
   const [anchor, setAnchor] = useState<CloseAnchor | null>(null);
   const dropped = useRef(new Set<number>()).current;
   const dragRef = useRef<TabDrag | null>(null);
@@ -620,7 +625,7 @@ export function TabStrip({
     const entry = entries[index];
     const before = entries.slice(0, index).filter((e) => !e.ghost).at(-1);
     if (single || !entry || entry.ghost || !before) return false;
-    const highlighted = (tab: TabRow) => tab.active || (tab.id === hovered && tab.id !== dragged?.id);
+    const highlighted = (tab: TabRow) => tab.active || (tab.id === hovered && !dragged);
     return !highlighted(entry.tab) && !highlighted(before.tab);
   };
   const contentWidth = entries.reduce((total, entry) => total + entry.width, 0);
@@ -726,14 +731,23 @@ export function TabStrip({
           ),
         )
       : 0;
+  const placeOf = (id: number) => {
+    if (!scroll) {
+      const rect = tabRects.get(id);
+      return rect && stripRect ? { left: rect.x - stripRect.x, width: rect.width } : null;
+    }
+    const at = entries.findIndex((entry) => entry.tab.id === id);
+    if (at < 0) return null;
+    return { left: entries.slice(0, at).reduce((total, entry) => total + entry.width, lead), width: entries[at].width };
+  };
   const dropIndexOf = (current: TabDrag) => {
-    const left = (stripRect?.x ?? 0) + floatingLeftOf(current);
+    const left = floatingLeftOf(current) + scrollX;
     const right = left + current.width;
     const source = tabs.findIndex((tab) => tab.id === current.id);
     return tabs.filter((tab, index) => {
-      const rect = tabRects.get(tab.id);
-      if (tab.id === current.id || !rect) return false;
-      const center = rect.x + rect.width / 2;
+      const place = placeOf(tab.id);
+      if (tab.id === current.id || !place) return false;
+      const center = place.left + place.width / 2;
       return index < source ? left >= center : right > center;
     }).length;
   };
@@ -743,14 +757,11 @@ export function TabStrip({
   const dropIndex = dragged && drag ? dropIndexOf(drag) : -1;
   const sourceIndex = dragged ? tabs.indexOf(dragged) : -1;
   const markerX = (() => {
-    if (!dragged || !stripRect || dropIndex === sourceIndex) return null;
-    const after = others[dropIndex];
-    const before = others[dropIndex - 1];
-    const afterRect = after && tabRects.get(after.id);
-    const beforeRect = before && tabRects.get(before.id);
-    if (afterRect) return afterRect.x - stripRect.x;
-    if (beforeRect) return beforeRect.x + beforeRect.width - stripRect.x;
-    return null;
+    if (!dragged || dropIndex === sourceIndex) return null;
+    const after = others[dropIndex] && placeOf(others[dropIndex].id);
+    if (after) return after.left;
+    const before = others[dropIndex - 1] && placeOf(others[dropIndex - 1].id);
+    return before ? before.left + before.width : null;
   })();
   const tabHeight = metrics.tabH;
   const top = !stripRect ? 0 : (stripRect.height - tabHeight) / 2;
@@ -831,64 +842,72 @@ export function TabStrip({
       }}
     >
       <Box
-        ref={strip}
         style={{
           ...(single ? { flexGrow: 1, flexBasis: 0 } : { width: viewWidth, flexShrink: 0 }),
           height: "100%",
-          alignItems: "center",
-          justifyContent: stripRect ? "start" : "center",
           overflow: "hidden",
-          overflowX: scroll ? "scroll" : undefined,
         }}
-        onScroll={scroll ? (event) => setScrollX(event.offsetX) : undefined}
-        onWheel={scroll ? wheelSideways : undefined}
         onMouseEnter={enterStrip}
         onMouseLeave={leaveStrip}
       >
-        {lead > 0 && <Box style={{ width: lead, height: "100%", flexShrink: 0 }} />}
-        {entries.map(({ tab, width: tabWidth, ghost }, index) => (
-          <TabFace
-            key={tab.id}
-            tab={tab}
-            width={tabWidth}
-            ghost={ghost}
-            separator={showSeparator(index)}
-            lifted={tab.id === dragged?.id}
-            floating={false}
-            scrolling={scrolling || anchored != null}
-            closing={tab.id === anchorTab?.id}
-            armed={tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)}
-            single={single}
-            hovered={
-              !dragged && (hovered === tab.id || (tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)))
-            }
-            label={single && !tab.renaming ? address.host : tab.title}
-            detail={single && !tab.renaming ? address.rest : undefined}
-            capturing={capturing(tab)}
-            dotPulse={dotPulse}
-            metrics={metrics}
-            theme={theme}
-            actions={actions}
-            onRect={ghost ? undefined : (rect) => tabRects.set(tab.id, rect)}
-            onClick={ghost || !single || tab.renaming ? undefined : () => press(tab)}
-            onClose={() => closeTab(tab)}
-            onDrag={ghost || single || tab.renaming ? undefined : (event) => dragTab(tab, event)}
-            onContextMenu={ghost ? undefined : (event) => actions.tabContextMenu(tab.id, event.x, event.y)}
-            onHover={(hovering) => setHovered((id) => (hovering ? tab.id : id === tab.id ? null : id))}
-          />
-        ))}
-        {trail > 0 && <Box style={{ width: trail, height: "100%", flexShrink: 0 }} />}
-        {markerX != null && (
-          <Box
-            style={{
-              position: "absolute",
-              inset: { left: scrollX + markerX - markerW / 2, top },
-              width: markerW,
-              height: tabHeight,
-              background: theme.accent,
-            }}
-          />
-        )}
+        <Box
+          ref={strip}
+          style={{
+            width: "100%",
+            height: "100%",
+            alignItems: "center",
+            justifyContent: stripRect ? "start" : "center",
+            overflow: "hidden",
+            overflowX: scroll ? "scroll" : undefined,
+          }}
+          onScroll={scroll ? (event) => setScrolledX(event.offsetX) : undefined}
+          onWheel={scroll ? wheelSideways : undefined}
+        >
+          {lead > 0 && <Box style={{ width: lead, height: "100%", flexShrink: 0 }} />}
+          {entries.map(({ tab, width: tabWidth, ghost }, index) => (
+            <TabFace
+              key={tab.id}
+              tab={tab}
+              width={tabWidth}
+              ghost={ghost}
+              separator={showSeparator(index)}
+              lifted={tab.id === dragged?.id}
+              floating={false}
+              scrolling={scrolling || anchored != null}
+              closing={tab.id === anchorTab?.id}
+              armed={tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)}
+              single={single}
+              hovered={
+                !dragged && (hovered === tab.id || (tab.id === anchorTab?.id && !tabs.some((t) => t.id === hovered)))
+              }
+              label={single && !tab.renaming ? address.host : tab.title}
+              detail={single && !tab.renaming ? address.rest : undefined}
+              capturing={capturing(tab)}
+              dotPulse={dotPulse}
+              metrics={metrics}
+              theme={theme}
+              actions={actions}
+              onRect={ghost ? undefined : (rect) => tabRects.set(tab.id, rect)}
+              onClick={ghost || !single || tab.renaming ? undefined : () => press(tab)}
+              onClose={() => closeTab(tab)}
+              onDrag={ghost || single || tab.renaming ? undefined : (event) => dragTab(tab, event)}
+              onContextMenu={ghost ? undefined : (event) => actions.tabContextMenu(tab.id, event.x, event.y)}
+              onHover={(hovering) => setHovered((id) => (hovering ? tab.id : id === tab.id ? null : id))}
+            />
+          ))}
+          {trail > 0 && <Box style={{ width: trail, height: "100%", flexShrink: 0 }} />}
+          {markerX != null && (
+            <Box
+              style={{
+                position: "absolute",
+                inset: { left: markerX - markerW / 2, top },
+                width: markerW,
+                height: tabHeight,
+                background: theme.accent,
+              }}
+            />
+          )}
+        </Box>
         {dragged && drag && (
           <TabFace
             tab={dragged}
@@ -905,7 +924,7 @@ export function TabStrip({
             metrics={metrics}
             theme={theme}
             actions={actions}
-            inset={{ left: scrollX + floatingLeft, top }}
+            inset={{ left: floatingLeft, top }}
           />
         )}
       </Box>

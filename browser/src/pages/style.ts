@@ -35,6 +35,8 @@ export function pageColors(theme: Theme | null) {
     muted: css(theme?.muted, "#8a8f98"),
     accent: css(theme?.accent, "#6ea8ff"),
     hairline: css(theme?.hairline, "rgba(255,255,255,0.12)"),
+    hover: css(theme?.hover, "rgba(255,255,255,0.12)"),
+    surface: css(theme?.overlay, "#1e1e1e"),
     field: css(theme?.field, "rgba(255,255,255,0.06)"),
     red: css(theme?.red, "#f2777a"),
     green: css(theme?.green, "#99cc99"),

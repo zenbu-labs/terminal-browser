@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Stamp",
+  "version": "1.0.0",
+  "description": "Stamps pages and shows a popup.",
+  "permissions": [
+    "storage",
+    "alarms",
+    "scripting",
+    "tabs"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Stamp"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_end"
+    }
+  ],
+  "icons": {
+    "48": "icon.png"
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ]
+}

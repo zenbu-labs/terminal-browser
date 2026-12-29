@@ -151,7 +151,7 @@ impl Engine {
             return Ok(false);
         }
         let m = key.mods;
-        let combo = m.ctrl || m.sup;
+        let combo = m.edits_text();
         let horizontal = if m.alt {
             Word
         } else if m.sup {

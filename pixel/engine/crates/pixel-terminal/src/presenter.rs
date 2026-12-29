@@ -70,7 +70,15 @@ pub(crate) trait Presenter: Send {
     }
     fn shown(&mut self, _shown: bool, _extent: Pane, _pixel_mouse: bool) {}
 
-    fn swallows(&mut self, _mouse: &Mouse, _extent: Pane, _pixel_mouse: bool) -> bool {
+    fn swallows(
+        &mut self,
+        _mouse: &Mouse,
+        _extent: Pane,
+        _pixel_mouse: bool,
+        _previous_pointer: Option<(f32, f32)>,
+        _last_pointer_activity: Option<Instant>,
+        _queued: &mut VecDeque<Event>,
+    ) -> bool {
         false
     }
     fn drain_input(
@@ -149,6 +157,7 @@ impl Presenter for KittyPresenter {
         self.kitty.keep_cursor_at(frame.input_start());
         self.kitty.write_before_frame(term.enter_screen());
         let written = self.kitty.draw(term, pixels);
+        self.kitty.pack_hidden_strips_if_idle();
         term.write(&self.kitty.take_unwritten())?;
         term.write(&self.kitty.cursor_for_herdr())?;
         self.relay(term);
@@ -190,6 +199,8 @@ impl Presenter for KittyPresenter {
 
     fn idle(&mut self, term: &mut Terminal) -> io::Result<()> {
         self.kitty.sync(term);
+        self.raster.release_idle_layer_canvases();
+        self.kitty.pack_hidden_strips_if_idle();
         self.kitty.flatten_if_idle(self.raster.last())
     }
 
@@ -198,7 +209,7 @@ impl Presenter for KittyPresenter {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due()].into_iter().flatten().min()
+        [self.kitty.idle_flatten_at(), self.kitty.overlay_due(), self.kitty.native_wake_due(), self.kitty.pack_hidden_strips_at(), self.raster.layer_canvases_release_at()].into_iter().flatten().min()
     }
 
     fn schedule_present(&mut self, at: Option<Instant>) {
@@ -246,8 +257,16 @@ impl Presenter for KittyPresenter {
         self.kitty.native().shown(shown, extent, pixel_mouse);
     }
 
-    fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
-        self.kitty.native().swallows(mouse, extent, pixel_mouse)
+    fn swallows(
+        &mut self,
+        mouse: &Mouse,
+        extent: Pane,
+        pixel_mouse: bool,
+        previous_pointer: Option<(f32, f32)>,
+        last_pointer_activity: Option<Instant>,
+        queued: &mut VecDeque<Event>,
+    ) -> bool {
+        self.kitty.native().swallows(mouse, extent, pixel_mouse, previous_pointer, last_pointer_activity, queued)
     }
 
     fn drain_input(

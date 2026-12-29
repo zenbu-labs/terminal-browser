@@ -26,9 +26,12 @@ export type {
   WebViewRecording,
   WebViewState,
 } from "./webview";
+export * from "./extensions";
+export { ExtensionView, useExtensionActions } from "./extensions/view";
+export type { ExtensionViewProps, PopupLayout } from "./extensions/view";
 export { DevTools } from "./devtools";
 export { useRect, type RectOptions } from "./layout";
-export { useTerminalVisible } from "./registry";
+export { useStatusSupported, useTerminalVisible } from "./registry";
 export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
 export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export type { Rect } from "./devtools-layout";

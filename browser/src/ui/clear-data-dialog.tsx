@@ -1,5 +1,6 @@
 import { Box, Text } from "@zenbu-labs/pixel";
 import type { BrowsingDataKind } from "../session/browsing-data";
+import { CheckRow } from "./check-row";
 import { Icon } from "./icons";
 import { Backdrop } from "./modals";
 import { mix } from "./theme";
@@ -97,50 +98,6 @@ export function ClearDataDialog({
         </Box>
       </Box>
     </>
-  );
-}
-
-function CheckRow({
-  label,
-  checked,
-  rem,
-  theme,
-  onToggle,
-}: {
-  label: string;
-  checked: boolean;
-  rem: number;
-  theme: Theme;
-  onToggle(): void;
-}) {
-  const box = rem * 1.1;
-  return (
-    <Box
-      style={{
-        alignItems: "center",
-        gap: rem * 0.7,
-        padding: { left: rem * 0.4, right: rem * 0.4, top: rem * 0.45, bottom: rem * 0.45 },
-        hoverBackground: theme.hover,
-      }}
-      onClick={onToggle}
-    >
-      <Box
-        style={{
-          width: box,
-          height: box,
-          alignItems: "center",
-          justifyContent: "center",
-          background: checked ? theme.accent : theme.field,
-          border: { width: 1, color: checked ? theme.accent : theme.fieldBorder },
-          flexShrink: 0,
-        }}
-      >
-        {checked && <Icon icon="check" size={box * 0.8} color={theme.overlay} weight={3} />}
-      </Box>
-      <Text style={{ flexGrow: 1, flexBasis: 0, fontSize: rem * 0.95, color: theme.fg, selectable: false }}>
-        {label}
-      </Text>
-    </Box>
   );
 }
 

@@ -153,6 +153,10 @@ fn decode(channel: &Channel, mut stream: Stream) {
         });
         let mut shared = channel.lock();
         shared.position = stream.position();
+        let passed_newer_target = shared.generation != generation && shared.position > shared.target;
+        if passed_newer_target && shared.jump.is_none() {
+            shared.jump = Some(shared.entry);
+        }
         if let Some(buffer) = buffer {
             shared.spare.push(buffer);
         }

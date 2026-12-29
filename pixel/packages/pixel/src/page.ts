@@ -17,6 +17,10 @@ import type { BrowserWindowOptions, OpenWindowPolicy } from "./web/host";
 import { deviceSize } from "./web/types";
 import type { ScreenSize, SurfaceLayout, WebViewState } from "./web/types";
 import type { ZoomDirection } from "./web/zoom";
+import { controllerOf } from "./extensions/create";
+import type { Extensions } from "./extensions/create";
+import type { Placement, ViewPlace } from "./extensions/link";
+import type { ViewTab } from "./extensions/types";
 
 export interface PageHandlers {
   onChange?(state: WebViewState): void;
@@ -25,6 +29,7 @@ export interface PageHandlers {
   onPermissionRequest?(request: PermissionRequest): Promise<boolean>;
   onPermissionCheck?(check: PermissionCheck): PermissionCheckAnswer;
   onDialog?(request: DialogRequest): Promise<DialogAnswer>;
+  onClose?(): void;
   onMessage?(channel: string, data: unknown): void;
 }
 
@@ -36,6 +41,34 @@ interface PageSource {
   clipboardRead?: boolean;
   proxy?: ProxySetting;
   browserWindowOptions?: BrowserWindowOptions;
+  extensions?: Extensions;
+  tab?: ViewTab;
+}
+
+let loneTabs = 0;
+
+export function tabPlace(source: Pick<PageSource, "extensions" | "tab">): ViewPlace | null {
+  if (!source.extensions) return null;
+  const alone = `page:${loneTabs++}`;
+  return { ...(source.tab ?? { id: alone, windowId: alone, index: 0, active: true }), focused: false };
+}
+
+export class PlacedTab {
+  constructor(
+    private readonly host: ViewHost,
+    private place: ViewPlace | null,
+  ) {}
+
+  get windowId() {
+    return this.place?.windowId ?? null;
+  }
+
+  update(change: Partial<ViewPlace>) {
+    const { place } = this;
+    if (!place || (Object.keys(change) as (keyof ViewPlace)[]).every((key) => place[key] === change[key])) return;
+    this.place = { ...place, ...change };
+    this.host.place({ kind: "tab", tab: this.place });
+  }
 }
 
 export interface PageOptions extends PageHandlers, PageSource {
@@ -68,6 +101,7 @@ export interface PageHandle {
 export function createPageHost(
   layout: SurfaceLayout,
   source: PageSource & PageHandlers & { background: string; zoomFactor: number },
+  placement: Placement | null,
   hooks: Options = { theme: null },
 ): ViewHost {
   const passthrough = source.browserWindowOptions ?? {};
@@ -76,6 +110,7 @@ export function createPageHost(
     background: source.background,
     clipboardRead: !!source.clipboardRead,
     proxy: source.proxy ?? null,
+    placement,
     browserWindowOptions: {
       ...passthrough,
       webPreferences: {
@@ -87,7 +122,11 @@ export function createPageHost(
         ...(source.preload ? { preload: path.resolve(source.preload) } : {}),
       },
     },
-  }, { ...hooks, openWindow: source.onOpenWindow });
+  }, {
+    ...hooks,
+    openWindow: source.onOpenWindow,
+    ...(source.extensions ? { extensions: controllerOf(source.extensions) } : {}),
+  });
 }
 
 export function connectHandlers(
@@ -107,19 +146,28 @@ export function connectHandlers(
   };
   host.onMessage = (channel, data) => handlers().onMessage?.(channel, data);
   host.onDialog = (request) => handlers().onDialog?.(request) ?? Promise.resolve(unansweredDialog(request));
+  host.onClosed = () => handlers().onClose?.();
 }
 
 export class Page implements PageHandle {
   readonly host: ViewHost;
   readonly scale: number;
 
-  constructor(private readonly options: PageOptions) {
+  readonly placed: PlacedTab;
+
+  constructor(
+    private readonly options: PageOptions,
+    surface: string | null = null,
+  ) {
     this.scale = options.scale ?? installedBinding()?.displayScale?.() ?? 1;
+    const tab = surface === null ? tabPlace(options) : null;
+    const placement: Placement | null = tab ? { kind: "tab", tab } : surface === null ? null : { kind: "surface", key: surface };
     this.host = createPageHost(this.layout(), {
       ...options,
       background: options.background ?? "#ffffff",
       zoomFactor: options.zoomFactor ?? 1,
-    });
+    }, placement);
+    this.placed = new PlacedTab(this.host, tab);
     this.leaveView();
   }
 
@@ -142,6 +190,10 @@ export class Page implements PageHandle {
     this.host.hide(this.options.screen ?? null);
     this.host.resize(this.layout());
     if (this.options.background) void this.host.setBackground(this.options.background);
+  }
+
+  setTab(tab: ViewTab) {
+    this.placed.update(tab);
   }
 
   get webContents() {
@@ -194,6 +246,7 @@ export class Page implements PageHandle {
   }
 
   close() {
+    this.host.onClosed = null;
     this.host.stop();
   }
 }

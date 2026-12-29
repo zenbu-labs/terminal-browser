@@ -8,6 +8,9 @@ import { Screen, screenSocketPath } from "./screen.mjs";
 import { start } from "./terminals.mjs";
 
 const APP = path.resolve(import.meta.dirname, "pinch-zoom");
+const ROW_COLOR = "#24283b";
+const POINTER_STEPS = 12;
+const POINTER_STEP_MS = 16;
 const GHOSTTY = { env: { TERM_PROGRAM: "ghostty", TERM_PROGRAM_VERSION: "1.3.0" } };
 
 async function trackpad(socket) {
@@ -48,11 +51,14 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
         await term.move({ x: at.x + step, y: at.y });
       }
     };
+    let pinched = 1;
     const pinch = async (at, factor) => {
       for (let n = 0; n < 10; n++) {
         pad.send(`z ${factor ** (1 / 10) - 1} ${at.x} ${at.y}`);
         await term.waitForStable(20);
       }
+      pinched *= factor;
+      await expect(term).toHaveTitle(new RegExp(` pinched:${pinched.toFixed(1)}$`));
     };
     const look = async () => {
       const image = readPng((await term.screenshot({ name: "look", cursor: false })).path);
@@ -76,7 +82,7 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
       }
     };
 
-    const resting = await look();
+    const resting = await settled("both lists to be drawn", (seen) => seen.left.includes(ROW_COLOR) && seen.right.includes(ROW_COLOR));
     await rest(plain);
     await settled("the plain row to light up", (seen) => seen.right !== resting.right);
     await pinch(plain, 2);
@@ -90,9 +96,9 @@ test("a pinch magnifies the zoomable box under the pointer and nothing else", as
     await term.screenshot({ name: "2-zoomed" });
 
     await term.click({ x: below.x, y: zoomable.y + (below.y - zoomable.y) * 2 });
-    await expect(term).toHaveTitle("picked:zoomable 7");
+    await expect(term).toHaveTitle(/^picked:zoomable 7 /);
     await term.click({ x: below.x, y: zoomable.y + Math.round((below.y - zoomable.y) * 0.8) });
-    await expect(term).toHaveTitle("picked:zoomable 6");
+    await expect(term).toHaveTitle(/^picked:zoomable 6 /);
     await term.screenshot({ name: "3-picked-a-magnified-row" });
 
     await rest(zoomable);
@@ -132,9 +138,10 @@ async function tabs(launch, capabilities) {
   const [first, second] = await Promise.all([open(), open()]);
   const { at } = first;
   const point = async (tab) => {
-    for (const x of [2, 1, 0]) {
+    for (let x = POINTER_STEPS; x >= 0; x--) {
       pad.send(`m ${at.x + x} ${at.y}`);
       await tab.term.move({ x: at.x + x, y: at.y });
+      await new Promise((resolve) => setTimeout(resolve, POINTER_STEP_MS));
     }
   };
   return {

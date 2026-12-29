@@ -16,6 +16,10 @@ function editShortcut(key: string): string {
   return `${process.platform === "darwin" ? "cmd" : "ctrl"}+${key}`;
 }
 
+function copyShortcut(): string {
+  return process.platform === "darwin" ? "cmd+c" : "alt+c";
+}
+
 function item(id: string, label: string, enabled = true, shortcut = ""): PageMenuItem {
   return { id, label, enabled, shortcut };
 }
@@ -57,7 +61,7 @@ function textItems(params: Electron.ContextMenuParams, searchEngine: string | nu
   return [
     ...(isEditable ? [item("cut", "Cut", editFlags.canCut, editShortcut("x"))] : []),
     ...(isEditable || selection
-      ? [item("copy", "Copy", isEditable ? editFlags.canCopy : true, editShortcut("c"))]
+      ? [item("copy", "Copy", isEditable ? editFlags.canCopy : true, copyShortcut())]
       : []),
     ...(isEditable ? [item("paste", "Paste", editFlags.canPaste, editShortcut("v"))] : []),
     ...(isEditable ? [item("select-all", "Select all", editFlags.canSelectAll, editShortcut("a"))] : []),

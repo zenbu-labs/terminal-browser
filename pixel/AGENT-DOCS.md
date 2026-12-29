@@ -120,8 +120,8 @@ function createRoot(options?: RootOptions): Root
 | `onExit?(code: number)` | called after the root stops; default `app.exit(code)` |
 | `onRightClick?({ x, y })` | right click outside a WebView and outside any Box with `onContextMenu` |
 | `onPaste?(event: PasteEvent)` | a paste no focused `Input` took: text pasted while no `Input` has focus, or an image the focused `Input` did not prevent. Call `event.preventDefault()` to keep it from reaching the focused WebView |
-| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd/ctrl+c or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
-| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd/ctrl+c does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
+| `onCopy?(event: CopyEvent)` | called after pixel writes a copy to the clipboard (cmd+c on macOS and ctrl+c or super+c elsewhere, or the Copy menu item on a selection, a copy or cut in an `Input`, or releasing a mouse selection with `copyOnSelect`), once every `Box` `onCopy` on the way has run and none stopped it. `CopyEvent` is `{ text, parts: CopyPart[] }` plus `stopPropagation()`; each part is `{ key, start, end, rects }`: the `id` of a text node, the byte range copied from it, and one `{ x, y, w, h }` per line the range covers, in the view's device pixels (the space of `useRect` and a shader's `origin`) |
+| `copyOnSelect?: boolean` | default `false`. When on, releasing the mouse button after selecting text (a drag, or a double or triple click that selects a word or line), in the page or in an `Input`, copies the selection exactly as cmd+c (ctrl+c outside macOS) does: same clipboard text and rich data, and one `onCopy` with the same parts and rects. A click that leaves no selection and selection changes made with keys copy nothing. Change it at runtime with `root.setCopyOnSelect(on)` |
 | `shaderFps?: number` | default `0`, no cap. When above 0, every running shader steps its time `t` in whole frames of `1 / shaderFps` seconds and the engine repaints a shader only when its frame changes, so shaders animate at most that many times a second while everything else keeps the frame rate cap from `setRender`. A shader still ends at its real end time. A shader whose `ShaderUse` sets `fps` follows its own cap instead. Change it at runtime with `root.setShaderFps(fps)` |
 | `onFocus?(focused: boolean)` | terminal focus change |
 | `onVisible?(visible: boolean)` | pane visibility change |
@@ -149,6 +149,8 @@ function createRoot(options?: RootOptions): Root
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |
 | `setStatus(status: ProgramStatus)` | tells the terminal what the app is doing via OSC 7501, so a tab can show it; `{ state: "idle" \| "working" \| "done" \| "blocked" \| "error" \| "clear", id?, kind?: "permission" \| "question" \| "auth", progress?, app?, title?, msg? }`. `id` names a record (up to 8 `/` separated parts of letters, digits, `-`, `_`, `.`), so one app can report several, and `clear` removes it; `kind` only applies to `blocked`, `progress` (0 to 100) to `working` and `blocked`. A status with an unknown state or a malformed `id` or `app` is dropped |
+| `statusSupported(): boolean` | whether the terminal said it understands `setStatus`. Pixel asks once at startup without waiting, so it starts `false` and turns `true` when the answer arrives. It stays `false` in a terminal that never answers, in tmux unless tmux itself answers, and when hosted |
+| `onStatusSupportedChange(listener): () => void` | runs when `statusSupported()` changes; returns the unsubscribe function. In React, `useStatusSupported()` reads the same value |
 | `setClipboard(text)` | copies via OSC 52 |
 | `requestClipboardImage()` | requests a clipboard image, delivered to `onPaste` as `event.image` |
 | `setClearColor(rgba)` | background color behind all content; alpha 0 shows the terminal |
@@ -547,6 +549,7 @@ Defaults: `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. `
 | `focus()`, `blur()` | keyboard focus |
 | `zoom(1 \| -1 \| 0): number` | zoom in, out, reset; returns zoom level |
 | `find(text)`, `findNext(forward)`, `stopFind()` | find in page |
+| `copySelection()` | copies the selected text to the clipboard |
 | `cdp(method, params?)` | sends a Chrome DevTools Protocol command |
 | `openDevtools()`, `closeDevtools()` | Chrome DevTools |
 | `closePopup()` | closes the open popup |

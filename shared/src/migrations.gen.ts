@@ -25,5 +25,11 @@ export const migrations: { id: string; statements: string[] }[] = [
     "statements": [
       "CREATE TABLE `site_permissions` (\n\t`origin` text NOT NULL,\n\t`embedder` text NOT NULL,\n\t`kind` text NOT NULL,\n\t`allowed` integer NOT NULL,\n\t`updated_at` integer NOT NULL,\n\tPRIMARY KEY(`origin`, `embedder`, `kind`)\n);"
     ]
+  },
+  {
+    "id": "0004_cynical_hemingway",
+    "statements": [
+      "CREATE TABLE `extensions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`record` text NOT NULL\n);"
+    ]
   }
 ];
