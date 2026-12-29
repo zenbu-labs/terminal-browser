@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Socket Guard",
+  "version": "1.0.0",
+  "permissions": ["declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "declarative_net_request": {
+    "rule_resources": [{ "id": "sockets", "enabled": true, "path": "rules.json" }]
+  }
+}

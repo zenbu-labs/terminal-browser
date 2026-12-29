@@ -44,6 +44,9 @@ export function readPng(file) {
   return {
     width,
     height,
+    channelAt(x, y, channel) {
+      return pixels[y * stride + x * channels + channel];
+    },
     hex(fx, fy) {
       return this.hexAt(Math.floor(fx * (width - 1)), Math.floor(fy * (height - 1)));
     },

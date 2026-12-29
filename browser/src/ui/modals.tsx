@@ -1,21 +1,23 @@
 import { useLayoutEffect, useRef } from "react";
 import { Box, Image, Input, Text } from "@zenbu-labs/pixel";
-import type { NodeHandle, Rgba } from "@zenbu-labs/pixel";
-import type { WebViewState } from "@zenbu-labs/pixel";
+import type { NodeHandle, Rgba, TextSpan } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
+import { mix } from "./theme";
 import type { Theme } from "./theme";
-import type { ChromeActions, ChromeLayout, NewTabView, PaletteView } from "./types";
+import type { ChromeActions, ChromeLayout, KeywordView, NewTabView, PaletteView } from "./types";
 
 export function Backdrop({
   layout,
   top = 0,
   area = { x: 0, y: top, width: layout.width, height: layout.height - top },
+  background,
   onClose,
 }: {
   layout: ChromeLayout;
   top?: number;
   area?: { x: number; y: number; width: number; height: number };
+  background?: Rgba;
   onClose(): void;
 }) {
   return (
@@ -25,12 +27,12 @@ export function Backdrop({
         inset: { top: area.y, left: area.x },
         width: area.width,
         height: area.height,
+        background,
       }}
       onClick={onClose}
     />
   );
 }
-
 
 export function ModalCard({
   layout,
@@ -161,6 +163,106 @@ export function PaletteCard({
   );
 }
 
+function KeywordChip({ keyword, rem, theme }: { keyword: KeywordView; rem: number; theme: Theme }) {
+  const icon = rem * 1.1;
+  return (
+    <Box
+      style={{
+        alignItems: "center",
+        gap: rem * 0.4,
+        padding: { left: rem * 0.45, right: rem * 0.6, top: rem * 0.15, bottom: rem * 0.15 },
+        cornerRadius: rem * 0.4,
+        background: mix(theme.overlay, theme.accent, 0.22),
+        flexShrink: 0,
+      }}
+    >
+      <KeywordIcon src={keyword.icon} size={icon} color={theme.muted} />
+      <Text style={{ fontSize: rem * 1.1, color: theme.fg, wrap: false, selectable: false }}>{keyword.name}</Text>
+    </Box>
+  );
+}
+
+function KeywordIcon({ src, size, color }: { src: string | null; size: number; color: Theme["fg"] }) {
+  const fallback = <Icon icon="puzzle" size={size} color={color} />;
+  if (!src) return fallback;
+  return <Image src={src} error={fallback} style={{ width: size, height: size, flexShrink: 0 }} />;
+}
+
+function descriptionSpans(runs: KeywordView["rows"][number]["runs"], selected: boolean, theme: Theme): TextSpan[] {
+  let at = 0;
+  return runs.map((run) => {
+    const start = at;
+    at += run.text.length;
+    const color = run.styles.includes("url")
+      ? theme.accent
+      : run.styles.includes("dim")
+        ? theme.disabled
+        : selected || run.styles.includes("match")
+          ? theme.fg
+          : theme.muted;
+    return { start, end: at, color, bold: run.styles.includes("match") };
+  });
+}
+
+function KeywordRows({
+  keyword,
+  actions,
+  rem,
+  stroke,
+  theme,
+}: {
+  keyword: KeywordView;
+  actions: ChromeActions;
+  rem: number;
+  stroke: number;
+  theme: Theme;
+}) {
+  if (keyword.rows.length === 0) return null;
+  return (
+    <Box style={{ flexDirection: "column", border: { top: [1, theme.hairline] } }}>
+      {keyword.rows.map((row, i) => {
+        const selected = i === keyword.index;
+        return (
+          <Box
+            key={i}
+            style={{
+              height: rem * NEW_TAB_ROW,
+              alignItems: "center",
+              gap: rem * FIELD_INSET - stroke,
+              padding: { left: rem * FIELD_INSET, right: rem * FIELD_INSET },
+              background: selected ? theme.hover : undefined,
+              hoverBackground: theme.hover,
+            }}
+            onClick={() => actions.keywordPick(i)}
+          >
+            <KeywordIcon src={keyword.icon} size={rem * FIELD_ICON} color={theme.disabled} />
+            <Text
+              style={{
+                flexGrow: 1,
+                flexBasis: 0,
+                flexShrink: 1,
+                fontSize: rem * 1.2,
+                color: selected ? theme.fg : theme.muted,
+                wrap: false,
+                selectable: false,
+                overflow: "hidden",
+              }}
+              spans={descriptionSpans(row.runs, selected, theme)}
+            >
+              {row.runs.map((run) => run.text).join("")}
+            </Text>
+            {row.deletable && (
+              <Box style={{ padding: rem * 0.2, hoverBackground: theme.hover, flexShrink: 0 }} onClick={() => actions.keywordRemove(i)}>
+                <Icon icon="close" size={rem * 0.9} color={theme.muted} />
+              </Box>
+            )}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}
+
 const ICON_BLEED = 0.2;
 
 function TrimmedIcon({
@@ -188,12 +290,14 @@ const FIELD_ICON = 1.05;
 const FIELD_INSET = (FIELD_HEIGHT - FIELD_ICON) / 2;
 
 export function UrlCard({
-  state,
+  text,
+  keyword,
   actions,
   layout,
   theme,
 }: {
-  state: WebViewState;
+  text: string;
+  keyword: KeywordView | null;
   actions: ChromeActions;
   layout: ChromeLayout;
   theme: Theme;
@@ -217,17 +321,20 @@ export function UrlCard({
           padding: { left: inset, right: inset },
         }}
       >
-        <TrimmedIcon icon="search" size={rem * FIELD_ICON} color={theme.muted} />
+        {keyword ? <KeywordChip keyword={keyword} rem={rem} theme={theme} /> : <TrimmedIcon icon="search" size={rem * FIELD_ICON} color={theme.muted} />}
         <Input
+          key={keyword ? `keyword:${keyword.name}` : "url"}
           ref={input}
           autoFocus
-          defaultValue={state.url === "about:blank" ? "" : state.url}
+          defaultValue={text}
           style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 1.35 }}
           caretColor={theme.accent}
           selectionColor={theme.selection}
-          onSubmit={(text) => actions.urlSubmit(text)}
+          onChange={(next) => actions.urlInput(next)}
+          onSubmit={(next) => actions.urlSubmit(next)}
         />
       </Box>
+      {keyword && <KeywordRows keyword={keyword} actions={actions} rem={rem} stroke={layout.stroke} theme={theme} />}
     </ModalCard>
   );
 }
@@ -244,11 +351,13 @@ function newTabRowsFit(layout: ChromeLayout, most: number): number {
 
 export function NewTabCard({
   view,
+  keyword,
   actions,
   layout,
   theme,
 }: {
   view: NewTabView;
+  keyword: KeywordView | null;
   actions: ChromeActions;
   layout: ChromeLayout;
   theme: Theme;
@@ -264,7 +373,7 @@ export function NewTabCard({
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
-  }, [view.browsing]);
+  }, [view.browsing, keyword?.name]);
   const list = useRef<NodeHandle | null>(null);
   const selectedRow = useRef<NodeHandle | null>(null);
   const visibleRows = newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
@@ -289,12 +398,16 @@ export function NewTabCard({
           alignItems: "center",
           gap: iconGap,
           padding: { left: inset, right: inset },
-          border: view.results.length || view.empty ? { bottom: [1, theme.hairline] } : undefined,
+          border: !keyword && (view.results.length || view.empty) ? { bottom: [1, theme.hairline] } : undefined,
         }}
       >
-        <TrimmedIcon icon={view.browsing ? "history" : "search"} size={rem * FIELD_ICON} color={theme.muted} />
+        {keyword ? (
+          <KeywordChip keyword={keyword} rem={rem} theme={theme} />
+        ) : (
+          <TrimmedIcon icon={view.browsing ? "history" : "search"} size={rem * FIELD_ICON} color={theme.muted} />
+        )}
         <Input
-          key={`${view.browsing ? "browsing" : "search"}:${view.earlyKeys}`}
+          key={keyword ? `keyword:${keyword.name}` : `${view.browsing ? "browsing" : "search"}:${view.earlyKeys}`}
           ref={input}
           autoFocus
           defaultValue={view.query}
@@ -309,12 +422,13 @@ export function NewTabCard({
           </Text>
         )}
       </Box>
-      {view.empty && (
+      {keyword && <KeywordRows keyword={keyword} actions={actions} rem={rem} stroke={layout.stroke} theme={theme} />}
+      {!keyword && view.empty && (
         <Box style={{ height: rowH, alignItems: "center", padding: { left: inset, right: inset } }}>
           <Text style={{ fontSize: rem * 1.1, color: theme.disabled, wrap: false, selectable: false }}>{view.empty}</Text>
         </Box>
       )}
-      {view.results.length > 0 && (
+      {!keyword && view.results.length > 0 && (
         <Box
           ref={list}
           style={{

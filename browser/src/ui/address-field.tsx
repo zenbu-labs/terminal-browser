@@ -4,7 +4,10 @@ import { PATH_SHRINK, TAB_RADIUS_REMS } from "./tab-strip";
 import type { Theme } from "./theme";
 import type { ChromeActions } from "./types";
 
+const EMPTY_ADDRESS = "Search or enter address";
+
 export function splitAddress(url: string): { host: string; rest: string } {
+  if (!url) return { host: EMPTY_ADDRESS, rest: "" };
   const shown = displayUrl(url);
   const slash = /^https?:/i.test(url) ? shown.indexOf("/") : -1;
   return slash < 0 ? { host: shown, rest: "" } : { host: shown.slice(0, slash), rest: shown.slice(slash) };
@@ -38,7 +41,7 @@ export function AddressField({
         }}
         onClick={actions.urlEdit}
       >
-        <Text style={{ ...text, color: theme.fg, flexShrink: 1 }}>{host}</Text>
+        <Text style={{ ...text, color: url ? theme.fg : theme.muted, flexShrink: 1 }}>{host}</Text>
         {rest && <Text style={{ ...text, color: theme.muted, flexShrink: PATH_SHRINK }}>{rest}</Text>}
       </Box>
     </Box>

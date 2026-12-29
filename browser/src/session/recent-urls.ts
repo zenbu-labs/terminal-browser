@@ -275,6 +275,11 @@ export class RecentUrls {
     if (this.file) fs.rmSync(this.file, { force: true });
   }
 
+  forgetSince(since: number) {
+    for (const [key, entry] of this.entries) if (entry.lastVisit >= since) this.entries.delete(key);
+    this.scheduleSave();
+  }
+
   flush() {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;

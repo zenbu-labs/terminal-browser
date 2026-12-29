@@ -1,3 +1,4 @@
+import type { PlacedTab } from "./page";
 import type { Surface } from "./react";
 import type { ViewEntry, ViewRegistry } from "./registry";
 import type { Page as ViewHost } from "./web/page";
@@ -26,6 +27,7 @@ export class SharedPage {
     private readonly registry: ViewRegistry,
     private readonly id: string,
     readonly host: ViewHost,
+    readonly placed: PlacedTab,
     readonly surfaces: PageSurfaces,
     readonly renderScale: number,
     private readonly held: (props: () => WebViewProps) => void,
@@ -62,6 +64,7 @@ export class SharedPage {
     if (this.closed) return;
     this.closed = true;
     if (this.registry.sharedPages.get(this.id) === this) this.registry.sharedPages.delete(this.id);
+    this.host.onClosed = null;
     this.host.stop();
     for (const surface of Object.values(this.surfaces)) surface.close();
   }

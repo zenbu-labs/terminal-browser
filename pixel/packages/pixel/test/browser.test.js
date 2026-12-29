@@ -43,7 +43,7 @@ test("browser messages survive fragmented headers, binary pixels and host exit",
   }, () => {});
   const bgra = Buffer.from([0, 255, 10, 2]);
   assert.deepEqual(await client.request(3, { type: "frame", frame: { pixels: { bgra } } }), [3, bgra]);
-  await assert.rejects(client.request(1, "fail"), /bad request/);
+  await assert.rejects(client.request(1, "fail"), { message: "bad request" });
   const pending = client.request(1, "hold");
   a.destroy();
   await assert.rejects(pending, /connection closed/);

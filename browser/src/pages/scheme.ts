@@ -8,7 +8,7 @@ import { renderCode } from "./code";
 import { decodeText } from "./decode";
 import { MAX_CODE_BYTES, codeLanguage } from "./languages";
 import { renderMarkdown } from "./markdown";
-import { renderStartPage } from "./start";
+import { routeInternalPage } from "./routes";
 import { DOCUMENT_CSP } from "./style";
 import type { Theme } from "../ui/theme";
 import { DOC_SCHEME } from "../url";
@@ -65,11 +65,15 @@ export function registerScheme() {
   ]);
 }
 
+function startedByWebContent(request: Request): boolean {
+  const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
+  return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);
+}
+
 export function servePages(context: () => PageContext) {
   protocol.handle(SCHEME, async (request) => {
-    const url = new URL(request.url);
-    if (url.host === "start") return renderStartPage(url, context());
-    return new Response("", { status: 404 });
+    if (startedByWebContent(request)) return new Response("", { status: 403 });
+    return routeInternalPage(new URL(request.url), context());
   });
   protocol.handle(DOC_SCHEME, async (request) => {
     const url = new URL(request.url);
