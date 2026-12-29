@@ -4,6 +4,7 @@ import { AGENT, MAC, sandbox, until } from "./harness.mjs";
 
 const AGENT_CONTROL_MS = 3000;
 const MORE_TABS_THAN_SAVED_FRAMES = 20;
+const SLOW_CLICK_MS = 700;
 const DEVTOOLS_KEY = MAC ? "cmd+shift+i" : "ctrl+shift+i";
 
 function pageHtml(name) {
@@ -166,7 +167,7 @@ test("a tab sleeps while it or its terminal is in the background", async ({ laun
   }
 });
 
-test("a tab still paints after many other tabs were opened", async ({ launch }) => {
+test("a click right after switching tabs shows at once, even after many tabs were opened", async ({ launch }) => {
   const box = sandbox();
   const pages = await serve();
   try {
@@ -180,13 +181,18 @@ test("a tab still paints after many other tabs were opened", async ({ launch }) 
     }
     await term.waitForStable(2000);
 
-    await term.press("ctrl+tab");
-    await expect(term).toHaveTitle("tab-click-1");
     const { width, height } = await term.pixels();
     const middle = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
-    await expect(term).toHaveColorAt(middle, "#0000ff", { tolerance: 40 });
-    await term.click(middle);
-    await expect(term).toHaveColorAt(middle, "#00ff00", { tolerance: 40 });
+    const delays = [];
+    for (let i = 1; i <= MORE_TABS_THAN_SAVED_FRAMES; i++) {
+      await term.press("ctrl+tab");
+      await expect(term).toHaveTitle(`tab-click-${i}`);
+      const clicked = Date.now();
+      await term.click(middle);
+      await expect(term).toHaveColorAt(middle, "#00ff00", { tolerance: 40 });
+      delays.push(Date.now() - clicked);
+    }
+    expect(delays.filter((delay) => delay > SLOW_CLICK_MS).length).toBeLessThan(2);
   } finally {
     await box.cleanup();
     pages.close();

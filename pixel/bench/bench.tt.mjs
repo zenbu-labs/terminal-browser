@@ -52,7 +52,7 @@ for (const bench of BENCHES.filter((each) => !ONLY || ONLY.includes(each.name)))
       const end = Date.now();
       const terminal = stop();
       await term.stopProfile();
-      await term.waitForStable(300, { timeout: 15_000 }).catch(() => {});
+      if (inputs.length) await term.waitForStable(300, { timeout: 3_000 }).catch(() => {});
       if (process.env.BENCH_SHOTS) await term.screenshot({ path: path.join(OUT, `${id}-after.png`) });
       await term.press("f10");
       await term.waitForTitle("bench:done", { timeout: 60_000 });

@@ -32,7 +32,7 @@ concurrency:
 # at it, and report on the branch's PR. Promoting copies a preview's assets to production as is.
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
@@ -144,10 +144,10 @@ jobs:
     # parallel and never touch the release themselves
     needs: [plan, build]
     if: ${{ !cancelled() && !inputs.promote }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - uses: actions/download-artifact@v4
         with:
@@ -227,7 +227,7 @@ jobs:
   verify-manifest:
     needs: [plan, publish]
     if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
       - name: Every published zip has a manifest entry
@@ -265,10 +265,10 @@ jobs:
   preview-report:
     needs: [plan, build, publish, verify-manifest]
     if: ${{ always() && needs.plan.result == 'success' && needs.plan.outputs.channel == 'preview' && !inputs.promote }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - name: Comment on the branch's PR
         env:
@@ -316,10 +316,10 @@ jobs:
   promote:
     needs: plan
     if: ${{ inputs.promote }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: useblacksmith/checkout@v1
 
       - name: Copy the preview's assets to the production release
         env:

@@ -18,9 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: blacksmith-8vcpu-ubuntu-2404
             native: pixel/packages/native/linux-x64/pixel.node
-          - os: macos-15
+          - os: blacksmith-12vcpu-macos-15
             native: |
               pixel/packages/native/darwin-arm64/pixel.node
               pixel/packages/native/darwin-arm64/native-scroll-helper
@@ -67,7 +67,7 @@ jobs:
 
       - run: curl -fsSL https://testingterm.com/install | sh
 
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
         if: runner.os == 'Linux'
 
       - run: command -v tmux || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tmux; }
@@ -85,6 +85,13 @@ jobs:
 
       - run: >
           ~/.local/bin/testingterm run
+          browser/test/e2e/chrome.tt.mjs
+          browser/test/e2e/context-menu.tt.mjs
+          browser/test/e2e/headless.tt.mjs
+          browser/test/e2e/headless-idle.tt.mjs
+          browser/test/e2e/agent.tt.mjs
+          browser/test/e2e/background-tabs.tt.mjs
+          browser/test/e2e/dialogs.tt.mjs
           pixel/packages/pixel/test/e2e/*.tt.mjs
           browser/test/e2e/*.tt.mjs
           --test-timeout 90000 --video retain-on-failure --out e2e-artifacts
@@ -101,9 +108,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
+          - os: blacksmith-4vcpu-ubuntu-2404
             native: pixel/packages/native/linux-x64/pixel.node
-          - os: macos-15
+          - os: blacksmith-6vcpu-macos-15
             native: |
               pixel/packages/native/darwin-arm64/pixel.node
               pixel/packages/native/darwin-arm64/native-scroll-helper
