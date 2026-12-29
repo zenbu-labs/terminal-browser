@@ -15,9 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: blacksmith-4vcpu-ubuntu-2404
+          - os: blacksmith-8vcpu-ubuntu-2404
             native: pixel/packages/native/linux-x64/pixel.node
-          - os: blacksmith-6vcpu-macos-15
+          - os: blacksmith-12vcpu-macos-15
             native: |
               pixel/packages/native/darwin-arm64/pixel.node
               pixel/packages/native/darwin-arm64/native-scroll-helper
@@ -82,10 +82,11 @@ jobs:
 
       - run: >
           ~/.local/bin/testingterm run
-          browser/test/e2e/headless.tt.mjs
-          browser/test/e2e/agent.tt.mjs
           browser/test/e2e/chrome.tt.mjs
           browser/test/e2e/context-menu.tt.mjs
+          browser/test/e2e/headless.tt.mjs
+          browser/test/e2e/headless-idle.tt.mjs
+          browser/test/e2e/agent.tt.mjs
           browser/test/e2e/background-tabs.tt.mjs
           browser/test/e2e/dialogs.tt.mjs
           pixel/packages/pixel/test/e2e/*.tt.mjs
