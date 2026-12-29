@@ -9,9 +9,6 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PIXEL_ELECTRON_MIRROR: https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v45.8.2-preview.chrome-extensions
-
 jobs:
   e2e:
     strategy:

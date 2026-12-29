@@ -19,9 +19,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  PIXEL_ELECTRON_MIRROR: https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v45.8.2-preview.chrome-extensions
-
 jobs:
   scope:
     runs-on: blacksmith-4vcpu-ubuntu-2604

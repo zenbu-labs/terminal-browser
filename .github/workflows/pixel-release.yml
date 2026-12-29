@@ -31,9 +31,6 @@ concurrency:
   group: pixel-release-${{ github.event_name == 'workflow_dispatch' && 'cut' || github.ref }}
   cancel-in-progress: false
 
-env:
-  PIXEL_ELECTRON_MIRROR: https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v45.8.2-preview.chrome-extensions
-
 jobs:
   prepare:
     runs-on: blacksmith-4vcpu-ubuntu-2604
