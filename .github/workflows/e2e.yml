@@ -64,7 +64,7 @@ jobs:
 
       - run: curl -fsSL https://testingterm.com/install | sh
 
-      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
         if: runner.os == 'Linux'
 
       - run: command -v tmux || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tmux; }
