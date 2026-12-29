@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ReactNode, Ref } from "react";
 import { Box, Image, Text } from "@zenbu-labs/pixel";
+import type { NodeHandle } from "@zenbu-labs/pixel";
 import { FallbackIcon } from "./extension-toolbar";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
@@ -166,6 +167,10 @@ function MenuCard({
     return top;
   });
   const keyed = cursor.length > 0 ? cursor[0] : -1;
+  const keyedRow = useRef<NodeHandle | null>(null);
+  useLayoutEffect(() => {
+    keyedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [keyed, height]);
   const child = (cursor.length > 1 ? items[keyed] : undefined) ?? items.find((item) => item.id === open && item.children);
   const childAt = child ? tops[items.indexOf(child)] : 0;
   const childWidth = child?.children ? menuWidth(child.children, metrics, rem * 8) : 0;
@@ -201,6 +206,7 @@ function MenuCard({
           ) : (
             <MenuRow
               key={item.id}
+              nodeRef={index === keyed ? keyedRow : undefined}
               item={item}
               gutter={gutter ? metrics.gutter : 0}
               iconColumn={icons}
@@ -306,6 +312,7 @@ function useSubmenuAim(setOpen: (id: string | null) => void) {
 }
 
 function MenuRow({
+  nodeRef,
   item,
   gutter,
   iconColumn,
@@ -316,6 +323,7 @@ function MenuRow({
   onHover,
   onClick,
 }: {
+  nodeRef: Ref<NodeHandle> | undefined;
   item: PageMenuItem;
   gutter: number;
   iconColumn: boolean;
@@ -328,6 +336,7 @@ function MenuRow({
 }) {
   return (
     <Box
+      ref={nodeRef}
       style={{
         height: rowH,
         alignItems: "center",

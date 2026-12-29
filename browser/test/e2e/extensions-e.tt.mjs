@@ -178,7 +178,7 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
     await pause();
     await term.press(NEW_TAB_KEY);
     await expect(term).toHaveTitle(/^Kit new tab$/);
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await browser.waitForPageText(browser.newTab, "Kit new tab");
     await screen.waitForText("Kit new tab");
     await pause(PAUSE_MS * 2);
@@ -187,12 +187,13 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
     expect(tabUrl).toBe("chrome://newtab/");
     expect(screen.latest.text).not.toContain(browser.kitId);
     expect(screen.latest.text).not.toContain("newtab");
+    expect(screen.latest.text).not.toContain("about:blank");
 
     await browser.typeUrl(FIRST);
     await waitForColor(term, { x: 0.5, y: 0.3 }, MAGENTA);
     await pause();
     await browser.typeUrl("chrome://newtab");
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await until(
       async () => (await evaluate(browser.cdpPort, browser.newTab, "chrome.tabs.getCurrent().then((tab) => tab.url)").catch(() => null)) === "chrome://newtab/",
       "chrome://newtab typed in the address bar to show the override",
@@ -243,7 +244,7 @@ test("chrome.notifications shows a toast whose button reaches the extension", as
     await browser.ready();
     await browser.loadKit();
     await term.press(NEW_TAB_KEY);
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Notify", KIT_TEAL);
     await screen.waitForText("Kit: Build finished");
@@ -269,7 +270,7 @@ test("native messaging: sendNativeMessage and connectNative talk to a registered
     await browser.ready();
     await browser.loadKit();
     await term.press(NEW_TAB_KEY);
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Native ping", KIT_TEAL);
     await browser.waitForPageText(browser.newTab, `sendNativeMessage replied {"echo":"ping","n":1,"origin":"chrome-extension://${browser.kitId}/"}`);
@@ -301,7 +302,7 @@ test("chrome.tts speaks and reports its events", async ({ launch }) => {
     await browser.ready();
     await browser.loadKit();
     await term.press(NEW_TAB_KEY);
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Speak", KIT_TEAL);
     await browser.waitForPageText(browser.newTab, "voices: Silent");
@@ -340,7 +341,7 @@ test("webNavigation, cookies and topSites see the pages the user visits", async 
     await pause();
 
     await term.press(NEW_TAB_KEY);
-    await waitForColor(term, { x: 0.5, y: 0.5 }, KIT_LOG);
+    await waitForColor(term, { x: 0.5, y: 0.8 }, KIT_LOG);
     await pause();
     await browser.clickInPage(browser.newTab, "Navigation log", KIT_TEAL);
     await browser.waitForPageText(browser.newTab, /onBeforeNavigate \/second\nonCommitted \/second\nonCompleted \/second/);

@@ -1556,13 +1556,13 @@ class Session {
       this.runCommand(command);
       return true;
     }
-    const extensions = this.extensions;
-    const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
-    if (extensions && !this.findOpen && !recordingShortcuts && extensions.handleShortcut(event)) return true;
     if (process.platform === "linux" && !sup && event.key.toLowerCase() === "c" && (ctrl ? shift && !alt : alt && !shift)) {
       handle?.copySelection();
       return true;
     }
+    const extensions = this.extensions;
+    const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
+    if (extensions && !this.findOpen && !recordingShortcuts && extensions.handleShortcut(event)) return true;
     return false;
   }
 
