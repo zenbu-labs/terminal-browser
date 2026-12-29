@@ -2,13 +2,15 @@ import { readPng } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 
 const SOLID_PX = 6;
 
-function near(a, b, slack = 6) {
-  return [1, 3, 5].every((at) => Math.abs(parseInt(a.slice(at, at + 2), 16) - parseInt(b.slice(at, at + 2), 16)) <= slack);
-}
+const SLACK = 6;
 
 export async function colorBox(term, color, { top = 0, bottom = Infinity, left = 0 } = {}) {
   const shot = readPng((await term.screenshot({ name: "find" })).path);
-  const matches = (x, y) => near(shot.hexAt(x, y), color);
+  const [red, green, blue] = [1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16));
+  const matches = (x, y) =>
+    Math.abs(shot.channelAt(x, y, 0) - red) <= SLACK &&
+    Math.abs(shot.channelAt(x, y, 1) - green) <= SLACK &&
+    Math.abs(shot.channelAt(x, y, 2) - blue) <= SLACK;
   let box = null;
   for (let y = top; y < Math.min(bottom, shot.height) - SOLID_PX; y += 2) {
     for (let x = left; x < shot.width - SOLID_PX; x += 2) {
