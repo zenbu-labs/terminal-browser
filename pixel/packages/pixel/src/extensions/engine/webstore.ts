@@ -18,11 +18,9 @@ export const WEBSTORE_ORIGIN = "https://chromewebstore.google.com";
 
 type Handler = (ref: TabRef, contents: WebContents, ...args: unknown[]) => unknown;
 
-// fixme: placeholder copy
 const USER_CANCELLED = "User cancelled install";
 const INVALID_ID = "Invalid id";
 const NO_BEGIN = "* does not match a previous call to beginInstallWithManifest3";
-// fixme: placeholder copy
 const GESTURE_REQUIRED = "This function must be called during a user gesture";
 const UNINSTALL_GESTURE = "chrome.management.uninstall requires a user gesture.";
 const ESCALATION_GESTURE = "Re-enabling an extension disabled due to permissions increase requires a user gesture.";
@@ -58,7 +56,6 @@ export class WebStore {
   private handle(method: string, run: Handler) {
     ipcMain.handle(`pixel-webstore:${method}`, (event, ...args) => {
       const ref = this.storeTab(event);
-      // fixme: placeholder copy
       if (!ref) throw new Error(`chrome.webstorePrivate is not available here`);
       return run(ref, event.sender, ...args);
     });
@@ -109,14 +106,12 @@ export class WebStore {
 
   private get(id: unknown) {
     const record = typeof id === "string" ? this.service.records.get(id) : null;
-    // fixme: placeholder copy
     if (!record) throw new Error(`Failed to find extension with id ${String(id)}.`);
     return this.info(record);
   }
 
   private async setEnabled(ref: TabRef, contents: WebContents, id: unknown, enabled: boolean) {
     const record = typeof id === "string" ? this.service.records.get(id) : null;
-    // fixme: placeholder copy
     if (!record) throw new Error(`Failed to find extension with id ${String(id)}.`);
     if (enabled && record.disabledReason === "permissions") {
       if (!hadRecentInput(contents)) throw new Error(ESCALATION_GESTURE);
@@ -128,7 +123,6 @@ export class WebStore {
 
   private async uninstall(ref: TabRef, contents: WebContents, id: unknown) {
     const record = typeof id === "string" ? this.service.records.get(id) : null;
-    // fixme: placeholder copy
     if (!record) throw new Error(`Failed to find extension with id ${String(id)}.`);
     if (!hadRecentInput(contents)) throw new Error(UNINSTALL_GESTURE);
     const accepted = await this.service.app.prompt({
@@ -139,7 +133,6 @@ export class WebStore {
       icon: iconOf(record),
       warnings: [],
     });
-    // fixme: placeholder copy
     if (!accepted) throw new Error(`Extension ${record.id} uninstall canceled by user.`);
     if (this.service.records.get(record.id)) await this.service.app.removeExtension(record.id);
   }

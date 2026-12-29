@@ -27,7 +27,6 @@ export function patternCovers(outer: MatchPattern, inner: MatchPattern): boolean
 function parseOrigins(origins: string[]): MatchPattern[] {
   return origins.map((origin) => {
     const parsed = parseMatchPattern(origin);
-    // fixme: placeholder copy
     if (!parsed) throw new Error(`Invalid value for origin pattern ${origin}: Invalid scheme.`);
     return parsed;
   });

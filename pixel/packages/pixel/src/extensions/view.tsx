@@ -56,7 +56,6 @@ export function ExtensionView(props: ExtensionViewProps) {
 
 function useZoom(): number {
   const registry = useContext(RootContext);
-  // fixme: placeholder copy
   if (!registry) throw new Error("<ExtensionView> has to be rendered by a root from pixel's createRoot()");
   return registry.pageZoom;
 }

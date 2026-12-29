@@ -38,7 +38,6 @@ export class Router {
   }
 
   handle(method: string, run: Handler, options: HandlerOptions = {}) {
-    // fixme: placeholder copy
     if (!API_METHODS.has(method)) throw new Error(`${method} is missing from the API spec`);
     this.handlers.set(method, { run, options });
   }
@@ -68,27 +67,22 @@ export class Router {
 
   private fromFrame(method: string, event: IpcMainInvokeEvent, args: unknown[]) {
     const caller = this.callerForFrame(event.sender, event.senderFrame);
-    // fixme: placeholder copy
     if (!caller) throw new Error(`${method} is only available to extensions`);
     return this.run(method, caller, args);
   }
 
   private fromWorker(method: string, event: IpcMainServiceWorkerInvokeEvent, args: unknown[]) {
-    // fixme: placeholder copy
     if (event.session !== this.session) throw new Error(`${method} is only available to extensions`);
     const caller = this.callerForWorker(event.serviceWorker);
-    // fixme: placeholder copy
     if (!caller) throw new Error(`${method} is only available to extensions`);
     return this.run(method, caller, args);
   }
 
   private async run(method: string, caller: Caller, args: unknown[]) {
     const handler = this.handlers.get(method);
-    // fixme: placeholder copy
     if (!handler) throw new Error(`chrome.${method} is not supported`);
     const { permission } = handler.options;
     if (permission && !caller.extension.hasApiPermission(permission)) {
-      // fixme: placeholder copy
       throw new Error(`'${permission}' permission is required to use chrome.${method}`);
     }
     try {

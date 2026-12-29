@@ -35,7 +35,6 @@ export function startExtensions(): Extensions {
       close(id) {
         const window = existing(id);
         if (window.closePopupWindow(id)) return;
-        // fixme: placeholder copy
         if (!openedByExtensions.has(id)) throw new Error("Extensions cannot close terminal-browser panes.");
         window.closeWindow();
       },
@@ -73,7 +72,6 @@ export function startExtensions(): Extensions {
 }
 
 function running() {
-  // fixme: placeholder copy
   if (!started) throw new Error("extensions have not started");
   return started;
 }
@@ -134,14 +132,12 @@ function windowFor(id: WindowId | null): SessionExtensions | null {
 
 function existing(id: WindowId | null): SessionExtensions {
   const window = windowFor(id);
-  // fixme: placeholder copy
   if (!window) throw new Error("No browser window is open.");
   return window;
 }
 
 function ownerOf(tabId: TabId): SessionExtensions {
   const window = [...windows.values()].find((entry) => entry.hasTab(tabId));
-  // fixme: placeholder copy
   if (!window) throw new Error("That tab is closed.");
   return window;
 }
@@ -166,7 +162,6 @@ async function openWindow(request: WindowRequest): Promise<WindowId> {
     return from.id;
   }
   const window = await joined;
-  // fixme: placeholder copy
   if (!window) throw new Error("The new window did not open.");
   return window.id;
 }

@@ -8,7 +8,6 @@ export interface ExtensionCommand {
 }
 
 function requireId(message: ExtensionCommand): string {
-  // fixme: placeholder copy
   if (!message.id || !browserExtensions().get(message.id)) throw new Error(`no extension with id ${message.id ?? ""}`);
   return message.id;
 }
@@ -26,7 +25,6 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
       return null;
     }
     case "load": {
-      // fixme: placeholder copy
       if (!message.dir) throw new Error("load needs a directory");
       return extensions.loadUnpacked(message.dir);
     }
@@ -51,7 +49,6 @@ export async function extensionCommand(message: ExtensionCommand): Promise<unkno
     case "update":
       return extensions.update(message.id);
     default:
-      // fixme: placeholder copy
       throw new Error(`unknown extensions action ${message.action}`);
   }
 }

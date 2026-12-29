@@ -54,7 +54,6 @@ function chromeCookie(cookie: Cookie): chrome.cookies.Cookie {
 }
 
 function checkStore(storeId: string | undefined) {
-  // fixme: placeholder copy
   if (storeId !== undefined && storeId !== STORE_ID) throw new Error(`Invalid cookie store id: "${storeId}".`);
 }
 
@@ -62,13 +61,11 @@ function parseUrl(raw: unknown): URL {
   try {
     return new URL(String(raw));
   } catch {
-    // fixme: placeholder copy
     throw new Error(`Invalid url: "${raw}".`);
   }
 }
 
 function checkHost(extension: LoadedExtension, url: URL) {
-  // fixme: placeholder copy
   if (!extension.hasHostAccess(url.href)) throw new Error(`No host permissions for cookies at url: "${url.href}".`);
 }
 
@@ -143,7 +140,6 @@ export function installCookies(service: ExtensionService) {
       try {
         await cookies.set(set);
       } catch {
-        // fixme: placeholder copy
         throw new Error(`Failed to parse or set cookie named "${name}".`);
       }
       const found = await cookies.get({ url: url.href, name });

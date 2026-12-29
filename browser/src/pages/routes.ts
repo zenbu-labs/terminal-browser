@@ -5,11 +5,9 @@ import { pageHtml } from "./shell";
 import { renderStartPage } from "./start";
 
 const CLIENT_PAGES = {
-  // fixme: placeholder copy
   extensions: "Extensions",
 } as const;
 
-// fixme: placeholder copy
 const NOT_FOUND = "Not found";
 
 export function routeInternalPage(url: URL, context: PageContext): Response | Promise<Response> {
@@ -22,7 +20,6 @@ export function routeInternalPage(url: URL, context: PageContext): Response | Pr
   return pageHtml({
     title: NOT_FOUND,
     theme: context.theme,
-    // fixme: placeholder copy
     body: `<main><header><h1>${escape(url.href)}</h1></header><p class="muted">This page doesn't exist.</p></main>`,
   });
 }

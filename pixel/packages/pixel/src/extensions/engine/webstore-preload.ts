@@ -40,7 +40,6 @@ if (location.origin === WEBSTORE_ORIGIN && window.top === window) {
   rebrandStoreUi();
 }
 
-// fixme: placeholder copy
 const BRAND = "__PIXEL_STORE_NAME__";
 const STORE_UI = 'button, [role="button"], [role="menuitem"], [role="alert"], [role="status"], [role="dialog"], [aria-live]';
 const CHROME_WORD = /\b(?:Google\s)?Chrome\b(?!\sWeb\sStore)/g;

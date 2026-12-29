@@ -9,7 +9,6 @@ import type { Theme } from "./theme";
 import type { ExtensionActions, ExtensionsView } from "./extension-types";
 import type { ChromeLayout } from "./types";
 
-// fixme: placeholder copy
 const MANAGE_LABEL = "Manage extensions";
 
 export function ExtensionsMenu({

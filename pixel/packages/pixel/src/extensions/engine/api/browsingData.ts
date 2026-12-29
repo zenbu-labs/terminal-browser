@@ -57,7 +57,6 @@ const SETTINGS_TYPES: DataType[] = [
 function canonicalOrigins(origins: string[]): string[] {
   return origins.map((origin) => {
     const canonical = canonicalOrigin(origin);
-    // fixme: placeholder copy
     if (canonical === null) throw new Error(`'${origin}' is not a valid origin.`);
     return canonical;
   });
@@ -70,21 +69,17 @@ export function installBrowsingData(service: ExtensionService) {
   const remove = async (raw: unknown, dataToRemove: chrome.browsingData.DataTypeSet) => {
     const removal = (raw ?? {}) as RemovalOptions;
     const types = (Object.keys(dataToRemove) as DataType[]).filter((type) => dataToRemove[type]);
-    // fixme: placeholder copy
     if (types.includes("passwords")) throw new Error("Requested data type is deprecated.");
-    // fixme: placeholder copy
     if (removal.origins && removal.excludeOrigins) throw new Error("Origins and excludeOrigins can't be used together.");
     const requested = removal.origins && canonicalOrigins(removal.origins);
     const excluded = removal.excludeOrigins && canonicalOrigins(removal.excludeOrigins);
     const filtered = removal.origins ?? removal.excludeOrigins;
     if (filtered && types.some((type) => !ORIGIN_FILTERABLE.has(type))) {
-      // fixme: placeholder copy
       throw new Error("At least one data type doesn't support filtering by origin.");
     }
     const since = removal.since ?? 0;
     const dataTypes = [...new Set(types.map((type) => ELECTRON_TYPES[type]).filter((type) => type !== undefined))];
     if (since > 0 && dataTypes.length > 0) {
-      // fixme: placeholder copy
       throw new Error("Removing site data from a time range isn't supported; use since: 0.");
     }
     if (types.includes("history")) await service.app.clearHistory(since);

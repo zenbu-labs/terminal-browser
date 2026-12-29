@@ -82,7 +82,6 @@ function launch() {
   };
   function startExtensions(controller: ExtensionController) {
     if (extensions === controller) return;
-    // fixme: placeholder copy
     if (extensions) throw new Error("Pages in one app have to share their createExtensions() object.");
     extensions = controller;
     void link.request(0, { type: "startExtensions", records: controller.records.list(), options: controller.engineOptions }).catch((error) => {

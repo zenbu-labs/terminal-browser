@@ -250,7 +250,6 @@ export function installWebNavigation(service: ExtensionService) {
     "webNavigation.getFrame",
     (_caller, value) => {
       const { tabId, frameId } = (value ?? {}) as { tabId?: number; frameId?: number };
-      // fixme: placeholder copy
       if (tabId === undefined || frameId === undefined) throw new Error("Both tabId and frameId must be specified.");
       const navigation = tabNavigation(tabId);
       const frame = navigation ? frameForId(navigation.contents, frameId) : null;

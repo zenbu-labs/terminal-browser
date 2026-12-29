@@ -74,12 +74,10 @@ export interface PanelStore {
 }
 
 function unsupported(what: string): Error {
-  // fixme: placeholder copy
   return new Error(`This app does not support ${what}.`);
 }
 
 function missing(id: string): Error {
-  // fixme: placeholder copy
   return new Error(`No extension with id ${id}`);
 }
 
@@ -323,7 +321,6 @@ export class ExtensionController implements Extensions, AppCalls {
 
   setShortcut(id: string, command: string, shortcut: string) {
     const record = this.require(id);
-    // fixme: placeholder copy
     if (shortcut && !parseChromeShortcut(shortcut)) throw new Error("Invalid shortcut");
     this.records.update(id, { shortcuts: { ...record.shortcuts, [command]: shortcut } });
     this.recordsChanged();
@@ -476,19 +473,16 @@ export class ExtensionController implements Extensions, AppCalls {
   }
 
   private get tabs() {
-    // fixme: placeholder copy
     if (!this.options.tabs) throw unsupported("opening or changing tabs from extensions");
     return this.options.tabs;
   }
 
   private get windows() {
-    // fixme: placeholder copy
     if (!this.options.windows) throw unsupported("opening or changing windows from extensions");
     return this.options.windows;
   }
 
   private get ui() {
-    // fixme: placeholder copy
     if (!this.options.ui) throw unsupported("extension popups and side panels");
     return this.options.ui;
   }
@@ -530,7 +524,6 @@ export class ExtensionController implements Extensions, AppCalls {
   }
 
   async search(request: Parameters<AppCalls["search"]>[0]) {
-    // fixme: placeholder copy
     if (!this.options.search) throw unsupported("searching from extensions");
     this.options.search(request);
   }
@@ -573,14 +566,12 @@ export const NEW_TAB_URL = "chrome://newtab/";
 let created: ExtensionController | null = null;
 
 export function createExtensions(options: ExtensionsOptions): Extensions {
-  // fixme: placeholder copy
   if (browserHost && created) throw new Error("createExtensions() can only be called once in an app");
   created = new ExtensionController(options);
   return created;
 }
 
 export function controllerOf(extensions: Extensions): ExtensionController {
-  // fixme: placeholder copy
   if (!(extensions instanceof ExtensionController)) throw new Error("extensions has to come from createExtensions()");
   return extensions;
 }

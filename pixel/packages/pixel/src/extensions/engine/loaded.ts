@@ -9,11 +9,9 @@ const USER_GESTURE_MS = 5_000;
 const PAGE_SCHEMES = new Set(["http:", "https:", "file:", "ftp:", "ws:", "wss:", "chrome:", "chrome-extension:", "filesystem:", "data:", "uuid-in-package:"]);
 const WEBSTORE_HOSTS = ["chrome.google.com", "chromewebstore.google.com"];
 
-// fixme: placeholder copy
 export const CANNOT_ACCESS_PAGE = "Cannot access contents of the page. Extension manifest must request permission to access the respective host.";
 
 function cannotAccess(url: string, hasTabs: boolean): string {
-  // fixme: placeholder copy
   return hasTabs ? `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.` : CANNOT_ACCESS_PAGE;
 }
 
@@ -27,12 +25,9 @@ export function restrictedUrlError(url: string, extensionId: string, hasTabs: bo
   }
   if (!PAGE_SCHEMES.has(parsed.protocol)) return cannotAccess(url, hasTabs);
   if (WEBSTORE_HOSTS.some((host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`))) {
-    // fixme: placeholder copy
     return "The extensions gallery cannot be scripted.";
   }
-  // fixme: placeholder copy
   if (parsed.protocol === "chrome:") return "Cannot access a chrome:// URL";
-  // fixme: placeholder copy
   if (parsed.protocol === "chrome-extension:" && parsed.host !== extensionId) return "Cannot access a chrome-extension:// URL of different extension";
   return null;
 }

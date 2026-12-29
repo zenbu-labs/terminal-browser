@@ -8,25 +8,17 @@ import { SilentSpeech, speechPlatform, useSpeechPlatform } from "../speech";
 import { TtsController, isEventType, isLanguageTag, sortedEventTypes } from "../tts";
 import type { SpeechEngines, TtsEventType, UtteranceListener, VoiceData } from "../tts";
 
-// fixme: placeholder copy
 const UTTERANCE_TOO_LONG = "Utterance length is too long.";
-// fixme: placeholder copy
 const INVALID_LANG = "Invalid lang.";
-// fixme: placeholder copy
 const INVALID_RATE = "Invalid rate.";
-// fixme: placeholder copy
 const INVALID_PITCH = "Invalid pitch.";
-// fixme: placeholder copy
 const INVALID_VOLUME = "Invalid volume.";
-// fixme: placeholder copy
 const EXTENSION_ID_MISMATCH = "Extension id mismatch.";
-// fixme: placeholder copy
 const UNDECLARED_EVENT_TYPE = "Cannot send an event type that is not declared in the extension manifest.";
 
 const MAX_UTTERANCE_BYTES = 32768;
 
 function invalidArguments(): Error {
-  // fixme: placeholder copy
   return new Error("Invalid arguments.");
 }
 

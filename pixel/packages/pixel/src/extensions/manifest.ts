@@ -238,7 +238,6 @@ export function optionalPermissions(manifest: Manifest): RequestedPermissions {
   return { api: raw.filter((p) => availableApi(manifest, p)), hosts };
 }
 
-// fixme: placeholder copy
 const API_WARNINGS: Record<string, string> = {
   bookmarks: "Read and change your bookmarks",
   clipboardRead: "Read data you copy and paste",
@@ -356,7 +355,6 @@ function hostWarning(requested: RequestedPermissions): string | null {
   const labels = distinctHosts(effectivePatterns(requested), true, true).map((host) =>
     host.startsWith("*.") ? `all ${host.slice(2)} sites` : host,
   );
-  // fixme: placeholder copy
   if (labels.length === 1) return `Read and change your data on ${labels[0]}`;
   if (labels.length === 2) return `Read and change your data on ${labels[0]} and ${labels[1]}`;
   if (labels.length === 3) return `Read and change your data on ${labels[0]}, ${labels[1]}, and ${labels[2]}`;
@@ -367,7 +365,6 @@ function hostWarning(requested: RequestedPermissions): string | null {
 export function permissionWarnings(requested: RequestedPermissions): string[] {
   const warnings: string[] = [];
   const allHosts = warnsAllHosts(requested);
-  // fixme: placeholder copy
   const hosts = allHosts ? "Read and change all your data on all websites" : hostWarning(requested);
   if (hosts) warnings.push(hosts);
   for (const permission of requested.api) {

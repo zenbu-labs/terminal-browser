@@ -41,7 +41,6 @@ export interface InstallerHost {
   changed(): void;
 }
 
-// fixme: placeholder copy
 const ALREADY_INSTALLED = "This item is already installed";
 const USER_CANCELLED = "User cancelled install";
 const NO_BEGIN = "* does not match a previous call to beginInstallWithManifest3";
@@ -106,12 +105,10 @@ export class Installer {
   }
 
   private refuseInstalled(id: string) {
-    // fixme: placeholder copy
     if (this.host.records.get(id)) throw new ExtensionError("already_installed", `${id} is already installed`);
   }
 
   private async guard<T>(id: string, run: () => Promise<T>): Promise<T> {
-    // fixme: placeholder copy
     if (this.installing.has(id)) throw new ExtensionError("in_progress", `${id} is already being installed`);
     this.installing.add(id);
     try {

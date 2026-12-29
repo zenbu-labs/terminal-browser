@@ -299,7 +299,6 @@ export class SidePanelStore {
   }
 
   openForWindow(window: ExtensionWindow, extension: LoadedExtension) {
-    // fixme: placeholder copy
     if (!this.hasGlobalPanel(extension)) throw new Error(`No active side panel for windowId: ${window.id}`);
     const state = this.stateOf(window);
     const activeTab = this.activeTabId(window);
@@ -313,7 +312,6 @@ export class SidePanelStore {
   }
 
   openForTab(window: ExtensionWindow, extension: LoadedExtension, tabId: number) {
-    // fixme: placeholder copy
     if (!this.hasPanelForTab(extension, tabId)) throw new Error(`No active side panel for tabId: ${tabId}`);
     const state = this.stateOf(window);
     const activeTab = this.activeTabId(window);
@@ -337,7 +335,6 @@ export class SidePanelStore {
   }
 
   closeForWindow(window: ExtensionWindow, extension: LoadedExtension) {
-    // fixme: placeholder copy
     if (!this.hasGlobalPanel(extension)) throw new Error(`No active side panel for windowId: ${window.id}`);
     const state = this.stateOf(window);
     const activeTab = this.activeTabId(window);
@@ -351,7 +348,6 @@ export class SidePanelStore {
 
   closeForTab(window: ExtensionWindow, extension: LoadedExtension, tabId: number) {
     const state = this.stateOf(window);
-    // fixme: placeholder copy
     if (!this.hasTabPanel(extension, tabId)) throw new Error(`No active tab-specific side panel for tabId: ${tabId}`);
     if (state.tabActive.get(tabId) !== extension.id && state.showing?.key !== instanceKey(extension.id, tabId)) return;
     if (tabId === this.activeTabId(window)) {

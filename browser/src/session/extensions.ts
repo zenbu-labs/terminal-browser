@@ -24,7 +24,6 @@ export const EXTENSIONS_PAGE = "terminal-browser://extensions";
 
 export const PROMPT_ARMING_MS = 500;
 
-// fixme: placeholder copy
 const ACTION_MENU = {
   pin: "Pin",
   unpin: "Unpin",
@@ -37,7 +36,6 @@ const ACTION_MENU = {
   importAll: "Import extensions…",
 };
 
-// fixme: placeholder copy
 const NEEDS_APPROVAL = "Needs approval";
 
 const ACTION_ITEM = "action:";
@@ -284,12 +282,10 @@ export class SessionExtensions {
   }
 
   private requireTerminal(what: string) {
-    // fixme: placeholder copy
     if (!this.hooks.attached()) throw new Error(`${what} need a terminal attached to this browser.`);
   }
 
   openPopup(popup: ExtensionPage) {
-    // fixme: placeholder copy
     this.requireTerminal("Popups");
     this.menuOpen = false;
     this.popup = popup;
@@ -309,7 +305,6 @@ export class SessionExtensions {
   }
 
   openPopupWindow({ url, width, height, focused, extensionId, extensionName, showsAddress }: WindowRequest): WindowId {
-    // fixme: placeholder copy
     this.requireTerminal("Popup windows");
     const id = `${this.id}:popup:${this.seq++}`;
     this.popupWindows = [
@@ -352,7 +347,6 @@ export class SessionExtensions {
   }
 
   openSidePanel(panel: ExtensionPage) {
-    // fixme: placeholder copy
     this.requireTerminal("Side panels");
     this.menuOpen = false;
     this.popup = null;

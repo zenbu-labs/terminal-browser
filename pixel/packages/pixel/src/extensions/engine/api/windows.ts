@@ -10,7 +10,6 @@ interface GetInfo {
 }
 
 function noWindow(id: unknown): Error {
-  // fixme: placeholder copy
   return new Error(`No window with id: ${id}.`);
 }
 
@@ -39,14 +38,12 @@ export function installWindows(service: ExtensionService) {
 
   router.handle("windows.getCurrent", (caller, getInfo) => {
     const window = service.currentWindow(caller);
-    // fixme: placeholder copy
     if (!window) throw new Error("No current window.");
     return describe(caller, window, getInfo);
   });
 
   router.handle("windows.getLastFocused", (caller, getInfo) => {
     const window = service.lastFocusedWindow();
-    // fixme: placeholder copy
     if (!window) throw new Error("No last-focused window.");
     return describe(caller, window, getInfo);
   });
@@ -62,7 +59,6 @@ export function installWindows(service: ExtensionService) {
   router.handle("windows.create", async (caller, createData) => {
     const { extension } = caller;
     const data = (createData ?? {}) as chrome.windows.CreateData;
-    // fixme: placeholder copy
     if (data.tabId !== undefined) throw new Error("Moving tabs between windows is not supported.");
     const requested = Array.isArray(data.url) ? data.url : data.url ? [data.url] : [];
     const urls = await Promise.all(requested.map((url) => extensionNavigableUrl(service, extension, url)));

@@ -158,7 +158,6 @@ export const SETTINGS = {
   }),
   "toolbar.extensions": setting({
     group: "appearance",
-    // fixme: placeholder copy
     label: "Show extensions in toolbar",
     schema: z.enum(["on", "off"]),
     default: "off",

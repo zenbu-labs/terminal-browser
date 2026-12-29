@@ -283,7 +283,6 @@ function watchVisits() {
   });
 }
 
-// fixme: placeholder copy
 const EXTENSIONS_LABEL = "Extensions";
 const DEFAULT_SIDE_PANEL_WIDTH = 360;
 

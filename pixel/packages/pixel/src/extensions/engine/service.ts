@@ -45,7 +45,6 @@ const FIRST_LOAD_LIMIT_MS = 10_000;
 
 export function preloadPath(name: string): string {
   const file = [path.join(__dirname, "..", "..", name), path.join(__dirname, name)].find((candidate) => fs.existsSync(candidate));
-  // fixme: placeholder copy
   if (!file) throw new Error(`${name} is missing from pixel's build`);
   return file;
 }
@@ -231,7 +230,6 @@ export class ExtensionService {
       electronExtension = await this.session.extensions.loadExtension(record.path, { allowFileAccess: record.allowFileAccess });
       if (electronExtension.id !== record.id) {
         this.session.extensions.removeExtension(electronExtension.id);
-        // fixme: placeholder copy
         throw new Error(`The extension's id changed from ${record.id} to ${electronExtension.id}`);
       }
     } catch (error) {
@@ -593,7 +591,6 @@ export class ExtensionService {
     if (request.opener && !this.tab(id)) this.openers.set(id, request.opener.id);
     await this.until(() => this.tab(id)?.tab.announced === true, OPEN_TIMEOUT_MS);
     const ref = this.tab(id);
-    // fixme: placeholder copy
     if (!ref) throw new Error("The new tab did not open.");
     return ref;
   }
@@ -629,7 +626,6 @@ export class ExtensionService {
     const opened = (tab: Tab) => tab.announced && !tabsBefore.has(tab);
     await this.until(() => this.windows.get(key)?.all().some(opened) ?? false, windowsBefore.has(key) ? CHANGE_TIMEOUT_MS : OPEN_TIMEOUT_MS);
     const window = this.windows.get(key);
-    // fixme: placeholder copy
     if (!window) throw new Error("The new window did not open.");
     return window;
   }

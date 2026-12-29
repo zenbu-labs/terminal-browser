@@ -27,7 +27,6 @@ export function clampName(name: string, limit = NAME_LIMIT): string {
   return characters.length > max ? `${characters.slice(0, max - 1).join("").trimEnd()}…` : name;
 }
 
-// fixme: placeholder copy
 function copy(kind: Prompt["kind"], name: string): { title: string; confirm: string; danger: boolean } {
   switch (kind) {
     case "install":
@@ -41,7 +40,6 @@ function copy(kind: Prompt["kind"], name: string): { title: string; confirm: str
   }
 }
 
-// fixme: placeholder copy
 const CANCEL = "Cancel";
 
 export function ExtensionPrompt({

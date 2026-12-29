@@ -72,11 +72,9 @@ export async function extensionNavigableUrl(
   { allowOtherExtensionPages = false } = {},
 ): Promise<string> {
   if (extension.manifest.manifest_version >= 3 && /^\s*javascript:/i.test(raw)) {
-    // fixme: placeholder copy
     throw new Error("JavaScript URLs are not allowed in API based extension navigations. Use chrome.scripting.executeScript instead.");
   }
   const requested = canonicalUrl(raw, extension.baseUrl);
-  // fixme: placeholder copy
   if (!requested) throw new Error(`Invalid url: "${raw}".`);
   if (requested.origin === "chrome://newtab" && service.newTabPage()) return NEW_TAB_URL;
   const allowed = await service.app.openUrl(requested.href);
@@ -85,7 +83,6 @@ export async function extensionNavigableUrl(
     !parsed ||
     BLOCKED_SCHEMES.includes(`${parsed.scheme}:`) ||
     (!allowOtherExtensionPages && otherExtensionPage(service, extension, parsed.href));
-  // fixme: placeholder copy
   if (refused) throw new Error(`Cannot navigate to ${raw}.`);
   return parsed.href;
 }
@@ -94,10 +91,8 @@ export function installTabs(service: ExtensionService) {
   const { router } = service;
 
   const find = (tabId: unknown): TabRef => {
-    // fixme: placeholder copy
     if (typeof tabId !== "number") throw new Error("Tab id must be an integer.");
     const ref = service.tabRef(tabId);
-    // fixme: placeholder copy
     if (!ref) throw new Error(`No tab with id: ${tabId}.`);
     return ref;
   };
@@ -105,7 +100,6 @@ export function installTabs(service: ExtensionService) {
   const activeTabOf = (caller: Caller): TabRef => {
     const window = service.currentWindow(caller);
     const tab = window?.active;
-    // fixme: placeholder copy
     if (!window || !tab ) throw new Error("No current tab.");
     return { window, tab };
   };
@@ -117,7 +111,6 @@ export function installTabs(service: ExtensionService) {
     const current = service.currentWindow(caller);
     const lastFocused = service.lastFocusedWindow();
     const urls = queryInfo.url === undefined ? null : new PatternSet(Array.isArray(queryInfo.url) ? queryInfo.url : [queryInfo.url]);
-    // fixme: placeholder copy
     if (urls && urls.size === 0) throw new Error(`Invalid url pattern '${queryInfo.url}'`);
     const windowId = queryInfo.windowId === WINDOW_ID_CURRENT ? current?.id : queryInfo.windowId;
     const results: chrome.tabs.Tab[] = [];
@@ -160,7 +153,6 @@ export function installTabs(service: ExtensionService) {
   router.handle("tabs.create", async (caller, properties) => {
     const props = (properties ?? {}) as chrome.tabs.CreateProperties;
     const window = service.resolveWindowId(caller, props.windowId);
-    // fixme: placeholder copy
     if (!window) throw new Error(`No window with id: ${props.windowId}.`);
     const { extension } = caller;
     const url = props.url ? await extensionNavigableUrl(service, extension, props.url, { allowOtherExtensionPages: true }) : null;
@@ -195,7 +187,6 @@ export function installTabs(service: ExtensionService) {
     if (props.muted !== undefined) ref.tab.host.setAudioMuted(props.muted);
     if (props.openerTabId !== undefined) {
       const opener = service.tabRef(props.openerTabId);
-      // fixme: placeholder copy
       if (!opener || opener.window !== ref.window) throw new Error(`No tab with id: ${props.openerTabId}.`);
       ref.tab.openerId = opener.tab.id;
     }
@@ -218,7 +209,6 @@ export function installTabs(service: ExtensionService) {
   router.handle("tabs.goBack", (caller, tabId) => {
     const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
     const history = service.contentsOf(ref.tab)?.navigationHistory;
-    // fixme: placeholder copy
     if (!history?.canGoBack()) throw new Error("Cannot find a next page in history.");
     history.goBack();
   });
@@ -226,7 +216,6 @@ export function installTabs(service: ExtensionService) {
   router.handle("tabs.goForward", (caller, tabId) => {
     const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
     const history = service.contentsOf(ref.tab)?.navigationHistory;
-    // fixme: placeholder copy
     if (!history?.canGoForward()) throw new Error("Cannot find a next page in history.");
     history.goForward();
   });
@@ -238,7 +227,6 @@ export function installTabs(service: ExtensionService) {
     for (const [offset, id] of ids.entries()) {
       const ref = find(id);
       if (props.windowId !== undefined && props.windowId !== ref.window.id) {
-        // fixme: placeholder copy
         throw new Error("Moving tabs between windows is not supported.");
       }
       await service.moveTab(ref, props.index === -1 ? -1 : props.index + offset);
@@ -253,7 +241,6 @@ export function installTabs(service: ExtensionService) {
       return window.active !== tab && !extras?.discarded;
     });
     const oldest = candidates.sort((a, b) => a.tab.lastAccessed - b.tab.lastAccessed)[0];
-    // fixme: placeholder copy
     if (!oldest) throw new Error("Cannot find a tab to discard.");
     return oldest;
   };
@@ -273,7 +260,6 @@ export function installTabs(service: ExtensionService) {
   });
 
   router.handle("tabs.group", () => {
-    // fixme: placeholder copy
     throw new Error("Tab groups are not supported.");
   });
   router.handle("tabs.ungroup", () => undefined);
@@ -281,11 +267,9 @@ export function installTabs(service: ExtensionService) {
   router.handle("tabs.highlight", async (caller, highlightInfo) => {
     const { windowId, tabs } = highlightInfo as { windowId?: number; tabs: number | number[] };
     const window = service.resolveWindowId(caller, windowId);
-    // fixme: placeholder copy
     if (!window) throw new Error(`No window with id: ${windowId}.`);
     const index = Array.isArray(tabs) ? tabs[0] : tabs;
     const tab = window.all()[index];
-    // fixme: placeholder copy
     if (!tab) throw new Error(`No tab at index: ${index}.`);
     await service.activateTab({ window, tab });
     return service.windowInfo(window, true, caller.extension);
@@ -295,12 +279,9 @@ export function installTabs(service: ExtensionService) {
     const [windowId, options] = typeof first === "number" || first === null ? [first, second] : [undefined, first];
     const window = service.resolveWindowId(caller, windowId ?? undefined);
     const tab = window?.active;
-    // fixme: placeholder copy
     if (!window || !tab ) throw new Error("No active tab.");
-    // fixme: placeholder copy
     if (!caller.extension.hasAllUrls) throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
     const contents = service.contentsOf(tab);
-    // fixme: placeholder copy
     if (!contents) throw new Error("No active tab.");
     const image = await contents.capturePage();
     const { format, quality } = (options ?? {}) as { format?: "jpeg" | "png"; quality?: number };
@@ -332,7 +313,6 @@ export function installTabs(service: ExtensionService) {
     const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
     const contents = service.contentsOf(ref.tab);
     if (!contents) return "und";
-    // fixme: placeholder copy
     if (!isTranslatableUrl(contents.getURL())) throw new Error("Language detection is not supported for this page.");
     const lang = await contents.mainFrame
       .executeJavaScript("document.documentElement.lang || ''", false)

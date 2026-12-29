@@ -13,7 +13,6 @@ export interface ImportResult {
 
 const BACKGROUND_TABS_MS = 15_000;
 
-// fixme: placeholder copy
 function importFailure(error: unknown): string {
   if (error instanceof ExtensionError && error.code === "already_installed") return "Already installed";
   if (error instanceof CrxError) {
@@ -34,15 +33,12 @@ export class Importer {
   }
 
   async install(browser: string, profile: string, id: string): Promise<ImportResult> {
-    // fixme: placeholder copy
     if (!isExtensionId(id)) throw new Error(`${id} is not an extension id`);
     const source = findImportSource(browser, profile, id);
-    // fixme: placeholder copy
     if (!source || source.item.status !== "ready") throw new Error("Not in this profile");
     try {
       this.importedAt.set(id, Date.now());
       const installed = await this.extensions.install(id, { acceptedPermissions: source.accepted, enabled: source.item.enabled });
-      // fixme: placeholder copy
       if (!installed) throw new Error("The install was cancelled");
       return { ...installed, needsApproval: !installed.enabled && source.item.enabled };
     } catch (error) {

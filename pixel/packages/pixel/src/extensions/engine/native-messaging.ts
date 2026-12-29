@@ -10,7 +10,6 @@ import type { ServiceWorkerMain } from "electron";
 import type { Caller } from "./router";
 import type { ExtensionService } from "./service";
 
-// fixme: placeholder copy
 export const NATIVE_ERRORS = {
   invalidName: "Invalid native messaging host name specified.",
   notFound: "Specified native messaging host not found.",
@@ -199,7 +198,6 @@ export class NativeMessaging {
 
   private host(name: unknown, extensionId: string): HostManifest {
     const options = this.service.options.nativeMessaging;
-    // fixme: placeholder copy
     if (!options) throw new Error("This app does not support native messaging.");
     return findNativeHost(String(name), extensionId, options.directories);
   }

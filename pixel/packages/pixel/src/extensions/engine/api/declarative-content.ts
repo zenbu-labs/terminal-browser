@@ -67,18 +67,14 @@ function rulesFile(extensionId: string): string {
 
 function checkRule(raw: unknown): Omit<ContentRule, "id" | "priority"> & { id?: unknown; priority?: unknown } {
   const rule = (raw ?? {}) as Record<string, unknown>;
-  // fixme: placeholder copy
   if (!Array.isArray(rule.conditions) || !Array.isArray(rule.actions)) throw new Error("Invalid rule.");
   for (const condition of rule.conditions as Condition[]) {
-    // fixme: placeholder copy
     if (condition?.instanceType !== MATCHER) throw new Error(`A condition has an invalid instanceType: ${condition?.instanceType}`);
     if (condition.isBookmarked !== undefined) {
-      // fixme: placeholder copy
       throw new Error("Property 'isBookmarked' requires 'bookmarks' permission.");
     }
   }
   for (const action of rule.actions as Action[]) {
-    // fixme: placeholder copy
     if (!ACTIONS.has(action?.instanceType)) throw new Error(`An action has an invalid instanceType: ${action?.instanceType}`);
   }
   return rule as unknown as ContentRule;
@@ -121,14 +117,12 @@ export class DeclarativeContentStore {
   }
 
   add(extension: LoadedExtension, raw: unknown): ContentRule[] {
-    // fixme: placeholder copy
     if (!Array.isArray(raw)) throw new Error("Invalid rule.");
     const existing = this.load(extension.id);
     const added: ContentRule[] = [];
     for (const entry of raw) {
       const rule = checkRule(entry);
       const id = typeof rule.id === "string" && rule.id ? rule.id : `_${this.nextRuleId++}_`;
-      // fixme: placeholder copy
       if ([...existing, ...added].some((other) => other.id === id)) throw new Error(`Duplicate rule ID: ${id}`);
       added.push({
         id,
@@ -164,7 +158,6 @@ export class DeclarativeContentStore {
       const picked = pickIcon(iconPath, ICON_PX);
       icon = picked ? resolveExtensionPath(extension.path, picked.replace(extension.baseUrl, "")) : null;
     }
-    // fixme: placeholder copy
     if (!icon) throw new Error("Icon invalid.");
     return { instanceType: SET_ICON, path: icon };
   }

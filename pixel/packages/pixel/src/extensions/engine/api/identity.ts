@@ -9,14 +9,10 @@ const permission = "identity";
 const NON_INTERACTIVE_MAX_MS = 60_000;
 const ABORTED = -3;
 
-// fixme: placeholder copy
 const USER_REJECTED = "The user did not approve access.";
-// fixme: placeholder copy
 const INTERACTION_REQUIRED =
   "User interaction required. Try setting `abortOnLoadForNonInteractive` and `timeoutMsForNonInteractive` if multiple navigations are required, or if code is used for redirects in the authorization page after it's loaded.";
-// fixme: placeholder copy
 const PAGE_LOAD_FAILURE = "Authorization page could not be loaded.";
-// fixme: placeholder copy
 const PAGE_LOAD_TIMED_OUT = "Authorization page load timed out.";
 
 interface WebAuthFlowDetails {
@@ -58,16 +54,13 @@ export function installIdentity(service: ExtensionService) {
 
   const interactiveFlow = async (caller: Caller, url: string) => {
     const extension = caller.extension;
-    // fixme: placeholder copy
     if (interactiveFlows.has(extension.id)) throw new Error("Only one web auth flow is allowed at a time.");
     const window = service.currentWindow(caller);
-    // fixme: placeholder copy
     if (!window) throw new Error("Couldn't create a browser window to display an authorization page.");
     interactiveFlows.add(extension.id);
     try {
       const popup = await service.openWindow({ type: "popup", url: "about:blank", focused: true, opener: window, extension, showsAddress: true });
       const contents = popup.active?.contents;
-      // fixme: placeholder copy
       if (!contents) throw new Error("Couldn't create a browser window to display an authorization page.");
       return await new Promise<string>((resolve, reject) => {
         let done = false;
@@ -122,11 +115,9 @@ export function installIdentity(service: ExtensionService) {
       try {
         url = new URL(String(details.url));
       } catch {
-        // fixme: placeholder copy
         throw new Error("The auth url has an invalid scheme. Only http:// and https:// schemes are allowed.");
       }
       if (url.protocol !== "http:" && url.protocol !== "https:") {
-        // fixme: placeholder copy
         throw new Error("The auth url has an invalid scheme. Only http:// and https:// schemes are allowed.");
       }
       if (details.interactive) return interactiveFlow(caller, url.href);
@@ -139,12 +130,9 @@ export function installIdentity(service: ExtensionService) {
     "identity.getAuthToken",
     (caller, value) => {
       const oauth2 = (caller.extension.manifest as { oauth2?: { client_id?: string; scopes?: string[] } }).oauth2;
-      // fixme: placeholder copy
       if (!oauth2?.client_id) throw new Error("Invalid OAuth2 Client ID.");
       const scopes = (value as { scopes?: string[] } | undefined)?.scopes ?? oauth2.scopes ?? [];
-      // fixme: placeholder copy
       if (scopes.length === 0) throw new Error("Invalid OAuth2 scopes.");
-      // fixme: placeholder copy
       throw new Error("The user is not signed in.");
     },
     { permission },

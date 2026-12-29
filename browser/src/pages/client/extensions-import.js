@@ -1,6 +1,5 @@
 import { api, backLink, h, icon as glyph, mount } from "./dom.js";
 
-// fixme: placeholder copy
 const COPY = {
   back: "Extensions",
   title: "Import extensions",

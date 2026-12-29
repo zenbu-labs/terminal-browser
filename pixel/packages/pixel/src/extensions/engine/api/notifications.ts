@@ -58,25 +58,19 @@ export function installNotifications(service: ExtensionService) {
       });
       if (bytes) image = nativeImage.createFromBuffer(bytes);
     }
-    // fixme: placeholder copy
     if (!image || image.isEmpty()) throw new Error("Unable to download all specified images.");
     return image;
   };
 
   const validate = (options: NotificationOptions) => {
-    // fixme: placeholder copy
     if (options.priority !== undefined && options.priority < 0) throw new Error("Low-priority notifications are deprecated on this platform.");
     if (options.progress !== undefined && options.type !== "progress") {
-      // fixme: placeholder copy
       throw new Error("The progress value should not be specified for non-progress notification");
     }
     if (options.progress !== undefined && (options.progress < 0 || options.progress > 100)) {
-      // fixme: placeholder copy
       throw new Error("The progress value should range from 0 to 100");
     }
-    // fixme: placeholder copy
     if (options.items !== undefined && options.type !== "list") throw new Error("List items provided for notification type != list");
-    // fixme: placeholder copy
     if (options.imageUrl !== undefined && options.type !== "image") throw new Error("Image resource provided for notification type != image");
   };
 
@@ -159,12 +153,10 @@ export function installNotifications(service: ExtensionService) {
     async (caller, ...args) => {
       const { id: requested, options } = split(args);
       if (!options.type || options.title === undefined) {
-        // fixme: placeholder copy
         throw new Error("Some of the required properties are missing: type, iconUrl, title and message.");
       }
       validate(options);
       const id = requested || crypto.randomUUID();
-      // fixme: placeholder copy
       if (id.length > ID_LIMIT) throw new Error(`The notification's ID should be ${ID_LIMIT} characters or less`);
       close(caller.extension.id, id, false, false);
       await show(caller.extension, id, options);

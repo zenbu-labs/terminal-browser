@@ -53,10 +53,8 @@ function parseColor(value: unknown): Rgba | null {
 export function writeImageData(extensionId: string, image: { width: number; height: number; data: Uint8Array }): string {
   const { width, height, data } = image;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 || width > 512 || height > 512) {
-    // fixme: placeholder copy
     throw new Error("Icon invalid.");
   }
-  // fixme: placeholder copy
   if (data.length !== width * height * 4) throw new Error("Icon invalid.");
   const bgra = Buffer.alloc(data.length);
   for (let i = 0; i < data.length; i += 4) {
@@ -121,7 +119,6 @@ export class ActionStore {
 
   private state(id: string): ActionState {
     const state = this.states.get(id);
-    // fixme: placeholder copy
     if (!state) throw new Error("Extension has no action");
     return state;
   }
@@ -152,7 +149,6 @@ export class ActionStore {
   private set(caller: Caller, tabId: unknown, change: Partial<ActionFields>) {
     const state = this.state(caller.extension.id);
     if (typeof tabId === "number") {
-      // fixme: placeholder copy
       if (!this.service.tabRef(tabId)) throw new Error(`No tab with id: ${tabId}.`);
       state.tabs.set(tabId, { ...state.tabs.get(tabId), ...change });
     } else {
@@ -216,7 +212,6 @@ export class ActionStore {
         const bitmaps: Bitmap[] =
           "data" in imageData ? [imageData as Bitmap] : Object.values(imageData as Record<string, Bitmap>);
         const largest = bitmaps.sort((a, b) => b.width - a.width)[0];
-        // fixme: placeholder copy
         if (!largest) throw new Error("Icon invalid.");
         icon = writeImageData(caller.extension.id, { ...largest, data: new Uint8Array(largest.data) });
       } else if (iconPath) {
@@ -226,11 +221,9 @@ export class ActionStore {
           : picked;
         icon = relative ? resolveExtensionPath(caller.extension.path, relative) : null;
         if (!icon || !fs.existsSync(icon)) {
-          // fixme: placeholder copy
           throw new Error(`Failed to set icon '${pickIcon(requestedPath ?? iconPath, TOOLBAR_ICON_PX) ?? picked}': Failed to fetch`);
         }
       } else {
-        // fixme: placeholder copy
         throw new Error("Icon invalid.");
       }
       this.set(caller, tabId, { icon });
@@ -238,7 +231,6 @@ export class ActionStore {
     router.handle("action.setPopup", (caller, details) => {
       const { popup, tabId } = details as { popup: string; tabId?: number };
       const url = popup ? caller.extension.url(String(popup)) : "";
-      // fixme: placeholder copy
       if (url === null) throw new Error("The specified popup path is invalid. Ensure it is a path to a file in this extension.");
       this.set(caller, tabId, { popup: url });
     });
@@ -251,7 +243,6 @@ export class ActionStore {
     router.handle("action.setBadgeBackgroundColor", (caller, details) => {
       const { color, tabId } = details as { color: unknown; tabId?: number };
       const parsed = parseColor(color);
-      // fixme: placeholder copy
       if (!parsed) throw new Error("The color specification could not be parsed.");
       this.set(caller, tabId, { badgeBackground: parsed });
     });
@@ -259,7 +250,6 @@ export class ActionStore {
     router.handle("action.setBadgeTextColor", (caller, details) => {
       const { color, tabId } = details as { color: unknown; tabId?: number };
       const parsed = parseColor(color);
-      // fixme: placeholder copy
       if (!parsed) throw new Error("The color specification could not be parsed.");
       this.set(caller, tabId, { badgeColor: parsed });
     });
@@ -271,11 +261,9 @@ export class ActionStore {
     router.handle("action.openPopup", async (caller, options) => {
       const windowId = (options as { windowId?: number } | undefined)?.windowId;
       const window = service.resolveWindowId(caller, windowId);
-      // fixme: placeholder copy
       if (!window) throw new Error(`No window with id: ${windowId}.`);
       const tab = window.active;
       const fields = this.resolved(caller.extension.id, tab?.contentsId ?? null);
-      // fixme: placeholder copy
       if (!fields.popup) throw new Error("Extension does not have a popup on the active tab.");
       await service.openPopup(window, caller.extension, fields.popup);
     });

@@ -167,7 +167,6 @@ Examples:
   terminal-browser config path
 `,
   },
-  // fixme: placeholder copy
   extensions: {
     summary: "Install and manage Chrome extensions",
     usage: "terminal-browser extensions <command> [args]",

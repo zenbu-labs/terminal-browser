@@ -6,13 +6,9 @@ import path from "node:path";
 import type { LoadedExtension } from "../loaded";
 import type { ExtensionService } from "../service";
 
-// fixme: placeholder copy
 const TAB_CLOSED = "Cannot find the tab for this request.";
-// fixme: placeholder copy
 const NOT_ALLOWED = "Don't have permissions required to capture this page.";
-// fixme: placeholder copy
 const GENERATION_FAILED = "Failed to generate MHTML.";
-// fixme: placeholder copy
 const TOO_BIG = "The MHTML file generated is too big.";
 const WEBSTORE_ORIGINS = new Set(["https://chrome.google.com", "https://chromewebstore.google.com"]);
 

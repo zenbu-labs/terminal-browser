@@ -1,7 +1,6 @@
 import { api, backLink, bytes, h, linkButton, live, mount, toggle } from "./dom.js";
 import { startImportPage } from "./extensions-import.js";
 
-// fixme: placeholder copy
 const COPY = {
   title: "Extensions",
   developerMode: "Developer mode",
@@ -44,7 +43,6 @@ const COPY = {
   import: "Import",
 };
 
-// fixme: placeholder copy
 const SHORTCUTS_COPY = {
   title: "Keyboard shortcuts",
   empty: "No extensions have keyboard shortcuts",

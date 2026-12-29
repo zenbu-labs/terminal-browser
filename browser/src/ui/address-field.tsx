@@ -4,7 +4,6 @@ import { PATH_SHRINK, TAB_RADIUS_REMS } from "./tab-strip";
 import type { Theme } from "./theme";
 import type { ChromeActions } from "./types";
 
-// fixme: placeholder copy
 const EMPTY_ADDRESS = "Search or enter address";
 
 export function splitAddress(url: string): { host: string; rest: string } {

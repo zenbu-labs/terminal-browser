@@ -52,7 +52,6 @@ function readVarint(buf: Buffer, at: number): [number, number] {
     scale *= 128;
     if ((byte & 0x80) === 0) return [result, i + 1];
   }
-  // fixme: placeholder copy
   throw new CrxError("bad_header", "The CRX header is malformed");
 }
 
@@ -70,18 +69,15 @@ function protoFields(buf: Buffer): ProtoField[] {
       at = after;
     } else if (wire === 2) {
       const [length, after] = readVarint(buf, at);
-      // fixme: placeholder copy
       if (after + length > buf.length) throw new CrxError("bad_header", "The CRX header is malformed");
       fields.push({ field, wire, value: buf.subarray(after, after + length) });
       at = after + length;
     } else if (wire === 1 || wire === 5) {
       const size = wire === 1 ? 8 : 4;
-      // fixme: placeholder copy
       if (at + size > buf.length) throw new CrxError("bad_header", "The CRX header is malformed");
       fields.push({ field, wire, value: buf.subarray(at, at + size) });
       at += size;
     } else {
-      // fixme: placeholder copy
       throw new CrxError("bad_header", "The CRX header is malformed");
     }
   }
@@ -107,22 +103,17 @@ export interface CrxPackage {
 
 export function parseCrx(file: Buffer): CrxPackage {
   if (file.length < 12 || !file.subarray(0, 4).equals(MAGIC)) {
-    // fixme: placeholder copy
     throw new CrxError("not_crx", "Not a CRX file");
   }
   const version = file.readUInt32LE(4);
-  // fixme: placeholder copy
   if (version === 2) throw new CrxError("crx2", "CRX2 packages are no longer supported");
-  // fixme: placeholder copy
   if (version !== 3) throw new CrxError("bad_header", `Unsupported CRX version ${version}`);
   const headerSize = file.readUInt32LE(8);
-  // fixme: placeholder copy
   if (12 + headerSize > file.length) throw new CrxError("bad_header", "The CRX header is malformed");
   const header = file.subarray(12, 12 + headerSize);
   const eocd = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
   const eocd64 = Buffer.from([0x50, 0x4b, 0x06, 0x07]);
   if (header.includes(eocd) || header.includes(eocd64)) {
-    // fixme: placeholder copy
     throw new CrxError("bad_header", "The CRX header is malformed");
   }
   const fields = protoFields(header);
@@ -163,7 +154,6 @@ export interface VerifyOptions {
 
 export function verifyCrx(file: Buffer, options: VerifyOptions = {}): VerifiedCrx {
   const crx = parseCrx(file);
-  // fixme: placeholder copy
   if (crx.crxId.length !== 16) throw new CrxError("bad_header", "The CRX header has no extension id");
   const declaredId = idFromHash(crx.crxId);
   const sizeOctets = Buffer.alloc(4);
@@ -176,11 +166,9 @@ export function verifyCrx(file: Buffer, options: VerifyOptions = {}): VerifiedCr
     try {
       key = crypto.createPublicKey({ key: proof.publicKey, format: "der", type: "spki" });
     } catch {
-      // fixme: placeholder copy
       throw new CrxError("bad_signature", "The CRX has an invalid public key");
     }
     if (key.asymmetricKeyType !== proof.algorithm) {
-      // fixme: placeholder copy
       throw new CrxError("bad_signature", "The CRX has an invalid public key");
     }
     const verifier = crypto.createVerify("sha256");
@@ -189,21 +177,17 @@ export function verifyCrx(file: Buffer, options: VerifyOptions = {}): VerifiedCr
     verifier.update(crx.signedHeaderData);
     verifier.update(crx.archive);
     if (!verifier.verify(key, proof.signature)) {
-      // fixme: placeholder copy
       throw new CrxError("bad_signature", "The CRX signature is invalid");
     }
     const hash = crypto.createHash("sha256").update(proof.publicKey).digest();
     if (idFromHash(hash) === declaredId) developerKey = proof.publicKey;
     if (hash.equals(WEBSTORE_PUBLISHER_KEY_HASH)) fromWebStore = true;
   }
-  // fixme: placeholder copy
   if (!developerKey) throw new CrxError("missing_proof", "The CRX is not signed by its developer key");
   if (options.requireWebStore && !fromWebStore) {
-    // fixme: placeholder copy
     throw new CrxError("missing_proof", "The CRX is not signed by the Chrome Web Store");
   }
   if (options.expectedId !== undefined && declaredId !== options.expectedId) {
-    // fixme: placeholder copy
     throw new CrxError("wrong_id", `The CRX is for ${declaredId}, not ${options.expectedId}`);
   }
   return { id: declaredId, publicKey: developerKey, fromWebStore, archive: crx.archive };
@@ -224,13 +208,11 @@ const UNIX_FILE = 0o100000;
 const UNIX_DIRECTORY = 0o040000;
 
 function badZip(detail: string): CrxError {
-  // fixme: placeholder copy
   return new CrxError("bad_zip", `The package archive is invalid: ${detail}`);
 }
 
 function readUInt64(buf: Buffer, at: number): number {
   const value = buf.readBigUInt64LE(at);
-  // fixme: placeholder copy
   if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw badZip("entry too large");
   return Number(value);
 }
@@ -244,26 +226,21 @@ export function zipEntries(zip: Buffer): ZipEntry[] {
       break;
     }
   }
-  // fixme: placeholder copy
   if (eocd < 0) throw badZip("no end of central directory");
   let count = zip.readUInt16LE(eocd + 10);
   let directoryOffset = zip.readUInt32LE(eocd + 16);
   if (count === 0xffff || directoryOffset === 0xffffffff) {
     const locator = eocd - 20;
-    // fixme: placeholder copy
     if (locator < 0 || zip.readUInt32LE(locator) !== 0x07064b50) throw badZip("missing zip64 locator");
     const record = readUInt64(zip, locator + 8);
-    // fixme: placeholder copy
     if (record + 56 > zip.length || zip.readUInt32LE(record) !== 0x06064b50) throw badZip("missing zip64 record");
     count = readUInt64(zip, record + 32);
     directoryOffset = readUInt64(zip, record + 48);
   }
-  // fixme: placeholder copy
   if (count > MAX_ENTRIES) throw badZip("too many entries");
   const entries: ZipEntry[] = [];
   let at = directoryOffset;
   for (let i = 0; i < count; i++) {
-    // fixme: placeholder copy
     if (at + 46 > zip.length || zip.readUInt32LE(at) !== 0x02014b50) throw badZip("broken central directory");
     const madeBy = zip.readUInt16LE(at + 4);
     const flags = zip.readUInt16LE(at + 8);
@@ -277,7 +254,6 @@ export function zipEntries(zip: Buffer): ZipEntry[] {
     const attributes = zip.readUInt32LE(at + 38);
     let offset = zip.readUInt32LE(at + 42);
     const nameEnd = at + 46 + nameLength;
-    // fixme: placeholder copy
     if (nameEnd + extraLength > zip.length) throw badZip("broken central directory");
     const name = zip.toString("utf8", at + 46, nameEnd);
     let extra = nameEnd;
@@ -298,7 +274,6 @@ export function zipEntries(zip: Buffer): ZipEntry[] {
       }
       extra += 4 + length;
     }
-    // fixme: placeholder copy
     if (flags & 0x1) throw badZip(`${name} is encrypted`);
     const type = madeBy >> 8 === 3 ? (attributes >>> 16) & 0o170000 : 0;
     entries.push({
@@ -318,11 +293,9 @@ export function zipEntries(zip: Buffer): ZipEntry[] {
 
 export function readZipEntry(zip: Buffer, entry: ZipEntry): Buffer {
   const at = entry.offset;
-  // fixme: placeholder copy
   if (at + 30 > zip.length || zip.readUInt32LE(at) !== 0x04034b50) throw badZip(`broken entry ${entry.name}`);
   const start = at + 30 + zip.readUInt16LE(at + 26) + zip.readUInt16LE(at + 28);
   const end = start + entry.compressedSize;
-  // fixme: placeholder copy
   if (end > zip.length) throw badZip(`truncated entry ${entry.name}`);
   const raw = zip.subarray(start, end);
   let data: Buffer;
@@ -332,16 +305,12 @@ export function readZipEntry(zip: Buffer, entry: ZipEntry): Buffer {
     try {
       data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, entry.size) });
     } catch {
-      // fixme: placeholder copy
       throw badZip(`cannot inflate ${entry.name}`);
     }
   } else {
-    // fixme: placeholder copy
     throw badZip(`unsupported compression in ${entry.name}`);
   }
-  // fixme: placeholder copy
   if (data.length !== entry.size) throw badZip(`wrong size for ${entry.name}`);
-  // fixme: placeholder copy
   if ((zlib.crc32(data) >>> 0) !== entry.crc) throw badZip(`checksum mismatch in ${entry.name}`);
   return data;
 }
@@ -363,15 +332,12 @@ function archiveEntries(zip: Buffer): ArchiveEntry[] {
   const directories = new Set<string>();
   const entries: ArchiveEntry[] = [];
   for (const entry of zipEntries(zip)) {
-    // fixme: placeholder copy
     if (entry.special) throw badZip(`${JSON.stringify(entry.name)} is not a regular file`);
     const relative = safeRelativePath(entry.name);
-    // fixme: placeholder copy
     if (relative === null) throw badZip(`unsafe path ${JSON.stringify(entry.name)}`);
     const folded = relative.normalize("NFC").toLowerCase();
     const parents = folded.split("/").slice(0, -1).map((_part, index, parts) => parts.slice(0, index + 1).join("/"));
     if (files.has(folded) || (!entry.directory && directories.has(folded)) || parents.some((parent) => files.has(parent))) {
-      // fixme: placeholder copy
       throw badZip(`more than one entry for ${JSON.stringify(relative)}`);
     }
     for (const parent of parents) directories.add(parent);
@@ -390,14 +356,12 @@ export function readZipFile(zip: Buffer, name: string): Buffer | null {
 export function unzipTo(zip: Buffer, dest: string): void {
   const entries = archiveEntries(zip);
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
-  // fixme: placeholder copy
   if (total > MAX_UNPACKED_BYTES) throw badZip("too large when unpacked");
   fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
   const staging = fs.mkdtempSync(`${dest}.unpacking-`);
   try {
     for (const entry of entries) {
       const target = path.join(staging, entry.relative);
-      // fixme: placeholder copy
       if (!target.startsWith(`${staging}${path.sep}`)) throw badZip(`unsafe path ${JSON.stringify(entry.name)}`);
       if (entry.directory) {
         fs.mkdirSync(target, { recursive: true, mode: 0o700 });
@@ -424,24 +388,19 @@ async function fetchBytes(url: string, notFound: string): Promise<Buffer> {
   try {
     response = await fetch(url, { redirect: "follow" });
   } catch (error) {
-    // fixme: placeholder copy
     throw new CrxError("download_failed", `Download failed: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (response.status === 404 || response.status === 204) throw new CrxError("not_found", notFound);
-  // fixme: placeholder copy
   if (!response.ok) throw new CrxError("download_failed", `Download failed: HTTP ${response.status}`);
   const declared = Number(response.headers.get("content-length") ?? 0);
-  // fixme: placeholder copy
   if (declared > MAX_CRX_BYTES) throw new CrxError("download_failed", "Download failed: the package is too large");
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length === 0) throw new CrxError("not_found", notFound);
-  // fixme: placeholder copy
   if (bytes.length > MAX_CRX_BYTES) throw new CrxError("download_failed", "Download failed: the package is too large");
   return bytes;
 }
 
 export function downloadStoreCrx(id: string, prodversion = DEFAULT_PRODVERSION): Promise<Buffer> {
-  // fixme: placeholder copy
   return fetchBytes(storeDownloadUrl(id, prodversion), `${id} is not on the Chrome Web Store`);
 }
 
@@ -484,10 +443,8 @@ export async function checkStoreUpdates(
   try {
     response = await fetch(url);
   } catch (error) {
-    // fixme: placeholder copy
     throw new CrxError("download_failed", `Update check failed: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // fixme: placeholder copy
   if (!response.ok) throw new CrxError("download_failed", `Update check failed: HTTP ${response.status}`);
   const wanted = new Map(installed.map(({ id, version }) => [id, version]));
   return parseUpdateResponse(await response.text()).filter((update) => {
@@ -510,12 +467,9 @@ export async function storeAvailability(ids: string[], prodversion = DEFAULT_PRO
 
 export async function downloadUpdate(update: UpdateInfo): Promise<Buffer> {
   const url = new URL(update.codebase);
-  // fixme: placeholder copy
   if (url.protocol !== "https:") throw new CrxError("download_failed", "Update download must use https");
-  // fixme: placeholder copy
   const bytes = await fetchBytes(update.codebase, `${update.id} is not on the Chrome Web Store`);
   if (update.sha256 && crypto.createHash("sha256").update(bytes).digest("hex") !== update.sha256.toLowerCase()) {
-    // fixme: placeholder copy
     throw new CrxError("download_failed", "Download failed: the package hash does not match");
   }
   return bytes;

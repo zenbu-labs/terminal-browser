@@ -110,7 +110,6 @@ export function installContexts(service: ExtensionService) {
 
   service.router.handle("runtime.getContexts", (caller, filter) => {
     if (typeof filter !== "object" || filter === null || Array.isArray(filter)) {
-      // fixme: placeholder copy
       throw new Error("Error in invocation of runtime.getContexts(runtime.ContextFilter filter, optional function callback): No matching signature.");
     }
     const worker = workerContext(caller.extension);

@@ -167,28 +167,22 @@ export function readManifestFile(dir: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    // fixme: placeholder copy
     throw new ManifestError(`${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // fixme: placeholder copy
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new ManifestError(`${file} is not a JSON object`);
   return translated(parsed as Record<string, unknown>, readerFor(dir));
 }
 
 export function checkManifest(manifest: Record<string, unknown>, file = "manifest.json", allowV2 = false): void {
   const version = manifest.manifest_version;
-  // fixme: placeholder copy
   if (typeof manifest.name !== "string" || !manifest.name) throw new ManifestError(`${file} has no "name"`);
   if (typeof manifest.version !== "string" || !/^\d+(\.\d+){0,3}$/.test(manifest.version)) {
-    // fixme: placeholder copy
     throw new ManifestError(`${file} has an invalid "version"`);
   }
   if (version === 2 && !allowV2) {
-    // fixme: placeholder copy
     throw new ManifestError("This extension uses Manifest V2, which Chrome no longer supports");
   }
   if (version !== 3 && version !== 2) {
-    // fixme: placeholder copy
     throw new ManifestError(`${file} has an unsupported "manifest_version"`);
   }
 }

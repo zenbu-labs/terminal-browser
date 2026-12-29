@@ -874,7 +874,6 @@ async function claimLaunch(token: string): Promise<string[]> {
     }, () => resolve(null));
   });
   const argv = reply?.ok && Array.isArray(reply.argv) ? reply.argv.filter((arg): arg is string => typeof arg === "string") : null;
-  // fixme: placeholder copy
   if (!argv) fail("this pane's browser launch expired or was already used");
   return argv;
 }

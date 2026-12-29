@@ -86,7 +86,6 @@ function truncate(text: string, max: number): string {
 function patterns(sources: string[] | undefined): PatternSet | null {
   if (sources === undefined) return null;
   for (const source of sources) {
-    // fixme: placeholder copy
     if (!parseMatchPattern(source)) throw new Error(`Invalid url pattern '${source}'`);
   }
   return new PatternSet(sources);
@@ -99,7 +98,6 @@ function patternMatch(set: PatternSet | null, url: string): boolean {
 function contextsFrom(values: string[] | undefined): Set<ContextType> {
   const contexts = new Set<ContextType>();
   for (const value of values ?? ["page"]) {
-    // fixme: placeholder copy
     if (!(CONTEXTS as readonly string[]).includes(value)) throw new Error(`Invalid value for argument 1. Property 'contexts': Value must be one of ${CONTEXTS.join(", ")}.`);
     contexts.add(value as ContextType);
   }
@@ -311,14 +309,12 @@ export class MenuStore {
 
   private find(extensionId: string, id: MenuItemId): StoredItem {
     const item = this.byKey.get(itemKey(extensionId, id));
-    // fixme: placeholder copy
     if (!item) throw new Error(`Cannot find menu item with id ${idString(id)}`);
     return item;
   }
 
   private parentFor(extensionId: string, parentId: MenuItemId): StoredItem {
     const parent = this.find(extensionId, parentId);
-    // fixme: placeholder copy
     if (parent.type !== "normal") throw new Error('Parent items must have type "normal"');
     return parent;
   }
@@ -330,30 +326,23 @@ export class MenuStore {
     if (properties.id !== undefined) {
       id = String(properties.id);
     } else {
-      // fixme: placeholder copy
       if (lazy) throw new Error("Extensions using event pages or Service Workers must pass an id parameter to chrome.contextMenus.create");
-      // fixme: placeholder copy
       if (typeof properties.generatedId !== "number") throw new Error("Invalid value for argument 1.");
       id = properties.generatedId;
     }
     if (this.count(extension.id) >= MAX_ITEMS_PER_EXTENSION) {
-      // fixme: placeholder copy
       throw new Error(`An extension can create a maximum of ${MAX_ITEMS_PER_EXTENSION} menu items.`);
     }
-    // fixme: placeholder copy
     if (this.byKey.has(itemKey(extension.id, id))) throw new Error(`Cannot create item with duplicate id ${idString(id)}`);
     if (lazy && properties.onclick) {
-      // fixme: placeholder copy
       throw new Error(
         "Extensions using event pages or Service Workers cannot pass an onclick parameter to chrome.contextMenus.create. Instead, use the chrome.contextMenus.onClicked event.",
       );
     }
     const contexts = contextsFrom(properties.contexts);
-    // fixme: placeholder copy
     if (contexts.has("launcher")) throw new Error("Only packaged apps are allowed to use 'launcher' context");
     const type = properties.type ?? "normal";
     const title = properties.title ?? "";
-    // fixme: placeholder copy
     if (!title && type !== "separator") throw new Error("All menu items except for separators must have a title");
     const item: StoredItem = {
       id,
@@ -401,13 +390,11 @@ export class MenuStore {
       item.type = properties.type;
     }
     if (properties.title !== undefined) {
-      // fixme: placeholder copy
       if (!properties.title && item.type !== "separator") throw new Error("All menu items except for separators must have a title");
       item.title = properties.title;
     }
     if (properties.checked !== undefined) {
       if (properties.checked && item.type !== "checkbox" && item.type !== "radio") {
-        // fixme: placeholder copy
         throw new Error('Only items with type "radio" or "checkbox" can be checked');
       }
       if ((item.type === "radio" && properties.checked) || item.type === "checkbox") {
@@ -419,13 +406,11 @@ export class MenuStore {
     if (properties.enabled !== undefined) item.enabled = properties.enabled;
     if (properties.contexts !== undefined) {
       const contexts = contextsFrom(properties.contexts);
-      // fixme: placeholder copy
       if (contexts.has("launcher")) throw new Error("Only packaged apps are allowed to use 'launcher' context");
       item.contexts = contexts;
     }
     if (properties.parentId !== undefined) {
       const parent = this.parentFor(extensionId, properties.parentId);
-      // fixme: placeholder copy
       if (parent === item || this.isDescendant(parent, item)) throw new Error("Cannot update menu item.");
       const from = this.siblings(item);
       from.splice(from.indexOf(item), 1);
@@ -460,7 +445,6 @@ export class MenuStore {
     const asId = (value: unknown): MenuItemId => {
       if (typeof value === "number" && Number.isInteger(value)) return value;
       if (typeof value === "string") return value;
-      // fixme: placeholder copy
       throw new Error("Invalid value for argument 1. Value must be one of: [integer, string].");
     };
     router.handle("contextMenus.create", (caller, properties) => this.create(caller, (properties ?? {}) as MenuProperties), { permission });

@@ -313,9 +313,7 @@ export class PageHost {
 
   private attachExtensions({ placement, browserWindowOptions }: HostOptions): AttachedView | null {
     if (!placement) return null;
-    // fixme: placeholder copy
     if (browserWindowOptions.webPreferences?.partition) throw new Error("A page with a partition cannot run extensions.");
-    // fixme: placeholder copy
     if (!extensionEngine) throw new Error("extensions has to come from createExtensions() in this app.");
     return extensionEngine.attach(this, placement);
   }

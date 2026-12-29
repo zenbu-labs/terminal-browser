@@ -25,11 +25,9 @@ function parseJson(bytes: Buffer, file: string): Record<string, unknown> {
   try {
     parsed = JSON.parse(bytes.toString("utf8").replace(/^\ufeff/, ""));
   } catch (error) {
-    // fixme: placeholder copy
     throw new ManifestError(`${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    // fixme: placeholder copy
     throw new ManifestError(`${file} is not a JSON object`);
   }
   return parsed as Record<string, unknown>;
@@ -38,7 +36,6 @@ function parseJson(bytes: Buffer, file: string): Record<string, unknown> {
 export function packageFromCrx(bytes: Buffer, options: VerifyOptions = {}): ExtensionPackage {
   const verified = verifyCrx(bytes, options);
   const manifestBytes = readZipFile(verified.archive, "manifest.json");
-  // fixme: placeholder copy
   if (!manifestBytes) throw new ManifestError("The package has no manifest.json");
   const manifest = parseJson(manifestBytes, "manifest.json");
   checkManifest(manifest);
@@ -63,7 +60,6 @@ export function readCrxFile(file: string): ExtensionPackage {
   try {
     bytes = fs.readFileSync(file);
   } catch (error) {
-    // fixme: placeholder copy
     throw new CrxError("not_found", `Cannot read ${file}: ${(error as NodeJS.ErrnoException).code ?? String(error)}`);
   }
   return packageFromCrx(bytes);
@@ -104,7 +100,6 @@ export function unpackPackage(pkg: ExtensionPackage, dir: string): void {
   try {
     manifest = parseJson(fs.readFileSync(file), "manifest.json");
     checkManifest(manifest);
-    // fixme: placeholder copy
     if (!isDeepStrictEqual(manifest, pkg.manifest)) throw new ManifestError("The unpacked manifest.json differs from the package's");
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });

@@ -9,7 +9,6 @@ const STYLES = new Set<string>(["match", "dim", "url"]);
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 function invalid(xml: string, message: string): Error {
-  // fixme: placeholder copy
   return new Error(`Invalid XML: bad content: Entity: line 1: parser error : ${message}\n${xml}`);
 }
 

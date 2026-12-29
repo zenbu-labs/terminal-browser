@@ -12,7 +12,6 @@ function clientScript(name: string): string {
   if (cached !== undefined) return cached;
   const candidates = [path.join(__dirname, "client", `${name}.js`), path.join(__dirname, "pages", "client", `${name}.js`)];
   const found = candidates.find((file) => fs.existsSync(file));
-  // fixme: placeholder copy
   if (!found) throw new Error(`page script missing (looked in ${candidates.join(", ")})`);
   const source = fs.readFileSync(found, "utf8").replace(/<\/script/gi, "<\\/script");
   scripts.set(name, source);

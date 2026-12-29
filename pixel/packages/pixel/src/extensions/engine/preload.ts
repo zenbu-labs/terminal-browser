@@ -28,7 +28,6 @@ const ERROR_PREFIX = /^Error invoking remote method '[^']*': (?:Error: )?/;
 
 const bridge: BridgeShape = {
   invoke(method: string, args: unknown[]): Promise<unknown> {
-    // fixme: placeholder copy
     if (!API_METHODS.has(method)) return Promise.reject(new Error(`unknown method ${method}`));
     return ipcRenderer.invoke(channelFor(method), ...args).catch((error: Error) => {
       throw new Error(String(error?.message ?? error).replace(ERROR_PREFIX, ""));
@@ -222,7 +221,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     if (!params) return;
     const fail = (error: string): never => {
       const signature = params.map((p) => `${p.optional ? "optional " : ""}${typeName(p)} ${p.name}`).join(", ");
-      // fixme: placeholder copy
       throw new TypeError(`Error in invocation of ${name}(${signature}): ${error}`);
     };
     if (args.length > params.length) fail("No matching signature.");
@@ -311,7 +309,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     }
     addListener(listener: Fn, filter?: unknown) {
       if (typeof listener !== "function") return;
-      // fixme: placeholder copy
       if (filter !== undefined && !this.filterable) throw new TypeError("This event does not support filters");
       if (this.listeners.has(listener)) return;
       super.addListener(listener);
@@ -548,7 +545,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
     const { addListener, removeListener, hasListener } = inputChanged;
     Object.assign(inputChanged, {
       addListener(listener: Fn) {
-        // fixme: placeholder copy
         if (typeof listener !== "function") throw new TypeError("listener must be a function");
         let wrapper = withSuggest.get(listener);
         if (!wrapper) {
@@ -627,7 +623,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
         return undefined;
       };
     const readOnly = function (...args: unknown[]) {
-      // fixme: placeholder copy
       const error = new Error("This is a read-only store.");
       const callback = typeof args[args.length - 1] === "function" ? (args.pop() as Fn) : null;
       if (!callback) return Promise.reject(error);
@@ -720,7 +715,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
       try {
         validate(`declarativeContent.${name}`, args);
       } catch {
-        // fixme: placeholder copy
         throw new TypeError("Invalid invocation");
       }
     };
@@ -779,7 +773,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   const unanswered = (name: string) =>
     function (...args: unknown[]) {
       validate(name, args);
-      // fixme: placeholder copy
       call(name, args).catch((error: Error) => console.error(`Unchecked runtime.lastError: ${error.message}`));
     };
 
@@ -939,7 +932,6 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
         onMessage,
         onDisconnect,
         postMessage(message: unknown) {
-          // fixme: placeholder copy
           if (!ports.has(portId)) throw new Error("Attempting to use a disconnected port object");
           void call("runtime.nativePost", [portId, message]).catch(() => {});
         },

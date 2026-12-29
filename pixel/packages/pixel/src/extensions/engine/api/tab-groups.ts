@@ -4,7 +4,6 @@ export function installTabGroups(service: ExtensionService) {
   const { router } = service;
   const permission = "tabGroups";
   const missing = (groupId: unknown) => {
-    // fixme: placeholder copy
     throw new Error(`No group with id: ${groupId}.`);
   };
   router.handle("tabGroups.query", () => [], { permission });

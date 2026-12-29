@@ -24,7 +24,6 @@ export const CALLS_WITHOUT_USER_ACTIVATION: { [H in InternalHost]: readonly Inte
 function preloadPath(): string {
   const candidates = [path.join(__dirname, "..", "internal-preload.js"), path.join(__dirname, "internal-preload.js")];
   const found = candidates.find((file) => fs.existsSync(file));
-  // fixme: placeholder copy
   if (!found) throw new Error(`internal page preload missing (looked in ${candidates.join(", ")})`);
   return found;
 }
@@ -62,7 +61,6 @@ export function installInternalApi(handlers: InternalHandlers, isTab: (contents:
     const pageHandlers = handlers[host] as Record<string, InternalHandler>;
     for (const method of INTERNAL_API[host]) {
       ipcMain.handle(internalChannel(host, method), (event, ...args) => {
-        // fixme: placeholder copy
         if (!allowedInternalCall(event, host, method, isTab)) throw new Error("Not allowed");
         return pageHandlers[method](event.sender, ...args);
       });

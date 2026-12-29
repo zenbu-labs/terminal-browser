@@ -3,7 +3,6 @@ import type { Caller } from "../router";
 import type { ExtensionService } from "../service";
 
 function invalidArgument(): Error {
-  // fixme: placeholder copy
   return new Error("Invalid suggestion.");
 }
 
@@ -16,7 +15,6 @@ function suggestionArg(value: unknown): { content: string; description: string; 
 export function installOmnibox(service: ExtensionService) {
   const { router, app } = service;
   const withKeyword = (caller: Caller) => {
-    // fixme: placeholder copy
     if (!caller.extension.manifest.omnibox) throw new Error("Access to extension API denied.");
     return caller.extension.id;
   };

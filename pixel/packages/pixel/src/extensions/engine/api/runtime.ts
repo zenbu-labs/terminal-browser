@@ -10,7 +10,6 @@ export function installRuntime(service: ExtensionService) {
     const page = optionsPage(caller.extension.manifest);
     const url = page ? caller.extension.url(page) : null;
     const window = service.currentWindow(caller);
-    // fixme: placeholder copy
     if (!url || !window) throw new Error("Could not create an options page.");
     const strip = (value: string) => value.replace(/#.*$/, "");
     const open = window.all().find((tab) => strip(tab.state.url || tab.url) === strip(url));
@@ -20,7 +19,6 @@ export function installRuntime(service: ExtensionService) {
 
   router.handle("runtime.setUninstallURL", (caller, url) => {
     const value = String(url ?? "");
-    // fixme: placeholder copy
     if (value && !/^https?:$/.test(safeProtocol(value))) throw new Error(`Invalid URL: "${value}".`);
     service.records.update(caller.extension.id, { uninstallUrl: value || null });
   });
