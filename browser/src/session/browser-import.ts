@@ -417,8 +417,7 @@ export class BrowserImport {
     }
     const action = { label: "Review", run: () => void this.open() };
     if (state.failure) {
-      // fixme: placeholder copy
-      this.host.toast("Logins weren't imported", { alert: true, sticky: true, action });
+      this.host.toast("Failed to import logins", { alert: true, sticky: true, action });
     } else if (approvals > 0) {
       this.host.toast(`${plural(approvals, "extension")} ${approvals === 1 ? "needs" : "need"} approval`, { sticky: true, action });
     } else {
