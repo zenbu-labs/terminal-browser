@@ -56,6 +56,7 @@ export class Registry {
   private cdpPort: number | null = null;
   private server: net.Server | null = null;
   private disposed = false;
+  private listed = true;
 
   constructor(host: ControlHost) {
     this.host = host;
@@ -99,12 +100,18 @@ export class Registry {
     this.disposed = true;
     this.server?.close();
     this.server = null;
-    void removeInstance(this.host.key).catch(() => {});
+    void this.unlist();
     fs.rmSync(this.socketPath, { force: true });
   }
 
+  private async unlist() {
+    if (!this.listed) return;
+    this.listed = false;
+    await removeInstance(this.host.key).catch(() => {});
+  }
+
   private write() {
-    if (this.disposed) return;
+    if (!this.listed) return;
     void upsertInstance(this.record()).catch(() => {});
   }
 
@@ -174,6 +181,7 @@ export class Registry {
         return { ...this.record(), tabs: await this.host.targets() };
       }
       case "close":
+        await this.unlist();
         setImmediate(() => this.host.close());
         return { closed: this.host.key };
       case "clear-browsing-data": {
