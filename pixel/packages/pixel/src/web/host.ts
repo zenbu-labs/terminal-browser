@@ -548,8 +548,10 @@ export class PageHost {
   }
 
   private applyFrameRate() {
-    const full = this.seen || this.framePinned || this.frameWait;
-    this.window.webContents.setFrameRate(full ? frameRate() : 4);
+    const wanted = this.seen || this.framePinned || this.frameWait;
+    const awake = this.kept || this.state.loading;
+    // A sleeping page draws nothing, and after a slow rate its first change once shown is drawn a second late or never
+    this.window.webContents.setFrameRate(wanted || !awake ? frameRate() : 4);
     void this.applyFocusEmulation();
     this.applySleep();
   }
