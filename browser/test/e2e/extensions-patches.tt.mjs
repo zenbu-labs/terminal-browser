@@ -285,7 +285,9 @@ test("an extension's rules block web sockets as well as requests", async ({ laun
     await browser.typeUrl(url);
     await browser.waitForPageText(url, "no user script");
     await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "open", "a web socket to open without the extension");
-    await browser.load(SOCKET_GUARD);
+    const guard = path.join(browser.home, "socket-guard");
+    fs.cpSync(SOCKET_GUARD, guard, { recursive: true });
+    await browser.load(guard);
     await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "failed", "the blocked socket to fail");
     expect(await socketOutcome(browser.cdpPort, url, "/allowed")).toBe("open");
   } finally {
