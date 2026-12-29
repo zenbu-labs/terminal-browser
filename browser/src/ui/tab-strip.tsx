@@ -557,7 +557,8 @@ export function TabStrip({
 }) {
   const [hovered, setHovered] = useState<number | null>(null);
   const [drag, setDrag] = useState<TabDrag | null>(null);
-  const [scrollX, setScrollX] = useState(0);
+  const [scrolledX, setScrolledX] = useState(0);
+  const scrollX = scroll ? scrolledX : 0;
   const [anchor, setAnchor] = useState<CloseAnchor | null>(null);
   const dropped = useRef(new Set<number>()).current;
   const dragRef = useRef<TabDrag | null>(null);
@@ -856,7 +857,7 @@ export function TabStrip({
             overflow: "hidden",
             overflowX: scroll ? "scroll" : undefined,
           }}
-          onScroll={scroll ? (event) => setScrollX(event.offsetX) : undefined}
+          onScroll={scroll ? (event) => setScrolledX(event.offsetX) : undefined}
           onWheel={scroll ? wheelSideways : undefined}
         >
           {lead > 0 && <Box style={{ width: lead, height: "100%", flexShrink: 0 }} />}

@@ -47,11 +47,8 @@ async function dropsAtMarker(term, screen, titles, held, at) {
   expect(marker ?? 0).toBeGreaterThan(0);
   const pointedAt = following(marker - padding);
   await term.up(at);
-  // fixme: placeholder copy
-  await screen.until((drawn) => {
-    const moved = drawn.nodes.find((node) => node.text === held);
-    return moved && following(moved.x) === pointedAt;
-  }, `the dropped tab right before ${pointedAt}, where the marker was`);
+  const dropped = await screen.settledNode(held);
+  expect(following(dropped.x)).toBe(pointedAt);
 }
 
 test("browser chrome shows the address, tabs, new tab card, palette, page menu and settings", async ({ launch }) => {
@@ -525,6 +522,62 @@ test("with scrollable tabs, a tab dragged right after closing another drops wher
     // fixme: placeholder copy
     await screen.until((drawn) => drawn.nodes.some((node) => node.text === "echo" && node.x < charlie.x), "the held tab over the second tab");
     await dropsAtMarker(term, screen, titles, "echo", target);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("after a scrolled tab bar is set to shrink its tabs, a tab dragged to the left edge drops first", async ({ launch }) => {
+  const home = fs.mkdtempSync("/tmp/tbh-");
+  const config = path.join(home, ".config", "terminal-browser");
+  fs.mkdirSync(config, { recursive: true });
+  fs.writeFileSync(path.join(config, "settings.json"), JSON.stringify({ "tabs.scroll": "on" }));
+  const titles = ["alpha", "bravo", "charlie", "delta", "echo"];
+  const files = titles.map((title) => path.join(home, `${title}.html`));
+  titles.forEach((title, i) => fs.writeFileSync(files[i], `<title>${title}</title>`));
+  const box = sandbox({}, { home });
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [files[0]], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+  const clickNode = (node) => term.click({ x: padding + node.x + node.w / 2, y: padding + node.y + node.h / 2 });
+
+  try {
+    await expect(term).toHaveTitle("alpha", { timeout: 60000 });
+    for (let i = 1; i < files.length; i++) {
+      await term.press("ctrl+t");
+      await term.type(files[i]);
+      await term.press("Enter");
+      await expect(term).toHaveTitle(titles[i]);
+    }
+    await screen.settledNode("echo");
+    await term.press(PALETTE_KEY);
+    await screen.node("Record page");
+    await term.type("settings");
+    await clickNode(await screen.settledNode("Settings"));
+    await clickNode(await screen.settledNode("Browser UI"));
+    const setting = await screen.settledNode("Scrollable tabs");
+    await term.click({ x: padding + setting.x + setting.w + setting.h * 1.1, y: padding + setting.y + setting.h / 2 });
+    // fixme: placeholder copy
+    await until(() => JSON.parse(fs.readFileSync(path.join(config, "settings.json"), "utf8"))["tabs.scroll"] !== "on", "scrollable tabs turned off");
+    await term.press("Escape");
+    await screen.nodeGone("Scrollable tabs");
+
+    const echo = await screen.settledNode("echo");
+    const alpha = await screen.settledNode("alpha");
+    const y = padding + echo.y + echo.h / 2;
+    await term.down({ x: padding + echo.x, y });
+    await term.move({ x: padding + alpha.x + echo.h * 3, y });
+    await term.move({ x: padding + 1, y });
+    // fixme: placeholder copy
+    await screen.until((drawn) => drawn.nodes.some((node) => node.text === "echo" && node.x <= alpha.x + 2), "the held tab at the left edge");
+    await term.up({ x: padding + 1, y });
+    await screen.settledNode("echo");
+    const order = screen.latest.nodes.filter((node) => titles.includes(node.text)).sort((a, b) => a.x - b.x);
+    expect(order[0].text).toBe("echo");
   } finally {
     screen.close();
     await box.cleanup();
