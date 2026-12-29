@@ -70,7 +70,15 @@ pub(crate) trait Presenter: Send {
     }
     fn shown(&mut self, _shown: bool, _extent: Pane, _pixel_mouse: bool) {}
 
-    fn swallows(&mut self, _mouse: &Mouse, _extent: Pane, _pixel_mouse: bool) -> bool {
+    fn swallows(
+        &mut self,
+        _mouse: &Mouse,
+        _extent: Pane,
+        _pixel_mouse: bool,
+        _previous_pointer: Option<(f32, f32)>,
+        _last_pointer_activity: Option<Instant>,
+        _queued: &mut VecDeque<Event>,
+    ) -> bool {
         false
     }
     fn drain_input(
@@ -246,8 +254,16 @@ impl Presenter for KittyPresenter {
         self.kitty.native().shown(shown, extent, pixel_mouse);
     }
 
-    fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
-        self.kitty.native().swallows(mouse, extent, pixel_mouse)
+    fn swallows(
+        &mut self,
+        mouse: &Mouse,
+        extent: Pane,
+        pixel_mouse: bool,
+        previous_pointer: Option<(f32, f32)>,
+        last_pointer_activity: Option<Instant>,
+        queued: &mut VecDeque<Event>,
+    ) -> bool {
+        self.kitty.native().swallows(mouse, extent, pixel_mouse, previous_pointer, last_pointer_activity, queued)
     }
 
     fn drain_input(

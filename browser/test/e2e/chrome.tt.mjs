@@ -4,7 +4,7 @@ import path from "node:path";
 import { test, expect } from "testingterm";
 import { waitForColor, waitForColorGone } from "../../../pixel/packages/pixel/test/e2e/png.mjs";
 import { Screen, screenSocketPath } from "../../../pixel/packages/pixel/test/e2e/screen.mjs";
-import { sandbox, until } from "./harness.mjs";
+import { sandbox, until, whilePaused } from "./harness.mjs";
 import shared from "../../../shared/dist/index.js";
 
 const { APP_DIR_NAME } = shared;
@@ -302,6 +302,35 @@ test("tabs get their own row above the address once there are two, and one escap
     await term.press(CLOSE_TAB_KEY);
     await expect(term).toHaveTitle(/^first$/);
     await screen.nodeGone("first");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("a click on a tab's close button closes it even when the pointer has only just arrived", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+    const address = await screen.settledNode(/first/);
+    const spot = { x: padding + address.x - address.h * 0.8, y: padding + address.y + address.h / 2 };
+    const [{ pid }] = await box.browsers();
+    await whilePaused(pid, async () => {
+      await term.move(spot);
+      await term.click(spot);
+    });
+    await screen.nodeGone(/first/);
+    await expect(term).toHaveTitle(/^second$/);
   } finally {
     screen.close();
     await box.cleanup();

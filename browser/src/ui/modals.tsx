@@ -277,7 +277,7 @@ export function NewTabCard({
       >
         <Icon icon={view.browsing ? "history" : "search"} size={rem * 1.5} color={theme.muted} />
         <Input
-          key={view.browsing ? "browsing" : "search"}
+          key={`${view.browsing ? "browsing" : "search"}:${view.earlyKeys}`}
           ref={input}
           autoFocus
           defaultValue={view.query}

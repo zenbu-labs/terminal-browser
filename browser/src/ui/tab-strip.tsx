@@ -214,6 +214,7 @@ function TabLeading({
   compact,
   dotPulse,
   armed,
+  showClose,
   metrics: { rem, slotW, radius },
   theme,
   onClose,
@@ -224,6 +225,7 @@ function TabLeading({
   compact: boolean;
   dotPulse: number;
   armed: boolean;
+  showClose: boolean;
   metrics: TabMetrics;
   theme: Theme;
   onClose?(): void;
@@ -233,12 +235,12 @@ function TabLeading({
       style={{
         width,
         height: "100%",
-        padding: { left: onClose ? 0 : sidePad },
+        padding: { left: showClose ? 0 : sidePad },
         alignItems: "center",
-        justifyContent: onClose || compact ? "center" : undefined,
+        justifyContent: showClose || compact ? "center" : undefined,
         cornerRadius: { topLeft: radius, bottomLeft: radius },
-        background: onClose && armed ? theme.hoverStrong : undefined,
-        hoverBackground: onClose && theme.hoverStrong,
+        background: showClose && armed ? theme.hoverStrong : undefined,
+        hoverBackground: showClose ? theme.hoverStrong : undefined,
         flexShrink: 0,
       }}
       onClick={
@@ -250,7 +252,7 @@ function TabLeading({
           : undefined
       }
     >
-      {onClose ? (
+      {showClose ? (
         <Icon icon="close" size={rem * 0.8} color={theme.muted} />
       ) : tab.agentControlled && !tab.active ? (
         <Box
@@ -346,7 +348,7 @@ function TabFace({
   if (rect) onRect?.({ ...rect, width: rect.width + spacing });
   const visible = !ghost && !lifted;
   const compact = isCompact(tab, width, single, metrics);
-  const closable = hovered && (!compact || closing);
+  const closable = !floating && (!compact || closing);
   const sidePad = compact ? 0 : Math.min(padX, width * 0.25);
   const raised = floating || (!single && tab.active && visible);
   const fill = floating
@@ -402,6 +404,7 @@ function TabFace({
             compact={compact}
             dotPulse={dotPulse}
             armed={armed}
+            showClose={Boolean(hovered && closable)}
             metrics={metrics}
             theme={theme}
             onClose={closable ? (onClose ?? (() => actions.tabClose(tab.id))) : undefined}

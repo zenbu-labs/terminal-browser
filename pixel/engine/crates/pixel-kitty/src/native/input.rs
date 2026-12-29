@@ -89,15 +89,8 @@ impl NativeInput {
         queued: &mut VecDeque<Event>,
     ) {
         self.ingest_native(extent, pixel_mouse);
-        let (mut zoom, scrolls) = self.pairing.take();
-        let unsure_zoom = self.pairing.take_unsure_zoom();
-        if last_pointer_activity.is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW) {
-            zoom *= unsure_zoom;
-        }
-        let magnification = zoom - 1.0;
-        if magnification != 0.0 {
-            queued.push_back(Event::Pinch { at: pointer, magnification });
-        }
+        self.queue_pinch(pointer, last_pointer_activity, queued);
+        let scrolls = self.pairing.take_scrolls();
         let mut marks: Vec<(usize, Option<Mark>)> = self.pairing.take_marks().into_iter().map(|(at, mark)| (at, Some(mark))).collect();
         marks.extend(self.pairing.take_swipes().into_iter().map(|at| (at, None)));
         marks.sort_by_key(|&(at, _)| at);
@@ -129,6 +122,17 @@ impl NativeInput {
         wheel(&scrolls[from..], queued);
     }
 
+    fn queue_pinch(&mut self, pointer: Option<(f32, f32)>, last_pointer_activity: Option<Instant>, queued: &mut VecDeque<Event>) {
+        let (mut zoom, unsure_zoom) = self.pairing.take_zoom();
+        if last_pointer_activity.is_some_and(|at| at.elapsed() < PINCH_HOVER_WINDOW) {
+            zoom *= unsure_zoom;
+        }
+        let magnification = zoom - 1.0;
+        if magnification != 0.0 {
+            queued.push_back(Event::Pinch { at: pointer, magnification });
+        }
+    }
+
     pub fn wake_due(&self) -> Option<Instant> {
         let rearm = self.native.as_ref().and_then(NativeScroll::rearm_due);
         [self.pairing.settle_due(), rearm].into_iter().flatten().min()
@@ -143,10 +147,30 @@ impl NativeInput {
         }
     }
 
-    pub fn swallows(&mut self, mouse: &Mouse, extent: Pane, pixel_mouse: bool) -> bool {
+    pub fn swallows(
+        &mut self,
+        mouse: &Mouse,
+        extent: Pane,
+        pixel_mouse: bool,
+        previous_pointer: Option<(f32, f32)>,
+        last_pointer_activity: Option<Instant>,
+        queued: &mut VecDeque<Event>,
+    ) -> bool {
         if !(self.use_native && self.native.is_some()) {
             return false;
         }
+        self.note_report(mouse, extent, pixel_mouse, previous_pointer, last_pointer_activity, queued)
+    }
+
+    fn note_report(
+        &mut self,
+        mouse: &Mouse,
+        extent: Pane,
+        pixel_mouse: bool,
+        previous_pointer: Option<(f32, f32)>,
+        last_pointer_activity: Option<Instant>,
+        queued: &mut VecDeque<Event>,
+    ) -> bool {
         let point = (mouse.x as f32, mouse.y as f32);
         let now = Instant::now();
         let scrolling = matches!(
@@ -155,6 +179,7 @@ impl NativeInput {
         );
         self.pairing.on_pointer_report();
         self.ingest_native(extent, pixel_mouse);
+        self.queue_pinch(previous_pointer, last_pointer_activity, queued);
         self.pairing.on_pointer_report();
         let located = pixel_mouse.then_some(point);
         if scrolling && mouse.mods == Mods::default() {
@@ -174,6 +199,7 @@ impl NativeInput {
 mod tests {
     use super::*;
     use crate::native::{NativeEvent, PHASE_BEGAN};
+    use pixel_core::MouseButton;
 
     const PANE: Pane = ((800.0, 600.0), (16.0, 32.0));
 
@@ -269,6 +295,17 @@ mod tests {
             NativeEvent::Window { rect: None },
         ]);
         assert_eq!(pinches(&mut input), 0, "another window was on top when it happened");
+    }
+
+    #[test]
+    fn a_pinch_that_arrives_with_the_next_move_zooms_where_the_pointer_was() {
+        let mut input = on_screen();
+        feed(&mut input, vec![pinch((500.0, 500.0))]);
+        let moved = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Mods::default(), x: 700, y: 300 };
+        let mut queued = VecDeque::new();
+        assert!(!input.note_report(&moved, PANE, true, Some((400.0, 300.0)), None, &mut queued));
+        assert!(matches!(queued.pop_front(), Some(Event::Pinch { at: Some((400.0, 300.0)), .. })));
+        assert_eq!(pinches(&mut input), 0, "it zooms once");
     }
 
     #[test]

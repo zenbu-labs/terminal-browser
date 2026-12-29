@@ -199,6 +199,7 @@ function bundledFontPath(): string {
 
 interface NewTabState {
   query: string;
+  earlyKeys: number;
   history: "exact" | "partial" | null;
   recent: RecentMatch[];
   suggestions: string[];
@@ -1287,6 +1288,7 @@ class Session {
           this.render();
         }
       } else if (event.key === "enter") this.pickNewTab(browsing.index);
+      else this.typeBeforeNewTabInput(event);
       return true;
     }
     if (this.newTab) {
@@ -1309,7 +1311,7 @@ class Session {
       } else if (event.key === "enter") {
         if (session.index >= 0) this.pickNewTab(session.index);
         else this.actions.newTabSubmit(session.query);
-      }
+      } else this.typeBeforeNewTabInput(event);
       return true;
     }
     if (this.urlEditOpen) {
@@ -2207,6 +2209,7 @@ class Session {
     if (this.newTab) return;
     this.newTab = {
       query: "",
+      earlyKeys: 0,
       history: null,
       recent: [],
       suggestions: [],
@@ -2266,7 +2269,7 @@ class Session {
   }
 
   private newTabView(session: NewTabState): NewTabView {
-    const base = { noTabs: this.tabs.count === 0 };
+    const base = { noTabs: this.tabs.count === 0, earlyKeys: session.earlyKeys };
     const browsing = session.browsing;
     if (!browsing) {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
@@ -2294,6 +2297,13 @@ class Session {
 
   private dismissNewTabModal() {
     if (this.tabs.count > 0) this.closeNewTabModal();
+  }
+
+  private typeBeforeNewTabInput(event: EngineKeyEvent) {
+    const session = this.newTab;
+    if (!session || !event.text || event.mods.ctrl || event.mods.alt || event.mods.super) return;
+    session.earlyKeys++;
+    this.newTabQuery((session.browsing?.filter ?? session.query) + event.text);
   }
 
   private newTabQuery(text: string) {

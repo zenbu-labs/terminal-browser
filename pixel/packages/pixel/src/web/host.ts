@@ -17,11 +17,12 @@ import { untilFirstDocument, untilRendered } from "./first-render";
 import type { DevtoolsAction } from "./devtools";
 import { frameRate, onFrameRateChange } from "./frame-rate";
 import { PageInput } from "./input";
+import { laidOutScript } from "./laid-out";
 import { offscreenPreferences } from "./offscreen";
 import { BitmapPresenter, presentPaint } from "./paint";
 import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
-import { colorSchemeFor, cssSize, initialWebViewState, renderScaleFor } from "./types";
+import { colorSchemeFor, cssSize, frameSizeFor, initialWebViewState, renderScaleFor } from "./types";
 import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
 import { scaleZoom, stepZoom } from "./zoom";
 import type { ZoomDirection } from "./zoom";
@@ -121,6 +122,7 @@ export class PageHost {
   private focusEmulated = false;
   private throttled = true;
   private frameWait: ReturnType<typeof setTimeout> | null = null;
+  private layoutAsked: ReturnType<typeof setTimeout> | null = null;
   private wholeSurfaceNext = true;
   private bitmaps: BitmapPresenter | null = null;
   private screenSize: ScreenSize | null = null;
@@ -221,7 +223,7 @@ export class PageHost {
       if (!presented) return;
       this.wholeSurfaceNext = false;
       this.lastFrameSize = size;
-      if (this.frameWait && this.fillsPage(size)) this.endFrameWait();
+      if (this.frameWait && this.fillsPage(size)) this.endFrameWaitOnceLaidOut();
       this.onFrameSubmitted?.();
     });
     this.window.webContents.on(
@@ -577,6 +579,16 @@ export class PageHost {
     if (this.frameWait) clearTimeout(this.frameWait);
     this.frameWait = setTimeout(() => this.endFrameWait(), FRAME_WAIT_MS);
     this.applyFrameRate();
+  }
+
+  private endFrameWaitOnceLaidOut() {
+    const wait = this.frameWait;
+    if (this.layoutAsked === wait) return;
+    this.layoutAsked = wait;
+    const size = frameSizeFor(this.layout, this.renderScale);
+    void this.executeJavaScript(laidOutScript(size.width, size.height)).catch(() => {}).then(() => {
+      if (this.frameWait === wait) this.endFrameWait();
+    });
   }
 
   private endFrameWait() {
