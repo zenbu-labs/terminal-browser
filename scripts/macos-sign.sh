@@ -61,13 +61,28 @@ if [ -z "$IDENTITY" ]; then
 fi
 echo "signing as $IDENTITY"
 
+sign_with_timestamp() {
+  local log="$WORK/sign.log" wait
+  for wait in 10 30 60 0; do
+    if "$@" 2>&1 | tee "$log"; then
+      return 0
+    fi
+    if [ "$wait" = 0 ] || ! grep -qE "timestamp was expected but was not found|timestamp service is not available" "$log"; then
+      return 1
+    fi
+    # fixme: placeholder copy
+    echo "Apple's timestamp server did not answer, signing again in ${wait}s" >&2
+    sleep "$wait"
+  done
+}
+
 for binary in "${LOOSE_BINARIES[@]}"; do
   xattr -c "$binary" 2>/dev/null || true
-  codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --options runtime --timestamp "$binary"
+  sign_with_timestamp codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --options runtime --timestamp "$binary"
 done
 
 xattr -cr "$APP" 2>/dev/null || true
-node "$ROOT/scripts/sign-app.mjs" "$APP" "$IDENTITY" "$KEYCHAIN" "$ROOT/scripts/entitlements.plist"
+sign_with_timestamp node "$ROOT/scripts/sign-app.mjs" "$APP" "$IDENTITY" "$KEYCHAIN" "$ROOT/scripts/entitlements.plist"
 codesign --verify --deep --strict "$APP"
 
 if [ "$CHANNEL" != stable ]; then

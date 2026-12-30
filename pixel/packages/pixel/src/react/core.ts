@@ -18,6 +18,7 @@ import type { FontFace } from "./styles";
 import { createNativeEngine } from "./native";
 import type { EngineInfo, HostOptions, NativeEngine, TerminalColors, TerminalStream, TrackpadHelper } from "./native";
 import { Surface, surfaceId } from "./surface";
+import { installedBinding } from "./binding";
 import { Playback, registerVideoHost, type VideoEventJson } from "./video-host";
 import { handleDevtoolsKey } from "./devtools/app";
 import {
@@ -100,6 +101,7 @@ export type {
   MouseDownEvent,
   KeyEvent,
   PointerHandlers,
+  ScrollAlign,
   ScrollAxis,
   ScrollEvent,
   SelectionPart,
@@ -132,7 +134,7 @@ export type { Shader, ShaderParam, ShaderParamType, ShaderUse } from "./shader";
 export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
-export { videoInfo, videoStill } from "./video-files";
+export { videoFrameTimes, videoInfo, videoStill } from "./video-files";
 export type { StillOptions, VideoInfo, VideoState, VideoStill } from "./video-files";
 export type { VideoStats } from "./video-host";
 export type {
@@ -190,10 +192,30 @@ export interface EngineKeyEvent {
 
 export type BackendMessage = { type: string; [key: string]: unknown };
 
+export type DefaultMenuEntry =
+  | { separator?: false; key: string; label: string; shortcut?: string; enabled: boolean }
+  | { separator: true };
+
+// fixme: placeholder copy
+/**
+ * The built-in right-click menu, handed to the app to draw instead of the engine.
+ * Call `choose` with an item's key to run it, or `dismiss` when the menu closes without a choice.
+ */
+export interface DefaultMenu {
+  x: number;
+  y: number;
+  items: DefaultMenuEntry[];
+  choose(key: string): void;
+  dismiss(): void;
+}
+
 export interface RootOptions {
   fonts?: FontFace[];
   onKey?: (event: EngineKeyEvent) => void;
   onRightClick?: (event: { x: number; y: number }) => void;
+  // fixme: placeholder copy
+  /** Draw the built-in right-click menu (undo, copy, paste and the rest) with the app's own components. */
+  onDefaultMenu?: (menu: DefaultMenu) => void;
   onPaste?: (event: PasteEvent) => void;
   onCopy?: (event: CopyEvent) => void;
   copyOnSelect?: boolean;
@@ -281,6 +303,8 @@ export interface PixelRoot {
   setClipboard(text: string): void;
   setTitle(text: string): void;
   setStatus(status: ProgramStatus): void;
+  statusSupported(): boolean;
+  onStatusSupportedChange(listener: () => void): () => void;
 }
 
 export interface EngineRoot extends PixelRoot {
@@ -316,12 +340,14 @@ interface EngineEventJson {
   max?: number;
   offsetX?: number;
   maxX?: number;
+  following?: boolean;
   stuck?: boolean;
   width?: number;
   height?: number;
   cellWidth?: number;
   cellHeight?: number;
   basePx?: number;
+  displayScale?: number;
   colors?: TerminalColors;
   message?: string;
   error?: string | null;
@@ -339,6 +365,7 @@ interface EngineEventJson {
   applyMs?: number;
   seq?: number;
   token?: number;
+  items?: DefaultMenuEntry[];
   epochMs?: number;
   deltaX?: number;
   deltaY?: number;
@@ -448,6 +475,8 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       visibleListeners.delete(listener);
     };
   };
+  let statusSupported = false;
+  const statusSupportedListeners = new Set<() => void>();
   let stopRequeryingWhenShown = () => {};
   if (options.onLayout) {
     let queued = false;
@@ -504,6 +533,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   if (devtoolsEnabled) platform.installConsoleCapture();
 
   const videos = new Map<number, Playback>();
+  let videoTimer: ReturnType<typeof setInterval> | undefined;
   let nextVideoId = 1;
   let nextSurfaceId = 1;
 
@@ -632,7 +662,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       }
       case "scroll": {
         const props = bridge.propsById[view]?.get(event.node!);
-        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX! });
+        props?.onScroll?.({ offset: event.offset!, max: event.max!, offsetX: event.offsetX!, maxX: event.maxX!, following: !!event.following });
         break;
       }
       case "stick": {
@@ -744,6 +774,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           info.cellWidth = event.cellWidth!;
           info.cellHeight = event.cellHeight!;
           info.basePx = size.basePx;
+          info.displayScale = event.displayScale!;
           options.onResize?.(size);
         } else if (devtoolsBridge() === bridge) {
           devtoolsStore.update((s) => ({ ...s, ...size }));
@@ -781,6 +812,23 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
         else if (view === APP_VIEW) options.onRightClick?.({ x: event.x!, y: event.y! });
         break;
       }
+      case "menu": {
+        if (view !== APP_VIEW || !options.onDefaultMenu) break;
+        const items = (event.items ?? []).filter((item) => item.separator || item.key !== "menu:devtools" || devtoolsEnabled);
+        while (items.at(-1)?.separator) items.pop();
+        const send = (key: string | null) => {
+          bridge.push(APP_VIEW, { op: "chooseMenuItem", key });
+          bridge.flush();
+        };
+        // The app usually closes its menu in the same click; run the choice once that menu is gone so Select All does not reach into it.
+        const sendAfterClose = (key: string | null) => setTimeout(() => send(key), 0);
+        if (items.length === 0) {
+          send(null);
+          break;
+        }
+        options.onDefaultMenu({ x: event.x!, y: event.y!, items, choose: (key) => sendAfterClose(key), dismiss: () => sendAfterClose(null) });
+        break;
+      }
       case "paste": {
         const paste = new PasteEvent(event.text ?? "", (event.path as string | null | undefined) ?? null, null);
         if (event.node == null) {
@@ -804,6 +852,10 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           bridge.push(view, { op: "shown" });
           bridge.flush();
         }
+        break;
+      case "statusSupported":
+        statusSupported = true;
+        for (const listener of [...statusSupportedListeners]) listener();
         break;
       case "devtools":
         enableDevtools();
@@ -894,8 +946,9 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     }
   });
 
-  if (!devtoolsEnabled || options.onRightClick) {
-    bridge.push(APP_VIEW, { op: "setDefaultMenu", on: false });
+  const menuMode = options.onRightClick ? "off" : options.onDefaultMenu ? "delegate" : devtoolsEnabled ? "draw" : "off";
+  if (menuMode !== "draw") {
+    bridge.push(APP_VIEW, { op: "setMenuMode", mode: menuMode });
     bridge.flush();
   }
   if (options.copyOnSelect) {
@@ -940,6 +993,13 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
     sharedTextures: typeof bridge.engine.updateSurfaceTexture === "function",
     visible: isVisible,
     onVisibleChange,
+    statusSupported: () => statusSupported,
+    onStatusSupportedChange(listener) {
+      statusSupportedListeners.add(listener);
+      return () => {
+        statusSupportedListeners.delete(listener);
+      };
+    },
     render(element: ReactNode) {
       const wrapped = devtoolsEnabled
         ? createElement(ReactProfiler, { id: "pixel-app", onRender: onAppRender }, element)
@@ -965,11 +1025,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
       return bridge.engine.framesPresented?.() ?? 0;
     },
     stop() {
+      bridge.engine.stop();
       reconciler.flushSyncFromReconciler(() => {
         reconciler.updateContainer(null, root, null, null);
       });
       if (devtoolsBridge() === bridge) unmountDevtools();
-      bridge.engine.stop();
+      clearInterval(videoTimer);
       stopRequeryingWhenShown();
       stopForwardingResize();
       stopRestoringOnExit();
@@ -1093,9 +1154,12 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
   registerVideoHost(engineRoot, {
     open(path, receive) {
       const id = nextVideoId++;
-      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () =>
-        videos.delete(id),
-      );
+      const playback = new Playback(bridge.engine, id, new Surface(bridge.engine, nextSurfaceId++), receive, () => {
+        videos.delete(id);
+        if (!videos.size) clearInterval(videoTimer);
+      });
+      const poll = installedBinding()?.pollVideoEvents;
+      if (!videos.size && poll && !process.versions.electron) videoTimer = setInterval(poll, 16).unref();
       videos.set(id, playback);
       playback.send({ op: "open", path, surface: surfaceId(playback.surface) });
       return playback;

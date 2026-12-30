@@ -1,10 +1,13 @@
 /// <reference path="../electron/electron.d.ts" preserve="true" />
+export { displayHz } from "./scale";
 export { createRoot } from "./root";
 export type { ProxySetting } from "./web/browser-session";
 export type { LoadOptions, Root, RootOptions } from "./root";
 export type { RelaunchRequest } from "./relaunch";
 export type { ResumeLauncher, ResumeResult } from "./resume";
 export { WebView } from "./webview";
+export { createPage, zoomPages } from "./page";
+export type { Page, PageHandle, PageHandlers, PageOptions } from "./page";
 export { initialWebViewState } from "./web/types";
 export type {
   DialogAnswer,
@@ -23,9 +26,12 @@ export type {
   WebViewRecording,
   WebViewState,
 } from "./webview";
+export * from "./extensions";
+export { ExtensionView, useExtensionActions } from "./extensions/view";
+export type { ExtensionViewProps, PopupLayout } from "./extensions/view";
 export { DevTools } from "./devtools";
 export { useRect, type RectOptions } from "./layout";
-export { useTerminalVisible } from "./registry";
+export { useStatusSupported, useTerminalVisible } from "./registry";
 export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
 export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export type { Rect } from "./devtools-layout";
@@ -33,8 +39,8 @@ export type { DevToolsProps } from "./devtools";
 export type { DevtoolsDock } from "./web/types";
 export type { ZoomDirection } from "./web/zoom";
 export type { TerminalTheme } from "./web/session";
-export { QUIT_URL, defaultOpenWindow } from "./web/host";
-export { clearFavicons } from "./web/favicon";
+export { QUIT_URL, defaultOpenWindow } from "./web/policy";
+export { clearFavicons } from "./web/client";
 
 export {
   Box,
@@ -61,6 +67,7 @@ export {
   HIGHLIGHT_CAPTURES,
   Surface,
   SurfaceCapture,
+  videoFrameTimes,
   videoInfo,
   videoStill,
   captureFilmstrip,
@@ -130,6 +137,8 @@ export type {
   ProgramStatus,
   DeviceInfo,
   EngineInfo,
+  DefaultMenu,
+  DefaultMenuEntry,
   EngineKeyEvent,
   KeyMods,
   Rgba,

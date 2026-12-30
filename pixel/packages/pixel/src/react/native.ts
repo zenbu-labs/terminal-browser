@@ -19,6 +19,7 @@ export interface NativeEngine {
   info(): string;
   applyOps(ops: string): void;
   measure?(ops: string, view: number, ids: number[]): { layout: string; moved: boolean } | null;
+  renderNode?(view: number, id: number): Buffer | null;
   updateSurface(
     id: number,
     bgra: Buffer,
@@ -75,6 +76,7 @@ export interface EngineInfo {
   cellWidth: number;
   cellHeight: number;
   basePx: number;
+  displayScale: number;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";
   terminal?: "ghostty" | "libghostty" | "kitty" | "monstar" | "rex" | "unknown";

@@ -1,7 +1,8 @@
 use pixel_core::surfaces::{OpaqueArea, Rect};
 use crate::glyphs::{self as system_fonts, Glyph};
+use pixel_core::face::Metrics;
 use pixel_core::{MARK_CHAR, Mark, mark_advance_at, rounded_rect_path};
-use pixel_core::text_metrics::{char_advance, columns, draws_itself, monospace_advance};
+use pixel_core::text_metrics::{char_advance, columns, draws_itself, grid_advance};
 #[cfg(test)]
 use pixel_core::text_metrics::measure_text;
 
@@ -45,54 +46,53 @@ pub struct Overlay {
     pub above: bool,
 }
 
-type GlyphKey = (usize, char, u32);
+type GlyphKey = (u64, char, u32);
 
 fn glyph_key(font: &pixel_core::fonts::Font, ch: char, px: f32) -> GlyphKey {
     (font.id(), ch, px.to_bits())
 }
 
-fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Glyph {
+fn quarter_pixel(x: f32) -> (i32, u8) {
+    let quarters = (x * 4.0).round() as i32;
+    (quarters.div_euclid(4), quarters.rem_euclid(4) as u8)
+}
+
+fn rasterize_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32, zoom: f32, shift: f32) -> Glyph {
     if ch == '\t' {
-        return rasterize_glyph(font, ' ', px);
+        return rasterize_glyph(font, ' ', px, zoom, shift);
     }
+    let blank = || Glyph::mask((Metrics::default(), Vec::new()));
     if ch.is_control() {
-        return Glyph { metrics: fontdue::Metrics::default(), pixels: Vec::new(), color: false };
+        return blank();
     }
     if draws_itself(font, ch) {
-        let (metrics, pixels) = font.rasterize(ch, px);
-        return Glyph { metrics, pixels, color: false };
+        return Glyph::mask(font.rasterize(ch, px, zoom, shift));
     }
-    let cell = monospace_advance(font, px);
+    let size = px * zoom;
+    let cell = grid_advance(font, size);
     let span = cell.map(|cell| cell * columns(ch) as f32);
-    let mut glyph = borrowed_glyph(font, ch, px);
+    let mut glyph = borrowed_glyph(font, ch, size, shift);
     if let (Some(span), Some(drawn)) = (span, &glyph)
         && span > 0.0
         && drawn.metrics.width as f32 > span
     {
-        glyph = borrowed_glyph(font, ch, px * span / drawn.metrics.width as f32);
+        glyph = borrowed_glyph(font, ch, size * span / drawn.metrics.width as f32, shift);
     }
-    let mut glyph = glyph.unwrap_or_else(|| {
-        if columns(ch) == 0 {
-            return Glyph { metrics: fontdue::Metrics::default(), pixels: Vec::new(), color: false };
-        }
-        let (metrics, pixels) = font.rasterize(ch, px);
-        Glyph { metrics, pixels, color: false }
-    });
+    let mut glyph = glyph.unwrap_or_else(|| if columns(ch) == 0 { blank() } else { Glyph::mask(font.rasterize(ch, px, zoom, shift)) });
     if let (Some(cell), Some(span)) = (cell, span) {
         fit_to_cells(&mut glyph.metrics, cell, span);
     }
     glyph
 }
 
-fn borrowed_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32) -> Option<Glyph> {
-    if let Some(face) = font.fallback_for(ch) {
-        let (metrics, pixels) = face.rasterize(ch, px);
-        return Some(Glyph { metrics, pixels, color: false });
+fn borrowed_glyph(font: &pixel_core::fonts::Font, ch: char, px: f32, shift: f32) -> Option<Glyph> {
+    match font.fallback_for(ch) {
+        Some(face) => Some(Glyph::mask(face.rasterize(ch, px, px, shift))),
+        None => system_fonts::rasterize(ch, px, shift),
     }
-    system_fonts::rasterize(ch, px)
 }
 
-fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
+fn fit_to_cells(metrics: &mut Metrics, cell: f32, span: f32) {
     metrics.xmin = if span == 0.0 {
         (-(cell + metrics.width as f32) / 2.0).round() as i32
     } else {
@@ -101,11 +101,39 @@ fn fit_to_cells(metrics: &mut fontdue::Metrics, cell: f32, span: f32) {
     metrics.advance_width = span;
 }
 
+const ZOOMED_GLYPH_BYTES: usize = 16 << 20;
+
+type ZoomedKey = (GlyphKey, u32, u8);
+
+#[derive(Default)]
+struct ZoomedGlyphs {
+    glyphs: std::collections::HashMap<ZoomedKey, std::rc::Rc<Glyph>>,
+    bytes: usize,
+}
+
+impl ZoomedGlyphs {
+    fn get(&mut self, font: &pixel_core::fonts::Font, ch: char, px: f32, zoom: f32, quarter: u8) -> std::rc::Rc<Glyph> {
+        let key = (glyph_key(font, ch, px), zoom.to_bits(), quarter);
+        if let Some(glyph) = self.glyphs.get(&key) {
+            return glyph.clone();
+        }
+        let glyph = std::rc::Rc::new(rasterize_glyph(font, ch, px, zoom, f32::from(quarter) / 4.0));
+        if self.bytes > ZOOMED_GLYPH_BYTES {
+            *self = Self::default();
+        }
+        self.bytes += glyph.pixels.len() + std::mem::size_of::<Glyph>();
+        self.glyphs.insert(key, glyph.clone());
+        glyph
+    }
+}
+
 type GlyphCache = std::collections::HashMap<GlyphKey, Glyph>;
 std::thread_local! {
     static GLYPH_CACHE: std::cell::RefCell<GlyphCache> = std::cell::RefCell::new(GlyphCache::new());
-    static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(usize, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
-    static TO_WARM: std::cell::RefCell<Vec<(usize, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ZOOMED_GLYPHS: std::cell::RefCell<ZoomedGlyphs> = std::cell::RefCell::new(ZoomedGlyphs::default());
+    static SHIFTED_GLYPHS: std::cell::RefCell<std::collections::HashMap<(GlyphKey, u8), std::rc::Rc<Glyph>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static SIZES_SEEN: std::cell::RefCell<std::collections::HashSet<(u64, u32)>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static TO_WARM: std::cell::RefCell<Vec<(u64, f32, char)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn note_size(font: &pixel_core::fonts::Font, px: f32) {
@@ -126,7 +154,7 @@ pub(crate) fn warm_glyphs(fonts: &[pixel_core::fonts::Font], until: std::time::I
             continue;
         };
         GLYPH_CACHE.with_borrow_mut(|cache| {
-            cache.entry(glyph_key(font, ch, px)).or_insert_with(|| rasterize_glyph(font, ch, px));
+            cache.entry(glyph_key(font, ch, px)).or_insert_with(|| rasterize_glyph(font, ch, px, 1.0, 0.0));
         });
         TO_WARM.with_borrow_mut(|queue| match char::from_u32(ch as u32 + 1).filter(|next| *next <= '~') {
             Some(next) => {
@@ -672,14 +700,14 @@ impl Canvas {
     ) {
         let mut pen_x = x;
         for (i, ch) in text.char_indices() {
-            let advance = char_advance(layout, ch, i, px, marks);
+            let advance = pixel_core::text_metrics::advance_at(layout, text, ch, i, text.len(), px, marks);
             if ch == MARK_CHAR {
                 pen_x += advance;
                 continue;
             }
-            let glyph_x = (pen_x + ((advance - char_advance(face, ch, i, px, marks)) / 2.0).round()).round();
+            let glyph_x = pen_x + (char_advance(layout, ch, i, px, marks) - char_advance(face, ch, i, px, marks)) / 2.0;
             let mut buf = [0u8; 4];
-            self.draw_marked_sheared(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x as i32, baseline, px, color, &[], shear);
+            self.draw_glyphs(face, ch.encode_utf8(&mut buf), 0..ch.len_utf8(), glyph_x, baseline, px, color, &[], shear);
             pen_x += advance;
         }
     }
@@ -697,19 +725,47 @@ impl Canvas {
         marks: &[Mark],
         shear: f32,
     ) {
-        let mut pen_x = x as f32;
+        self.draw_glyphs(font, text, range, x as f32, baseline, px, color, marks, shear);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn draw_glyphs(
+        &mut self,
+        font: &pixel_core::fonts::Font,
+        text: &str,
+        range: std::ops::Range<usize>,
+        x: f32,
+        baseline: i32,
+        px: f32,
+        color: [u8; 4],
+        marks: &[Mark],
+        shear: f32,
+    ) {
+        let mut pen_x = x;
+        let on_grid = pixel_core::text_metrics::monospace_advance(font, px).is_some();
         GLYPH_CACHE.with_borrow_mut(|cache| {
             for (i, ch) in text[range.clone()].char_indices() {
                 if ch == MARK_CHAR {
                     pen_x += mark_advance_at(marks, range.start + i);
                     continue;
                 }
-                let glyph = cache.entry(glyph_key(font, ch, px)).or_insert_with(|| {
+                let key = glyph_key(font, ch, px);
+                let glyph = cache.entry(key).or_insert_with(|| {
                     note_size(font, px);
-                    rasterize_glyph(font, ch, px)
+                    rasterize_glyph(font, ch, px, 1.0, 0.0)
                 });
+                let next = text.get(range.start + i + ch.len_utf8()..range.end).and_then(|rest| rest.chars().next());
+                let kern = pixel_core::text_metrics::kern_after(font, ch, next, px);
+                let (whole, quarter) = if on_grid { (pen_x.round() as i32, 0) } else { quarter_pixel(pen_x) };
+                let shifted;
+                let glyph: &Glyph = if glyph.color || quarter == 0 {
+                    glyph
+                } else {
+                    shifted = SHIFTED_GLYPHS.with_borrow_mut(|shifted| shifted.entry((key, quarter)).or_insert_with(|| std::rc::Rc::new(rasterize_glyph(font, ch, px, 1.0, f32::from(quarter) / 4.0))).clone());
+                    &shifted
+                };
                 let metrics = glyph.metrics;
-                let glyph_x = pen_x.round() as i32 + metrics.xmin;
+                let glyph_x = if glyph.color { pen_x.round() as i32 + metrics.xmin } else { whole + metrics.xmin };
                 // ymin is the bottom edge's offset from the baseline (positive = up),
                 // so the bitmap's top row sits at baseline - height - ymin.
                 let glyph_y = baseline - metrics.height as i32 - metrics.ymin;
@@ -727,7 +783,40 @@ impl Canvas {
                         shear,
                     );
                 }
-                pen_x += metrics.advance_width;
+                pen_x += pixel_core::text_metrics::char_advance(font, ch, range.start + i, px, marks) + kern;
+            }
+        });
+    }
+
+    pub(crate) fn draw_zoomed(&mut self, face: &pixel_core::fonts::Font, layout: &pixel_core::fonts::Font, t: &pixel_core::scene::Text, baseline: i32, dx: f32, shear: f32) {
+        let (px, zoom, size) = (t.px, t.zoom, t.size());
+        let fitted = matches!(t.style, pixel_core::scene::TextStyle::Span { .. });
+        let spacing = if fitted { layout } else { face };
+        let (left, top, right, bottom) = self.clip_bounds();
+        let (left, top, right, bottom) = (left as f32 - size * 2.0, top as f32 - size * 2.0, right as f32 + size * 2.0, bottom as f32 + size * 2.0);
+        if (baseline as f32) < top || baseline as f32 > bottom {
+            return;
+        }
+        let mut pen = t.x + dx;
+        ZOOMED_GLYPHS.with_borrow_mut(|glyphs| {
+            for (i, ch) in t.text.char_indices() {
+                if pen > right {
+                    break;
+                }
+                let advance = pixel_core::text_metrics::advance_at(spacing, &t.text, ch, i, t.text.len(), px, &t.marks) * zoom;
+                if ch != MARK_CHAR && pen + advance >= left {
+                    let centered = if fitted { (char_advance(layout, ch, i, px, &t.marks) - char_advance(face, ch, i, px, &t.marks)) * zoom / 2.0 } else { 0.0 };
+                    let (whole, quarter) = quarter_pixel(pen + centered);
+                    let glyph = glyphs.get(face, ch, px, zoom, quarter);
+                    let metrics = glyph.metrics;
+                    let y = baseline - metrics.height as i32 - metrics.ymin;
+                    if glyph.color {
+                        self.blend_color((pen + centered).round() as i32 + metrics.xmin, y, metrics.width, &glyph.pixels, t.color[3]);
+                    } else {
+                        self.blend_mask(whole + metrics.xmin, y, metrics.width, metrics.height, &glyph.pixels, t.color, baseline, shear);
+                    }
+                }
+                pen += advance;
             }
         });
     }
@@ -1201,6 +1290,7 @@ impl Canvas {
         src_w: u32,
         src_h: u32,
         radius: [f32; 4],
+        opaque: bool,
     ) {
         let (cx1, cy1, cx2, cy2) = self.clip_bounds();
         let x0 = x.round() as i64;
@@ -1232,11 +1322,22 @@ impl Canvas {
                     dst_row,
                     src_row,
                     |dst, src| {
+                        let solid = opaque || src.chunks_exact(4).fold(255, |alpha, px| alpha & px[3]) == 255;
                         for (dst, px) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
-                            dst.copy_from_slice(&swizzle(px));
+                            if solid || px[3] == 255 {
+                                dst.copy_from_slice(&swizzle(px));
+                            } else if px[3] > 0 {
+                                blend_pixel(dst, &swizzle(px), px[3]);
+                            }
                         }
                     },
-                    |dst, px, coverage| lerp_pixel(dst, &swizzle(px), coverage),
+                    |dst, px, coverage| {
+                        if opaque {
+                            lerp_pixel(dst, &swizzle(px), coverage);
+                        } else {
+                            blend_covered_pixel(dst, &swizzle(px), coverage);
+                        }
+                    },
                 );
             }
         };
@@ -1456,7 +1557,7 @@ impl Canvas {
         if cx1 == cx2 || cy1 == cy2 {
             return;
         }
-        let pad = stroke.as_ref().map_or(0.0, |s| s.width) / 2.0 + 1.0;
+        let pad = stroke.as_ref().map_or(0.0, stroke_reach) + 1.0;
         let bounds = path.bounds();
         if bounds.right() + pad <= cx1 as f32
             || bounds.bottom() + pad <= cy1 as f32
@@ -1543,20 +1644,68 @@ pub(crate) fn blend_picture_row(dst: &mut [u8], line: &[u8], columns: std::ops::
     }
 }
 
+fn stroke_reach(stroke: &tiny_skia::Stroke) -> f32 {
+    let miter = if stroke.line_join == tiny_skia::LineJoin::Miter { stroke.miter_limit.max(1.0) } else { 1.0 };
+    let cap = if stroke.line_cap == tiny_skia::LineCap::Square { std::f32::consts::SQRT_2 } else { 1.0 };
+    stroke.width / 2.0 * miter.max(cap)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn ink_center(canvas: &Canvas) -> f32 {
+        let (mut sum, mut weight) = (0.0f32, 0.0f32);
+        for (i, px) in canvas.pixels.chunks_exact(4).enumerate() {
+            let ink = f32::from(px[0]);
+            sum += ink * (i as u32 % canvas.width) as f32;
+            weight += ink;
+        }
+        sum / weight
+    }
+
+    #[test]
+    fn a_monospace_character_is_a_whole_number_of_pixels_wide_and_draws_the_same_in_every_cell() {
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..]).unwrap());
+        for px in [13.0, 17.3, 25.7576] {
+            let cell = pixel_core::text_metrics::measure_text(&font, "e", px);
+            assert_eq!(cell, cell.round(), "{px}px gives a {cell}px cell");
+            assert_eq!(pixel_core::text_metrics::measure_text(&font, "eeee", px), cell * 4.0);
+            let mut canvas = Canvas::new(200, 60);
+            canvas.draw_glyphs(&font, "eeee", 0..4, 10.3, 40, px, [255, 255, 255, 255], &[], 0.0);
+            let cell_pixels = |n: u32| -> Vec<u8> {
+                let x0 = 10 + n * cell as u32;
+                (0..60).flat_map(|y| (x0..x0 + cell as u32).map(move |x| (x, y))).map(|(x, y)| canvas.pixels[((y * 200 + x) * 4) as usize]).collect()
+            };
+            for n in 1..4 {
+                assert_eq!(cell_pixels(n), cell_pixels(0), "cell {n} at {px}px");
+            }
+        }
+    }
+
+    #[test]
+    fn a_glyph_moves_by_the_fraction_of_a_pixel_its_pen_moves() {
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/InterVariable.ttf")[..]).unwrap());
+        let drawn_at = |x: f32| {
+            let mut canvas = Canvas::new(40, 40);
+            canvas.draw_glyphs(&font, "l", 0..1, x, 30, 24.0, [255, 255, 255, 255], &[], 0.0);
+            ink_center(&canvas)
+        };
+        let whole = drawn_at(10.0);
+        assert!((drawn_at(10.5) - whole - 0.5).abs() < 0.1);
+        assert!((drawn_at(10.25) - whole - 0.25).abs() < 0.1);
+        assert!((drawn_at(11.0) - whole - 1.0).abs() < 0.01);
+    }
+
     #[test]
     fn a_tab_draws_as_blank_space_and_other_control_characters_draw_nothing() {
         let font = pixel_core::fonts::Font::single(
-            fontdue::Font::from_bytes(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..], fontdue::FontSettings::default()).unwrap(),
+            pixel_core::face::FontFace::parse(&include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")[..]).unwrap(),
         );
         let px = 16.0;
-        let space = pixel_core::text_metrics::measure_text(&font, " ", px);
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "a\tb", px), pixel_core::text_metrics::measure_text(&font, "a b", px));
         assert_eq!(pixel_core::text_metrics::measure_text(&font, "\r\x1b", px), 0.0);
-        assert_eq!(rasterize_glyph(&font, '\t', px).metrics.advance_width, space);
+        assert_eq!(rasterize_glyph(&font, '\t', px, 1.0, 0.0).metrics.advance_width, rasterize_glyph(&font, ' ', px, 1.0, 0.0).metrics.advance_width);
         for ch in ['\t', '\r', '\x1b'] {
             let mut canvas = Canvas::new(40, 30);
             canvas.fill([0, 0, 0, 255]);
@@ -1777,11 +1926,24 @@ mod tests {
     }
 
     #[test]
+    fn a_see_through_surface_is_blended_over_what_is_behind_it() {
+        let source = [[0, 0, 0, 0], [0, 0, 128, 128], [10, 20, 30, 255]].concat();
+        let shown = |opaque| {
+            let mut canvas = Canvas::new(3, 1);
+            canvas.fill([200, 100, 50, 255]);
+            canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, 3, 1, [0.0; 4], opaque);
+            canvas.pixels
+        };
+        assert_eq!(shown(false), [[200, 100, 50, 255], [228, 50, 25, 255], [30, 20, 10, 255]].concat());
+        assert_eq!(shown(true), [[0, 0, 0, 0], [128, 0, 0, 128], [30, 20, 10, 255]].concat());
+    }
+
+    #[test]
     fn rounded_blits_anti_alias_their_corners() {
         let side = 20;
         let mut canvas = Canvas::new(side, side);
         let source = vec![255u8; (side * side * 4) as usize];
-        canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, side, side, [8.0; 4]);
+        canvas.blit_bgra_rounded_hint(0.0, 0.0, &source, side, side, [8.0; 4], true);
         let red = |x: u32, y: u32| canvas.pixels[((y * side + x) * 4) as usize];
         assert_eq!(red(0, 0), 0, "outside the arc stays clear");
         assert_eq!(red(3, 3), 255, "inside the arc copies the source");
@@ -1890,7 +2052,7 @@ mod tests {
 
     #[test]
     fn borrowed_glyphs_follow_the_cell_grid() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(), fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()).unwrap());
         let cell = measure_text(&font, "a", 20.0);
         assert_eq!(measure_text(&font, "ᗜ", 20.0), cell);
         assert_eq!(measure_text(&font, "漢", 20.0), cell * 2.0);
@@ -1901,7 +2063,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn emoji_draw_in_colour_regardless_of_text_colour() {
-        let font = pixel_core::fonts::Font::single(fontdue::Font::from_bytes(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice(), fontdue::FontSettings::default()).unwrap());
+        let font = pixel_core::fonts::Font::single(pixel_core::face::FontFace::parse(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf").as_slice()).unwrap());
         let mut canvas = Canvas::new(40, 40);
         canvas.draw_text(&font, "🙂", 4, 30, 24.0, [255, 255, 255, 255]);
         let yellowish = canvas.pixels.chunks_exact(4).any(|p| p[0] > 150 && p[1] > 100 && p[2] < 80);

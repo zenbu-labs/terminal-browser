@@ -1,3 +1,4 @@
+import type { ExtensionRecord } from "@zenbu-labs/pixel/extensions";
 import { integer, primaryKey, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const instances = sqliteTable("instances", {
@@ -5,7 +6,6 @@ export const instances = sqliteTable("instances", {
   pid: integer("pid").notNull(),
   tty: text("tty"),
   socket: text("socket").notNull(),
-  cdpPort: integer("cdp_port"),
   url: text("url").notNull().default(""),
   title: text("title").notNull().default(""),
   favicon: text("favicon"),
@@ -57,3 +57,8 @@ export type NewInstanceRow = typeof instances.$inferInsert;
 export type SettingsRow = typeof settings.$inferSelect;
 export type SitePermissionRow = typeof sitePermissions.$inferSelect;
 export type DevtoolsDock = SettingsRow["devtoolsDock"];
+
+export const extensions = sqliteTable("extensions", {
+  id: text("id").primaryKey(),
+  record: text("record", { mode: "json" }).$type<ExtensionRecord>().notNull(),
+});

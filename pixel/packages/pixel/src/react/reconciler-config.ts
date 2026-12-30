@@ -30,9 +30,11 @@ export interface ScrollEvent {
   max: number;
   offsetX: number;
   maxX: number;
+  following: boolean;
 }
 
 export type ScrollAxis = "x" | "y";
+export type ScrollAlign = "start" | "nearest";
 
 export interface EventMods {
   shift: boolean;
@@ -158,6 +160,7 @@ export interface ShapeStroke {
   color: Color;
   cap?: "butt" | "round" | "square";
   join?: "miter" | "round" | "bevel";
+  dash?: number[];
 }
 
 export interface PathProps extends PointerHandlers {
@@ -165,7 +168,8 @@ export interface PathProps extends PointerHandlers {
   id?: string;
   hidden?: boolean;
   d: string;
-  stroke: ShapeStroke;
+  stroke?: ShapeStroke;
+  fill?: Color;
   viewBox?: number;
   glyph?: string;
 }
@@ -379,6 +383,11 @@ export class Bridge {
     this.measureWaiters.push(done);
   }
 
+  renderNode(view: number, id: number): Buffer | null {
+    this.flush();
+    return this.engine.renderNode?.(view, id) ?? null;
+  }
+
   wantsMeasure(): boolean {
     const settling = this.measurePasses > 0 && this.committedSinceMeasure;
     return this.engine.measure != null && (this.measureWaiters.length > 0 || settling);
@@ -522,16 +531,18 @@ function serializeProps(
     if (shaded.length) base.shaders = shaded.map((s) => ({ start: s.start, end: s.end, ...serializeShader(s.shader!) }));
   }
   if (type === "box" && props.shader) base.shader = serializeShader(props.shader);
-  if (type === "shape-path" && props.stroke) {
+  if (type === "shape-path" && (props.stroke || props.fill)) {
     base.shape = {
       d: props.d ?? "",
       viewBox: props.viewBox,
       glyph: props.glyph,
-      stroke: {
+      fill: props.fill && parseColor(props.fill),
+      stroke: props.stroke && {
         width: props.stroke.width,
         color: parseColor(props.stroke.color),
         cap: props.stroke.cap,
         join: props.stroke.join,
+        dash: props.stroke.dash,
       },
     };
   }
@@ -816,9 +827,9 @@ const hostConfig = {
         b.push(instance.view, { op: "scrollBy", id: instance.id, delta, reveal, axis });
         b.flush();
       },
-      scrollIntoView: (smooth = false, reveal = false) => {
+      scrollIntoView: (smooth = false, reveal = false, align: ScrollAlign = "start") => {
         const b = instance.bridge;
-        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal });
+        b.push(instance.view, { op: "scrollIntoView", id: instance.id, smooth, reveal, align });
         b.flush();
       },
       splice: (start: number, end: number, text: string) => {
@@ -845,6 +856,7 @@ const hostConfig = {
         b.push(instance.view, { op: "removeMark", id: instance.id, mark });
         b.flush();
       },
+      toImage: () => instance.bridge.renderNode(instance.view, instance.id),
     };
   },
 

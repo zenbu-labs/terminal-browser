@@ -6,6 +6,7 @@ use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
+use crate::surfaces::Rect;
 use crate::tree::{InputProps, NodeId, Props};
 use crate::scene::{Item, Op};
 use crate::style::{Dimension, FlexDirection, Inset, InsetValue, Overflow, Position, Style};
@@ -55,12 +56,12 @@ impl Backend for WaitLog {
     }
 }
 
-fn engine() -> Engine {
+pub(super) fn engine() -> Engine {
     engine_on(Box::new(StillBackend))
 }
 
 fn engine_on(backend: Box<dyn Backend>) -> Engine {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -87,7 +88,7 @@ fn set_spacer(engine: &mut Engine, height: f32) {
     tree.update(spacer, block("spacer", height, false).props());
 }
 
-fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
+pub(super) fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
     let mut events = Vec::new();
     for _ in 0..3 {
         events.extend(engine.pump(Some(Duration::ZERO)).unwrap());
@@ -95,7 +96,7 @@ fn pump(engine: &mut Engine) -> Vec<EngineEvent> {
     events
 }
 
-fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
+pub(super) fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     let mouse = Mouse { kind: MouseKind::Move, button: MouseButton::None, mods: Default::default(), x, y };
     engine.handle_mouse(mouse, &mut out).unwrap();
@@ -103,7 +104,7 @@ fn move_to(engine: &mut Engine, x: i32, y: i32) -> Vec<EngineEvent> {
     out
 }
 
-fn hover_events(events: &[EngineEvent]) -> Vec<(&'static str, Option<String>)> {
+pub(super) fn hover_events(events: &[EngineEvent]) -> Vec<(&'static str, Option<String>)> {
     events
         .iter()
         .filter_map(|event| match event {
@@ -203,7 +204,7 @@ fn layout_moving_the_hovered_node_away_from_a_still_pointer_drops_its_hover() {
     assert!(!hover_painted(&engine));
 }
 
-fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
+pub(super) fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
     let tree = &mut engine.comp.views[0].tree;
     let id = tree.create(props);
     let parent = parent.unwrap_or(tree.root());
@@ -211,11 +212,11 @@ fn add(engine: &mut Engine, parent: Option<NodeId>, props: Props) -> NodeId {
     id
 }
 
-fn sized(width: f32, height: f32) -> Style {
+pub(super) fn sized(width: f32, height: f32) -> Style {
     Style { width: Dimension::Px(width), height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() }
 }
 
-fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEvent> {
+pub(super) fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     let mouse = Mouse { kind, button: MouseButton::Left, mods: Default::default(), x, y };
     engine.handle_mouse(mouse, &mut out).unwrap();
@@ -223,7 +224,7 @@ fn press(engine: &mut Engine, kind: MouseKind, x: i32, y: i32) -> Vec<EngineEven
     out
 }
 
-fn send(engine: &mut Engine, event: crate::backend::Event) -> Vec<EngineEvent> {
+pub(super) fn send(engine: &mut Engine, event: crate::backend::Event) -> Vec<EngineEvent> {
     let mut out = Vec::new();
     engine.handle_event(event, &mut out).unwrap();
     out.extend(pump(engine));
@@ -238,7 +239,7 @@ fn typed(c: char) -> crate::backend::Event {
     crate::backend::Event::Key(KeyEvent { text: Some(c.to_string()), ..KeyEvent::plain(Key::Char(c)) })
 }
 
-fn token_of(events: &[EngineEvent]) -> Option<u64> {
+pub(super) fn token_of(events: &[EngineEvent]) -> Option<u64> {
     events.iter().find_map(|event| match event {
         EngineEvent::Wheel { token, .. } | EngineEvent::MouseDown { token, .. } | EngineEvent::NodeKey { token, .. } => *token,
         _ => None,
@@ -406,6 +407,100 @@ fn keys_typed_while_one_waits_for_the_app_all_land_in_order() {
         tokens.extend(token_of(&pump(&mut engine)));
     }
     assert_eq!(engine.comp.views[0].tree.input_text(input), Some("needle"));
+}
+
+fn scrolls_while_typing_at_the_end(text: &str) -> Vec<(f32, f32)> {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_shrink: 0.0, flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: text.into(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut events = Vec::new();
+    for c in "abc".chars() {
+        events.extend(send(&mut engine, typed(c)));
+        events.extend(pump(&mut engine));
+    }
+    assert_eq!(engine.comp.views[0].tree.input_text(input), Some(format!("{text}abc").as_str()));
+    events.iter().filter_map(|event| match event {
+        EngineEvent::Scroll { offset, max, .. } => Some((*offset, *max)),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn typing_on_the_last_row_of_an_input_that_fits_does_not_scroll() {
+    let scrolls = scrolls_while_typing_at_the_end("one\ntwo\n");
+    assert!(scrolls.iter().all(|&(offset, max)| offset == 0.0 && max == 0.0), "{scrolls:?}");
+}
+
+#[test]
+fn typing_on_the_last_row_of_a_tall_input_scrolls_to_the_end_and_no_further() {
+    let scrolls = scrolls_while_typing_at_the_end(&"row\n".repeat(20));
+    assert!(scrolls.last().is_some_and(|&(offset, max)| max > 0.0 && offset == max), "{scrolls:?}");
+    assert!(scrolls.iter().all(|&(offset, max)| offset <= max), "{scrolls:?}");
+}
+
+#[test]
+fn every_new_line_in_a_tall_input_scrolls_its_caret_into_view() {
+    let mut engine = engine();
+    let style = Style { max_height: Dimension::Px(100.0), flex_direction: FlexDirection::Column, overflow: Overflow::Scroll, ..Style::default() };
+    let scroller = add(&mut engine, None, Props { style, scroll_events: true, ..Props::default() });
+    let input = add(&mut engine, Some(scroller), Props { input: Some(InputProps { initial: "row\n".repeat(20), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    for c in "\n\na\nb\n".chars() {
+        engine.splice_input(0, input, usize::MAX, usize::MAX, &c.to_string());
+        pump(&mut engine);
+        let tree = &mut engine.comp.views[0].tree;
+        tree.flush_layout(&mut engine.fonts, engine.base_px);
+        let state = tree.input(input).unwrap();
+        let caret = tree.input_geometry(input).unwrap().caret_rect(state.text(), state.marks(), state.cursor(), &engine.fonts);
+        let view = tree.scroll_area(scroller).unwrap();
+        assert!(caret.y >= view.rect.y && caret.y + caret.h <= view.rect.y + view.rect.h + 0.5, "after {c:?} the caret {caret:?} is outside {view:?}");
+    }
+}
+
+#[test]
+fn arrows_visit_every_row_when_the_caret_has_its_own_row_after_the_text() {
+    let mut engine = engine();
+    let advance = crate::text_metrics::measure_text(&engine.fonts[0], "a", engine.base_px);
+    let style = Style { width: Dimension::Px((12.0 * advance).ceil()), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let text = format!("{}{} ", "a".repeat(12), "b".repeat(12));
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, ..Style::default() }, input: Some(InputProps { initial: text.clone(), ..InputProps::default() }), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    let mut press = |key: Key, shift: bool| {
+        let mods = crate::input::Mods { shift, ..Default::default() };
+        send(&mut engine, crate::backend::Event::Key(KeyEvent { mods, ..KeyEvent::plain(key) }));
+        let state = engine.comp.views[0].tree.input(input).unwrap();
+        (state.cursor(), state.selection())
+    };
+    let end = text.len();
+    press(Key::End, false);
+    assert_eq!(press(Key::Up, false).0, 12, "up lands on the last row of text");
+    assert_eq!(press(Key::Up, false).0, 0, "up again lands on the first row");
+    assert_eq!(press(Key::Down, false).0, 12);
+    assert_eq!(press(Key::Down, false).0, end, "down returns to the caret's own row");
+    assert_eq!(press(Key::Up, true).1, Some(12..end), "shift and up selects one row");
+}
+
+#[test]
+fn a_block_caret_on_an_empty_last_line_stays_there_in_an_input_narrower_than_a_character() {
+    let mut engine = engine();
+    let style = Style { width: Dimension::Px(3.0), flex_direction: FlexDirection::Column, ..Style::default() };
+    let holder = add(&mut engine, None, Props { style, ..Props::default() });
+    let props = InputProps { initial: "a\n".into(), caret_shape: crate::text_input::CaretShape::Block, ..InputProps::default() };
+    let input = add(&mut engine, Some(holder), Props { style: Style { wrap: true, height: Dimension::Px(200.0), flex_shrink: 0.0, ..Style::default() }, input: Some(props), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+    send(&mut engine, crate::backend::Event::Key(KeyEvent { mods: crate::input::Mods { sup: true, ..Default::default() }, ..KeyEvent::plain(Key::Down) }));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 2);
+    let geometry = engine.comp.views[0].tree.input_geometry(input).unwrap();
+    assert_eq!(geometry.end_row("a\n", &[], &engine.fonts), None);
+    send(&mut engine, crate::backend::Event::Key(KeyEvent::plain(Key::Up)));
+    assert_eq!(engine.comp.views[0].tree.input(input).unwrap().cursor(), 0);
 }
 
 #[test]
@@ -820,6 +915,117 @@ fn an_image_from_a_terminal_paste_event_is_read_with_the_password_of_the_event()
     assert_eq!(reads.lock().unwrap().len(), 1);
 }
 
+fn pasted_image(engine: &mut Engine, mut events: Vec<EngineEvent>) -> (u32, u32, crate::clipboard_image::PasteSource) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let pasted = events.iter().find_map(|event| match event {
+            EngineEvent::PasteImage { width, height, source, .. } => Some((*width, *height, *source)),
+            _ => None,
+        });
+        if let Some(pasted) = pasted {
+            return pasted;
+        }
+        assert!(std::time::Instant::now() < deadline, "the pasted image never arrived");
+        std::thread::sleep(Duration::from_millis(10));
+        events = pump(engine);
+    }
+}
+
+fn encoded(format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(3, 2, image::Rgba([255, 0, 0, 255])).write_to(&mut bytes, format).unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn tiff_and_bmp_images_from_a_terminal_paste_event_are_read_and_pasted() {
+    for (mime, format) in [("image/tiff", image::ImageFormat::Tiff), ("image/bmp", image::ImageFormat::Bmp)] {
+        let reads = ClipReads::default();
+        let mut engine = engine_on(Box::new(ClipBackend(reads.clone())));
+        let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+        pump(&mut engine);
+        engine.set_focus(0, Some(input));
+
+        send(&mut engine, pasted_by_terminal(&["text/html", mime]));
+        assert_eq!(*reads.lock().unwrap(), [(mime.to_string(), Some("once".to_string()))]);
+
+        let data = crate::backend::Event::ClipboardData { items: vec![(mime.into(), encoded(format))], ok: true };
+        let events = send(&mut engine, data);
+        assert_eq!(pasted_image(&mut engine, events), (3, 2, crate::clipboard_image::PasteSource::Osc), "{mime}");
+    }
+}
+
+struct RedPixel;
+
+impl crate::backend::SystemClipboard for RedPixel {
+    fn files(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    fn image(&self) -> Option<crate::backend::ClipboardImage> {
+        Some(crate::backend::ClipboardImage { width: 1, height: 1, rgba: vec![255, 0, 0, 255] })
+    }
+}
+
+struct SystemClipBackend(ClipReads);
+
+impl Backend for SystemClipBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        StillBackend.start()
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _timeout: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _frame: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn read_clipboard(&mut self, read: crate::backend::ClipboardRead<'_>) -> io::Result<()> {
+        ClipBackend(self.0.clone()).read_clipboard(read)
+    }
+
+    fn system_clipboard(&self) -> Option<std::sync::Arc<dyn crate::backend::SystemClipboard>> {
+        Some(std::sync::Arc::new(RedPixel))
+    }
+}
+
+#[test]
+fn an_image_type_the_engine_cannot_decode_from_a_terminal_paste_event_is_read_from_the_system_clipboard() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(SystemClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let events = send(&mut engine, pasted_by_terminal(&["image/heic"]));
+    assert!(reads.lock().unwrap().is_empty(), "the terminal is not asked for a type the engine cannot decode");
+    assert_eq!(pasted_image(&mut engine, events), (1, 1, crate::clipboard_image::PasteSource::Clipboard));
+}
+
+#[test]
+fn an_image_type_the_engine_cannot_decode_from_the_primary_selection_does_not_paste_the_clipboard_image() {
+    let reads = ClipReads::default();
+    let mut engine = engine_on(Box::new(SystemClipBackend(reads.clone())));
+    let input = add(&mut engine, None, Props { style: sized(200.0, 40.0), input: Some(InputProps::default()), ..Props::default() });
+    pump(&mut engine);
+    engine.set_focus(0, Some(input));
+
+    let primary = crate::backend::Event::ClipboardPaste { mimes: vec!["image/avif".into()], password: None, primary: true };
+    let mut events = send(&mut engine, primary);
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(10));
+        events.extend(pump(&mut engine));
+    }
+    assert!(reads.lock().unwrap().is_empty());
+    assert!(!events.iter().any(|event| matches!(event, EngineEvent::PasteImage { .. })), "{events:?}");
+}
+
 #[test]
 fn an_empty_text_reply_from_a_terminal_paste_event_keeps_the_selection() {
     let reads = ClipReads::default();
@@ -885,7 +1091,7 @@ fn copies(events: &[EngineEvent]) -> Vec<Copied> {
 
 #[test]
 fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the_clipboard_is_written() {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -931,7 +1137,7 @@ fn copying_a_selection_across_two_texts_reports_each_text_s_bytes_once_after_the
 }
 
 fn copy_engine() -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-    let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
     let fonts = crate::fonts::FontRegistry::new(
         face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")),
@@ -1068,4 +1274,160 @@ fn a_copy_reports_the_text_as_the_clipboard_got_it_without_mark_placeholders() {
     assert_eq!(copied.len(), 1, "{events:?}");
     assert_eq!(copied[0].1, "ab");
     assert_eq!(copied[0].2, [("field".to_string(), 0, len)]);
+}
+
+fn damage_after_a_surface_change(surface: u32, left: f32, top: f32, changed: Rect) -> (Vec<Rect>, (i64, i64)) {
+    let (width, height) = (300, 400);
+    let mut engine = engine();
+    engine.comp.views[0].tree.reconcile(Desc {
+        children: vec![Desc {
+            surface: Some(surface),
+            style: Style {
+                position: Position::Absolute,
+                inset: Inset::top_left(left, top),
+                width: Dimension::Px(width as f32),
+                height: Dimension::Px(height as f32),
+                ..Style::default()
+            },
+            ..Desc::default()
+        }],
+        ..Desc::default()
+    });
+    let mut pixels = vec![255u8; (width * height * 4) as usize];
+    let stride = width as usize * 4;
+    engine.ingest_surface(surface, width, height, &pixels, stride, None, None).unwrap();
+    pump(&mut engine);
+    engine.comp.views[0].damage_parts.clear();
+    for y in changed.y..changed.y + changed.h {
+        let at = y as usize * stride + changed.x as usize * 4;
+        pixels[at..at + changed.w as usize * 4].fill(9);
+    }
+    engine.ingest_surface(surface, width, height, &pixels, stride, Some(&[changed]), None).unwrap();
+    let view = &engine.comp.views[0];
+    let (abs, _) = view.tree.surface_rects(surface).next().unwrap();
+    let drawn_at = (abs.x.round() as i64 + i64::from(changed.x), abs.y.round() as i64 + i64::from(changed.y));
+    (view.damage_parts.clone(), drawn_at)
+}
+
+#[test]
+fn a_change_in_a_surface_that_starts_above_the_screen_repaints_where_it_is_drawn() {
+    let changed = Rect { x: 10, y: 150, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(901, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![Rect { x: 10, y: 50, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_in_a_surface_that_starts_left_of_the_screen_repaints_where_it_is_drawn() {
+    let changed = Rect { x: 90, y: 20, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(902, -60.0, 0.0, changed);
+    assert_eq!(damage, vec![Rect { x: 30, y: 20, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_partly_above_the_screen_repaints_only_the_part_that_shows() {
+    let changed = Rect { x: 0, y: 80, w: 20, h: 50 };
+    let (damage, _) = damage_after_a_surface_change(903, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![Rect { x: 0, y: 0, w: 20, h: 30 }]);
+}
+
+#[test]
+fn a_change_scrolled_off_the_screen_repaints_nothing() {
+    let changed = Rect { x: 0, y: 10, w: 20, h: 30 };
+    let (damage, _) = damage_after_a_surface_change(904, 0.0, -100.0, changed);
+    assert_eq!(damage, vec![]);
+}
+
+#[test]
+fn a_change_in_a_surface_between_two_pixel_rows_repaints_every_row_it_is_drawn_on() {
+    for top in [-100.6, -100.5, -100.4, 10.4, 10.5, 10.6] {
+        let changed = Rect { x: 10, y: if top < 0.0 { 150 } else { 50 }, w: 20, h: 30 };
+        let (damage, (x, y)) = damage_after_a_surface_change(905, 0.0, top, changed);
+        let drawn = Rect { x: x as u32, y: y as u32, w: 20, h: 30 };
+        assert!(damage.iter().any(|part| part.contains(drawn)), "top {top}: drawn at {drawn:?}, repainted {damage:?}");
+    }
+}
+
+struct MovingBackend {
+    scales: std::sync::Arc<std::sync::Mutex<Vec<f32>>>,
+    asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Backend for MovingBackend {
+    fn start(&mut self) -> io::Result<HostInfo> {
+        Ok(HostInfo { metrics: Metrics { window: (1000, 600), cell: (10, 19) }, colors: Default::default(), device: Default::default() })
+    }
+
+    fn waker(&mut self) -> io::Result<Waker> {
+        StillBackend.waker()
+    }
+
+    fn poll(&mut self, _: Option<Duration>) -> io::Result<Option<crate::backend::Event>> {
+        Ok(None)
+    }
+
+    fn present(&mut self, _: Frame<'_>) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn display_scales(&mut self) -> Vec<f32> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.scales.lock().unwrap().clone()
+    }
+}
+
+fn moving(scales: &[f32]) -> (Engine, std::sync::Arc<std::sync::Mutex<Vec<f32>>>, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let (scales, asked) = (std::sync::Arc::new(std::sync::Mutex::new(scales.to_vec())), std::sync::Arc::default());
+    let face = |bytes: &'static [u8]| crate::face::FontFace::parse(bytes).unwrap();
+    let fonts = crate::fonts::FontRegistry::new(face(include_bytes!("../../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../../assets/fonts/InterVariable.ttf")));
+    let backend = Box::new(MovingBackend { scales: scales.clone(), asked: std::sync::Arc::clone(&asked) });
+    (Engine::new(EngineConfig { fonts, cell_metrics_font: 0, backend }).unwrap(), scales, asked)
+}
+
+#[test]
+fn the_display_scale_is_asked_again_only_when_the_cells_change_size() {
+    let (mut engine, scales, asked) = moving(&[2.0]);
+    let asks = || asked.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!((engine.display_scale, asks()), (2.0, 1));
+
+    engine.apply_metrics(Metrics { window: (1100, 600), cell: (10, 19) });
+    assert_eq!(asks(), 1);
+
+    *scales.lock().unwrap() = vec![1.0];
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 38) });
+    assert_eq!((engine.display_scale, asks()), (1.0, 2));
+    let reported = engine.pending.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { display_scale, .. } => Some(*display_scale),
+        _ => None,
+    });
+    assert_eq!(reported, Some(1.0));
+}
+
+#[test]
+fn between_displays_that_differ_the_scale_follows_the_text_and_then_the_window() {
+    let (mut engine, _, _) = moving(&[1.0, 2.0]);
+    assert_eq!(engine.display_scale, 1.0);
+
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (16, 30) });
+    assert_eq!(engine.display_scale, 1.0, "a font zoom stays on its display");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+
+    engine.apply_metrics(Metrics { window: (2000, 1200), cell: (20, 38) });
+    assert_eq!(engine.display_scale, 2.0, "everything doubled, so the window moved");
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (10, 19) });
+    assert_eq!(engine.display_scale, 1.0);
+}
+
+#[test]
+fn pressing_a_box_that_takes_the_pointer_still_clicks_outside_an_open_menu() {
+    let mut engine = engine();
+    let menu = add(&mut engine, None, Props { style: sized(100.0, 20.0), outside_click_events: true, pointer_events: true, ..Props::default() });
+    add(&mut engine, None, Props { style: sized(100.0, 60.0), pointer_events: true, ..Props::default() });
+    pump(&mut engine);
+    let events = press(&mut engine, MouseKind::Down, 10, 50);
+    let pressed = events.iter().position(|event| matches!(event, EngineEvent::Pointer { kind: MouseKind::Down, .. }));
+    let outside = events.iter().position(|event| matches!(event, EngineEvent::ClickOutside { node, .. } if *node == menu));
+    assert!(pressed.is_some() && pressed < outside, "{events:?}");
+    press(&mut engine, MouseKind::Up, 10, 50);
+    let inside = press(&mut engine, MouseKind::Down, 10, 10);
+    assert!(!inside.iter().any(|event| matches!(event, EngineEvent::ClickOutside { .. })), "{inside:?}");
 }

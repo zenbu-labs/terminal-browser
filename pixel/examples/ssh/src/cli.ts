@@ -10,6 +10,7 @@ function option(name: string): string | undefined {
 }
 
 async function main(): Promise<number> {
+  await require("../../check-browser.cjs")();
   const target = option("--ssh");
   const bundle = option("--bundle");
   const args = process.argv.slice(2);

@@ -53,6 +53,7 @@ pub enum NativeEvent {
     },
     Cursor {
         point: Point,
+        at: Instant,
     },
     Window {
         rect: Option<Rect>,
@@ -305,7 +306,7 @@ fn read_lines(id: u64, stream: UnixStream) {
                     point: parse_point(&fields, 2),
                 })
             }),
-            Some("m") => parse_point(&fields, 1).map(|point| Msg::Event(NativeEvent::Cursor { point })),
+            Some("m") => parse_point(&fields, 1).map(|point| Msg::Event(NativeEvent::Cursor { point, at: Instant::now() })),
             Some("w") => Some(Msg::Event(NativeEvent::Window {
                 rect: parse_rect(&fields),
             })),
@@ -697,7 +698,7 @@ mod tests {
 
     #[test]
     fn cursor_and_window_updates_do_not_wake_a_sleeping_engine() {
-        assert!(!Msg::Event(NativeEvent::Cursor { point: (1.0, 2.0) }).wakes());
+        assert!(!Msg::Event(NativeEvent::Cursor { point: (1.0, 2.0), at: Instant::now() }).wakes());
         assert!(!Msg::Event(NativeEvent::Window { rect: None }).wakes());
         assert!(Msg::Scale(2.0).wakes());
         assert!(Msg::Event(scroll("s 1 0 0 1")).wakes());

@@ -13,7 +13,7 @@ const BG: Color = [20, 20, 20, 255];
 const CELL: (u32, u32) = (10, 20);
 
 fn engine() -> (Engine, TestHandle) {
-    let face = |bytes: &[u8]| pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     let fonts = FontRegistry::new(
         face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
         face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),

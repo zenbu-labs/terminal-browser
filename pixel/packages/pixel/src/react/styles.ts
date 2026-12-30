@@ -109,6 +109,9 @@ export interface Style {
   overflowX?: "visible" | "hidden" | "scroll";
   layout?: "flex" | "list";
   scrollAnchor?: "auto" | "end";
+  // fixme: placeholder copy
+  /** How a box with `scrollAnchor: "end"` follows content that grows while it is at its end: `"snap"` (the default) jumps to the new end in the same frame, `{ smooth: ms }` glides there, catching up with a time constant of `ms` milliseconds. Scrolling away from the end stops following. */
+  scrollFollow?: "snap" | { smooth: number };
   justifyContent?: "start" | "center" | "end" | "space-between";
   alignItems?: "start" | "center" | "end" | "stretch";
   background?: Color | LinearGradient;
@@ -146,6 +149,13 @@ export interface Style {
    */
   selectionMode?: "text" | "unified";
   pointerShape?: PointerShape;
+  // fixme: placeholder copy
+  /**
+   * Lets a trackpad pinch over the box magnify what is inside it, up to `max` times its size, the way a browser zooms a page.
+   *
+   * The box keeps its size and clips its content. Nothing inside is laid out again, so lines keep their breaks and `useRect` keeps its values.
+   */
+  pinchZoom?: { max: number };
 }
 
 export function parseColor(color: Color | undefined): Rgba | undefined {
@@ -210,6 +220,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     overflowX: style.overflowX,
     layout: style.layout,
     scrollAnchor: style.scrollAnchor,
+    scrollFollow: typeof style.scrollFollow === "object" ? style.scrollFollow.smooth : undefined,
     justifyContent: style.justifyContent,
     alignItems: style.alignItems,
     background: style.background === undefined ? undefined : serializePaint(style.background),
@@ -233,6 +244,7 @@ export function serializeStyle(style: Style): Record<string, unknown> {
     selectionColor: parseColor(style.selectionColor),
     selectionMode: style.selectionMode,
     pointerShape: style.pointerShape,
+    pinchZoom: style.pinchZoom?.max,
     scrollbar: style.scrollbar && {
       width: style.scrollbar.width,
       hoverWidth: style.scrollbar.hoverWidth,

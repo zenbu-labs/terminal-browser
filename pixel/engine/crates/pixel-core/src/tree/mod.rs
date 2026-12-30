@@ -1,5 +1,6 @@
 mod layout;
 mod text_layout;
+mod zoom;
 
 pub use text_layout::{TextLayout, TextLeaf, TextLine};
 
@@ -12,13 +13,14 @@ use taffy::prelude::TaffyMaxContent as _;
 use layout::{MeasureCtx, to_taffy};
 
 use crate::image_cache::ImageStatus;
+use crate::zoom::Zoom;
 use crate::shape::ShapeProps;
 use crate::scroll::{Axis, ScrollState};
 use crate::scrollbar::{self, BarState, ScrollbarRects};
 use crate::selection::{DocLayout, DocSelection, DocSelectionState};
 use crate::style::{
     Color, DEFAULT_SELECTION_COLOR, Dimension, Edges, FlexDirection, InsetValue, Layout, Overflow,
-    Position, ScrollAnchor, ScrollbarStyle, SelectionMode, Style,
+    Position, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, Style,
 };
 use crate::text_input::{
     CaretShape, Granularity, InputGeometry, TextInput, line_height, offset_to_point,
@@ -135,6 +137,19 @@ pub(crate) struct ScrollEmit {
     pub max: f32,
     pub offset_x: f32,
     pub max_x: f32,
+    pub following: bool,
+}
+
+fn follows_hidden(style: &Style) -> bool {
+    style.overflow == Overflow::Hidden && style.scroll_anchor == ScrollAnchor::End
+}
+
+fn follows_end(style: &Style, scroll: &crate::scroll::ScrollState, max: f32) -> bool {
+    style.scroll_anchor == ScrollAnchor::End
+        && match style.scroll_follow {
+            ScrollFollow::Snap => scroll.position >= max - 0.5,
+            ScrollFollow::Smooth(_) => scroll.target >= max - 0.5,
+        }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -303,7 +318,7 @@ pub(crate) struct Resolved {
     pub weight: u16,
     pub italic: bool,
     pub font: usize,
-    pub font_id: usize,
+    pub font_id: u64,
     pub selectable: bool,
     pub selection_color: Color,
     pub hit_testable: bool,
@@ -341,6 +356,9 @@ pub(crate) struct RNode {
     pub scroll_max: f32,
     pub scroll_x: ScrollState,
     pub scroll_max_x: f32,
+    pub zoom: f32,
+    pub pan: ScrollState,
+    pub pan_x: ScrollState,
     pub content_height: Option<f32>,
     pub shape: Option<ShapeProps>,
     pub scroll_events: bool,
@@ -424,6 +442,10 @@ fn snap(raw: PxRect, (x, y): (f32, f32), paints: bool) -> PxRect {
 
 impl RNode {
     pub(crate) fn scrolls(&self, axis: Axis) -> bool {
+        self.user_scrolls(axis) || (axis == Axis::Y && follows_hidden(&self.style))
+    }
+
+    pub(crate) fn user_scrolls(&self, axis: Axis) -> bool {
         let overflow = match axis {
             Axis::Y => self.style.overflow,
             Axis::X => self.style.overflow_x,
@@ -435,19 +457,54 @@ impl RNode {
         self.scrolls(Axis::Y) || self.scrolls(Axis::X)
     }
 
-    pub(crate) fn clips(&self) -> bool {
-        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible
+    pub(crate) fn clips(&self, cells: bool) -> bool {
+        self.style.overflow != Overflow::Visible || self.style.overflow_x != Overflow::Visible || (!cells && self.style.pinch_zoom.is_some())
+    }
+
+    pub(crate) fn zoomed(&self) -> Option<Zoom> {
+        (self.zoom > 1.0).then(|| Zoom { scale: self.zoom, x: self.pan_x.position, y: self.pan.position })
+    }
+
+    pub(crate) fn pan_on(&self, axis: Axis) -> &ScrollState {
+        match axis {
+            Axis::Y => &self.pan,
+            Axis::X => &self.pan_x,
+        }
+    }
+
+    fn pan_on_mut(&mut self, axis: Axis) -> &mut ScrollState {
+        match axis {
+            Axis::Y => &mut self.pan,
+            Axis::X => &mut self.pan_x,
+        }
+    }
+
+    pub(crate) fn pan_max(&self, axis: Axis) -> f32 {
+        let size = match axis {
+            Axis::Y => self.abs.h,
+            Axis::X => self.abs.w,
+        };
+        size * (1.0 - 1.0 / self.zoom)
+    }
+
+    fn keep_pan_inside(&mut self) {
+        for axis in Axis::BOTH {
+            let max = self.pan_max(axis);
+            let pan = self.pan_on_mut(axis);
+            pan.position = pan.position.clamp(0.0, max);
+            pan.target = pan.target.clamp(0.0, max);
+        }
     }
 
     pub(crate) fn positioned(&self) -> bool {
         matches!(self.style.position, Position::Absolute | Position::Sticky)
     }
 
-    pub(crate) fn stacks(&self) -> bool {
+    pub(crate) fn stacks(&self, cells: bool) -> bool {
         self.parent.is_none()
             || self.positioned()
             || self.modal
-            || self.clips()
+            || self.clips(cells)
             || self.surface.is_some()
             || self.style.mask.is_some()
             || !self.style.backdrop_filter.is_empty()
@@ -499,8 +556,8 @@ impl RNode {
         background || border || self.text.is_some() || self.image.is_some() || self.shape.is_some() || self.surface.is_some() || self.input.is_some()
     }
 
-    fn cell_caret(&self) -> bool {
-        self.input.as_ref().is_some_and(|state| state.caret_shape != CaretShape::Bar)
+    fn caret_shape(&self) -> Option<CaretShape> {
+        self.input.as_ref().map(|state| state.caret_shape)
     }
 
     pub(crate) fn marks(&self) -> &[crate::text_input::Mark] {
@@ -539,10 +596,17 @@ pub struct Tree {
     modal: Option<NodeId>,
     modals: HashSet<NodeId>,
     scrollables: HashSet<NodeId>,
+    zoomed: HashSet<NodeId>,
+    aim: Option<NodeId>,
     line_inputs: HashSet<NodeId>,
+    images: HashSet<NodeId>,
+    mounted_images: HashSet<NodeId>,
+    image_turn: usize,
+    image_sweep_left: usize,
     lists: HashSet<NodeId>,
     pending_lists: HashSet<NodeId>,
     stick_changes: Vec<(NodeId, bool)>,
+    capture: Option<NodeId>,
     focus: Option<NodeId>,
     doc: DocSelectionState,
     base_px: f32,
@@ -572,6 +636,8 @@ pub(crate) struct PaintedSelection {
     pub blocks: Vec<(NodeId, Vec<PxRect>, Color)>,
 }
 
+const IMAGE_CHECKS_PER_FRAME: usize = 16;
+
 pub(crate) struct Repaint {
     pub nodes: HashSet<NodeId>,
     pub all: bool,
@@ -584,7 +650,7 @@ pub(crate) const DEFAULT_RESOLVED: Resolved = Resolved {
     weight: crate::fonts::REGULAR,
     italic: false,
     font: 0,
-    font_id: usize::MAX,
+    font_id: u64::MAX,
     selectable: true,
     selection_color: DEFAULT_SELECTION_COLOR,
     hit_testable: true,
@@ -617,10 +683,17 @@ impl Tree {
             modal: None,
             modals: HashSet::new(),
             scrollables: HashSet::new(),
+            zoomed: HashSet::new(),
+            aim: None,
             line_inputs: HashSet::new(),
+            images: HashSet::new(),
+            mounted_images: HashSet::new(),
+            image_turn: 0,
+            image_sweep_left: 0,
             lists: HashSet::new(),
             pending_lists: HashSet::new(),
             stick_changes: Vec::new(),
+            capture: None,
             focus: None,
             doc: DocSelectionState::default(),
             base_px: 16.0,
@@ -778,6 +851,9 @@ impl Tree {
             scroll_max: 0.0,
             scroll_x: ScrollState::default(),
             scroll_max_x: 0.0,
+            zoom: 1.0,
+            pan: ScrollState::default(),
+            pan_x: ScrollState::default(),
             content_height: props.content_height,
             shape: props.shape,
             scroll_events: props.scroll_events,
@@ -856,6 +932,10 @@ impl Tree {
         }
         if self.node(id).input.as_ref().is_some_and(|state| state.lines) {
             self.line_inputs.insert(id);
+        }
+        if self.node(id).image.is_some() {
+            self.images.insert(id);
+            self.mounted_images.insert(id);
         }
         if self.node(id).style.layout == Layout::List {
             self.lists.insert(id);
@@ -965,7 +1045,10 @@ impl Tree {
             self.image_slot_parents.remove(&id);
             self.mark_parents.remove(&id);
             self.scrollables.remove(&id);
+            self.zoomed.remove(&id);
             self.line_inputs.remove(&id);
+            self.images.remove(&id);
+            self.mounted_images.remove(&id);
             self.lists.remove(&id);
             self.hover_styled.remove(&id);
             self.repaint.remove(&id);
@@ -989,7 +1072,7 @@ impl Tree {
         let controlled_text = props.input.as_ref().and_then(|p| p.value.clone().map(|value| (value, p.seen_change)));
         let node = self.node_mut(id);
         let style_changed = node.style != props.style || node.hidden != props.hidden;
-        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll;
+        let scrolls = props.style.overflow == Overflow::Scroll || props.style.overflow_x == Overflow::Scroll || follows_hidden(&props.style);
         let list = props.style.layout == Layout::List;
         let relisted = node.style.layout != props.style.layout;
         let mut changed = style_changed || node.clickable != props.clickable;
@@ -1239,6 +1322,15 @@ impl Tree {
         } else {
             self.line_inputs.remove(&id);
         }
+        if self.node(id).image.is_some() {
+            self.images.insert(id);
+            if image_changed {
+                self.mounted_images.insert(id);
+            }
+        } else {
+            self.images.remove(&id);
+            self.mounted_images.remove(&id);
+        }
         if list {
             self.lists.insert(id);
         } else {
@@ -1262,6 +1354,7 @@ impl Tree {
         if changed {
             self.repaint.insert(id);
         }
+        self.limit_zoom(id);
     }
 
     pub fn set_input_text(&mut self, id: NodeId, text: &str) {
@@ -1392,6 +1485,7 @@ impl Tree {
             max: now[2],
             offset_x: now[1],
             max_x: now[3],
+            following: follows_end(&node.style, &node.scroll, node.scroll_max),
         };
         self.get_mut(id)?.last_scroll_emit = now;
         Some(emit)
@@ -1445,6 +1539,65 @@ impl Tree {
     pub fn invalidate_surface(&mut self, surface: u32) {
         let users: Vec<NodeId> = self.nodes().filter(|(_, node)| node.surface == Some(surface)).map(|(id, _)| id).collect();
         self.repaint.extend(users);
+    }
+
+    pub fn start_image_sweep(&mut self) {
+        self.image_sweep_left = usize::MAX;
+    }
+
+    pub fn checking_images(&self) -> bool {
+        self.image_sweep_left > 0 || !self.mounted_images.is_empty()
+    }
+
+    pub fn refresh_changed_images(&mut self) -> bool {
+        let src = |tree: &Tree, id: NodeId| tree.get(id).and_then(|node| node.image.as_ref()).map(|image| image.src.clone());
+        let mut checked = HashSet::new();
+        let mut changed = HashSet::new();
+        for id in std::mem::take(&mut self.mounted_images) {
+            if let Some(src) = src(self, id)
+                && checked.insert(src.clone())
+                && crate::image_cache::refresh(&src) == Some(true)
+            {
+                changed.insert(src);
+            }
+        }
+        let shown: Vec<NodeId> = self.images.iter().copied().filter(|&id| self.get(id).is_some_and(|node| !node.visible.is_empty())).collect();
+        let left = self.image_sweep_left.min(shown.len());
+        let mut stats = 0;
+        let mut looked = 0;
+        while stats < IMAGE_CHECKS_PER_FRAME && looked < left {
+            let id = shown[(self.image_turn + looked) % shown.len()];
+            looked += 1;
+            let Some(src) = src(self, id) else { continue };
+            if !checked.insert(src.clone()) {
+                continue;
+            }
+            match crate::image_cache::refresh(&src) {
+                Some(true) => {
+                    stats += 1;
+                    changed.insert(src);
+                }
+                Some(false) => stats += 1,
+                None => {}
+            }
+        }
+        self.image_sweep_left = left - looked;
+        if !shown.is_empty() {
+            self.image_turn = (self.image_turn + looked) % shown.len();
+        }
+        if changed.is_empty() {
+            return false;
+        }
+        let users: Vec<NodeId> = self
+            .images
+            .iter()
+            .copied()
+            .filter(|&id| self.get(id).and_then(|node| node.image.as_ref()).is_some_and(|image| changed.contains(&image.src)))
+            .collect();
+        self.reshaped.extend(users.iter().copied());
+        self.repaint.extend(users);
+        self.needs_layout = true;
+        true
     }
 
     pub fn invalidate_images(&mut self, landed: bool) {
@@ -1529,6 +1682,10 @@ impl Tree {
     pub fn set_lattice(&mut self, lattice: (f32, f32)) {
         if lattice != self.lattice {
             self.lattice = lattice;
+            self.order_stale = true;
+            for id in self.zoomed_boxes() {
+                self.limit_zoom(id);
+            }
             self.restyle_all();
         }
     }
@@ -1631,7 +1788,9 @@ impl Tree {
 
     fn nodes_at(&self, x: f32, y: f32) -> Vec<NodeId> {
         let mut found = Vec::new();
-        self.collect_at(self.modal.unwrap_or(self.root), x, y, &mut found);
+        let top = self.modal.unwrap_or(self.root);
+        let (x, y) = self.beside(top, (x, y));
+        self.collect_at(top, x, y, &mut found);
         found
     }
 
@@ -1654,13 +1813,17 @@ impl Tree {
     }
 
     pub(crate) fn paint_children(&self, id: NodeId) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
-        self.stacked_children(id, true)
+        self.stacked_children(id, true, false)
     }
 
-    fn stacked_children(&self, id: NodeId, placed: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+    pub(crate) fn recorded_children(&self, id: NodeId, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
+        self.stacked_children(id, true, own_stack)
+    }
+
+    fn stacked_children(&self, id: NodeId, placed: bool, own_stack: bool) -> impl DoubleEndedIterator<Item = NodeId> + '_ {
         let children = self.get(id).map_or(&[][..], |n| if placed { n.placed_children() } else { &n.children });
         let mut raised = Vec::new();
-        if self.get(id).is_some_and(RNode::stacks) {
+        if own_stack || self.get(id).is_some_and(|n| n.stacks(self.cells())) {
             self.raised_within(id, &mut raised, placed);
         }
         let z = |id: &NodeId| self.get(*id).map_or(0, |n| n.style.z_index);
@@ -1683,7 +1846,7 @@ impl Tree {
             }
             if node.positioned() {
                 out.push(child);
-            } else if !node.stacks() {
+            } else if !node.stacks(self.cells()) {
                 self.raised_within(child, out, placed);
             }
         }
@@ -1692,7 +1855,7 @@ impl Tree {
     fn paint_parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.get(id)?;
         let mut parent = node.parent?;
-        while node.positioned() && !self.get(parent)?.stacks() {
+        while node.positioned() && !self.get(parent)?.stacks(self.cells()) {
             parent = self.get(parent)?.parent?;
         }
         Some(parent)
@@ -1706,10 +1869,18 @@ impl Tree {
         if hidden_child(node) || node.offscreen || !node.extent.offset(node.abs.x, node.abs.y).contains(x, y) {
             return;
         }
-        for child in self.paint_children(id).rev() {
-            self.collect_at(child, x, y, found);
+        let shown = node.visible.contains(x, y);
+        let inner = match node.zoomed() {
+            Some(_) if !shown => None,
+            Some(zoom) => Some(zoom.onto(node.abs).back((x, y))),
+            None => Some((x, y)),
+        };
+        if let Some((x, y)) = inner {
+            for child in self.paint_children(id).rev() {
+                self.collect_at(child, x, y, found);
+            }
         }
-        if node.visible.contains(x, y) {
+        if shown {
             found.push(id);
         }
     }
@@ -1741,6 +1912,53 @@ impl Tree {
 
     pub fn rows_pending(&self) -> bool {
         !self.pending_lists.is_empty()
+    }
+
+    pub(crate) fn laid_out_size(&self, id: NodeId) -> (f32, f32) {
+        let size = self.taffy.layout(self.node(id).taffy).expect("layout").size;
+        (size.width, size.height)
+    }
+
+    pub(crate) fn last_row(&self, list: NodeId) -> Option<NodeId> {
+        let node = self.get(list).filter(|node| node.style.layout == Layout::List)?;
+        node.children.iter().rev().copied().find(|&row| !self.node(row).hidden)
+    }
+
+    pub(crate) fn measure_rows_around(&mut self, list: NodeId, row: NodeId, fonts: &[crate::fonts::Font]) -> bool {
+        let node = self.node(list);
+        if node.style.layout != Layout::List {
+            return false;
+        }
+        let (width, gap) = (node.list_width, node.style.gap);
+        let view = self.taffy.layout(node.taffy).expect("layout").size.height;
+        let rows = node.children.clone();
+        let Some(index) = rows.iter().position(|&child| child == row) else { return false };
+        let below = rows[index..].iter();
+        let above = rows[..index].iter().rev();
+        let mut measured = false;
+        for side in [below.collect::<Vec<_>>(), above.collect()] {
+            let mut reach = 0.0;
+            for &row in side {
+                if reach >= view {
+                    break;
+                }
+                let node = self.node(row);
+                if node.hidden {
+                    continue;
+                }
+                if node.measured_width != width || self.taffy.dirty(node.taffy).unwrap_or(true) {
+                    self.measure_row(row, width, fonts);
+                    measured = true;
+                }
+                reach += self.taffy.layout(self.node(row).taffy).expect("layout").size.height + gap;
+            }
+        }
+        if measured {
+            self.layout_slots(fonts);
+            self.lists_changed.insert(list);
+            self.needs_place = true;
+        }
+        measured
     }
 
     pub fn catch_up_rows(&mut self, fonts: &[crate::fonts::Font], until: Instant) -> bool {
@@ -1775,7 +1993,7 @@ impl Tree {
         let gap = node.style.gap;
         let rows = node.children.clone();
         let position = node.scroll.position;
-        let follow_end = node.style.scroll_anchor == ScrollAnchor::End && position >= node.scroll_max - 0.5;
+        let follow_end = follows_end(&node.style, &node.scroll, node.scroll_max);
         let mut estimate = if node.row_estimate > 0.0 { node.row_estimate } else { self.base_px * 3.0 };
         let stale = |tree: &Self, row: NodeId| {
             let node = tree.node(row);
@@ -1870,10 +2088,15 @@ impl Tree {
                 let node = self.node_mut(id);
                 let max = (node.content_height.unwrap_or(node.list_height) - view).max(0.0);
                 node.scroll_max = max;
-                let moved = if follow_end { max } else { position.min(max) };
-                if moved != position {
-                    node.scroll.position = moved;
-                    node.scroll.target += moved - position;
+                match (follow_end, node.style.scroll_follow) {
+                    (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, max, view),
+                    _ => {
+                        let moved = if follow_end { max } else { position.min(max) };
+                        if moved != position {
+                            node.scroll.position = moved;
+                            node.scroll.target += moved - position;
+                        }
+                    }
                 }
                 self.repaint.insert(id);
             }
@@ -1947,9 +2170,14 @@ impl Tree {
         let shift = top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was);
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;
-        if new_position != position {
-            node.scroll.position = new_position;
-            node.scroll.target += new_position - position;
+        match (follow_end, node.style.scroll_follow) {
+            (true, ScrollFollow::Smooth(tau)) => node.scroll.glide_to_end(tau, new_position, view),
+            _ => {
+                if new_position != position {
+                    node.scroll.position = new_position;
+                    node.scroll.target += new_position - position;
+                }
+            }
         }
         self.repaint.insert(id);
         measured
@@ -2115,7 +2343,7 @@ impl Tree {
         let families = node.style.font_family.unwrap_or(inherited.families);
         let weight = node.style.font_weight.unwrap_or(inherited.weight);
         let italic = node.style.font_italic.unwrap_or(inherited.italic);
-        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != usize::MAX {
+        let font = if (families, weight, italic) == (inherited.families, inherited.weight, inherited.italic) && inherited.font_id != u64::MAX {
             inherited.font
         } else {
             registry.resolve(families, weight, italic)
@@ -2148,7 +2376,7 @@ impl Tree {
         };
         let image_max = (px(node.style.max_width), px(node.style.max_height));
         let is_input = node.input.is_some();
-        let cell_caret = node.cell_caret();
+        let caret = node.caret_shape();
         let marks = node.marks().to_vec();
         let node_text = node.text.clone();
         if restyled {
@@ -2192,7 +2420,7 @@ impl Tree {
                 font_id: resolved.font_id,
                 wrap,
                 marks,
-                cell_caret,
+                caret,
             }) };
         if self.taffy.get_node_context(taffy) != want.as_ref() {
             self.taffy
@@ -2296,7 +2524,7 @@ impl Tree {
             font_id: node.resolved.font_id,
             wrap: node.style.wrap,
             marks: node.marks().to_vec(),
-            cell_caret: node.cell_caret(),
+            caret: node.caret_shape(),
         };
         let taffy = node.taffy;
         if self.taffy.get_node_context(taffy) != Some(&ctx) {
@@ -2339,6 +2567,7 @@ impl Tree {
         fonts: &[crate::fonts::Font],
         skip: Option<&HashSet<NodeId>>,
     ) -> PxRect {
+        let clip = if self.capture == Some(id) { None } else { clip };
         if self.node(id).hidden {
             self.zero_rects(id);
             return PxRect::ZERO;
@@ -2369,9 +2598,11 @@ impl Tree {
         let text_offset_y = self.single_line_offset(id, &layout, fonts);
         let node = self.node_mut(id);
         let placed_before = (node.abs, node.visible, node.text_offset_y, node.scroll_max, node.scroll.shown(), node.scroll_max_x, node.scroll_x.shown());
+        let came_into_view = node.image.is_some() && node.visible.is_empty() && !visible.is_empty();
         node.abs = rect;
         node.visible = visible;
         node.text_offset_y = text_offset_y;
+        node.keep_pan_inside();
         if node.scrolls(Axis::X) {
             let max = (layout.content_size.width - rect.w).max(0.0);
             node.scroll_max_x = max;
@@ -2383,11 +2614,16 @@ impl Tree {
             let list = node.style.layout == Layout::List;
             let content = node.content_height.unwrap_or(if list { node.list_height } else { layout.content_size.height });
             let max = (content - rect.h).max(0.0);
-            if node.style.scroll_anchor == ScrollAnchor::End && node.scroll.position >= node.scroll_max - 0.5 {
-                if node.scroll.target >= node.scroll_max - 0.5 {
-                    node.scroll.target = max;
+            if follows_end(&node.style, &node.scroll, node.scroll_max) {
+                match node.style.scroll_follow {
+                    ScrollFollow::Smooth(tau) => node.scroll.glide_to_end(tau, max, rect.h),
+                    ScrollFollow::Snap => {
+                        if node.scroll.target >= node.scroll_max - 0.5 {
+                            node.scroll.target = max;
+                        }
+                        node.scroll.position = max;
+                    }
                 }
-                node.scroll.position = max;
             }
             node.scroll_max = max;
             if node.scroll.position > max {
@@ -2401,12 +2637,19 @@ impl Tree {
             self.repaint.insert(id);
         }
 
+        if came_into_view {
+            self.mounted_images.insert(id);
+        }
         let node = self.node(id);
         let shown = |axis: Axis| if node.scrolls(axis) { node.scroll_on(axis).shown() } else { 0.0 };
         let child_origin = (raw.x - shown(Axis::X), raw.y - shown(Axis::Y));
-        let clips = node.clips();
+        let clips = node.clips(self.cells());
         let row_x = (node.style.layout == Layout::List).then_some(child_origin.0 + layout.padding.left + layout.border.left);
-        let child_clip = if clips { Some(visible) } else { clip };
+        let child_clip = match clips {
+            true if node.zoom > 1.0 => Some(rect),
+            true => Some(visible),
+            false => clip,
+        };
         let image_src = node.image.clone();
         let mut extent = rect;
         let children = match skip {
@@ -2623,7 +2866,7 @@ impl Tree {
                 self.taffy.layout(node.taffy).ok()?.location.y
             };
             let parent_node = self.get(parent)?;
-            if parent != ancestor && parent_node.style.overflow == Overflow::Scroll {
+            if parent != ancestor && parent_node.scrolls(Axis::Y) {
                 y -= parent_node.scroll.shown();
             }
             current = parent;
@@ -2659,6 +2902,31 @@ impl Tree {
         Some(Placement { abs: node.abs, visible: node.visible, offscreen: node.offscreen, stuck: node.stuck })
     }
 
+    pub fn place_for_capture(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) -> Option<PxRect> {
+        self.get(id)?;
+        self.capture = Some(id);
+        self.place_path(id, fonts);
+        self.capture = None;
+        Some(self.node(id).abs)
+    }
+
+    pub fn place_after_capture(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) {
+        if self.get(id).is_some() {
+            self.place_path(id, fonts);
+        }
+    }
+
+    fn place_path(&mut self, id: NodeId, fonts: &[crate::fonts::Font]) {
+        let sticks = self.stick_changes.len();
+        let added = self.touched.insert(id);
+        let paths = self.touched_paths();
+        if added {
+            self.touched.remove(&id);
+        }
+        self.place(fonts, Some(&paths));
+        self.stick_changes.truncate(sticks);
+    }
+
     pub fn rect(&self, id: NodeId) -> Option<PxRect> {
         let mut rect = self.get(id)?.abs;
         if let Some(y) = self.skipped_y(id) {
@@ -2679,7 +2947,7 @@ impl Tree {
         }
         let placed = self.get(skipped?)?.parent?;
         let parent = self.get(placed)?;
-        let scroll = if parent.style.overflow == Overflow::Scroll { parent.scroll.shown() } else { 0.0 };
+        let scroll = if parent.scrolls(Axis::Y) { parent.scroll.shown() } else { 0.0 };
         Some(parent.abs.y - scroll + self.content_y(id, placed)?)
     }
 
@@ -2737,7 +3005,7 @@ impl Tree {
         let mut current = id;
         while current != self.root {
             let parent = self.paint_parent(current)?;
-            path.push(self.stacked_children(parent, placed).position(|c| c == current)?);
+            path.push(self.stacked_children(parent, placed, false).position(|c| c == current)?);
             current = parent;
         }
         path.reverse();
@@ -2763,7 +3031,7 @@ impl Tree {
     pub fn below_stuck(&self, x: f32, mut y: f32) -> f32 {
         while let Some(bottom) = self.nodes_at(x, y).into_iter().find_map(|id| {
             let node = self.get(id)?;
-            node.stuck.then_some(node.visible.y + node.visible.h)
+            (node.stuck && self.beside(id, (x, y)) == (x, y)).then_some(node.visible.y + node.visible.h)
         }) {
             if bottom <= y {
                 break;
@@ -2826,7 +3094,7 @@ impl Tree {
             if node.hidden {
                 continue;
             }
-            if node.outside_click_events && !node.visible.contains(x, y) {
+            if node.outside_click_events && !self.over(id, (x, y)) {
                 targets.push(id);
             }
             stack.extend(node.children.iter().rev());
@@ -2915,12 +3183,16 @@ impl Tree {
 
     pub fn scroller_at(&self, x: f32, y: f32, axis: Axis) -> Option<NodeId> {
         self.scrollers_topmost_first().into_iter().find(|&id| {
-            !self.inert(id) && self.get(id).is_some_and(|node| node.scrolls(axis) && node.visible.contains(x, y))
+            !self.inert(id) && self.get(id).is_some_and(|node| node.user_scrolls(axis)) && self.over(id, (x, y))
         })
     }
 
     pub fn scrolls(&self, id: NodeId, axis: Axis) -> bool {
         self.get(id).is_some_and(|node| node.scrolls(axis))
+    }
+
+    pub(crate) fn user_scrolls(&self, id: NodeId, axis: Axis) -> bool {
+        self.get(id).is_some_and(|node| node.user_scrolls(axis))
     }
 
     pub fn scroll_area(&self, id: NodeId) -> Option<ScrollArea> {
@@ -2985,7 +3257,7 @@ impl Tree {
 
     pub fn scrollbar_rects(&self, id: NodeId, axis: Axis) -> Option<ScrollbarRects> {
         let node = self.get(id)?;
-        if !node.scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
+        if !node.user_scrolls(axis) || node.scroll_max_on(axis) <= 0.0 {
             return None;
         }
         let bar = self.scrollbar_style(id)?;
@@ -3020,7 +3292,7 @@ impl Tree {
         let mut current = Some(id);
         while let Some(id) = current {
             let node = self.get(id)?;
-            if node.scrolls(axis) {
+            if node.user_scrolls(axis) || (node.scrolls(axis) && node.scroll_max_on(axis) > 0.0) {
                 return Some(id);
             }
             current = node.parent;
@@ -3126,6 +3398,7 @@ impl Tree {
         point: (f32, f32),
         fonts: &[crate::fonts::Font],
     ) -> Option<usize> {
+        let point = self.beside(id, point);
         let text = Tree::text_of(self, id)?;
         let geometry = self.text_geometry(id)?;
         let font = fonts.get(geometry.font).or_else(|| fonts.first())?;
@@ -3147,6 +3420,7 @@ impl Tree {
         point: (f32, f32),
         fonts: &[crate::fonts::Font],
     ) -> Option<usize> {
+        let point = self.beside(id, point);
         let text = Tree::text_of(self, id)?;
         let geometry = self.text_geometry(id)?;
         if fonts.is_empty() || point.0 < geometry.origin.0 || point.1 < geometry.origin.1 {
@@ -3265,8 +3539,8 @@ impl Tree {
                 if from >= to || !text.is_char_boundary(from) || !text.is_char_boundary(to) {
                     return None;
                 }
-                let x1 = crate::text_metrics::measure_marked(font, text, line.start..from, px, marks);
-                let x2 = crate::text_metrics::measure_marked(font, text, line.start..to, px, marks);
+                let x1 = crate::text_metrics::measure_within(font, text, line.start..from, line.end, px, marks);
+                let x2 = crate::text_metrics::measure_within(font, text, line.start..to, line.end, px, marks);
                 Some(PxRect { x: geometry.origin.0 + x1, y: geometry.origin.1 + line_h * i as f32, w: x2 - x1, h: line_h })
             })
             .collect()
@@ -3347,6 +3621,14 @@ impl Tree {
             self.selection_moved = true;
         }
         selected
+    }
+
+    pub fn doc_restore(&mut self, saved: DocSelection, scope: Option<NodeId>) -> bool {
+        let restored = self.with_doc(|doc, tree| doc.restore(tree, saved, scope));
+        if restored {
+            self.selection_moved = true;
+        }
+        restored
     }
 
     pub fn doc_collapse(&mut self) -> bool {

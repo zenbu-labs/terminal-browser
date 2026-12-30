@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Windows",
+  "version": "1.0.0",
+  "description": "Opens popup windows and new windows.",
+  "permissions": ["tabs", "storage"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Windows", "default_popup": "popup.html" },
+  "icons": { "48": "icon.png" }
+}

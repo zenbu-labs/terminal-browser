@@ -61,9 +61,11 @@ async function launch(argv: string[]): Promise<never> {
   const [self, ...selfArgs] = selfCommand();
   const child = spawn(
     self,
-    [...selfArgs, "claude-bridge", "serve", "--tty", tty, "--socket", socket, "--cell", cellOverride, "--token", token],
-    { detached: true, stdio: ["ignore", "pipe", logFd] },
+    [...selfArgs, "claude-bridge", "serve", "--tty", tty, "--socket", socket, "--cell", cellOverride],
+    { detached: true, stdio: ["pipe", "pipe", logFd] },
   );
+  child.stdin!.on("error", () => {});
+  child.stdin!.end(token);
   let line = "";
   try {
     await new Promise<void>((resolve, reject) => {
@@ -511,9 +513,9 @@ function serve(argv: string[]): void {
   const tty = flag(argv, "--tty");
   const socket = flag(argv, "--socket");
   const cellOverride = parseCell(flag(argv, "--cell"));
-  const token = flag(argv, "--token") ?? "";
-  if (!tty || !socket) {
-    process.stderr.write("claude-bridge serve needs --tty and --socket\n");
+  const token = fs.readFileSync(0, "utf8").trim();
+  if (!tty || !socket || !token) {
+    process.stderr.write("claude-bridge serve needs --tty, --socket and a token on stdin\n");
     process.exit(2);
   }
   const bridge = new Bridge(tty, socket, cellOverride, token);
@@ -521,7 +523,7 @@ function serve(argv: string[]): void {
   const table = routes(bridge);
   let lastSeen = Date.now();
   const server = http.createServer(async (request, response) => {
-    if (token && request.headers.authorization !== `Bearer ${token}`) {
+    if (request.headers.authorization !== `Bearer ${token}`) {
       response.writeHead(401, { "content-type": "application/json" });
       response.end(JSON.stringify({ error: "unauthorized" }));
       return;

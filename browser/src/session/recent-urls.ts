@@ -63,6 +63,9 @@ function addressOf(url: URL): { host: string; rest: string } {
 }
 
 function typedAddress(query: string): string {
+  const url = URL.canParse(query.trim()) ? new URL(query.trim()) : null;
+  const file = url && localPath(url);
+  if (file) return `${file}${url.search}${url.hash}`.toLowerCase();
   return query
     .trim()
     .toLowerCase()
@@ -116,7 +119,7 @@ export function rankRecent(entries: Iterable<RecentEntry>, query: string, now = 
   const typingPath = typed.includes("/");
   const pasted = /^[a-z][a-z0-9+.-]*:\/\//i.test(query.trim()) ? recentKey(query.trim()) ?? "" : null;
   const takes = (url: string) => pasted === null || url === pasted;
-  const typingWords = /\s/.test(typed);
+  const typingWords = pasted === null && /\s/.test(typed);
   const scored = new Map<string, Scored>();
   const sites = new Map<string, Scored>();
   const offer = (candidate: Scored) => {
@@ -135,8 +138,9 @@ export function rankRecent(entries: Iterable<RecentEntry>, query: string, now = 
     const file = localPath(url);
     if (file) {
       const shown = homeRelative(file).toLowerCase();
+      const suffix = `${url.search}${url.hash}`.toLowerCase();
       const named =
-        shown.startsWith(typed) || file.toLowerCase().startsWith(typed) || path.basename(shown).startsWith(typed);
+        `${shown}${suffix}`.startsWith(typed) || `${file.toLowerCase()}${suffix}`.startsWith(typed) || path.basename(shown).startsWith(typed);
       if (!typingWords && named) {
         offer({ url: entry.url, favicon: entry.favicon, score: SITE * weight, confident: takes(entry.url) });
       } else if (weight >= MIN_LOOSE_FRECENCY && typed.length >= 3 && matchesWords(typed, entry, shown)) {
@@ -273,6 +277,11 @@ export class RecentUrls {
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
     if (this.file) fs.rmSync(this.file, { force: true });
+  }
+
+  forgetSince(since: number) {
+    for (const [key, entry] of this.entries) if (entry.lastVisit >= since) this.entries.delete(key);
+    this.scheduleSave();
   }
 
   flush() {

@@ -10,7 +10,7 @@ export type { NativeBinding } from "./react/binding";
 export type { NativeEngine } from "./react/native";
 export * from "./react/core";
 export { useRect, type RectOptions } from "./layout";
-export { useTerminalVisible } from "./registry";
+export { useStatusSupported, useTerminalVisible } from "./registry";
 export { Video, useVideoInfo, useVideoState, useVideoTime } from "./video";
 export type { SeekOptions, VideoFit, VideoHandle, VideoProps, VideoRange } from "./video";
 export { surfaceId } from "./react/surface";
@@ -56,7 +56,7 @@ export function createRoot(options: CoreRootOptions): CoreRoot {
         rest.onColors?.(colors);
       },
       onResize(size) {
-        if (registry) for (const listener of registry.resizeListeners) listener();
+        registry?.queryLayout();
         rest.onResize?.(size);
       },
     },

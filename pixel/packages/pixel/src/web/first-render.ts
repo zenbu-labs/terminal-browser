@@ -1,7 +1,16 @@
 import type { WebContents } from "electron";
 
 const RENDER_PROBE_WORLD = 1014;
-const NEXT_RENDER = "new Promise((resolve) => requestAnimationFrame(() => resolve()))";
+const BLANK_PAGE_WAIT_MS = 1000;
+const FIRST_PAINT = `new Promise((resolve) => {
+  const settle = () => requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  if (performance.getEntriesByType("paint").length) return settle();
+  new PerformanceObserver((_entries, observer) => {
+    observer.disconnect();
+    settle();
+  }).observe({ type: "paint" });
+  setTimeout(settle, ${BLANK_PAGE_WAIT_MS});
+})`;
 export const RENDER_WAIT_LIMIT_MS = 4000;
 
 export function untilFirstDocument(contents: WebContents): Promise<void> {
@@ -19,8 +28,9 @@ export function untilFirstDocument(contents: WebContents): Promise<void> {
 }
 
 export function untilRendered(contents: WebContents): Promise<void> {
-  const rendered = contents
-    .executeJavaScriptInIsolatedWorld(RENDER_PROBE_WORLD, [{ code: NEXT_RENDER }])
+  if (contents.isDestroyed()) return Promise.resolve();
+  const rendered = Promise.resolve()
+    .then(() => contents.executeJavaScriptInIsolatedWorld(RENDER_PROBE_WORLD, [{ code: FIRST_PAINT }]))
     .then(
       () => {},
       () => {},

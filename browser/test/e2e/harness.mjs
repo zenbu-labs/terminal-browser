@@ -1,12 +1,25 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export const CLI = path.resolve(import.meta.dirname, "../../../cli/dist/main.js");
 export const PAGES = path.resolve(import.meta.dirname, "pages");
 export const MAC = process.platform === "darwin";
 
-const HOST_TERMINAL = /^(GHOSTTY_|TERMINAL_LAYOUT_|TMUX|KITTY_|ITERM_|WEZTERM_|REX_|CMUX_|HERDR_|THURM_|SUPACODE_|VSCODE_|ZENBU|PIXEL_|TODE_|TERMINAL_BROWSER_)/;
+const REF_SCRIPT = path.resolve(import.meta.dirname, "../../../scripts/agent-browser.sh");
+
+function agentBrowser() {
+  if (process.env.TERMINAL_BROWSER_AGENT) return process.env.TERMINAL_BROWSER_AGENT;
+  const ref = execFileSync(REF_SCRIPT, ["--ref"], { encoding: "utf8" }).trim();
+  const cache = process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), ".cache");
+  const built = path.join(cache, "terminal-browser", "agent-browser", ref, "bin", "agent-browser");
+  return fs.existsSync(built) ? built : null;
+}
+
+export const AGENT = agentBrowser();
+
+const HOST_TERMINAL = /^(GHOSTTY_|TERMINAL_LAYOUT_|TMUX|KITTY_|ITERM_|WEZTERM_|REX_|CMUX_|HERDR_|HC_|THURM_|SUPACODE_|VSCODE_|ZENBU|PIXEL_|TODE_|TERMINAL_BROWSER_)/;
 
 export function page(name) {
   return path.join(PAGES, name);
@@ -21,6 +34,7 @@ export function sandbox(extra = {}, options = {}) {
   );
   const env = {
     ...hostTerminal,
+    PIXEL_ELECTRON_APP: process.env.PIXEL_ELECTRON_APP,
     XDG_RUNTIME_DIR: dir,
     TERMINAL_BROWSER_APPDATA: path.join(dir, "appdata"),
     ...extra,
@@ -69,6 +83,9 @@ export function sandbox(extra = {}, options = {}) {
     async browsers() {
       return JSON.parse(await this.cli(["ls", "--all", "--json"])).browsers;
     },
+    async cdpUrl() {
+      return JSON.parse(await this.cli(["cdp", "--json"])).url;
+    },
     daemonLog(lines = 40) {
       const state = home && path.join(home, ".local", "state");
       if (!state || !fs.existsSync(state)) return "(no daemon log)";
@@ -115,6 +132,24 @@ export function alive(pid) {
     return true;
   } catch {
     return false;
+  }
+}
+
+let clipboardFree = Promise.resolve();
+
+// Test files run at the same time, in one process, and share the system clipboard, so tests that write to it take turns
+export function withClipboard(run) {
+  const turn = clipboardFree.then(run);
+  clipboardFree = turn.catch(() => {});
+  return turn;
+}
+
+export async function whilePaused(pid, act) {
+  process.kill(pid, "SIGSTOP");
+  try {
+    await act();
+  } finally {
+    process.kill(pid, "SIGCONT");
   }
 }
 

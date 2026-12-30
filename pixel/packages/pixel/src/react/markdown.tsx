@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 
 import { Box, Image, MarkedText, Text, type NodeHandle } from "./components";
 import {
@@ -14,6 +14,9 @@ import type { Color, FontFamily } from "./styles";
 import type { ClickEvent, ContextMenuEvent, DragEvent, MouseMoveEvent, TextSpan } from "./reconciler-config";
 import { propagatingEvent } from "./events";
 import type { ShaderUse } from "./shader";
+import { useRect } from "../layout";
+import { RootContext } from "../registry";
+import { columnNeed, planColumns, tableChrome, type ColumnNeed } from "./table-columns";
 
 export interface MarkdownTheme {
   fg: Color;
@@ -31,6 +34,9 @@ export interface MarkdownTheme {
 export interface MarkdownLayout {
   /** Space between blocks, and between blocks inside a quote. */
   blockGap: number;
+  // fixme: placeholder copy
+  /** Space between two items of a list. */
+  listGap: number;
   /** Space between a quote's bars and its text. */
   quoteGap: number;
   quoteBarWidth: number;
@@ -51,6 +57,7 @@ export interface MarkdownLayout {
 
 export const MARKDOWN_LAYOUT: MarkdownLayout = {
   blockGap: 0.55,
+  listGap: 0.55,
   quoteGap: 0.6,
   quoteBarWidth: 0.18,
   listIndent: 1.3,
@@ -263,26 +270,44 @@ export function Markdown({
       highlightRef: first ? firstHighlighted : undefined,
     };
   };
+  const gapBefore = (prev: MarkdownBlock | undefined, block: MarkdownBlock) =>
+    rem * (prev?.listDepth != null && block.listDepth != null && block.itemStart ? layout.listGap : layout.blockGap);
+  const spaced = (items: { block: MarkdownBlock; prev?: MarkdownBlock; node: ReactNode }[]) =>
+    items.map(({ block, prev, node }, i) => (
+      <Fragment key={i}>
+        {i > 0 && <Box style={{ height: gapBefore(prev, block), flexShrink: 0 }} />}
+        {node}
+      </Fragment>
+    ));
   return (
-    <Box style={{ flexDirection: "column", gap: rem * layout.blockGap }}>
-      {groups.map((group, i) =>
-        group.quote > 0 ? (
-          <Box key={i} style={{ gap: rem * layout.quoteGap }}>
-            {Array.from({ length: group.quote }, (_, bar) => (
-              <Box
-                key={bar}
-                style={{ width: Math.max(2, rem * layout.quoteBarWidth), background: theme.separator }}
-              />
-            ))}
-            <Box style={{ flexDirection: "column", gap: rem * layout.blockGap, flexShrink: 1 }}>
-              {group.blocks.map(({ block, index }, j) => (
-                <Block key={j} {...blockProps(block, index)} />
-              ))}
-            </Box>
-          </Box>
-        ) : (
-          <Block key={i} {...blockProps(group.blocks[0].block, group.blocks[0].index)} />
-        )
+    <Box style={{ flexDirection: "column" }}>
+      {spaced(
+        groups.map((group, i) => ({
+          block: group.blocks[0].block,
+          prev: groups[i - 1]?.blocks[groups[i - 1].blocks.length - 1].block,
+          node:
+            group.quote > 0 ? (
+              <Box style={{ gap: rem * layout.quoteGap }}>
+                {Array.from({ length: group.quote }, (_, bar) => (
+                  <Box
+                    key={bar}
+                    style={{ width: Math.max(2, rem * layout.quoteBarWidth), background: theme.separator }}
+                  />
+                ))}
+                <Box style={{ flexDirection: "column", flexShrink: 1 }}>
+                  {spaced(
+                    group.blocks.map(({ block, index }, j) => ({
+                      block,
+                      prev: group.blocks[j - 1]?.block,
+                      node: <Block {...blockProps(block, index)} />,
+                    }))
+                  )}
+                </Box>
+              </Box>
+            ) : (
+              <Block {...blockProps(group.blocks[0].block, group.blocks[0].index)} />
+            ),
+        }))
       )}
     </Box>
   );
@@ -720,21 +745,36 @@ function styledSpans(
 
 const CELL_JUSTIFY = { left: "start", center: "center", right: "end", none: "start" } as const;
 
+const COLUMN_WIDTH = 0.62;
+const TABLE_FRAME = 1;
+const IMAGE_NEED: ColumnNeed = { natural: 42, word: 8 };
+
+function cellNeeds(cells: (MarkdownCell | undefined)[], nav?: Nav): ColumnNeed {
+  const texts = cells.flatMap((cell) => (cell ? [(nav && withLinkMarks(cell.text, cell.spans, nav)?.text) ?? cell.text] : []));
+  const need = columnNeed(texts);
+  if (!cells.some((cell) => cell?.images.length)) return need;
+  return { natural: Math.max(need.natural, IMAGE_NEED.natural), word: Math.max(need.word, IMAGE_NEED.word) };
+}
+
 function Table({ block, textKey, shaders, theme, rem, layout, nav }: BlockProps) {
   const columns = block.rows[0]?.cells.length ?? 0;
-  const weights = Array.from({ length: columns }, (_, c) =>
-    Math.min(
-      42,
-      Math.max(3, ...block.rows.map((row) => (row.cells[c]?.images.length ? 42 : row.cells[c]?.text.length ?? 0)))
-    )
-  );
+  const info = useContext(RootContext)?.root.info;
+  const unit = info?.device.lattice[0] ?? 1;
+  const advance = unit > 1 ? unit : rem * Math.max(COLUMN_WIDTH, info ? info.cellWidth / info.basePx : 0);
+  const box = useRef<NodeHandle>(null);
+  const rect = useRect(box, { beforePaint: true });
+  const separator = theme.separatorWidth ?? 1;
+  const room = rect ? Math.max(columns, (rect.width - tableChrome({ columns, separator, frame: TABLE_FRAME, padding: rem * layout.cellPaddingX, unit })) / advance) : Infinity;
+  const needs = Array.from({ length: columns }, (_, c) => cellNeeds(block.rows.map((row) => row.cells[c]), nav));
+  const widths = planColumns(needs, room);
   if (columns === 0) return null;
   return (
     <Box
+      ref={box}
       style={{
         flexDirection: "column",
-        border: { width: theme.separatorWidth ?? 1, color: theme.separator },
-        padding: 1,
+        border: { width: separator, color: theme.separator },
+        padding: TABLE_FRAME,
         overflow: "hidden",
       }}
     >
@@ -743,7 +783,7 @@ function Table({ block, textKey, shaders, theme, rem, layout, nav }: BlockProps)
           key={r}
           style={{
             background: r === 0 ? theme.codeBg : undefined,
-            border: r > 0 ? { top: [theme.separatorWidth ?? 1, theme.separator] } : undefined,
+            border: r > 0 ? { top: [separator, theme.separator] } : undefined,
           }}
         >
           {Array.from({ length: columns }, (_, c) => {
@@ -753,12 +793,13 @@ function Table({ block, textKey, shaders, theme, rem, layout, nav }: BlockProps)
               <Box
                 key={c}
                 style={{
-                  flexGrow: weights[c],
+                  flexGrow: widths[c],
                   flexBasis: 0,
+                  minWidth: 0,
                   ...(cell?.images.length
-                    ? { flexDirection: "column" as const, alignItems: CELL_JUSTIFY[align], gap: rem * 0.35, minWidth: 0 }
+                    ? { flexDirection: "column" as const, alignItems: CELL_JUSTIFY[align], gap: rem * 0.35 }
                     : { justifyContent: CELL_JUSTIFY[align] }),
-                  border: c > 0 ? { left: [theme.separatorWidth ?? 1, theme.separator] } : undefined,
+                  border: c > 0 ? { left: [separator, theme.separator] } : undefined,
                   padding: {
                     left: rem * layout.cellPaddingX,
                     right: rem * layout.cellPaddingX,

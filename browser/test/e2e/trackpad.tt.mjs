@@ -134,6 +134,7 @@ async function run(launch, count, body) {
 
 test("a trackpad swipe and its momentum scroll the page by their exact pixels and the terminal's own wheel reports are swallowed", async ({ launch }) => {
   await run(launch, 1, async (pad, tab) => {
+    await tab.locate(LEFT);
     const at = onScreen(LEFT);
     const down = [...swipe([-2, -4, -6, -8, -8, -6, -4], at), ...coast([-9, -7, -5, -3, -2, -1], at)];
     await fling(pad, down, tab.term);

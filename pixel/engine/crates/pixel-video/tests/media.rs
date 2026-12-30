@@ -297,6 +297,23 @@ fn stepping_visits_every_frame_of_a_variable_rate_clip_once() {
     assert_eq!(back, (0..VFR_FRAMES).rev().collect::<Vec<_>>(), "stepping back");
 }
 
+fn a_seek_during_a_decode_shows_the_frame_it_asked_for() {
+    let Some(clip) = barcode_clip() else { return };
+    for delay in 0..60 {
+        let mut player = pixel_video::open(clip).unwrap();
+        player.set_frame_size(Some((320, 240)));
+        std::thread::sleep(Duration::from_micros(delay * 100));
+        player.seek(0.0, pixel_video::Tolerance::Exact);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut shown = None;
+        while shown.is_none() && Instant::now() < deadline {
+            player.take_frame(&mut |frame| shown = Some(frame_number(frame.bgra, frame.width, frame.height, frame.stride)));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(shown, Some(0), "seeking {} us after the decoder started", delay * 100);
+    }
+}
+
 fn a_fast_seek_lands_inside_the_trim() {
     let Some(clip) = barcode_clip() else { return };
     let mut hub = Hub::open(clip);
@@ -328,6 +345,12 @@ fn edit_lists_choose_what_is_shown() {
     for frame in [0, 10, 89] {
         let still = pixel_video::still(&delayed, 500.0 + frame_ms(frame), 320, 240, true).unwrap();
         assert_eq!(still_number(&still), frame, "delayed still at frame {frame}");
+    }
+    for ms in [0.0, 250.0] {
+        for exact in [true, false] {
+            let still = pixel_video::still(&delayed, ms, 320, 240, exact).unwrap();
+            assert_eq!(still_number(&still), 0, "delayed still at {ms} ms before the first frame, exact {exact}");
+        }
     }
 }
 
@@ -421,6 +444,22 @@ fn reading_frames_in_order_matches_the_frame_times() {
     assert_eq!(from_middle.iter().map(|&(_, n)| n).collect::<Vec<_>>(), vec![45, 46, 47]);
     assert!((from_middle[0].0 - frame_ms(45)).abs() < 0.01, "the first frame read shows from the time asked for: {from_middle:?}");
     assert!((from_middle[1].0 - times[46]).abs() < 0.01, "{from_middle:?} {:?}", &times[44..48]);
+}
+
+fn every_listed_frame_time_shows_its_own_frame() {
+    let Some(source) = barcode_clip() else { return };
+    let film = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-video_track_timescale", "24000"];
+    let clip = ffmpeg("film-rate.mp4", &["-r", "24000/1001"], source, &film);
+    let times = pixel_video::frame_times(&clip).unwrap();
+    assert_eq!(times.len(), FRAMES as usize);
+    let mut hub = Hub::open(&clip);
+    for (frame, &ms) in (0..FRAMES).zip(&times) {
+        assert_eq!(still_number(&pixel_video::still(&clip, ms, 320, 240, true).unwrap()), frame, "still at {ms}");
+        if frame % 4 == 3 {
+            hub.command(pixel_video::Command::Seek { id: 1, ms, exact: true });
+            assert_eq!(hub.settle(), frame, "seek to {ms}");
+        }
+    }
 }
 
 fn read_frames_are_turned_and_follow_edit_lists() {
@@ -529,6 +568,79 @@ fn playing_advances_the_clock_and_the_frames_together() {
     });
 }
 
+fn single_keyframe_clip_with_audio() -> Option<PathBuf> {
+    let source = barcode_clip()?;
+    let path = source.with_file_name("one-keyframe-with-audio.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-y", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(source)
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-shortest", "-c:v", "libx264", "-g", "1000", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&path)
+        .status();
+    assert!(status.is_ok_and(|status| status.success()), "ffmpeg could not make {}", path.display());
+    Some(path)
+}
+
+fn frames_keep_coming_when_playback_starts_before_the_size_is_known() {
+    let Some(clip) = single_keyframe_clip_with_audio() else { return };
+    for (delay_ms, size) in [(0, (320, 240)), (4, (320, 240)), (4, (160, 120))] {
+        let mut player = pixel_video::open(&clip).unwrap();
+        wait_for("the video to load", || player.status().info.is_some());
+        player.set_playing(true);
+        std::thread::sleep(Duration::from_millis(delay_ms));
+        player.set_frame_size(Some(size));
+        wait_for("two seconds of playback", || {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), size);
+            });
+            player.status().time_ms > 2000.0
+        });
+        let mut fresh = 0;
+        let deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < deadline {
+            player.take_frame(&mut |_| fresh += 1);
+            std::thread::sleep(Duration::from_millis(4));
+        }
+        assert!(fresh >= 5, "only {fresh} new frames after two seconds, sized {delay_ms}ms after play to {size:?}");
+    }
+}
+
+fn resizing_does_not_interrupt_playback() {
+    let Some(clip) = single_keyframe_clip_with_audio() else { return };
+    let mut player = pixel_video::open(&clip).unwrap();
+    wait_for("the video to load", || player.status().info.is_some());
+    player.set_frame_size(Some((320, 240)));
+    player.set_playing(true);
+    wait_for("playback to start", || {
+        player.take_frame(&mut |_| {});
+        player.status().time_ms > 300.0
+    });
+    let started = Instant::now();
+    let from = player.status().time_ms;
+    let mut last = from;
+    let mut numbers = Vec::new();
+    for step in 0..30 {
+        let size = (320 - step * 4, 240 - step * 3);
+        player.set_frame_size(Some(size));
+        let until = started + Duration::from_millis(u64::from(step + 1) * 40);
+        while Instant::now() < until {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), size);
+                numbers.push(frame_number(f.bgra, f.width, f.height, f.stride));
+            });
+            let now = player.status().time_ms;
+            assert!(now >= last, "the time went back from {last} to {now}");
+            last = now;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    let lost = started.elapsed().as_secs_f64() * 1000.0 - (last - from);
+    assert!(lost < 100.0, "playback lost {lost}ms while resizing");
+    numbers.dedup();
+    assert!(numbers.len() >= 20, "only {} different frames while resizing: {numbers:?}", numbers.len());
+    assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "frames out of order: {numbers:?}");
+}
+
 // AVFoundation updates a player's status on the main thread, as it does in an app, where the main thread runs its own
 // loop while the engine thread polls the player. The tests poll from their own thread the same way.
 #[cfg(target_os = "macos")]
@@ -553,15 +665,22 @@ fn main() {
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
         ("reading_frames_in_order_matches_the_frame_times", reading_frames_in_order_matches_the_frame_times),
+        ("every_listed_frame_time_shows_its_own_frame", every_listed_frame_time_shows_its_own_frame),
         ("read_frames_are_turned_and_follow_edit_lists", read_frames_are_turned_and_follow_edit_lists),
         (
             "the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame",
             the_player_reports_info_and_an_exact_seek_lands_on_the_requested_frame,
         ),
         ("playing_advances_the_clock_and_the_frames_together", playing_advances_the_clock_and_the_frames_together),
+        (
+            "frames_keep_coming_when_playback_starts_before_the_size_is_known",
+            frames_keep_coming_when_playback_starts_before_the_size_is_known,
+        ),
+        ("resizing_does_not_interrupt_playback", resizing_does_not_interrupt_playback),
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),
+        ("a_seek_during_a_decode_shows_the_frame_it_asked_for", a_seek_during_a_decode_shows_the_frame_it_asked_for),
         ("a_fast_seek_lands_inside_the_trim", a_fast_seek_lands_inside_the_trim),
         ("edit_lists_choose_what_is_shown", edit_lists_choose_what_is_shown),
         #[cfg(target_os = "linux")]

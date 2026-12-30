@@ -29,7 +29,7 @@ export async function checkTerminal(
   if (env[SKIP_ENV]) return { terminal, graphics: "supported", passthrough };
   if (!passthrough) return { terminal, graphics: "unsupported", passthrough };
   const probed = await probeGraphics(terminal);
-  const graphics = probed === "unknown" ? (terminal ? "supported" : "unsupported") : probed;
+  const graphics = probed === "unknown" ? (terminal && !terminal.wrapper ? "supported" : "unsupported") : probed;
   return { terminal, graphics, passthrough };
 }
 

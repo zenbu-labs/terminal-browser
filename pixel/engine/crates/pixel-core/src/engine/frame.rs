@@ -15,6 +15,8 @@ const PRESENT_RELAX_PER_FRAME: Duration = Duration::from_micros(50);
 const RECENT_FRAMES: usize = 120;
 pub(super) const DEFAULT_MAX_FPS: f32 = 0.0;
 
+const IMAGE_CHECK_INTERVAL: Duration = Duration::from_millis(16);
+
 impl Engine {
     pub fn set_max_fps(&mut self, fps: f32) {
         self.max_fps = fps.max(0.0);
@@ -82,12 +84,26 @@ impl Engine {
         }
     }
 
+    pub(super) fn next_image_check(&self) -> Option<Instant> {
+        let checking = self.host_visible && self.comp.active_views().iter().any(|&i| self.comp.views[i].tree.checking_images());
+        (checking && !self.draws_something()).then(|| Instant::now() + IMAGE_CHECK_INTERVAL)
+    }
+
     pub(super) fn draws_something(&self) -> bool {
-        self.comp.dirty
-            || self.backend.pending_present()
+        self.has_content()
+            && (self.comp.dirty
+                || self.backend.pending_present()
+                || self.comp.active_views().iter().any(|&i| {
+                    let view = &self.comp.views[i];
+                    view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                }))
+    }
+
+    fn has_content(&self) -> bool {
+        self.opened
             || self.comp.active_views().iter().any(|&i| {
-                let view = &self.comp.views[i];
-                view.tree.dirty() || !view.damage_parts.is_empty() || view.shader_pass || view.scene_size != view.size
+                let tree = &self.comp.views[i].tree;
+                !tree.children(tree.root()).is_empty()
             })
     }
 
@@ -97,11 +113,23 @@ impl Engine {
         if !self.host_visible {
             return self.keep_presenter_tidy_while_hidden();
         }
+        self.opened = self.has_content();
+        if !self.opened {
+            return Ok(());
+        }
         if let Some(until) = self.reveal_hold {
             if Instant::now() < until {
                 return Ok(());
             }
             self.reveal_hold = None;
+        }
+        if !self.draws_something() {
+            for i in self.comp.active_views() {
+                let tree = &mut self.comp.views[i].tree;
+                if tree.checking_images() {
+                    tree.refresh_changed_images();
+                }
+            }
         }
         let now = Instant::now();
         if let Some(due) = self.next_frame_at()
@@ -157,6 +185,10 @@ impl Engine {
                 let mut parts = std::mem::take(&mut view.damage_parts);
                 let shader_pass = std::mem::take(&mut view.shader_pass);
                 view.tree.flush_layout(fonts, base_px);
+                view.tree.start_image_sweep();
+                if view.tree.refresh_changed_images() {
+                    view.tree.flush_layout(fonts, base_px);
+                }
                 for surface in view.tree.take_changed_surfaces() {
                     for (abs, visible) in view.tree.surface_rects(surface) {
                         let whole_node = Rect::sized(abs.w.max(0.0) as u32, abs.h.max(0.0) as u32);
@@ -186,6 +218,8 @@ impl Engine {
                         None => everything = everything.or(Some("everything was invalidated")),
                     }
                 }
+                let window = crate::tree::PxRect { x: 0.0, y: 0.0, w: size.0 as f32, h: size.1 as f32 };
+                view.zoomed.update(&view.scene, window, &mut parts, &mut shift, view.tree.any_zoomed());
                 let parts: Vec<Rect> = parts.into_iter().map(|r| r.clamped(size.0, size.1)).filter(|r| !r.is_empty()).collect();
                 let parts = crate::surfaces::merge_damage(parts);
                 let area: u64 = parts.iter().map(|r| r.area()).sum();
@@ -221,7 +255,7 @@ impl Engine {
                         Some((_, Some(parts), shift)) => (Damage::Parts(parts), shift.as_ref()),
                         None => (Damage::None, None),
                     };
-                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: &view.scene, damage, shift }
+                    ViewFrame { view: i, origin_x: view.origin_x, size: view.size, clear: view.clear_color, scene: view.zoomed.scene().unwrap_or(&view.scene), damage, shift }
                 })
                 .collect();
             let frame = Frame {
@@ -231,6 +265,7 @@ impl Engine {
                 divider: self.comp.divider(),
                 overlay: &overlay,
                 relayout,
+                input: self.focused().map(|(view, id)| (view, id.to_bits())),
             };
             let bytes = crate::profiler::span("draw", || self.backend.present(frame))?;
             self.comp.dirty = false;

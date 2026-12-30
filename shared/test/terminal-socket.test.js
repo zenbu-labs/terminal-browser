@@ -139,5 +139,6 @@ test("a multiplexer started from a terminal with a pane socket uses its own pane
   assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket }), socket);
   assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket, TMUX: "/tmp/tmux-501/default,1,0" }), undefined);
   assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket, HERDR_PANE_ID: "p1" }), undefined);
+  assert.equal(terminalSocket({ TERMINAL_BROWSER_TERMINAL_SOCKET: socket, HC_TERMINAL_ID: "t1" }), undefined);
   assert.equal(terminalSocket({}), undefined);
 });

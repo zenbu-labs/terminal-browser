@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 
 use pixel_core::{
-    Align, Axis, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
+    Align, Axis, ScrollAlign, BlendMode, Border, BorderSide, Color, Dimension, Edges, Engine, FlexDirection, Gutter,
     HighlightArea, ImageProps, InputProps, Inset, InsetValue, Justify, LineCap, LineJoin,
-    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, NodeId, Paint, StopAt,
-    Overflow, Position, Props, ScrollAnchor, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
+    CutAt, Ellipsis, Filter, Layout, LinearGradient, Mask, MenuMode, NodeId, Paint, StopAt,
+    Overflow, Position, Props, ScrollAnchor, ScrollFollow, ScrollbarStyle, SelectionMode, ShapeProps, ShapeStroke,
     SlotKind, Style, TextLink, TextSpan, Tree, parse_path_data,
 };
 use serde::Deserialize;
@@ -101,6 +101,8 @@ enum Op {
     ScrollIntoView {
         id: u32,
         #[serde(default)]
+        align: AlignDto,
+        #[serde(default)]
         smooth: bool,
         #[serde(default)]
         reveal: bool,
@@ -140,8 +142,11 @@ enum Op {
         #[serde(default)]
         view: usize,
     },
-    SetDefaultMenu {
-        on: bool,
+    SetMenuMode {
+        mode: MenuModeOp,
+    },
+    ChooseMenuItem {
+        key: Option<String>,
     },
     SetFocusClick {
         on: bool,
@@ -267,10 +272,7 @@ struct RichClipMarkDto {
 }
 
 fn register_font(engine: &mut Engine, request: u64, family: &str, path: &str, weight: u16, italic: bool) -> String {
-    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(|bytes| {
-        pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default())
-            .map_err(str::to_string)
-    });
+    let loaded = std::fs::read(path).map_err(|e| e.to_string()).and_then(pixel_core::face::FontFace::parse);
     match loaded {
         Ok(font) => {
             engine.add_font_face(family, weight, italic, font, path);
@@ -429,13 +431,18 @@ struct StrokeDto {
     cap: Option<String>,
     #[serde(default)]
     join: Option<String>,
+    #[serde(default)]
+    dash: Vec<f32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ShapeDto {
     d: String,
-    stroke: StrokeDto,
+    #[serde(default)]
+    stroke: Option<StrokeDto>,
+    #[serde(default)]
+    fill: Option<Color>,
     #[serde(default)]
     view_box: Option<f32>,
     #[serde(default)]
@@ -448,20 +455,22 @@ impl ShapeDto {
             cmds: parse_path_data(&self.d),
             view_box: self.view_box,
             glyph: self.glyph,
-            stroke: ShapeStroke {
-                width: self.stroke.width,
-                color: self.stroke.color,
-                cap: match self.stroke.cap.as_deref() {
+            fill: self.fill,
+            stroke: self.stroke.map(|stroke| ShapeStroke {
+                width: stroke.width,
+                color: stroke.color,
+                cap: match stroke.cap.as_deref() {
                     Some("butt") => LineCap::Butt,
                     Some("square") => LineCap::Square,
                     _ => LineCap::Round,
                 },
-                join: match self.stroke.join.as_deref() {
+                join: match stroke.join.as_deref() {
                     Some("miter") => LineJoin::Miter,
                     Some("bevel") => LineJoin::Bevel,
                     _ => LineJoin::Round,
                 },
-            },
+                dash: stroke.dash,
+            }),
         }
     }
 }
@@ -826,6 +835,7 @@ struct StyleDto {
     overflow_x: Option<String>,
     layout: Option<String>,
     scroll_anchor: Option<String>,
+    scroll_follow: Option<f32>,
     justify_content: Option<String>,
     align_items: Option<String>,
     background: Option<PaintDto>,
@@ -850,6 +860,7 @@ struct StyleDto {
     selection_mode: Option<String>,
     pointer_shape: Option<String>,
     pointer_events: Option<String>,
+    pinch_zoom: Option<f32>,
 }
 
 fn dimension(dto: Option<DimensionDto>) -> Dimension {
@@ -901,12 +912,47 @@ fn overflow(value: Option<&str>) -> Overflow {
     }
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MenuModeOp {
+    Off,
+    Draw,
+    Delegate,
+}
+
+impl From<MenuModeOp> for MenuMode {
+    fn from(mode: MenuModeOp) -> Self {
+        match mode {
+            MenuModeOp::Off => MenuMode::Off,
+            MenuModeOp::Draw => MenuMode::Draw,
+            MenuModeOp::Delegate => MenuMode::Delegate,
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum AlignDto {
+    #[default]
+    Start,
+    Nearest,
+}
+
 #[derive(Debug, Default, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum AxisDto {
     X,
     #[default]
     Y,
+}
+
+impl From<AlignDto> for ScrollAlign {
+    fn from(align: AlignDto) -> Self {
+        match align {
+            AlignDto::Start => ScrollAlign::Start,
+            AlignDto::Nearest => ScrollAlign::Nearest,
+        }
+    }
 }
 
 impl From<AxisDto> for Axis {
@@ -960,6 +1006,7 @@ impl StyleDto {
                 Some("end") => ScrollAnchor::End,
                 _ => ScrollAnchor::Auto,
             },
+            scroll_follow: self.scroll_follow.map_or(ScrollFollow::Snap, |ms| ScrollFollow::Smooth(ms.max(1.0) / 1000.0)),
             justify_content: self.justify_content.as_deref().and_then(|j| match j {
                 "start" => Some(Justify::Start),
                 "center" => Some(Justify::Center),
@@ -1002,6 +1049,7 @@ impl StyleDto {
             },
             pointer_shape: self.pointer_shape,
             hit_testable: self.pointer_events.map(|value| value != "none"),
+            pinch_zoom: self.pinch_zoom.filter(|max| max.is_finite() && *max > 1.0),
         }
     }
 }
@@ -1234,9 +1282,9 @@ fn apply_op(
                 engine.scroll_by(view, node, axis.into(), delta, reveal);
             }
         }
-        Op::ScrollIntoView { id, smooth, reveal } => {
+        Op::ScrollIntoView { id, align, smooth, reveal } => {
             if let Some(node) = map.live(tree, id) {
-                engine.scroll_into_view(view, node, smooth, reveal);
+                engine.scroll_into_view(view, node, align.into(), smooth, reveal);
             }
         }
         Op::SetClearColor { color } => engine.set_clear_color(view, color),
@@ -1247,7 +1295,10 @@ fn apply_op(
             engine.set_inspect_view(view);
             engine.set_inspect_mode(on);
         }
-        Op::SetDefaultMenu { on } => engine.set_default_menu(on),
+        Op::SetMenuMode { mode } => engine.set_menu_mode(mode.into()),
+        Op::ChooseMenuItem { key } => {
+            let _ = engine.choose_menu_item(key.as_deref());
+        }
         Op::SetFocusClick { on } => engine.set_focus_click(on),
         Op::SetUnfocusedHover { on } => engine.set_unfocused_hover(on),
         Op::SetCopyOnSelect { on } => engine.set_copy_on_select(on),
@@ -1480,7 +1531,7 @@ mod set_render_tests {
 mod removed_subtree_tests {
     use super::{IdMap, Op, apply_tree_op};
     use pixel_core::fonts::FontRegistry;
-    use pixel_core::{Tree, fontdue};
+    use pixel_core::Tree;
 
     #[test]
     fn ops_on_nodes_inside_a_removed_subtree_are_ignored() {
@@ -1488,7 +1539,7 @@ mod removed_subtree_tests {
         let mut map = IdMap::new(tree.root());
         let face = || {
             let bytes = include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
-            fontdue::Font::from_bytes(&bytes[..], fontdue::FontSettings::default()).unwrap()
+            pixel_core::face::FontFace::parse(&bytes[..]).unwrap()
         };
         let mut fonts = FontRegistry::new(face(), face());
         let ops = [
@@ -1653,6 +1704,70 @@ mod paste_tests {
 
     fn typed(c: char) -> Event {
         Event::Key(KeyEvent::plain(Key::Char(c)))
+    }
+
+    fn right_click() -> Event {
+        Event::Mouse(pixel_core::Mouse { kind: pixel_core::MouseKind::Down, button: pixel_core::MouseButton::Right, mods: Mods::default(), x: 10, y: 10 })
+    }
+
+    fn handed_off_items(events: &[EngineEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .find_map(|event| match event {
+                EngineEvent::Menu { entries, .. } => Some(
+                    entries
+                        .iter()
+                        .filter_map(|entry| match entry {
+                            pixel_core::MenuEntry::Item(item) => Some((item.key.clone(), item.enabled)),
+                            pixel_core::MenuEntry::Separator => None,
+                        })
+                        .collect(),
+                ),
+                _ => None,
+            })
+            .expect("a menu handed to the app")
+    }
+
+    #[test]
+    fn a_handed_off_menu_keeps_a_backward_selection_backward() {
+        let mut prompt = Prompt::new(false);
+        let arrow = |key, shift| Event::Key(KeyEvent { mods: Mods { shift, ..Mods::default() }, ..KeyEvent::plain(key) });
+        prompt.send("abcde".chars().map(typed).collect());
+        prompt.send(vec![arrow(Key::Left, false), arrow(Key::Left, true), arrow(Key::Left, true)]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+        handed_off_items(&prompt.send(vec![right_click()]));
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:copy"}"#);
+        prompt.pump();
+
+        prompt.send(vec![arrow(Key::Right, true)]);
+        let node = prompt.ids[0].node(1).unwrap();
+        assert_eq!(prompt.engine.comp.views[0].tree.input(node).unwrap().selection(), Some(3..4));
+    }
+
+    #[test]
+    fn a_handed_off_menu_runs_the_chosen_item_on_the_input() {
+        let mut prompt = Prompt::new(false);
+        prompt.send(vec![typed('h'), typed('i')]);
+        prompt.ops(r#"{"op":"setMenuMode","mode":"delegate"}"#);
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), false)), "{items:?}");
+        assert!(items.contains(&("menu:select-all".into(), true)), "{items:?}");
+        assert!(prompt.engine.comp.views[0].tree.find(pixel_core::CONTEXT_MENU_KEY).is_none(), "the engine draws nothing");
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:select-all"}"#);
+        prompt.pump();
+
+        let items = handed_off_items(&prompt.send(vec![right_click()]));
+        assert!(items.contains(&("menu:cut".into(), true)), "{items:?}");
+        let press = |kind| Event::Mouse(pixel_core::Mouse { kind, button: pixel_core::MouseButton::Left, mods: Mods::default(), x: 10, y: 10 });
+        prompt.send(vec![press(pixel_core::MouseKind::Down), press(pixel_core::MouseKind::Up)]);
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:cut"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "the selection from when the menu opened is cut, even after a click collapsed it");
+
+        prompt.ops(r#"{"op":"chooseMenuItem","key":"menu:undo"}"#);
+        prompt.pump();
+        assert_eq!(prompt.text(), "", "a choice after the menu was used does nothing");
     }
 
     fn paste_token(events: &[EngineEvent]) -> Option<u64> {
@@ -1846,11 +1961,12 @@ mod paste_tests {
     }
 
     #[test]
-    fn ctrl_v_with_a_copied_video_pastes_its_path() {
+    fn the_paste_key_with_a_copied_video_pastes_its_path() {
         let file = copied_video("ctrl-v");
         let mut prompt = Prompt::with_clipboard(true, Some(Arc::new(CopiedFile(vec![file.clone()]))));
-        let ctrl_v = Event::Key(KeyEvent { mods: Mods { ctrl: true, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
-        let events = prompt.send(vec![ctrl_v]);
+        let mac = cfg!(target_os = "macos");
+        let paste = Event::Key(KeyEvent { mods: Mods { ctrl: !mac, sup: mac, ..Mods::default() }, text: None, ..KeyEvent::plain(Key::Char('v')) });
+        let events = prompt.send(vec![paste]);
         assert_eq!(pasted_path(&events).as_deref(), Some(file.to_string_lossy().as_ref()));
     }
 
@@ -2354,7 +2470,7 @@ mod effect_style_tests {
 
     #[test]
     fn mask_stops_read_fractions_and_pixel_distances_and_backdrop_filters_drop_empty_blurs() {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         let mut fonts = pixel_core::fonts::FontRegistry::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),

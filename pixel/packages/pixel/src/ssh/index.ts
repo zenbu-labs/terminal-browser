@@ -165,10 +165,17 @@ export async function openSshTunnel(
   status(`connecting to ${destination}`);
   const stderr: string[] = [];
   const code = await new Promise<number>((resolve, reject) => {
-    const child = spawn("ssh", args, { stdio: terminal ? "inherit" : ["ignore", "ignore", "pipe"] });
-    child.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk.toString("utf8").trim()));
+    // Some versions of ssh keep stderr open in the background, which would hold up whoever reads ours
+    const child = spawn("ssh", args, { stdio: terminal ? ["inherit", "inherit", "pipe"] : ["ignore", "ignore", "pipe"] });
+    child.stderr!.on("data", (chunk: Buffer) => {
+      if (terminal) process.stderr.write(chunk);
+      else stderr.push(chunk.toString("utf8").trim());
+    });
     child.once("error", reject);
-    child.once("exit", (exitCode) => resolve(exitCode ?? 1));
+    child.once("exit", (exitCode) => {
+      if (exitCode === 0) child.stderr!.destroy();
+    });
+    child.once("close", (exitCode) => resolve(exitCode ?? 1));
   });
   if (code !== 0) {
     const detail = stderr.filter(Boolean).join("\n");
@@ -180,15 +187,19 @@ export async function openSshTunnel(
     destination,
     socksPort,
     controlPath,
-    stop: () => {
-      try {
-        spawnSync("ssh", ["-S", controlPath, "-O", "exit", destination], {
-          stdio: "ignore",
-          timeout: 5000,
-        });
-      } catch {}
-    },
+    stop: () => stopSshTunnel({ destination, controlPath }),
   };
+}
+
+export interface SshTunnelRef {
+  destination: string;
+  controlPath: string;
+}
+
+export function stopSshTunnel({ destination, controlPath }: SshTunnelRef): void {
+  try {
+    spawnSync("ssh", ["-S", controlPath, "-O", "exit", destination], { stdio: "ignore", timeout: 5000 });
+  } catch {}
 }
 
 export interface SshSessionOptions extends SshOptions {
@@ -203,7 +214,9 @@ export interface SshSession {
   socksPort: number;
   url: string | undefined;
   view: { proxy: string; partition: string };
+  tunnel: SshTunnelRef;
   stop(): void;
+  leaveRunning(): void;
 }
 
 export async function connectSsh(options: SshSessionOptions): Promise<SshSession> {
@@ -240,7 +253,11 @@ export async function connectSsh(options: SshSessionOptions): Promise<SshSession
       proxy: socksProxyRules(tunnel),
       partition: `ssh-${tunnel.destination.replace(/[^A-Za-z0-9@._-]/g, "-")}`,
     },
+    tunnel: { destination: tunnel.destination, controlPath: tunnel.controlPath },
     stop,
+    leaveRunning: () => {
+      stopped = true;
+    },
   };
 }
 

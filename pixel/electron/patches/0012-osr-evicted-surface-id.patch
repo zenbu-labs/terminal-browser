@@ -1,0 +1,46 @@
+diff --git a/shell/browser/osr/osr_render_widget_host_view.cc b/shell/browser/osr/osr_render_widget_host_view.cc
+--- a/shell/browser/osr/osr_render_widget_host_view.cc
++++ b/shell/browser/osr/osr_render_widget_host_view.cc
+@@ -149,7 +149,9 @@ class ElectronDelegatedFrameHostClient
+ 
+   bool ShouldShowStaleContentOnEviction() override { return false; }
+ 
+-  void InvalidateLocalSurfaceIdOnEviction() override {}
++  void InvalidateLocalSurfaceIdOnEviction() override {
++    view_->InvalidateDelegatedFrameHostSurfaceId();
++  }
+ 
+  private:
+   const raw_ptr<OffScreenRenderWidgetHostView> view_;
+@@ -334,6 +336,9 @@ void OffScreenRenderWidgetHostView::ShowWithVisibility(
+ 
+   is_showing_ = true;
+ 
++  if (!delegated_frame_host_allocator_.HasValidLocalSurfaceId())
++    AllocateDelegatedFrameHostSurfaceId();
++
+   delegated_frame_host_->AttachToCompositor(compositor_.get());
+   delegated_frame_host_->WasShown(GetLocalSurfaceId(),
+                                   root_layer()->bounds().size(), {});
+@@ -1119,6 +1124,10 @@ void OffScreenRenderWidgetHostView::ResizeRootLayer(bool force) {
+   }
+ }
+ 
++void OffScreenRenderWidgetHostView::InvalidateDelegatedFrameHostSurfaceId() {
++  delegated_frame_host_allocator_.Invalidate();
++}
++
+ void OffScreenRenderWidgetHostView::AllocateDelegatedFrameHostSurfaceId() {
+   delegated_frame_host_allocator_.GenerateId();
+   delegated_frame_host_surface_id_ =
+diff --git a/shell/browser/osr/osr_render_widget_host_view.h b/shell/browser/osr/osr_render_widget_host_view.h
+--- a/shell/browser/osr/osr_render_widget_host_view.h
++++ b/shell/browser/osr/osr_render_widget_host_view.h
+@@ -168,6 +168,7 @@ class OffScreenRenderWidgetHostView
+ #endif
+ 
+   const viz::LocalSurfaceId& GetLocalSurfaceId() const override;
++  void InvalidateDelegatedFrameHostSurfaceId();
+   const viz::FrameSinkId& GetFrameSinkId() const override;
+ 
+   void DidNavigate() override;

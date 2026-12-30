@@ -15,6 +15,8 @@ mod scroll;
 mod shaders;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zoom_tests;
 
 use std::io;
 use std::time::{Duration, Instant};
@@ -29,7 +31,7 @@ pub use overlay::HighlightArea;
 
 use crate::backend::{Backend, HostColors, Metrics};
 use crate::logging;
-use crate::menu::MenuController;
+use crate::menu::{MenuController, MenuEntry, MenuMode};
 use crate::profiler::ProfileData;
 use crate::scroll::ScrollProfile;
 use crate::style::Color;
@@ -148,6 +150,7 @@ pub enum EngineEvent {
         max: f32,
         offset_x: f32,
         max_x: f32,
+        following: bool,
     },
     Stick {
         view: usize,
@@ -161,9 +164,16 @@ pub enum EngineEvent {
         height: u32,
         cell: (u32, u32),
         base_px: f32,
+        display_scale: f32,
     },
     Colors {
         colors: HostColors,
+    },
+    Menu {
+        view: usize,
+        entries: Vec<MenuEntry>,
+        x: f32,
+        y: f32,
     },
     Inspect {
         view: usize,
@@ -301,6 +311,7 @@ pub struct Engine {
     cell_metrics_font: usize,
     pub cell: (u32, u32),
     pub base_px: f32,
+    pub display_scale: f32,
     pub colors: HostColors,
     pub device: crate::device::Device,
     cursor: Option<(f32, f32)>,
@@ -310,8 +321,9 @@ pub struct Engine {
     host_focused: bool,
     host_visible: bool,
     reveal_hold: Option<Instant>,
+    opened: bool,
     pub profile: std::sync::Arc<dyn ScrollProfile>,
-    default_menu: bool,
+    menu_mode: MenuMode,
     copy_on_select: bool,
     shader_fps: f32,
     menu: MenuController,
@@ -339,7 +351,7 @@ pub struct Engine {
     select_scroll_since: Option<Instant>,
     rails: scroll::Rails,
     latch: scroll::Latch,
-    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, f32)>>,
+    unconfirmed_scroll: Option<Vec<(usize, NodeId, crate::scroll::Axis, scroll::Moved, f32)>>,
     reveal: bool,
     pub cpu_throttle: CpuThrottle,
     throttle_registered: bool,
@@ -396,6 +408,8 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
+        let display_scale = closest_scale(&backend.display_scales(), base_px);
+        fonts.set_pixels_per_point(display_scale);
         logging::info(
             "engine",
             format!(
@@ -410,6 +424,7 @@ impl Engine {
             cell_metrics_font: config.cell_metrics_font,
             cell,
             base_px,
+            display_scale,
             colors,
             device: info.device.clone(),
             cursor: None,
@@ -418,8 +433,9 @@ impl Engine {
             host_focused: true,
             host_visible: true,
             reveal_hold: None,
+            opened: false,
             profile: info.device.scroll.clone(),
-            default_menu: false,
+            menu_mode: MenuMode::Off,
             copy_on_select: false,
             shader_fps: 0.0,
             menu: MenuController::default(),
@@ -482,7 +498,7 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: fontdue::Font, source: &str) {
+    pub fn add_font_face(&mut self, family: &str, weight: u16, italic: bool, face: crate::face::FontFace, source: &str) {
         if !self.fonts.add_face(family, weight, italic, face, source) {
             return;
         }
@@ -522,10 +538,13 @@ impl Engine {
         }
     }
 
-    pub fn set_default_menu(&mut self, enabled: bool) {
-        self.default_menu = enabled;
-        if !enabled {
+    pub fn set_menu_mode(&mut self, mode: MenuMode) {
+        self.menu_mode = mode;
+        if mode != MenuMode::Draw {
             self.close_menu();
+        }
+        if mode != MenuMode::Delegate {
+            self.menu.dismiss_delegated();
         }
     }
 
@@ -596,6 +615,7 @@ impl Engine {
                 height: size.1,
                 cell: self.cell,
                 base_px: self.base_px,
+                display_scale: self.display_scale,
             });
         }
     }
@@ -711,6 +731,7 @@ impl Engine {
             self.focus_click.as_ref().map(|(deadline, _)| *deadline),
             self.backend.deadline(),
             self.reveal_hold,
+            self.next_image_check(),
         ];
         for deadline in deadlines.into_iter().flatten() {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -819,7 +840,7 @@ impl Engine {
         Ok(out)
     }
 
-    fn drain_images(&mut self) {
+    pub fn drain_images(&mut self) {
         let drained = crate::image_cache::drain_completed();
         if drained.landed || drained.redraw {
             for view in &mut self.comp.views {
@@ -923,9 +944,21 @@ impl Engine {
             format!("resize {}x{} cell {}x{}", window.0, window.1, cell.0, cell.1)
         });
         let base_changed = (base_px - self.base_px).abs() > 0.01;
+        if cell != self.cell {
+            let scales = self.backend.display_scales();
+            self.display_scale = match scales.contains(&self.display_scale) {
+                true => moved_scale(&scales, self.display_scale, Metrics { window: self.comp.window, cell: self.cell }, metrics),
+                false => closest_scale(&scales, base_px),
+            };
+        }
         self.comp.window = window;
         self.cell = cell;
         self.base_px = base_px;
+        if self.fonts.set_pixels_per_point(self.display_scale) {
+            for view in &mut self.comp.views {
+                view.tree.mark_layout();
+            }
+        }
         let resized = self.comp.apply_layout(base_changed);
         self.push_resizes(resized);
     }
@@ -1125,11 +1158,23 @@ pub struct CopyPart {
     pub rects: Vec<PxRect>,
 }
 
+fn closest_scale(scales: &[f32], base_px: f32) -> f32 {
+    let distance = |scale: f32| (base_px / 14.0 / scale).ln().abs();
+    scales.iter().copied().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(1.0)
+}
+
+fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
+    let ratio = |from: u32, to: u32| to as f32 / from.max(1) as f32;
+    let near = |value: f32, target: f32, tolerance: f32| (value - target).abs() <= target * tolerance;
+    let grown = ratio(from.window.0, to.window.0);
+    if !near(ratio(from.window.1, to.window.1), grown, 0.05) || !near(ratio(from.cell.1, to.cell.1), grown, 0.1) {
+        return scale;
+    }
+    scales.iter().copied().find(|&other| near(other, scale * grown, 0.05)).unwrap_or(scale)
+}
+
 pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
-    let probe = font
-        .primary()
-        .horizontal_line_metrics(100.0)
-        .expect("font has horizontal metrics");
+    let probe = font.primary().line_metrics(100.0);
     (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
 }
 

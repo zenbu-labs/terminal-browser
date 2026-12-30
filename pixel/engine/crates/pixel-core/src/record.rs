@@ -11,7 +11,7 @@ use crate::scroll::Axis;
 use crate::style::{BlendMode, Color, Layout, Paint, Position};
 use crate::text_input::{Mark, caret_char, caret_point, caret_width};
 use crate::shader::{ShaderCell, ShaderClock, ShaderProps, ShaderSource, SpanShader};
-use crate::text_metrics::{char_advance, measure_marked, measure_text};
+use crate::text_metrics::{advance_at, measure_marked, measure_text, measure_within};
 use crate::tree::{NodeId, PaintedSelection, PxRect, SlotKind, TextSpan, Tree};
 use crate::wrap::wrap_lines;
 
@@ -26,6 +26,7 @@ struct Recorder<'a> {
     damage: Vec<PxRect>,
     view: PxRect,
     moved: Option<moved::Moved>,
+    root_stacks: Option<NodeId>,
 }
 
 pub struct Recorded {
@@ -38,9 +39,16 @@ pub fn record_scene(tree: &Tree, fonts: &[Font]) -> Scene {
     assert!(!fonts.is_empty());
     crate::profiler::span("tree.scene", || {
         let blocks = tree.doc_selection_blocks(fonts);
-        let mut recorder = Recorder { tree, fonts, hovered: tree.hovered(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None };
+        let mut recorder = Recorder { tree, fonts, hovered: tree.hovered(), blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None, root_stacks: None };
         Scene { root: recorder.item(tree.root(), None, None, None, None).unwrap_or_default() }
     })
+}
+
+pub fn record_node(tree: &Tree, fonts: &[Font], id: NodeId) -> Option<Arc<Item>> {
+    assert!(!fonts.is_empty());
+    let blocks = Blocks::new();
+    let mut recorder = Recorder { tree, fonts, hovered: &[], blocks: &blocks, redo: None, damage: Vec::new(), view: PxRect::ZERO, moved: None, root_stacks: Some(id) };
+    recorder.item(id, None, None, None, None)
 }
 
 pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: bool) -> Recorded {
@@ -78,6 +86,7 @@ pub fn record_changes(tree: &mut Tree, fonts: &[Font], previous: &Scene, whole: 
             damage: Vec::new(),
             view: tree.get(tree.root()).map_or(PxRect::ZERO, |n| n.abs),
             moved: None,
+            root_stacks: None,
         };
         let root = recorder.item(tree.root(), None, Some(&previous.root), None, None).unwrap_or_default();
         let (damage, shift) = match recorder.moved.take() {
@@ -137,6 +146,7 @@ fn own_reach(item: &Item) -> PxRect {
 
 fn extent(item: &Item) -> PxRect {
     let inner = item.children.iter().map(|c| c.extent).fold(reach(&item.inner).union(reach(&item.after)), PxRect::union);
+    let inner = if item.zoom.is_some() { item.bounds } else { inner };
     let own = reach(&item.ops).union(if item.clips { inner.intersect(item.bounds) } else { inner });
     if item.backdrop.is_empty() { own } else { own.union(item.bounds) }
 }
@@ -176,7 +186,7 @@ impl Recorder<'_> {
         let mut latest = 0;
         let mark = self.damage.len();
         let tree = self.tree;
-        for child in tree.paint_children(id) {
+        for child in tree.recorded_children(id, self.root_stacks == Some(id)) {
             if tree.get(child).is_some_and(|n| {
                 n.offscreen || (n.slot.is_some() && !n.slot_visible) || (n.mark.is_some() && !n.mark_visible)
             }) {
@@ -291,7 +301,8 @@ impl Recorder<'_> {
         let mut item = Item {
             node: id.to_bits(),
             bounds: rect,
-            clips: node.clips(),
+            clips: node.clips(tree.cells()),
+            zoom: node.zoomed(),
             opaque: node.style.opaque,
             radius: node.style.corner_radius,
             fills: fills(tree, id),
@@ -307,7 +318,7 @@ impl Recorder<'_> {
         }
         if let Some(shape) = &node.shape {
             if node.visible.w > 0.0 && node.visible.h > 0.0 {
-                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone() }));
+                item.ops.push(Op::Icon(Icon { rect, path: shape.clone(), glyph: shape.glyph.clone(), zoom: 1.0 }));
             }
             return Some((item, enclosing));
         }
@@ -346,7 +357,7 @@ impl Recorder<'_> {
         }
         if let Some(surface) = node.surface {
             let empty = node.children.is_empty() && crate::surfaces::with(surface, |_| ()).is_none();
-            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty }));
+            item.ops.push(Op::Surface(Surface { rect, radius, surface, empty, opaque: node.style.opaque }));
         }
         let animating = node.surface.is_some_and(|surface| crate::surfaces::with(surface, |_| ()).is_some());
         if let Some(image) = node.image.as_ref().filter(|_| !animating) {
@@ -366,6 +377,7 @@ impl Recorder<'_> {
                 px: node.resolved.px,
                 color: node.resolved.color,
                 glyph: image.glyph.clone(),
+                zoomed: false,
             }));
         }
         if let Some(index) = enclosing
@@ -398,11 +410,11 @@ impl Recorder<'_> {
         let Some(text) = &node.text else { return };
         let rect = node.abs;
         let visible = node.visible;
-        let clips_children = node.clips();
+        let clips_children = node.clips(tree.cells());
         let px = node.resolved.px;
         let font_index = node.resolved.font.min(fonts.len() - 1);
         let font = &fonts[font_index];
-        let Some(line_metrics) = font.horizontal_line_metrics(px) else { return };
+        let line_metrics = font.horizontal_line_metrics(px);
         let color = match (hovered, node.style.hover_color) {
             (true, Some(c)) => c,
             _ => node.resolved.color,
@@ -473,8 +485,8 @@ impl Recorder<'_> {
                     if text.get(line.start..start).is_none() || text.get(start..end).is_none() {
                         continue;
                     }
-                    let x = origin.0 + measure_marked(font, text, line.start..start, px, marks);
-                    let w = measure_marked(font, text, start..end, px, marks);
+                    let x = origin.0 + measure_within(font, text, line.start..start, line.end, px, marks);
+                    let w = measure_within(font, text, start..end, line.end, px, marks);
                     out.push(Op::Rect { rect: rect_of(x, top, w, line_h), radius: [0.0; 4], color: bg });
                 }
             }
@@ -493,6 +505,7 @@ impl Recorder<'_> {
                 font: font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent,
@@ -645,7 +658,7 @@ impl<'a> TextRuns<'a> {
         let text = node.text.as_deref()?;
         let font_index = node.resolved.font.min(fonts.len().checked_sub(1)?);
         let px = node.resolved.px;
-        let ascent = fonts[font_index].horizontal_line_metrics(px)?.ascent;
+        let ascent = fonts[font_index].horizontal_line_metrics(px).ascent;
         let marks = node.marks();
         let room = tree
             .taffy
@@ -687,6 +700,7 @@ impl<'a> TextRuns<'a> {
                 font: self.font_index,
                 face,
                 px,
+                zoom: 1.0,
                 x,
                 top,
                 ascent: self.ascent,
@@ -717,12 +731,12 @@ impl<'a> TextRuns<'a> {
                     let span = split_by_spans(at, self.spans, self.color).first().map_or(TextSpan { color: self.color, ..TextSpan::default() }, |(_, span)| *span);
                     vec![(None, marker.to_string(), span, measure_text(font, marker, px), Vec::new())]
                 }
-                None => split_by_spans(piece, self.spans, self.color)
+                None => split_by_spans(piece.clone(), self.spans, self.color)
                     .into_iter()
                     .flat_map(|(range, span)| self.cut(range).into_iter().map(move |piece| (piece, span)))
                     .filter_map(|(range, span)| {
                         let segment = text.get(range.clone())?.to_string();
-                        Some((Some(range.start), segment, span, measure_marked(font, text, range.clone(), px, marks), rebased(marks, range)))
+                        Some((Some(range.start), segment, span, measure_within(font, text, range.clone(), piece.end, px, marks), rebased(marks, range)))
                     })
                     .collect(),
             };
@@ -780,7 +794,7 @@ fn shader_cells(runs: &TextRuns<'_>, lines: &[Range<usize>], range: Range<usize>
                 _ => t.x,
             };
             for (offset, ch) in t.text.char_indices() {
-                let advance = char_advance(font, ch, offset, px, &t.marks);
+                let advance = advance_at(font, &t.text, ch, offset, t.text.len(), px, &t.marks);
                 if range.contains(&(source + offset)) && ch != '\n' {
                     cells.push(ShaderCell { x: pen, y: row, w: advance, h: line_h });
                 }
@@ -936,12 +950,13 @@ fn selection_rects(
         if top > visible.y + visible.h {
             break;
         }
-        let overlaps = selection.start <= line.end && selection.end > line.start;
+        let begins_below = lines.get(i + 1).is_some_and(|next| next.start == selection.start);
+        let overlaps = !begins_below && selection.start <= line.end && selection.end > line.start;
         if overlaps && top + line_h >= visible.y {
             let from = selection.start.max(line.start);
             let to = selection.end.min(line.end);
-            let x1 = measure_marked(font, text, line.start..from, px, marks);
-            let mut x2 = measure_marked(font, text, line.start..to, px, marks);
+            let x1 = measure_within(font, text, line.start..from, line.end, px, marks);
+            let mut x2 = measure_within(font, text, line.start..to, line.end, px, marks);
             if selection.end > line.end && text[line.end..].starts_with('\n') {
                 x2 += newline_w;
             }
@@ -956,6 +971,25 @@ mod tests {
 
     const RED: Color = [255, 0, 0, 255];
     const FALLBACK: Color = [9, 9, 9, 255];
+    static FONT_BYTES: &[u8] =
+        include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
+
+    fn font()-> crate::fonts::Font {
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
+    }
+
+    #[test]
+    fn a_selection_that_starts_a_wrapped_line_leaves_the_line_above_alone() {
+        let everywhere = PxRect { x: 0.0, y: 0.0, w: 500.0, h: 500.0 };
+        let tops = |text: &str, lines: &[Range<usize>], selection: Range<usize>| {
+            let mut out = Vec::new();
+            selection_rects(&mut out, text, lines, &selection, (0.0, 0.0), &font(), 10.0, 20.0, everywhere, RED, &[]);
+            out.iter().map(|op| if let Op::Selection { rect, .. } = op { rect.y } else { f32::NAN }).collect::<Vec<_>>()
+        };
+        assert_eq!(tops("hello world", &[0..6, 6..11], 6..9), [20.0]);
+        assert_eq!(tops("hello world", &[0..6, 6..11], 4..9), [0.0, 20.0]);
+        assert_eq!(tops("hello\nworld", &[0..5, 6..11], 5..8), [0.0, 20.0], "the line break itself is selected");
+    }
 
     fn span(start: usize, end: usize) -> TextSpan {
         TextSpan { start, end, color: RED, ..TextSpan::default() }

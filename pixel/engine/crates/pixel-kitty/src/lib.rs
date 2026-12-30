@@ -7,6 +7,8 @@ mod herdr;
 mod host;
 mod kitty;
 pub mod native;
+mod pages;
+mod runs;
 mod payload;
 mod present;
 mod screen_model;
@@ -100,6 +102,8 @@ pub struct Kitty {
     highlight_transmits: bool,
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
+    before_frame: Vec<u8>,
+    caret: Option<pixel_core::PxRect>,
     ready_at: Option<Instant>,
     shm_pool: Option<shm_pool::ShmPool>,
     overlay: present::Overlay,
@@ -208,6 +212,8 @@ impl Kitty {
             highlight_transmits: false,
             force_tiles: None,
             present_at: None,
+            before_frame: Vec::new(),
+            caret: None,
             ready_at: None,
             shm_pool: None,
             overlay: present::Overlay::default(),
@@ -264,20 +270,16 @@ impl Kitty {
         }
     }
 
-    pub fn close(&mut self) {
+    pub fn close(&mut self, on_screen: bool) -> Vec<u8> {
         if self.embedded {
             if self.transport == FrameTransport::Host {
                 self.payloads.remove_all();
-                return;
+                return Vec::new();
             }
-            let _ = self.io.out().write_all(&crate::kitty::kitty_delete_one(self.image_id));
-            let _ = self.io.out().flush();
-            return;
+            return crate::kitty::kitty_delete_one(self.image_id);
         }
         self.payloads.remove_all();
-        let delete = crate::kitty::kitty_delete(self.image_id, self.wrapper);
-        let _ = self.io.out().write_all(&delete);
-        let _ = self.io.out().flush();
+        if on_screen { crate::kitty::kitty_delete(self.image_id, self.wrapper) } else { Vec::new() }
     }
 
     fn probe_transport(&mut self, tty: &mut dyn Tty, env: &dyn Vars) -> io::Result<FrameTransport> {
@@ -445,6 +447,22 @@ impl Kitty {
 
     pub fn present_at(&mut self, at: Option<Instant>) {
         self.present_at = at;
+    }
+
+    pub fn keep_cursor_at(&mut self, caret: Option<pixel_core::PxRect>) {
+        self.caret = caret.or(self.caret);
+    }
+
+    pub fn cursor_for_herdr(&self) -> Vec<u8> {
+        if self.herdr.is_some() && !self.hosted { self.caret_position() } else { Vec::new() }
+    }
+
+    pub fn write_before_frame(&mut self, bytes: Vec<u8>) {
+        self.before_frame = bytes;
+    }
+
+    pub fn take_unwritten(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.before_frame)
     }
 
     pub fn take_ready_at(&mut self) -> Option<Instant> {
@@ -810,8 +828,12 @@ fn frame_image_id(relayed: bool) -> u32 {
     if !relayed {
         return 1;
     }
-    crate::kitty::placeholder_image_id(std::process::id())
+    static OPENED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nth = OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::kitty::placeholder_image_id(std::process::id().wrapping_add(nth.wrapping_mul(IDS_BETWEEN_TERMINALS)))
 }
+
+const IDS_BETWEEN_TERMINALS: u32 = 7919;
 
 
 

@@ -12,6 +12,12 @@ use napi::Result;
 use napi_derive::napi;
 use serde_json::json;
 
+#[cfg(target_os = "macos")]
+#[napi]
+pub fn poll_video_events() {
+    pixel_video::poll_video_events();
+}
+
 #[derive(Default)]
 pub struct VideoInbox(Mutex<Vec<pixel_video::Command>>);
 
@@ -125,6 +131,14 @@ pub fn video_info(env: Env, path: String) -> Result<JsObject> {
             "rotation": info.rotation,
         })
         .to_string())
+    })
+}
+
+#[napi(ts_return_type = "Promise<string>")]
+pub fn video_frame_times(env: Env, path: String) -> Result<JsObject> {
+    spawn_promise(env, move || {
+        let times = pixel_video::frame_times(&PathBuf::from(path))?;
+        Ok(json!(times).to_string())
     })
 }
 

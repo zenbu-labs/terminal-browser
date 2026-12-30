@@ -18,6 +18,7 @@ pub use canvas::{Canvas, Moved, Overlay, Pixels, PixelFrame, ScrollLayer};
 pub use layer::{LayerCanvases, Unchanged, render_layer, scroll_layers};
 pub use opaque::{Opaque, opaque_areas, surface_covers};
 
+const IDLE_LAYER_CANVASES_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(3);
 const DIVIDER_BG: Color = [32, 33, 38, 255];
 const DIVIDER_BG_ACTIVE: Color = [58, 96, 168, 255];
 const DIVIDER_GRIP: Color = [118, 122, 132, 255];
@@ -49,6 +50,7 @@ struct Painted {
 #[derive(Default)]
 pub struct Raster {
     views: Vec<ViewPixels>,
+    window: (u32, u32),
     frame: Canvas,
     changed: Vec<Rect>,
     direct: Option<usize>,
@@ -59,6 +61,7 @@ pub struct Raster {
     last_divider: Option<(u32, bool)>,
     overlaid: bool,
     serial: u64,
+    layers_painted_at: Option<std::time::Instant>,
 }
 
 impl Raster {
@@ -68,6 +71,7 @@ impl Raster {
 
     pub fn render(&mut self, frame: &Frame<'_>, options: RasterOptions) -> PixelFrame<'_> {
         let mut painted = Vec::new();
+        self.release_idle_layer_canvases();
         self.serial += 1;
         let whole_frame = !frame.overlay.is_empty() || self.overlaid || frame.relayout;
         let shown_alone = self.shown_alone(frame, whole_frame, options.direct);
@@ -117,6 +121,7 @@ impl Raster {
             let drawn_from = pixels.drawn_from.take();
             let mut previous: Vec<Option<ScrollLayer>> = std::mem::take(&mut pixels.layers).into_iter().map(Some).collect();
             let serial = self.serial;
+            let mut painted_layers = false;
             pixels.layers = plans
                 .iter()
                 .map(|plan| {
@@ -133,6 +138,7 @@ impl Raster {
                         }
                         None => {
                             let kept = at.filter(|_| !whole).and_then(|at| previous.get_mut(at)?.take());
+                            painted_layers = true;
                             pixel_core::profiler::span("paint.layer", || {
                                 let canvases = pixels.layer_canvases.get_or_insert_with(|| LayerCanvases::new(view.size.0, view.size.1));
                                 if canvases.size() != view.size {
@@ -154,6 +160,9 @@ impl Raster {
                 .collect();
             if verify::enabled() {
                 verify::check_layers(view.view, &pixels.canvas, &pixels.layers, root, frame.fonts, options.host_surfaces, view.clear);
+            }
+            if painted_layers {
+                self.layers_painted_at = Some(std::time::Instant::now());
             }
             pixels.rendered_for = plans.iter().map(|plan| plan.reuse_key(view.clear)).collect();
             pixels.drawn_from = (!plans.is_empty()).then(|| root.clone());
@@ -190,6 +199,19 @@ impl Raster {
         }
     }
 
+    pub fn layer_canvases_release_at(&self) -> Option<std::time::Instant> {
+        let held = self.views.iter().any(|view| view.layer_canvases.is_some());
+        self.layers_painted_at.filter(|_| held).map(|at| at + IDLE_LAYER_CANVASES_KEPT_FOR)
+    }
+
+    pub fn release_idle_layer_canvases(&mut self) {
+        if self.layer_canvases_release_at().is_some_and(|at| std::time::Instant::now() >= at) {
+            for view in &mut self.views {
+                view.layer_canvases = None;
+            }
+        }
+    }
+
     pub fn warm_glyphs(fonts: &[Font], until: std::time::Instant) {
         if canvas::glyphs_to_warm() {
             canvas::warm_glyphs(fonts, until);
@@ -197,7 +219,7 @@ impl Raster {
     }
 
     fn shown_alone(&self, frame: &Frame<'_>, whole_frame: bool, direct: bool) -> Option<usize> {
-        let resized = (self.frame.width, self.frame.height) != frame.window;
+        let resized = self.window != frame.window;
         match frame.views {
             [only] if only.origin_x == 0 && only.size == frame.window && !resized && !whole_frame && direct => Some(only.view),
             _ => None,
@@ -206,16 +228,20 @@ impl Raster {
 
     fn compose(&mut self, frame: &Frame<'_>, painted: &[Painted], whole_frame: bool, direct: bool) {
         let window = frame.window;
-        let resized = (self.frame.width, self.frame.height) != window;
-        if resized {
-            self.frame = Canvas::new(window.0, window.1);
-        }
-        let everything = resized || whole_frame;
+        let resized = self.window != window;
+        self.window = window;
+        let mut everything = resized || whole_frame;
         let alone = match frame.views {
             [only] => only.origin_x == 0 && only.size == window && !everything && direct,
             _ => false,
         };
         self.direct = alone.then(|| frame.views[0].view);
+        if alone {
+            self.frame = Canvas::default();
+        } else if (self.frame.width, self.frame.height) != window {
+            self.frame = Canvas::new(window.0, window.1);
+            everything = true;
+        }
         self.changed.clear();
         let mut divider = None;
         if !alone {
@@ -242,7 +268,7 @@ impl Raster {
             self.last_divider = None;
         }
         self.collect_opaque(frame);
-        let (width, height) = (self.frame.width, self.frame.height);
+        let (width, height) = window;
         if everything {
             self.changed.push(Rect::sized(width, height));
             return;
@@ -266,13 +292,13 @@ impl Raster {
             let Some(pixels) = self.views.get(view.view) else { continue };
             let origin = view.origin_x;
             for area in &pixels.opaque {
-                let moved = Rect { x: area.rect.x + origin, ..area.rect }.clamped(self.frame.width, self.frame.height);
+                let moved = Rect { x: area.rect.x + origin, ..area.rect }.clamped(self.window.0, self.window.1);
                 if !moved.is_empty() {
                     self.opaque.push(OpaqueArea { surface: area.surface, rect: moved });
                 }
             }
             for rect in &pixels.ui_over_surfaces {
-                let moved = Rect { x: rect.x + origin, ..*rect }.clamped(self.frame.width, self.frame.height);
+                let moved = Rect { x: rect.x + origin, ..*rect }.clamped(self.window.0, self.window.1);
                 if !moved.is_empty() {
                     self.ui_over_surfaces.push(moved);
                 }
@@ -400,10 +426,78 @@ fn drop_covered(parts: &mut Vec<Rect>) {
     }
 }
 
+pub const MAX_RENDER_SIDE: u32 = 8192;
+const MAX_SHADED_PIXELS: u64 = 3840 * 2160;
+
+fn has_shaders(item: &Item) -> bool {
+    let spans = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Shader(_)));
+    item.shader.is_some() || spans(&item.ops) || spans(&item.inner) || spans(&item.after) || item.children.iter().any(|child| has_shaders(child))
+}
+
+pub fn has_pending_images(item: &Item) -> bool {
+    let pending = |ops: &[pixel_core::scene::Op]| ops.iter().any(|op| matches!(op, pixel_core::scene::Op::Image(image) if image.status == pixel_core::image_cache::ImageStatus::Pending));
+    pending(&item.ops) || pending(&item.inner) || pending(&item.after) || item.children.iter().any(|child| has_pending_images(child))
+}
+
+pub fn render_item(item: &Item, fonts: &[Font], area: pixel_core::PxRect) -> Option<image::RgbaImage> {
+    let (x, y) = (area.x.floor(), area.y.floor());
+    let width = (area.x + area.w - x).ceil() as u32;
+    let height = (area.y + area.h - y).ceil() as u32;
+    if width == 0 || height == 0 || width > MAX_RENDER_SIDE || height > MAX_RENDER_SIDE {
+        return None;
+    }
+    if u64::from(width) * u64::from(height) > MAX_SHADED_PIXELS && has_shaders(item) {
+        return None;
+    }
+    let placed = shader::shifted_item(item, -x, -y, true);
+    let mut canvas = Canvas::new(width, height);
+    let mut shaders = shader::Shaders::default();
+    shaders.prepare(&shader::Pass { root: &placed, fonts, host_surfaces: false, size: (width, height), clear: [0, 0, 0, 0], changed: None });
+    draw::paint_scene(&mut canvas, &placed, fonts, false, &[Rect::sized(width, height)], None, None, Some(&shaders));
+    let mut pixels = canvas.pixels;
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = u32::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((u32::from(*channel) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    image::RgbaImage::from_raw(width, height, pixels)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use pixel_core::scene::{Scene, ViewFrame};
+
+    fn render_once(raster: &mut Raster, fonts: &pixel_core::fonts::FontRegistry, scene: &Scene, damage: Damage<'_>, relayout: bool) -> Vec<u8> {
+        let size = (40, 30);
+        let views = [ViewFrame { view: 0, origin_x: 0, size, clear: [12, 14, 18, 255], scene, damage, shift: None }];
+        let frame = Frame { window: size, fonts, views: &views, divider: None, overlay: &[], relayout, input: None };
+        raster.render(&frame, RasterOptions { scroll_layer: true, direct: true, host_surfaces: false }).canvas.pixels.clone()
+    }
+
+    #[test]
+    fn the_window_copy_is_let_go_while_frames_go_straight_from_the_view() {
+        let (fonts, scene) = (fonts(), Scene::default());
+        let mut raster = Raster::new();
+        let first = render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert_eq!(raster.frame.pixels.len(), first.len(), "the first frame at a size is composed into the window copy");
+        let direct = render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert!(raster.direct.is_some());
+        assert!(raster.frame.pixels.is_empty());
+        assert_eq!(direct, first);
+        let composed = render_once(&mut raster, &fonts, &scene, Damage::None, true);
+        assert!(raster.direct.is_none());
+        assert_eq!(composed, first, "a composed frame after direct ones draws the whole view again");
+        assert_eq!(raster.last().changed, &[Rect::sized(40, 30)]);
+        render_once(&mut raster, &fonts, &scene, Damage::Whole, false);
+        assert!(raster.frame.pixels.is_empty());
+    }
+
     pub(crate) fn fonts() -> pixel_core::fonts::FontRegistry {
-        let face = |bytes: &[u8]| fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).unwrap();
+        let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
         pixel_core::fonts::FontRegistry::new(
             face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")),
             face(include_bytes!("../../../assets/fonts/InterVariable.ttf")),

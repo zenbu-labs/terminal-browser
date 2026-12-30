@@ -60,7 +60,7 @@ impl Backend for Screen {
 }
 
 fn fonts() -> FontRegistry {
-    let face = |bytes: &[u8]| pixel_core::fontdue::Font::from_bytes(bytes, pixel_core::fontdue::FontSettings::default()).unwrap();
+    let face = |bytes: &'static [u8]| pixel_core::face::FontFace::parse(bytes).unwrap();
     FontRegistry::new(face(include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf")), face(include_bytes!("../../../assets/fonts/InterVariable.ttf")))
 }
 
@@ -237,7 +237,7 @@ fn fixed_time_frames_are_deterministic_and_pinned() {
     assert_eq!(format!("{hash:016x}"), PINNED_FRAMES);
 }
 
-const PINNED_FRAMES: &str = "38aff281dca7b552";
+const PINNED_FRAMES: &str = "98f706067b1a0ccc";
 
 #[test]
 fn a_running_shader_ends_once_then_frames_stop() {

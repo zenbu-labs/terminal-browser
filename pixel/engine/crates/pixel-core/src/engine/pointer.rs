@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use super::{DragPhase, Engine, EngineEvent, FOCUS_CLICK_POINTER_WINDOW};
 use crate::backend::Event;
-use crate::menu::MenuClick;
+use crate::menu::{MenuClick, MenuMode};
 use crate::input::{Mods, Mouse, MouseButton, MouseKind};
 use crate::scroll::Axis;
 use crate::tree::{HitTarget, NodeId};
@@ -11,9 +11,11 @@ use crate::tree::{HitTarget, NodeId};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum DragTarget {
     Input(NodeId),
-    Text { scroller: Option<NodeId>, moved: bool },
+    Text { edges: Vec<NodeId>, moved: bool },
     Node(Vec<NodeId>),
 }
+
+const WHEEL_ZOOM: f32 = 1.15;
 
 impl Engine {
     pub(super) fn handle_mouse(
@@ -40,8 +42,17 @@ impl Engine {
         self.route_mouse(mouse, out)
     }
 
+    pub(super) fn aim(&mut self, point: (f32, f32)) {
+        if !self.pointer_held() {
+            let view = self.comp.view_at(point.0);
+            let at = self.comp.in_view(view, point);
+            self.comp.views[view].tree.aim(at);
+        }
+    }
+
     pub(super) fn route_mouse(&mut self, mouse: Mouse, out: &mut Vec<EngineEvent>) -> io::Result<()> {
         let point = (mouse.x as f32, mouse.y as f32);
+        self.aim(point);
         if mouse.kind == MouseKind::Move && self.hover_ignored() {
             self.clear_hover(out);
             return Ok(());
@@ -70,6 +81,7 @@ impl Engine {
                     return Ok(());
                 }
                 let view = self.comp.view_at(point.0);
+                let at = self.comp.in_view(view, point);
                 let local = self.comp.to_local(view, point);
                 self.active_view = view;
                 if let Some((focus_view, _)) = self.focused()
@@ -95,8 +107,8 @@ impl Engine {
                                 token,
                                 button: mouse.button,
                                 mods: mouse.mods,
-                                x: local.0,
-                                y: local.1,
+                                x: at.0,
+                                y: at.1,
                             });
                             if token.is_some() {
                                 return Ok(());
@@ -105,18 +117,7 @@ impl Engine {
                         true
                     }
                 };
-                for node in self.comp.views[view]
-                    .tree
-                    .outside_click_targets(local.0, local.1)
-                {
-                    out.push(EngineEvent::ClickOutside {
-                        view,
-                        node,
-                        key: self.comp.views[view].tree.key_of(node).map(str::to_string),
-                        x: local.0,
-                        y: local.1,
-                    });
-                }
+                self.click_outside(view, point, out);
                 if self.begin_bar_drag(view, local) {
                     return Ok(());
                 }
@@ -145,8 +146,8 @@ impl Engine {
                         view,
                         path: drag_path,
                         phase: DragPhase::Start,
-                        x: local.0,
-                        y: local.1,
+                        x: at.0,
+                        y: at.1,
                         mods: mouse.mods,
                         offset: drag_offset,
                     });
@@ -158,7 +159,7 @@ impl Engine {
                             self.clear_doc_selections(None);
                             self.set_focus(view, Some(id));
                             self.drag = Some((view, DragTarget::Input(id)));
-                            self.forward_mouse(view, id, &mouse, out)?;
+                            self.forward_mouse(view, id, &mouse, local, out)?;
                         }
                         Some(id)
                     }
@@ -185,6 +186,7 @@ impl Engine {
                     return Ok(());
                 }
                 let view = self.comp.view_at(point.0);
+                let at = self.comp.in_view(view, point);
                 let local = self.comp.to_local(view, point);
                 self.active_view = view;
                 let tree = &self.comp.views[view].tree;
@@ -201,15 +203,19 @@ impl Engine {
                     offset = offset.or(hit);
                     true
                 });
-                if path.is_empty() && self.default_menu && !tree.surface_at(local.0, local.1) {
-                    self.open_menu(view, local);
+                if path.is_empty() && !tree.surface_at(local.0, local.1) {
+                    match self.menu_mode {
+                        MenuMode::Off => {}
+                        MenuMode::Draw => self.open_menu(view, local, at),
+                        MenuMode::Delegate => self.delegate_menu(view, local, at, out),
+                    }
                 }
                 out.push(EngineEvent::RightClick {
                     offset,
                     view,
                     path,
-                    x: local.0,
-                    y: local.1,
+                    x: at.0,
+                    y: at.1,
                 });
             }
             MouseKind::Move => {
@@ -226,6 +232,7 @@ impl Engine {
                     return Ok(());
                 }
                 let view = self.comp.view_at(point.0);
+                let at = self.comp.in_view(view, point);
                 let local = self.comp.to_local(view, point);
                 if self.inspect_mode {
                     let over = (view == self.inspect_view)
@@ -247,24 +254,20 @@ impl Engine {
                         view,
                         path,
                         offset,
-                        x: local.0,
-                        y: local.1,
+                        x: at.0,
+                        y: at.1,
                     });
                 }
                 if let Some((view, target)) = self.drag.clone() {
+                    let at = self.comp.in_view(view, point);
                     let local = self.comp.to_local(view, point);
                     match target {
                         DragTarget::Input(id) => {
-                            let translated = Mouse {
-                                x: local.0.max(0.0) as i32,
-                                y: local.1.max(0.0) as i32,
-                                ..mouse
-                            };
-                            self.forward_mouse(view, id, &translated, out)?;
+                            self.forward_mouse(view, id, &mouse, local, out)?;
                         }
-                        DragTarget::Text { scroller, .. } => {
-                            self.drag = Some((view, DragTarget::Text { scroller, moved: true }));
-                            let point = self.select_point(view, scroller, local);
+                        DragTarget::Text { edges, .. } => {
+                            let point = self.select_point(view, &edges, local);
+                            self.drag = Some((view, DragTarget::Text { edges, moved: true }));
                             let fonts = &self.fonts;
                             self.comp.views[view].tree.doc_select_drag(point, fonts);
                         }
@@ -273,8 +276,8 @@ impl Engine {
                                 view,
                                 path,
                                 phase: DragPhase::Move,
-                                x: local.0,
-                                y: local.1,
+                                x: at.0,
+                                y: at.1,
                                 mods: mouse.mods,
                                 offset: None,
                             });
@@ -290,6 +293,7 @@ impl Engine {
                     && mouse.kind == MouseKind::Up
                 {
                     let view = self.comp.view_at(point.0);
+                    let at = self.comp.in_view(view, point);
                     let local = self.comp.to_local(view, point);
                     let released_over = matches!(
                         self.comp.views[view].tree.hit_target(local.0, local.1),
@@ -305,8 +309,8 @@ impl Engine {
                         out.push(EngineEvent::Click {
                             view,
                             path,
-                            x: local.0,
-                            y: local.1,
+                            x: at.0,
+                            y: at.1,
                             offset,
                             character,
                             token,
@@ -317,13 +321,7 @@ impl Engine {
                     match target {
                         DragTarget::Input(id) => {
                             let local = self.comp.to_local(view, point);
-                            let translated = Mouse {
-                                kind: MouseKind::Up,
-                                x: local.0.max(0.0) as i32,
-                                y: local.1.max(0.0) as i32,
-                                ..mouse
-                            };
-                            self.forward_mouse(view, id, &translated, out)?;
+                            self.forward_mouse(view, id, &Mouse { kind: MouseKind::Up, ..mouse }, local, out)?;
                             if self.copy_on_select
                                 && let Some(input) = self.comp.views[view].tree.input_mut(id).filter(|input| input.selection().is_some())
                             {
@@ -338,13 +336,13 @@ impl Engine {
                             }
                         }
                         DragTarget::Node(path) => {
-                            let local = self.comp.to_local(view, point);
+                            let at = self.comp.in_view(view, point);
                             out.push(EngineEvent::Drag {
                                 view,
                                 path,
                                 phase: DragPhase::End,
-                                x: local.0,
-                                y: local.1,
+                                x: at.0,
+                                y: at.1,
                                 mods: mouse.mods,
                                 offset: None,
                             });
@@ -364,6 +362,9 @@ impl Engine {
                     _ => (line, 0.0),
                 };
                 if !self.dispatch_wheel(Event::Mouse(mouse), view, local, step.0, step.1, false, mouse.mods, out) {
+                    return Ok(());
+                }
+                if mouse.mods.ctrl && step.1 != 0.0 && self.zoom(view, point, WHEEL_ZOOM.powf(-step.1.signum())) {
                     return Ok(());
                 }
                 let step = super::scroll::sideways(step, mouse.mods);
@@ -419,6 +420,7 @@ impl Engine {
             "ew-resize"
         } else {
             let view = self.comp.view_at(point.0);
+            self.aim(point);
             let local = self.comp.to_local(view, point);
             let tree = &self.comp.views[view].tree;
             if tree.over_link(local.0, local.1, &self.fonts) { "pointer" } else { tree.pointer_shape_at(local.0, local.1) }
@@ -429,6 +431,21 @@ impl Engine {
         let shape = shape.to_string();
         if self.backend.set_pointer_shape(&shape).is_ok() {
             self.pointer_shape = Some(shape);
+        }
+    }
+
+    pub(super) fn click_outside(&self, view: usize, point: (f32, f32), out: &mut Vec<EngineEvent>) {
+        let at = self.comp.in_view(view, point);
+        let local = self.comp.to_local(view, point);
+        let tree = &self.comp.views[view].tree;
+        for node in tree.outside_click_targets(local.0, local.1) {
+            out.push(EngineEvent::ClickOutside {
+                view,
+                node,
+                key: tree.key_of(node).map(str::to_string),
+                x: at.0,
+                y: at.1,
+            });
         }
     }
 
@@ -504,12 +521,13 @@ impl Engine {
         );
     }
 
-    fn open_menu(&mut self, view: usize, at: (f32, f32)) {
+    fn open_menu(&mut self, view: usize, local: (f32, f32), at: (f32, f32)) {
         let size = self.comp.views[view].size;
         let style = crate::menu::MenuStyle::from_colors(&self.colors);
         let focus = self.menu.open(
             &mut self.comp.views[view].tree,
             view,
+            local,
             at,
             (size.0 as f32, size.1 as f32),
             self.base_px,
@@ -520,6 +538,72 @@ impl Engine {
         if let Some(id) = focus {
             self.set_focus(view, Some(id));
         }
+    }
+
+    fn delegate_menu(&mut self, view: usize, local: (f32, f32), at: (f32, f32), out: &mut Vec<EngineEvent>) {
+        let include_inspect = view == self.inspect_view;
+        let contents = self.menu.delegate(&self.comp.views[view].tree, view, local, include_inspect);
+        if let Some(id) = contents.input {
+            self.set_focus(view, Some(id));
+        }
+        if !contents.entries.is_empty() {
+            out.push(EngineEvent::Menu {
+                view,
+                entries: contents.entries,
+                x: at.0,
+                y: at.1,
+            });
+        }
+    }
+
+    pub fn choose_menu_item(&mut self, key: Option<&str>) -> io::Result<()> {
+        let Some(key) = key else {
+            self.menu.dismiss_delegated();
+            return Ok(());
+        };
+        let Some((menu, click)) = self.menu.take_delegated(key) else {
+            return Ok(());
+        };
+        let mut out = Vec::new();
+        match click {
+            MenuClick::KeepOpen | MenuClick::Dismissed => {}
+            MenuClick::Action(action) => match menu.input {
+                Some(input) if self.comp.views[menu.view].tree.input(input).is_some() => {
+                    self.set_focus(menu.view, Some(input));
+                    let tree = &mut self.comp.views[menu.view].tree;
+                    if let Some(saved) = menu.input_selection
+                        && let Some(field) = tree.input_mut(input)
+                        && field.text() == saved.text
+                    {
+                        field.set_cursor(saved.anchor, false);
+                        field.set_cursor(saved.caret, true);
+                        tree.invalidate(input, crate::tree::Invalidation::Paint);
+                    }
+                    self.apply_input_action(action, &mut out)?;
+                }
+                Some(_) => {}
+                None => {
+                    self.active_view = menu.view;
+                    if let Some((saved, scope)) = menu.doc_selection {
+                        self.comp.views[menu.view].tree.doc_restore(saved, scope);
+                    }
+                    self.apply_doc_action(action)?;
+                }
+            },
+            MenuClick::Devtools { target, at } => {
+                if let Some(node) = target {
+                    out.push(EngineEvent::Inspect {
+                        view: menu.view,
+                        node,
+                        key: self.comp.views[menu.view].tree.key_of(node).map(str::to_string),
+                        x: at.0,
+                        y: at.1,
+                    });
+                }
+            }
+        }
+        self.pending.append(&mut out);
+        Ok(())
     }
 
     pub(super) fn close_menu(&mut self) {
@@ -570,6 +654,7 @@ impl Engine {
             return;
         }
         self.hover_checked_at = Some(placed);
+        self.aim(point);
         let local = self.comp.to_local(view, point);
         let under = self.comp.views[view].tree.hit_path(local.0, local.1);
         let Some((hovered_view, hovered)) = self.hover.take() else { return };

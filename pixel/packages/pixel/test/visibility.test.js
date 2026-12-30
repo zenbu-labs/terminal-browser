@@ -2,7 +2,7 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { createElement, useEffect, useRef, useState } = require("react");
 
-const { Box, createRoot, useRect, useTerminalVisible } = require("../dist/core.js");
+const { Box, createRoot, useRect, useStatusSupported, useTerminalVisible } = require("../dist/core.js");
 
 function fakeEngine() {
   const engine = {
@@ -77,4 +77,33 @@ test("hiding one root leaves another root visible and still measuring layout", a
   assert.deepEqual(a.seen.visible, [true, false, true]);
   a.root.stop();
   b.root.stop();
+});
+
+test("a root learns that its terminal supports status reports when the answer arrives", async () => {
+  const engine = fakeEngine();
+  const other = createRoot({ engine: fakeEngine() });
+  const root = createRoot({ engine });
+  const rendered = [];
+  let heard = 0;
+  const stopListening = root.onStatusSupportedChange(() => heard++);
+  function App() {
+    rendered.push(useStatusSupported());
+    return createElement(Box, {});
+  }
+  root.flushSync(() => root.render(createElement(App)));
+  await settle();
+  assert.equal(root.statusSupported(), false);
+
+  engine.emit({ type: "statusSupported" });
+  await settle();
+  assert.equal(root.statusSupported(), true);
+  assert.equal(other.statusSupported(), false);
+  assert.equal(heard, 1);
+  assert.deepEqual(rendered, [false, true]);
+
+  stopListening();
+  engine.emit({ type: "statusSupported" });
+  assert.equal(heard, 1);
+  root.stop();
+  other.stop();
 });

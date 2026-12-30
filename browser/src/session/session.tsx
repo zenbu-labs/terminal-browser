@@ -2,34 +2,43 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 
-import { app, clipboard, screen, shell, systemPreferences } from "electron";
+import { app, clipboard, nativeTheme, screen, shell, systemPreferences } from "electron";
 import { useLayoutEffect } from "react";
-import { cancelable, createRoot, initialWebViewState, type KeyEvent } from "@zenbu-labs/pixel";
+import { cancelable, createPage, createRoot, initialWebViewState, zoomPages, type KeyEvent } from "@zenbu-labs/pixel";
 import type {
   DevtoolsDock,
+  DialogAnswer,
+  DialogRequest,
   DownloadProgress,
   EngineKeyEvent,
+  OmniboxDisposition,
+  Page,
   ResumeLauncher,
   Root,
   WebViewHandle,
   WebViewState,
 } from "@zenbu-labs/pixel";
-import { detect } from "@zenbu-labs/pixel/terminal";
+import { callerTty, detect } from "@zenbu-labs/pixel/terminal";
 import type { Pane, Terminal } from "@zenbu-labs/pixel/terminal";
+import type { SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 
 import {
   commandLabel,
+  engineBySearch,
   ENGINE_LOG_FILE,
   fetchLatestRelease,
   imageRate,
   installedChannel,
   installedVersion,
+  LAUNCH_ENV,
   listStep,
   maxFps,
   renderEnv,
+  setSidePanelWidth,
   settings as settingsTable,
   SETTINGS_FILE,
   SHORTCUTS_FILE,
+  sidePanelWidth,
   socketTerminal,
   store,
   SUGGESTIONS_OFF,
@@ -51,7 +60,7 @@ import { RecordSession } from "../record/session";
 import type { RecordActions } from "../record/types";
 import { Registry } from "../registry";
 import { Chrome } from "../ui/chrome";
-import { newTabRowsFit } from "../ui/modals";
+import { menuItems } from "../ui/context-menu";
 import type {
   ChromeActions,
   ChromeLayout,
@@ -63,32 +72,44 @@ import type {
   TabView,
   ToastView,
   ReleaseView,
-  ImportView,
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, hasScheme, isLocalhost, namesLocalFile, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
+import { internalHostOf } from "../pages/internal";
+import { addressBarUrl } from "../pages/navigation";
 import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
-import { browserIcon, findSources, ImportError, importProfile } from "../import";
-import type { ImportFailure, ImportSource } from "../import";
+import { browserIcon, findSources, importProfile } from "../import";
+import { browserScope, extensionImporter } from "../extensions";
+import type { ExtensionScope } from "../extensions";
+import type { PaneExtensions } from "../extensions/pane";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
+import { BrowserImport } from "./browser-import";
 import { TabDialogs } from "./dialogs";
+import { canCopyImage, copyImage } from "./copy-image";
+import { pageMenuGroups } from "./page-menu";
 import { PermissionPrompts } from "./permissions";
 import type { MediaDevice } from "./permissions";
 import { clampDevtoolsFraction, computeLayout, dividerFraction, recordBarHeight } from "./layout";
 
 const DEV_BUILD = !process.env.TERMINAL_BROWSER_DIST_ROOT;
-import type { DevtoolsPlacement, SurfaceLayout } from "./layout";
+import type { SessionLayout, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
 import { fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
-import type { RecentMatch, RecentUrls } from "./recent-urls";
-import { TabManager } from "./tabs";
+import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
+import { TabManager, tabHandle } from "./tabs";
+import { holdTunnel } from "./tunnels";
+import { EXTENSIONS_PAGE, SessionExtensions } from "./extensions";
+import { AddressKeyword } from "./address-keyword";
+import { launchPane } from "./pane-launch";
+import { extensionWindowOpenUrl } from "../extensions/window-open";
+import type { ExtensionActions } from "../ui/extension-types";
 import { loadSession, newResumeId, removeSession, saveSession } from "./resume";
 import type { SavedSession } from "./resume";
 
@@ -120,24 +141,46 @@ function displayHz(): number {
 }
 import type { Tab } from "./tabs";
 
-export interface SessionContext {
+export interface ViewContext {
   tty?: string;
-  key: string;
-  argv: string[];
   env: NodeJS.ProcessEnv;
   cwd: string;
-  cdpPort: number | null;
   launcher: ResumeLauncher | null;
   resumeToken: string | undefined;
   onClose(code: number): void;
 }
 
+export interface SessionContext extends ViewContext {
+  key: string;
+  argv: string[];
+  headless: HeadlessOptions | null;
+  paneExtensions: PaneExtensions | null;
+}
+
+export interface HeadlessOptions {
+  viewport: { width: number; height: number };
+  tunnel: SshTunnelRef | null;
+}
+
+const HEADLESS_SCREEN = { width: 1920, height: 1080 };
+const DARK_BACKGROUND = "#1e2026";
+const LIGHT_BACKGROUND = "#ffffff";
+
+const parsedIdle = Number(process.env.TERMINAL_BROWSER_HEADLESS_IDLE_MS);
+const HEADLESS_IDLE_MS = Number.isFinite(parsedIdle) && parsedIdle > 0 ? parsedIdle : 30 * 60_000;
+
 export interface SessionHandle {
   ready: Promise<void>;
   close(code?: number, options?: { terminalClosed?: boolean }): void;
   nudgeResize(): void;
+  appWillExit(): void;
+  readonly headless: boolean;
+  readonly attached: boolean;
+  attach(view: ViewContext): void;
+  detach(): void;
   pageContext(): PageContext;
   showsStartPage(): boolean;
+  activeTargetId(): string | null;
 }
 
 export function createSession(ctx: SessionContext): SessionHandle {
@@ -150,8 +193,16 @@ export function createSession(ctx: SessionContext): SessionHandle {
     ready,
     close: (code = 0, options = {}) => session.shutdown(code, options.terminalClosed ?? false),
     nudgeResize: () => session.nudgeResize(),
+    appWillExit: () => session.appWillExit(),
+    headless: ctx.headless !== null,
+    get attached() {
+      return session.attached;
+    },
+    attach: (view) => session.attach(view),
+    detach: () => session.detach(),
     pageContext: () => session.pageContext(),
     showsStartPage: () => session.showsStartPage(),
+    activeTargetId: () => session.activeTargetId(),
   };
 }
 
@@ -166,6 +217,9 @@ function bundledFontPath(): string {
 
 interface NewTabState {
   query: string;
+  earlyKeys: number;
+  replacesPage: boolean;
+  typed: boolean;
   history: "exact" | "partial" | null;
   recent: RecentMatch[];
   suggestions: string[];
@@ -173,7 +227,7 @@ interface NewTabState {
   seq: number;
   timer: ReturnType<typeof setTimeout> | null;
   openedWithoutTabs: boolean;
-  browsing: { filter: string; index: number; offset: number; direct: boolean } | null;
+  browsing: { filter: string; index: number; direct: boolean } | null;
 }
 
 const IMPORT_SUPPORTED = process.platform === "darwin" || process.platform === "linux";
@@ -184,29 +238,26 @@ interface NewTabItem extends NewTabResult {
 }
 
 const TAB_HISTORY_COPY = { label: "Tab history", empty: "Nothing visited yet", none: "No matches" };
-const BROWSE_ROWS = 10;
+const NOTIFICATION_TOAST_MS = 6000;
+const NEWEST_LIMIT = 100;
+const BROWSE_LIMIT = 1000;
 
-function ago(ms: number): string {
-  const minutes = Math.round(ms / 60000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h`;
-  return `${Math.round(hours / 24)}d`;
+function visitedItem(entry: RecentEntry): NewTabItem {
+  return {
+    text: isLocalhost(entry.url) || !entry.title ? displayUrl(entry.url) : entry.title,
+    favicon: entry.favicon,
+    icon: /^https?:/.test(entry.url) ? null : "file",
+    open: { url: entry.url },
+  };
+}
+
+function withSavedFavicon(item: NewTabItem): NewTabItem {
+  return { ...item, favicon: item.favicon && fs.existsSync(item.favicon) ? item.favicon : null };
 }
 
 interface ClearDataState {
   checked: Set<BrowsingDataKind>;
   clearing: boolean;
-}
-
-interface BrowserImportState {
-  sources: ImportSource[];
-  browser: string | null;
-  profile: string | null;
-  icons: Map<string, string>;
-  importing: boolean;
-  failure: ImportView["failure"];
 }
 
 let visitsWatched = false;
@@ -230,9 +281,16 @@ function watchVisits() {
   });
 }
 
+const EXTENSIONS_LABEL = "Extensions";
+const DEFAULT_SIDE_PANEL_WIDTH = 360;
+
 class Session {
   private readonly ctx: SessionContext;
-  private readonly terminal: Terminal | null;
+  private view: ViewContext;
+  private terminal: Terminal | null;
+  private readonly pageScale: number;
+  private releaseTunnel: (() => void) | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly marker: string;
   private ownPane: Pane | null = null;
   private finding: Promise<Pane | null> | null = null;
@@ -281,8 +339,10 @@ class Session {
 
   private layout: ChromeLayout | null = null;
   private surfaceLayout: SurfaceLayout | null = null;
+  private tabRects: { plain: ChromeLayout["page"]; docked: ChromeLayout["page"] } | null = null;
 
   private shuttingDown = false;
+  private appExiting = false;
   private resumeId = "";
   private resumeSave: ReturnType<typeof setTimeout> | null = null;
   private resumeSaved = "";
@@ -292,26 +352,65 @@ class Session {
   private dividerHover = false;
   private dividerDragging = false;
   private dividerRenderAt = 0;
+  private sidePanelCssWidth = DEFAULT_SIDE_PANEL_WIDTH;
   private toolbarShown = true;
   private pageMenu:
     | {
         kind: "page";
         x: number;
         y: number;
-        pageX: number;
-        pageY: number;
-        linkURL: string;
-        selectionText: string;
+        params: Electron.ContextMenuParams;
+        canCopyImage: boolean;
+        extensionItems: PageMenuItem[];
       }
     | { kind: "toolbar" }
     | { kind: "tab"; tabId: number; x: number; y: number }
+    | { kind: "action"; extensionId: string; items: PageMenuItem[]; x: number; y: number }
     | null = null;
+  private extensions: SessionExtensions | null = null;
+  private pageMenuKeys: { menu: object | null; path: number[] } = { menu: null, path: [] };
+  private readonly keyword = new AddressKeyword(
+    () => this.extensions?.extensions ?? null,
+    () => {
+      this.refreshAddressCapture();
+      this.render();
+    },
+  );
+  private terminalFocused = true;
   private renamingTab: number | null = null;
 
   private clearData: ClearDataState | null = null;
-  private browserImport: BrowserImportState | null = null;
+  private readonly browserImport = new BrowserImport({
+    findSources: () => findSources(),
+    importLogins: (source, profile) => importProfile(browsingSession(this.partition), source, profile),
+    browserIcon: (source) => browserIcon(source.browser),
+    extensions: () => {
+      const { extensions } = this;
+      if (!extensions?.managed) return null;
+      const importer = extensionImporter();
+      return {
+        find: () => importer.find(),
+        checkStore: (items) => importer.checkStore(items),
+        install: (browser, profile, id) => importer.install(browser, profile, id),
+        enable: (id) => importer.enable(id, extensions.id),
+      };
+    },
+    canOpen: () => IMPORT_SUPPORTED && !this.modalOpen(),
+    opened: () => {
+      this.closePageMenu();
+      this.enterOverlay(["enter"]);
+    },
+    closed: () => this.leaveOverlay(),
+    requestRender: () => this.render(),
+    toast: (text, { alert, sticky, action } = {}) =>
+      this.showToast(text, alert ? "alert" : "done", undefined, action, sticky ? null : undefined),
+    dismissToast: () => this.actions.toastDismiss(),
+    reloadPage: () => {
+      this.actions.toastDismiss();
+      this.actions.reload();
+    },
+  });
   private findOpen = false;
-  private urlEditOpen = false;
   private palette: { query: string; index: number } | null = null;
   private newTab: NewTabState | null = null;
   private zoomHud: number | null = null;
@@ -322,6 +421,7 @@ class Session {
   private profiling = false;
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly permissions = new PermissionPrompts({
+    canAsk: () => this.root !== null,
     requestRender: () => this.render(),
     deviceAccess: (device) => this.deviceAccess(device),
   });
@@ -344,7 +444,7 @@ class Session {
   private grabs = new Map<number, Grab>();
   private copyWatchers = new Map<number, CopyOnSelect>();
   private readonly copyOnSelect: boolean;
-  private readonly agentPanes: AgentPaneFinder;
+  private agentPanes: AgentPaneFinder;
   private shownRecord: RecordSession | null = null;
   private recordStarting = false;
   private readonly defaultUrl: string;
@@ -352,18 +452,13 @@ class Session {
 
   constructor(ctx: SessionContext) {
     this.ctx = ctx;
+    this.view = ctx;
+    this.pageScale = displayScaleAtCursor();
     this.defaultUrl = ctx.env.TERMINAL_BROWSER_START_PAGE === "1" ? START_URL : HOME_URL;
-    const socket = terminalSocket(ctx.env);
-    this.terminal = socket ? socketTerminal(socket) : detect(ctx.env);
+    this.terminal = ctx.headless ? null : terminalOf(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
-    this.agentPanes = new AgentPaneFinder({
-      terminal: this.terminal,
-      parentTty: flagValue(this.argv, "--parent-tty"),
-      cwd: ctx.cwd,
-      self: () => this.findOwnPane(),
-      embedded: embeddedAgent(ctx.env.TERMINAL_BROWSER_AGENT_BRIDGE, ctx.env.TERMINAL_BROWSER_AGENT_TOKEN),
-    });
+    this.agentPanes = this.findAgentPanes();
     this.sessionFlags = {
       clipboardRead: this.argv.includes("--allow-clipboard-read"),
       transparent: this.argv.includes("--transparent"),
@@ -371,7 +466,10 @@ class Session {
     const sshTarget = flagValue(this.argv, "--ssh");
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
-    this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    this.partition = sshTarget
+      ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}`
+      : (ctx.paneExtensions?.scope.partition ?? null);
+    if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
     watchVisits();
@@ -380,8 +478,11 @@ class Session {
     this.browserPreload = reactGrabPreloadPath(this.copyOnSelect);
     this.tabs = new TabManager(
       {
+        createPage: (tab) => this.createHeadlessPage(tab),
         onActivated: () => {
           this.pageMenu = null;
+          this.extensions?.tabActivated();
+          this.placePages();
           if (this.tabs.active && this.dialogs.has(this.tabs.active.id)) this.blurToOverlay();
           if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
           this.reconcileRecord();
@@ -389,11 +490,13 @@ class Session {
           this.render();
           this.registry?.update();
         },
-        onPageMenu: (params) => this.openPageMenu(params),
+        onPageMenu: (params) => void this.openPageMenu(params),
         onTabOpened: (opener, url) => this.records.get(opener.id)?.linkOpened(url),
         tabSwitchAllowed: () => !this.activeRecord()?.reviewing,
         dialogOpen: (id) => this.dialogs.has(id),
         onTabsChanged: () => {
+          this.placePages();
+          this.recalculateLayout();
           this.registry?.update();
           if (this.newTab?.openedWithoutTabs && this.tabs.count > 0) this.closeNewTabModal();
           for (const record of [...this.records.values()]) {
@@ -434,18 +537,43 @@ class Session {
     this.checkForUpdate();
     this.telemetry.launched();
     await this.loadDevtoolsSettings();
-    if (!this.ctx.tty) process.stdout.write(`\x1b]2;${this.marker}\x07`);
+    this.settings.watch();
+    if (!this.ctx.headless) this.openRoot();
+    const scope = this.ctx.paneExtensions?.scope ?? (this.partition ? null : browserScope());
+    if (scope) this.extensions = this.sessionExtensions(scope);
+    const restoreId = flagValue(this.argv, "--restore");
+    const saved = restoreId ? loadSession(restoreId) : null;
+    if (saved) this.restoreTabs(saved);
+    else {
+      const url = this.initialUrl() ?? (this.ctx.headless ? this.defaultUrl : null);
+      if (url) this.tabs.create(url);
+    }
+    this.resumeId = restoreId ?? newResumeId();
+    if (this.root?.resumeSupported) {
+      this.saveResume();
+      this.root.setResume(this.resumeArgs());
+    }
+    this.register();
+    void this.findOwnPane();
+    this.used();
+    this.render();
+  }
+
+  private openRoot() {
+    const { tty, env, cwd, launcher, resumeToken } = this.view;
+    if (!tty) process.stdout.write(`\x1b]2;${this.marker}\x07`);
     this.root = createRoot({
       name: "terminal-browser",
-      tty: this.ctx.tty,
+      tty,
+      pageScale: this.ctx.headless ? this.pageScale : undefined,
       sessionEnv: {
-        ...this.ctx.env,
+        ...env,
         ...renderEnv((key) => this.settings.get(key)),
-        OSC7577_TOKEN: this.ctx.resumeToken,
+        OSC7577_TOKEN: resumeToken,
       },
       focusClick: this.focusClickEnabled(),
-      cwd: this.ctx.cwd,
-      launcher: this.ctx.launcher ?? undefined,
+      cwd,
+      launcher: launcher ?? undefined,
       trackpadHelper: this.settings.trackpadHelper ?? undefined,
       onKey: (event) => this.handleKey(event),
       onResize: () => {
@@ -455,36 +583,177 @@ class Session {
       },
       onColors: () => this.render(),
       onFocus: (focused) => {
-        if (focused) this.telemetry.used();
+        this.terminalFocused = focused;
+        if (!focused) return;
+        this.extensions?.terminalFocused();
+        this.telemetry.used();
       },
-      onQuit: () => this.shutdown(),
-      onExit: (code) => this.ctx.onClose(code),
+      onQuit: () => this.leave(),
+      onExit: (code) => this.rootExited(code),
     });
     this.settings.setNoSuper(!this.root.info.kittyKeyboard);
     this.applyRenderSettings();
-    this.settings.watch();
     this.recalculateLayout();
-    const restoreId = flagValue(this.argv, "--restore");
-    const saved = restoreId ? loadSession(restoreId) : null;
-    if (saved) this.restoreTabs(saved);
-    else {
-      const url = this.initialUrl();
-      if (url) this.tabs.create(url);
+  }
+
+  get attached(): boolean {
+    return this.root !== null;
+  }
+
+  attach(view: ViewContext) {
+    this.view = view;
+    this.terminal = terminalOf(view.env);
+    this.agentPanes = this.findAgentPanes();
+    try {
+      this.openRoot();
+    } catch (error) {
+      this.root = null;
+      this.forgetView();
+      this.view = this.ctx;
+      throw error;
     }
-    this.resumeId = restoreId ?? newResumeId();
-    if (this.root.resumeSupported) {
-      this.saveResume();
-      this.root.setResume(this.resumeArgs());
+    this.used();
+    this.terminalFocused = true;
+    this.extensions?.terminalFocused();
+    zoomPages(this.pages(), this.root!.pageZoom);
+    this.registry?.update();
+    void this.findOwnPane();
+    this.render();
+  }
+
+  detach() {
+    if (!this.root || this.shuttingDown) return;
+    this.root.stop();
+  }
+
+  private leave() {
+    if (this.ctx.headless) this.detach();
+    else this.shutdown();
+  }
+
+  private rootExited(code: number) {
+    if (this.shuttingDown || !this.ctx.headless) {
+      this.view.onClose(code);
+      if (this.view !== this.ctx) this.ctx.onClose(code);
+      return;
     }
+    const zoom = this.root?.pageZoom ?? 1;
+    this.root = null;
+    zoomPages(this.pages(), 1 / zoom);
+    this.forgetView();
+    const { onClose } = this.view;
+    this.view = this.ctx;
+    this.registry?.update();
+    this.used();
+    onClose(code);
+  }
+
+  private forgetView() {
+    this.terminal = null;
+    this.ownPane = null;
+    this.finding = null;
+    this.layout = null;
+    this.surfaceLayout = null;
+    this.tabRects = null;
+    for (const record of this.records.values()) record.dispose();
+    this.records.clear();
+    this.shownRecord = null;
+    for (const grab of this.grabs.values()) grab.dispose();
+    this.grabs.clear();
+    for (const watcher of this.copyWatchers.values()) watcher.dispose();
+    this.copyWatchers.clear();
+    for (const tab of this.tabs.all()) tab.devtools = false;
+    this.permissions.dismissAll();
+    this.dialogs.dismissWhatOnlyAPersonCanAnswer();
+    this.extensions?.viewClosed();
+    this.settings.close();
+    this.captureKeys = [];
+    this.pageMenu = null;
+    this.renamingTab = null;
+    this.clearData = null;
+    this.browserImport.detach();
+    this.findOpen = false;
+    this.palette = null;
+    this.newTab = null;
+    this.zoomHud = null;
+    this.download = null;
+    this.toast = null;
+    this.profiling = false;
+  }
+
+  private findAgentPanes(): AgentPaneFinder {
+    const { env, cwd } = this.view;
+    return new AgentPaneFinder({
+      terminal: this.terminal,
+      parentTty: flagValue(this.argv, "--parent-tty"),
+      cwd,
+      self: () => this.findOwnPane(),
+      embedded: embeddedAgent(env.TERMINAL_BROWSER_AGENT_BRIDGE, env.TERMINAL_BROWSER_AGENT_TOKEN),
+    });
+  }
+
+  private pages(): Page[] {
+    return this.tabs.all().flatMap((tab) => tab.page ?? []);
+  }
+
+  private placePages() {
+    if (!this.extensions) return;
+    for (const tab of this.tabs.all()) tab.page?.setTab(this.extensions.viewTab(tab));
+  }
+
+  private createHeadlessPage(tab: Tab): Page | null {
+    if (!this.ctx.headless) return null;
+    const { partition, proxy, preload, clipboardRead } = this.pageOptions();
+    return createPage({
+      src: tab.url,
+      partition: partition ?? undefined,
+      proxy: proxy ?? undefined,
+      preload,
+      clipboardRead,
+      ...(this.extensions ? { extensions: this.extensions.extensions, tab: this.extensions.viewTab(tab) } : {}),
+      size: this.ctx.headless.viewport,
+      screen: {
+        width: Math.max(HEADLESS_SCREEN.width, this.ctx.headless.viewport.width),
+        height: Math.max(HEADLESS_SCREEN.height, this.ctx.headless.viewport.height),
+      },
+      scale: this.pageScale,
+      zoomFactor: this.root?.pageZoom ?? 1,
+      background: nativeTheme.shouldUseDarkColors ? DARK_BACKGROUND : LIGHT_BACKGROUND,
+      onChange: (state) => this.tabActions.state(tab.id, state),
+      onOpenWindow: (details) => this.tabActions.openWindow(tab.id, details),
+      onPermissionRequest: (request) => this.tabActions.permissionRequest(tab.id, request),
+      onPermissionCheck: (check) => this.tabActions.permissionCheck(check),
+      onDialog: (request) => this.answerWithoutView(tab.id, request),
+      onClose: () => this.tabActions.closed(tab.id),
+    });
+  }
+
+  // CDP can answer alert and confirm, but it never sees prompt or beforeunload here, so
+  // without a view those two would block the page for good
+  private answerWithoutView(id: number, request: DialogRequest): Promise<DialogAnswer> {
+    if (request.type === "beforeunload") return Promise.resolve({ accepted: true });
+    if (request.type === "prompt") return Promise.resolve({ accepted: false });
+    return this.dialogs.request(id, request);
+  }
+
+  private used() {
+    if (!this.ctx.headless) return;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = this.root ? null : setTimeout(() => this.shutdown(), HEADLESS_IDLE_MS);
+  }
+
+  private register() {
     this.registry = new Registry({
       key: this.ctx.key,
-      tty: this.ctx.tty ?? null,
+      tty: () => this.view.tty ?? (this.ctx.headless ? null : callerTty().path),
       where: async () => {
         const pane = await this.findOwnPane();
         return {
           terminal: this.terminal?.name ?? null,
           tab: pane?.tab ?? null,
           pane: pane?.id ?? null,
+          headless: this.ctx.headless !== null,
+          attached: this.root !== null,
         };
       },
       splitDir: splitDirection(flagValue(this.argv, "--split-dir")),
@@ -505,20 +774,19 @@ class Session {
       agentTouch: (id) => this.tabs.touchAgentControl(id),
       agentRelease: () => this.tabs.releaseAgentControl(),
       viewport: () =>
-        this.root ? { width: this.root.info.width, height: this.root.info.height } : null,
+        this.root ? { width: this.root.info.width, height: this.root.info.height } : (this.ctx.headless?.viewport ?? null),
       tabs: () => this.tabs.registryView(),
       targets: () => this.tabs.targets(),
       clearBrowsingData: (kinds) => this.clearBrowsingData(kinds),
+      used: () => this.used(),
+      close: () => this.shutdown(),
     });
-    this.registry.setCdpPort(this.ctx.cdpPort);
-    void this.findOwnPane();
-    this.render();
   }
 
   private findOwnPane(): Promise<Pane | null> {
     if (this.ownPane) return Promise.resolve(this.ownPane);
     this.finding ??= (
-      this.terminal?.getCurrentPane?.({ tty: this.ctx.tty ?? null, cwd: this.ctx.cwd }) ?? Promise.resolve(null)
+      this.terminal?.getCurrentPane?.({ tty: this.view.tty ?? null, cwd: this.view.cwd }) ?? Promise.resolve(null)
     )
       .catch(() => null)
       .then((pane) => {
@@ -537,8 +805,12 @@ class Session {
     return searchUrlFor(this.settings.get("search.engine"));
   }
 
+  private searchEngineName(): string | null {
+    return engineBySearch(this.settings.get("search.engine"))?.name ?? null;
+  }
+
   private async closeOrShutdown(id: number) {
-    const handle = this.tabs.get(id)?.ref.current;
+    const handle = tabHandle(this.tabs.get(id));
     if (handle) {
       this.closing.add(id);
       const closed = await handle.requestClose();
@@ -564,7 +836,11 @@ class Session {
 
   private resumeArgs(): string[] {
     const kept = this.argv.filter(
-      (arg) => arg === "--transparent" || arg === "--allow-clipboard-read" || arg.startsWith("--ssh="),
+      (arg) =>
+        arg === "--transparent" ||
+        arg === "--allow-clipboard-read" ||
+        arg.startsWith("--ssh=") ||
+        arg.startsWith("--load-extension="),
     );
     return [...kept, `--restore=${this.resumeId}`];
   }
@@ -595,6 +871,77 @@ class Session {
     }
   }
 
+  private sessionExtensions(scope: ExtensionScope): SessionExtensions {
+    return new SessionExtensions(this.ctx.key, scope, {
+      tabs: this.tabs,
+      attached: () => this.attached,
+      openTab: (url, { active, openerId }) => this.tabs.create(this.newTabAddress(url), active, undefined, openerId),
+      closeTab: (id) => void this.closeOrShutdown(id),
+      activate: () => {
+        if (!this.overlayOpen()) this.refocusPage();
+      },
+      blurPage: () => this.blurToOverlay(),
+      openPage: (url) => this.openExtensionPage(url),
+      openImport: () => void this.browserImport.open("extensions"),
+      notify: (notification) =>
+        this.showToast(
+          notification.title,
+          "done",
+          notification.message || undefined,
+          notification.button ? { label: notification.button.label, run: notification.button.click } : undefined,
+          notification.sticky ? null : NOTIFICATION_TOAST_MS,
+        ),
+      requestRender: () => {
+        if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
+        this.render();
+      },
+      layoutChanged: () => this.recalculateLayout(),
+      windowToken: this.ctx.env[LAUNCH_ENV] ?? null,
+      splitWindow: (request) => this.openExtensionPane(request),
+      focusTerminalPane: () => this.focusOwnPane(),
+      closeWindow: () => this.shutdown(),
+    });
+  }
+
+  private newTabAddress(url: string | null): string {
+    return url === null ? (this.extensions?.extensions.newTabUrl() ?? this.defaultUrl) : this.resolveUrl(url);
+  }
+
+  private resolveUrl(input: string): string {
+    const url = normalizeUrl(input, this.ctx.cwd, this.searchUrl());
+    return internalHostOf(url) === "newtab" ? (this.extensions?.extensions.newTabUrl() ?? url) : url;
+  }
+
+  private async openExtensionPane(request: { url: string | null; token: string; focused: boolean }): Promise<boolean> {
+    const from = this.terminal?.split ? await this.findOwnPane() : null;
+    if (!this.terminal?.split || !from) return false;
+    const argv = [...(request.url ? [request.url] : []), "--split-dir=right"];
+    if (this.view.tty) argv.push(`--parent-tty=${this.view.tty}`);
+    const opened = await launchPane({ terminal: this.terminal, from, env: this.view.env, argv, token: request.token, tty: this.view.tty ?? null });
+    if (!opened) return false;
+    if (!request.focused) await this.terminal.focusPane?.(from.id).catch(() => {});
+    return true;
+  }
+
+  private async focusOwnPane() {
+    const pane = this.terminal?.focusPane ? await this.findOwnPane() : null;
+    if (!pane || !this.terminal?.focusPane) return;
+    await this.terminal.focusPane(pane.id).catch(() => {});
+    this.terminalFocused = true;
+    this.extensions?.terminalFocused();
+  }
+
+  private openExtensionPage(url: string) {
+    const base = url.startsWith(EXTENSIONS_PAGE) ? EXTENSIONS_PAGE : url;
+    const existing = this.tabs.all().find((tab) => tab.state.url.startsWith(base));
+    if (!existing) {
+      this.tabs.create(url);
+      return;
+    }
+    this.tabs.activate(existing.id);
+    if (existing.state.url !== url) tabHandle(existing)?.loadURL(url);
+  }
+
   shutdown(code = 0, terminalClosed = false) {
     if (this.shuttingDown) return;
     if (this.resumeSave) clearTimeout(this.resumeSave);
@@ -604,6 +951,8 @@ class Session {
       else removeSession(this.resumeId);
     }
     this.shuttingDown = true;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.releaseTunnel?.();
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;
@@ -613,13 +962,28 @@ class Session {
     try {
       this.recentUrls.flush();
     } catch {}
+    this.extensions?.dispose();
+    this.extensions = null;
     this.tabs.stopAll();
     if (this.root) this.root.stop(code, { terminalClosed });
     else this.ctx.onClose(code);
   }
 
+  appWillExit() {
+    this.appExiting = true;
+  }
+
   nudgeResize() {
     this.root?.nudgeResize();
+  }
+
+  private pageOptions() {
+    return {
+      partition: this.partition,
+      proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
+      preload: this.browserPreload,
+      clipboardRead: this.sessionFlags.clipboardRead,
+    };
   }
 
   private tabViews(): TabView[] {
@@ -628,12 +992,16 @@ class Session {
       id: tab.id,
       url: tab.url,
       ref: tab.ref,
+      page: tab.page,
       active: tab.id === active?.id,
-      partition: this.partition,
-      proxy: this.socksPort ? `socks5://127.0.0.1:${this.socksPort}` : null,
-      preload: this.browserPreload,
-      clipboardRead: this.sessionFlags.clipboardRead,
-      transparent: tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on",
+      extensions: this.extensions?.extensions ?? null,
+      tab: this.extensions?.viewTab(tab) ?? null,
+      agentControlled: tab.agentControlAt != null,
+      rect: tab.devtools ? this.tabRects!.docked : this.tabRects!.plain,
+      ...this.pageOptions(),
+      transparent:
+        tab.page === null &&
+        (tab.transparent || this.sessionFlags.transparent || this.settings.get("window.transparent") === "on"),
     }));
   }
 
@@ -652,9 +1020,15 @@ class Session {
     download: (progress) => this.showDownload(progress),
     pointer: (id, event) => {
       if (id === this.tabs.active?.id) this.activeRecord()?.pointerSample(event);
+      if (event.kind === "down") this.extensions?.pagePointer();
     },
     permissionRequest: (id, request) => this.permissions.request(id, request),
     permissionCheck: (check) => this.permissions.check(check),
+    closed: (id) => {
+      if (this.appExiting || !this.tabs.has(id) || this.closing.has(id)) return;
+      if (this.tabs.count <= 1) this.tabs.create(START_URL);
+      this.closeTab(id);
+    },
     dialog: (id, request) => {
       const answer = this.dialogs.request(id, request);
       const active = this.tabs.active;
@@ -696,15 +1070,15 @@ class Session {
 
   private render() {
     if (!this.root || !this.layout) return;
-    if (this.tabs.count === 0 && !this.overlayOpen()) queueMicrotask(() => this.reopenNewTabIfEmpty());
+    if (this.needsNewTab()) queueMicrotask(() => this.reopenNewTabIfEmpty());
     const root = this.root;
     const tab = this.tabs.active;
-    const tabRows = this.tabs.view(this.renamingTab, this.settings.get("tabs.fullUrl") === "on");
+    const tabRows = this.tabs.view(this.renamingTab, (shown) => this.shownUrl(shown));
     root.render(
       <>
         <TerminalTitle text={tab ? this.tabs.label(tab) : ""} show={(text) => root.setTitle(text)} />
         <Chrome
-          state={this.tabs.activeState ?? this.fallbackState}
+          state={this.shownState()}
           actions={this.actions}
           layout={this.layout}
           colors={this.root.info.colors}
@@ -712,7 +1086,7 @@ class Session {
           agentGlow={this.settings.get("agent.glow") === "on"}
           tabScroll={this.settings.get("tabs.scroll") === "on"}
           tabs={
-            this.ctx.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
+            this.view.env.TERMINAL_BROWSER_NO_AGENT_INDICATOR === "1"
               ? tabRows.map((tab) => ({ ...tab, agentControlled: false }))
               : tabRows
           }
@@ -721,7 +1095,7 @@ class Session {
               ? this.newTabView(this.newTab)
               : null
           }
-          urlEdit={this.urlEditOpen}
+          keyword={this.keyword.view()}
           zoomHud={this.zoomHud}
           download={this.download}
           toast={this.toast}
@@ -738,6 +1112,7 @@ class Session {
               : null
           }
           pageMenu={this.pageMenuView()}
+          extensions={this.extensions?.view(this.surfaceLayout?.scale ?? 1, this.settings.get("toolbar.extensions") === "on") ?? null}
           permissionPrompt={this.tabs.active ? this.permissions.view(this.tabs.active.id) : null}
           dialog={this.tabs.active ? this.dialogs.view(this.tabs.active.id) : null}
           settings={this.settings.view()}
@@ -749,7 +1124,7 @@ class Session {
               }
               : null
           }
-          browserImport={this.importView()}
+          browserImport={this.browserImport.view()}
           dividerEngaged={this.dividerHover || this.dividerDragging}
           record={this.activeRecord()?.view() ?? null}
           recordSurface={this.activeRecord()?.surface ?? null}
@@ -758,7 +1133,7 @@ class Session {
           devtools={this.devtoolsView()}
           profiling={this.profiling}
           grabActive={this.activeGrab()?.active ?? false}
-          env={this.ctx.env}
+          env={this.view.env}
           displayScale={this.root.displayScale}
           onKeyCapture={this.captureKeys.length > 0 ? this.captureKey : undefined}
         />
@@ -776,7 +1151,7 @@ class Session {
     urlEdit: () => this.openUrlEdit(),
     tabMute: (id) => {
       const tab = this.tabs.get(id);
-      tab?.ref.current?.setAudioMuted(!tab.state.muted);
+      tabHandle(tab)?.setAudioMuted(!tab!.state.muted);
     },
     permissionDecide: (decision) => {
       const tab = this.tabs.active;
@@ -805,21 +1180,24 @@ class Session {
     },
     clearDataConfirm: () => void this.confirmClearData(),
     clearDataCancel: () => this.closeClearData(),
-    importPickBrowser: (id) => this.pickImportBrowser(id),
-    importPickProfile: (id) => {
-      if (!this.browserImport || this.browserImport.importing) return;
-      this.browserImport.profile = id;
-      this.browserImport.failure = null;
-      this.render();
-    },
-    importConfirm: () => void this.confirmImport(),
-    importCancel: () => this.closeImport(),
+    importPickBrowser: (id) => this.browserImport.pickBrowser(id),
+    importPickProfile: (id) => this.browserImport.pickProfile(id),
+    importToggleLogins: () => this.browserImport.toggleLogins(),
+    importToggleExtensions: () => this.browserImport.toggleExtensions(),
+    importToggleExtension: (id) => this.browserImport.toggleExtension(id),
+    importToggleList: () => this.browserImport.toggleList(),
+    importApprove: (id) => void this.browserImport.approve(id),
+    importStart: () => void this.browserImport.start(),
+    importStop: () => this.browserImport.stop(),
+    importRetryLogins: () => void this.browserImport.retryLogins(),
+    importClose: () => this.browserImport.close(),
     importOpenPrivacySettings: () => void shell.openExternal(FULL_DISK_ACCESS_SETTINGS),
-    urlEditCancel: () => this.closeUrlEdit(),
-    urlSubmit: (text) => {
-      this.closeUrlEdit();
-      if (text.trim()) this.tabs.activeHandle?.loadURL(this.resolveInput(text));
+    keywordPick: (index) => {
+      if (!this.newTab) return;
+      this.keyword.enter(index, this.keywordDisposition(this.newTab));
+      this.closeNewTabModal();
     },
+    keywordRemove: (index) => this.keyword.remove(index),
     findChange: (text) => this.tabs.activeHandle?.find(text),
     findNext: (forward) => this.tabs.activeHandle?.findNext(forward),
     findClose: () => this.closeFind(),
@@ -846,11 +1224,11 @@ class Session {
     grab: () => void this.toggleGrab(),
     newTabQuery: (text) => this.newTabQuery(text),
     newTabSubmit: (text) => {
+      if (!this.newTab) return;
       if (!text.trim()) return this.dismissNewTabModal();
-      this.tabs.create(this.resolveInput(text));
-      this.closeNewTabModal();
+      this.openFromMenu(this.newTab, this.resolveInput(text));
     },
-    newTabPick: (index) => this.pickNewTab(index + (this.newTab?.browsing?.offset ?? 0)),
+    newTabPick: (index) => this.pickNewTab(index),
     newTabCancel: () => this.dismissNewTabModal(),
     devtoolsDividerHover: (hovering) => {
       this.dividerHover = hovering;
@@ -888,11 +1266,60 @@ class Session {
     pageMenuClose: () => this.closePageMenu(),
     pageMenuZoom: (direction) => this.applyZoom(direction),
     settings: this.settings.actions,
+    extensions: this.extensionActions(),
     record: this.recordActions(),
   };
 
+  private extensionActions(): ExtensionActions {
+    return {
+      click: (id) => this.extensions?.clickAction(id),
+      contextMenu: (id, x, y) => {
+        void this.openActionMenu(id, x, y);
+      },
+      popupClose: () => this.extensions?.closeActionPopup(),
+      popupWindowClose: (id) => void this.extensions?.closePopupWindow(id),
+      popupWindowFocus: (id) => this.extensions?.focusPopupWindow(id),
+      sidePanelClose: () => this.extensions?.closeSidePanel(),
+      sidePanelDividerDrag: (event) => {
+        const panel = this.layout?.sidePanel;
+        const scale = this.root?.displayScale;
+        if (!panel || !scale) return;
+        this.sidePanelCssWidth = (panel.x + panel.width - event.x) / scale;
+        const now = Date.now();
+        if (event.phase === "move" && now - this.dividerRenderAt < 50) return;
+        this.dividerRenderAt = now;
+        this.recalculateLayout();
+        if (event.phase === "end" && this.layout?.sidePanel) {
+          this.sidePanelCssWidth = Math.round(this.layout.sidePanel.width / scale);
+          try {
+            setSidePanelWidth(this.sidePanelCssWidth);
+          } catch {}
+        }
+        this.render();
+      },
+      answerPrompt: (accepted) => this.extensions?.answerPrompt(accepted),
+      promptFullyShown: (key, shown) => this.extensions?.promptFullyShown(key, shown),
+      openWindow: (details) => {
+        const url = extensionWindowOpenUrl(details.url);
+        if (!url) return "deny";
+        this.extensions?.closeActionPopup();
+        this.tabs.create(url, details.disposition !== "background-tab");
+        return "deny";
+      },
+    };
+  }
+
+  private async openActionMenu(extensionId: string, x: number, y: number) {
+    const items = (await this.extensions?.actionMenuItems(extensionId)) ?? [];
+    this.closeEmptyNewTab();
+    if (this.modalOpen()) return;
+    this.extensions?.closeActionPopup();
+    this.pageMenu = { kind: "action", x, y, extensionId, items };
+    this.render();
+  }
+
   private openSettings() {
-    if (this.palette || this.newTab || this.urlEditOpen || this.clearData || this.browserImport) return;
+    if (this.palette || this.newTab || this.clearData || this.browserImport.visible) return;
     this.closePageMenu();
     this.settings.open();
   }
@@ -1022,13 +1449,13 @@ class Session {
       return true;
     }
     const command = this.keymap.match(event);
-    const devSocket = this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET;
+    const devSocket = this.view.env.TERMINAL_BROWSER_DEV_SOCKET;
     if (devSocket && !command && event.mods.ctrl && event.mods.shift && event.key === "e") {
       this.requestDevReload(devSocket);
       return true;
     }
     if (command === "quit") {
-      this.shutdown();
+      this.leave();
       return true;
     }
     const { ctrl, alt, shift, super: sup } = event.mods;
@@ -1037,9 +1464,12 @@ class Session {
       return true;
     }
     if (this.pageMenu) {
+      if (this.pageMenuKey(event)) return true;
       this.closePageMenu();
       if (event.key === "escape") return true;
     }
+    if (this.extensions?.handleKey(event)) return true;
+    if (this.extensions?.closeOnEscape(event)) return true;
     if (this.settings.isOpen) {
       if (event.key === "escape" || command === "settings.open") this.settings.close();
       return true;
@@ -1049,9 +1479,9 @@ class Session {
       else if (event.key === "enter") void this.confirmClearData();
       return true;
     }
-    if (this.browserImport) {
-      if (event.key === "escape") this.closeImport();
-      else if (event.key === "enter") void this.confirmImport();
+    if (this.browserImport.visible) {
+      if (event.key === "escape") this.browserImport.close();
+      else if (event.key === "enter") this.browserImport.confirm();
       return true;
     }
     if (this.palette) {
@@ -1067,6 +1497,7 @@ class Session {
       } else if (event.key === "enter") this.runPalette();
       return true;
     }
+    if (this.newTab && this.keywordKey(this.newTab, event)) return true;
     if (this.newTab?.browsing) {
       const browsing = this.newTab.browsing;
       const step = listStep(event);
@@ -1078,6 +1509,7 @@ class Session {
           this.render();
         }
       } else if (event.key === "enter") this.pickNewTab(browsing.index);
+      else this.typeBeforeNewTabInput(event);
       return true;
     }
     if (this.newTab) {
@@ -1100,11 +1532,7 @@ class Session {
       } else if (event.key === "enter") {
         if (session.index >= 0) this.pickNewTab(session.index);
         else this.actions.newTabSubmit(session.query);
-      }
-      return true;
-    }
-    if (this.urlEditOpen) {
-      if (event.key === "escape") this.closeUrlEdit();
+      } else this.typeBeforeNewTabInput(event);
       return true;
     }
     if (this.renamingTab != null) {
@@ -1135,6 +1563,13 @@ class Session {
       this.runCommand(command);
       return true;
     }
+    if (process.platform === "linux" && !sup && event.key.toLowerCase() === "c" && (ctrl ? shift && !alt : alt && !shift)) {
+      handle?.copySelection();
+      return true;
+    }
+    const extensions = this.extensions;
+    const recordingShortcuts = this.tabs.activeState?.url.startsWith(`${EXTENSIONS_PAGE}/shortcuts`) ?? false;
+    if (extensions && !this.findOpen && !recordingShortcuts && extensions.handleShortcut(event)) return true;
     return false;
   }
 
@@ -1143,7 +1578,7 @@ class Session {
     const handle = this.tabs.activeHandle;
     switch (id) {
       case "quit":
-        this.shutdown();
+        this.leave();
         return;
       case "palette":
         this.openPalette();
@@ -1212,7 +1647,7 @@ class Session {
         this.browseHistory(true);
         return;
       case "data.import":
-        this.openImport();
+        void this.browserImport.open();
         return;
       case "toolbar.toggle":
         this.toolbarShown = !this.toolbarShown;
@@ -1393,15 +1828,21 @@ class Session {
   }
 
   private pageKeyCapture(): string[] {
-    const keys = this.findOpen ? ["enter"] : [];
+    const keys = [...(this.findOpen ? ["enter"] : []), ...this.extensionKeyCapture()];
     const tab = this.tabs.active;
     return tab && this.dialogs.has(tab.id) ? [...keys, "escape"] : keys;
+  }
+
+  private extensionKeyCapture(): string[] {
+    const extensions = this.extensions;
+    if (!extensions) return [];
+    return extensions.popup ? ["escape"] : [];
   }
 
   private refocusPage() {
     const tab = this.tabs.active;
     if (tab && this.dialogs.has(tab.id)) return;
-    tab?.ref.current?.focus();
+    tabHandle(tab)?.focus();
   }
 
   private toggleDevtools() {
@@ -1446,6 +1887,9 @@ class Session {
 
   private async loadDevtoolsSettings() {
     try {
+      this.sidePanelCssWidth = sidePanelWidth() ?? DEFAULT_SIDE_PANEL_WIDTH;
+    } catch {}
+    try {
       const [row] = await store().db.select().from(settingsTable);
       if (!row) return;
       this.devtoolsDockSide = row.devtoolsDock;
@@ -1466,18 +1910,20 @@ class Session {
       .catch(() => { });
   }
 
-  private openPageMenu(params: Electron.ContextMenuParams) {
-    if (!this.surfaceLayout) return;
+  private async openPageMenu(params: Electron.ContextMenuParams) {
+    const contents = this.tabs.activeHandle?.webContents;
+    if (!contents) return;
+    const extensionItems = (await this.extensions?.pageMenuItems(params)) ?? [];
+    if (!this.surfaceLayout || contents.isDestroyed() || contents !== this.tabs.activeHandle?.webContents) return;
     if (this.modalOpen()) return;
     const scale = this.surfaceLayout.scale;
     this.pageMenu = {
       kind: "page",
       x: this.surfaceLayout.x + params.x * scale,
       y: this.surfaceLayout.y + params.y * scale,
-      pageX: params.x,
-      pageY: params.y,
-      linkURL: params.linkURL,
-      selectionText: params.selectionText.trim(),
+      params,
+      canCopyImage: canCopyImage(contents, params),
+      extensionItems,
     };
     this.render();
   }
@@ -1525,117 +1971,8 @@ class Session {
 
   private modalOpen(): boolean {
     return Boolean(
-      this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData || this.browserImport,
+      this.palette || this.newTab || this.settings.isOpen || this.clearData || this.browserImport.visible,
     );
-  }
-
-  private openImport() {
-    if (!IMPORT_SUPPORTED || this.modalOpen()) return;
-    this.closePageMenu();
-    const sources = findSources();
-    const first = sources[0];
-    const dialog: BrowserImportState = {
-      sources,
-      browser: first?.browser.id ?? null,
-      profile: first?.profiles[0]?.id ?? null,
-      icons: new Map(),
-      importing: false,
-      failure: null,
-    };
-    this.browserImport = dialog;
-    this.enterOverlay(["enter"]);
-    this.render();
-    for (const source of sources) {
-      void browserIcon(source.browser).then((icon) => {
-        if (!icon || this.browserImport !== dialog) return;
-        dialog.icons.set(source.browser.id, icon);
-        this.render();
-      });
-    }
-  }
-
-  private pickImportBrowser(id: string) {
-    const dialog = this.browserImport;
-    if (!dialog || dialog.importing) return;
-    dialog.browser = id;
-    dialog.profile = dialog.sources.find((source) => source.browser.id === id)?.profiles[0]?.id ?? null;
-    dialog.failure = null;
-    this.render();
-  }
-
-  private closeImport() {
-    if (!this.browserImport || this.browserImport.importing) return;
-    this.browserImport = null;
-    this.leaveOverlay();
-    this.render();
-  }
-
-  private importView(): ImportView | null {
-    const dialog = this.browserImport;
-    if (!dialog) return null;
-    const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
-    return {
-      browsers: dialog.sources.map(({ browser }) => ({
-        value: browser.id,
-        name: browser.name,
-        logo: dialog.icons.get(browser.id) ?? null,
-      })),
-      browser: dialog.browser,
-      profiles: (source?.profiles ?? []).map((profile) => ({ value: profile.id, name: profile.name, logo: null })),
-      profile: dialog.profile,
-      importing: dialog.importing,
-      failure: dialog.failure,
-    };
-  }
-
-  private async confirmImport() {
-    const dialog = this.browserImport;
-    if (!dialog || dialog.importing) return;
-    // Granting Full Disk Access also reveals Safari's named profiles, which were unreadable before;
-    // when it does, show them and let the user pick instead of importing the old selection.
-    if (dialog.failure?.kind === "fullDiskAccess" && this.refreshImportProfiles(dialog)) return;
-    const source = dialog.sources.find((candidate) => candidate.browser.id === dialog.browser);
-    const profile = source?.profiles.find((candidate) => candidate.id === dialog.profile);
-    if (!source || !profile) return;
-    dialog.importing = true;
-    dialog.failure = null;
-    this.render();
-    try {
-      const summary = await importProfile(browsingSession(this.partition), source, profile);
-      dialog.importing = false;
-      this.closeImport();
-      this.showImportSummary(source.browser.name, summary.sites);
-    } catch (error) {
-      dialog.importing = false;
-      const kind: ImportFailure | "unknown" = error instanceof ImportError ? error.failure : "unknown";
-      dialog.failure = { kind, detail: error instanceof Error ? error.message : String(error) };
-      if (this.browserImport === dialog) this.render();
-    }
-  }
-
-  private refreshImportProfiles(dialog: BrowserImportState): boolean {
-    const profileIds = (sources: ImportSource[]) =>
-      sources.find((candidate) => candidate.browser.id === dialog.browser)?.profiles.map((profile) => profile.id).join("\n");
-    const before = profileIds(dialog.sources);
-    dialog.sources = findSources();
-    if (profileIds(dialog.sources) === before) return false;
-    dialog.failure = null;
-    this.render();
-    return true;
-  }
-
-  private showImportSummary(browser: string, sites: number) {
-    if (sites === 0) {
-      this.showToast(`No sign-ins to import from ${browser}`, "alert");
-      return;
-    }
-    this.showToast(`Imported sign-ins for ${sites} ${sites === 1 ? "site" : "sites"} from ${browser}`, "done", undefined, {
-      label: "Reload page",
-      run: () => {
-        this.actions.toastDismiss();
-        this.actions.reload();
-      },
-    });
   }
 
   private clearBrowsingData(kinds: BrowsingDataKind[]): Promise<void> {
@@ -1657,23 +1994,23 @@ class Session {
   }
 
   private newTabResults(session: NewTabState): NewTabItem[] {
+    if (session.replacesPage && !session.typed) return [];
+    if (!session.query.trim()) return this.lastVisited();
     const history: NewTabItem[] = session.history
-      ? [{ text: TAB_HISTORY_COPY.label, detail: null, meta: null, favicon: null, icon: "history", open: "browse" }]
+      ? [{ text: TAB_HISTORY_COPY.label, favicon: null, icon: "history", open: "browse" }]
       : [];
     const recent = session.recent.map(
       (match): NewTabItem => ({
         text: displayUrl(match.url),
-        detail: null,
-        meta: null,
         favicon: match.favicon,
-        icon: /^https?:/.test(match.url) ? "globe" : "file",
+        icon: /^https?:/.test(match.url) ? null : "file",
         open: { url: match.url },
       }),
     );
     const shown = new Set(recent.map((result) => result.text.toLowerCase()));
     const searches = session.suggestions
       .filter((text) => !shown.has(text.toLowerCase()))
-      .map((text): NewTabItem => ({ text, detail: null, meta: null, favicon: null, icon: "search", open: { search: text } }));
+      .map((text): NewTabItem => ({ text, favicon: null, icon: "search", open: { search: text } }));
     return [...history, ...recent, ...searches];
   }
 
@@ -1688,14 +2025,22 @@ class Session {
       this.closePageMenu();
       return;
     }
-    if (this.newTab && this.tabs.count === 0) this.closeNewTabModal();
+    this.closeEmptyNewTab();
     if (this.modalOpen()) return;
     this.pageMenu = { kind: "toolbar" };
     this.render();
   }
 
+  private closeEmptyNewTab() {
+    if (this.newTab && this.tabs.count === 0) this.closeNewTabModal();
+  }
+
+  private needsNewTab(): boolean {
+    return this.tabs.count === 0 && !this.overlayOpen();
+  }
+
   private reopenNewTabIfEmpty() {
-    if (this.tabs.count === 0 && !this.overlayOpen()) this.openNewTabModal();
+    if (this.needsNewTab()) this.openNewTabModal();
   }
 
   private overlayOpen(): boolean {
@@ -1750,9 +2095,10 @@ class Session {
       this.runTabMenu(menu.tabId, id);
       return;
     }
+    if (this.extensions?.runMenuItem(id, menu?.kind === "action" ? menu.extensionId : undefined)) return;
     if (id === "settings") return this.openSettings();
     if (id === "clear-data") return this.openClearData();
-    if (id === "import") return this.openImport();
+    if (id === "import") return void this.browserImport.open();
     const tab = this.tabs.active;
     const handle = tab?.ref.current;
     if (!menu || !tab || !handle) return;
@@ -1769,7 +2115,7 @@ class Session {
           this.openDevtools();
           return;
         }
-        const { pageX, pageY } = menu;
+        const { x: pageX, y: pageY } = menu.params;
         const contents = handle.webContents;
         if (tab.devtools) {
           contents.inspectElement(pageX, pageY);
@@ -1781,15 +2127,53 @@ class Session {
       }
     }
     if (menu.kind !== "page") return;
+    const { params } = menu;
+    const contents = handle.webContents;
     switch (id) {
+      case "page.back":
+      case "page.forward":
+      case "page.reload":
+        this.runCommand(id);
+        return;
+      case "cut":
+        contents.cut();
+        this.root?.setClipboard(params.selectionText);
+        return;
       case "copy":
-        this.root?.setClipboard(menu.selectionText);
+        this.root?.setClipboard(params.selectionText);
+        return;
+      case "paste":
+        contents.paste();
+        return;
+      case "select-all":
+        contents.selectAll();
+        return;
+      case "search":
+        this.tabs.create(this.searchUrl()(params.selectionText.trim()));
         return;
       case "copy-link":
-        this.root?.setClipboard(menu.linkURL);
+        this.root?.setClipboard(params.linkURL);
         return;
       case "open-link-tab":
-        this.tabs.create(menu.linkURL);
+        this.tabs.create(params.linkURL);
+        return;
+      case "save-link":
+        contents.downloadURL(params.linkURL);
+        return;
+      case "copy-image":
+        void copyImage(contents, params).then(
+          () => this.showToast("Image copied", "done"),
+          (error) => this.showToast("Could not copy the image", "failed", error instanceof Error ? error.message : String(error)),
+        );
+        return;
+      case "copy-media-address":
+        this.root?.setClipboard(params.srcURL);
+        return;
+      case "open-media-tab":
+        this.tabs.create(params.srcURL);
+        return;
+      case "save-media":
+        contents.downloadURL(params.srcURL);
         return;
     }
   }
@@ -1881,6 +2265,7 @@ class Session {
   }
 
   private toolbarMenuItems(): PageMenuItem[] {
+    const extensionItems = this.extensions?.toolbarMenuItems() ?? [];
     return [
       ...this.toolMenuItems(),
       {
@@ -1891,6 +2276,17 @@ class Session {
       },
       ...(IMPORT_SUPPORTED
         ? [{ id: "import", label: commandLabel("data.import"), enabled: true, shortcut: this.keymap.label("data.import") }]
+        : []),
+      ...(extensionItems.length > 0
+        ? [
+            {
+              id: "extensions",
+              label: EXTENSIONS_LABEL,
+              enabled: true,
+              shortcut: "",
+              children: extensionItems,
+            },
+          ]
         : []),
       {
         id: "settings",
@@ -1910,7 +2306,56 @@ class Session {
     ];
   }
 
+  private pageMenuKey(event: EngineKeyEvent): boolean {
+    const menu = this.pageMenuView();
+    if (!menu || !this.pageMenu) return false;
+    const path = [...menu.cursor];
+    const levels: PageMenuItem[][] = [menuItems(menu.groups)];
+    for (const index of path.slice(0, -1)) levels.push(levels[levels.length - 1][index]?.children ?? []);
+    const rows = levels[levels.length - 1];
+    const selectable = (index: number) => !!rows[index] && !rows[index].separator && rows[index].enabled;
+    const current = path.length > 0 ? rows[path[path.length - 1]] : undefined;
+    const step = listStep(event);
+    const enterChild = (item: PageMenuItem | undefined) => {
+      const first = item?.children?.findIndex((child) => !child.separator && child.enabled) ?? -1;
+      if (first < 0) return false;
+      path.push(first);
+      return true;
+    };
+    if (step) {
+      if (path.length === 0) path.push(step > 0 ? -1 : rows.length);
+      let at = path[path.length - 1];
+      for (let tries = 0; tries < rows.length; tries++) {
+        at = (at + step + rows.length) % rows.length;
+        if (selectable(at)) break;
+      }
+      path[path.length - 1] = at;
+    } else if (event.key === "right") {
+      if (!enterChild(current)) return true;
+    } else if (event.key === "left" || (event.key === "escape" && path.length > 1)) {
+      if (path.length > 1) path.pop();
+    } else if (event.key === "enter") {
+      if (!current) return true;
+      if (!enterChild(current)) {
+        this.runPageMenu(current.id);
+        return true;
+      }
+    } else {
+      return false;
+    }
+    this.pageMenuKeys = { menu: this.pageMenu, path };
+    this.render();
+    return true;
+  }
+
   private pageMenuView(): PageMenuView | null {
+    const view = this.pageMenuContent();
+    if (!view) return null;
+    const cursor = this.pageMenuKeys.menu === this.pageMenu ? this.pageMenuKeys.path : [];
+    return { ...view, cursor };
+  }
+
+  private pageMenuContent(): PageMenuView | null {
     if (!this.pageMenu || !this.layout) return null;
     if (this.pageMenu.kind === "toolbar") {
       return {
@@ -1920,53 +2365,88 @@ class Session {
           percent: Math.round((this.tabs.activeState?.zoom ?? 1) * 100),
           shortcut: zoomShortcut(this.keymap.label("zoom.out"), this.keymap.label("zoom.in")),
         },
-        items: this.toolbarMenuItems(),
+        cursor: [],
+        groups: [this.toolbarMenuItems()],
       };
     }
     if (this.pageMenu.kind === "tab") {
-      return { x: this.pageMenu.x, y: this.pageMenu.y, items: this.tabMenuItems() };
+      return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], groups: [this.tabMenuItems()] };
     }
-    const items: PageMenuItem[] = [
-      ...(this.pageMenu.selectionText
-        ? [
-            {
-              id: "copy",
-              label: "Copy",
-              enabled: true,
-              shortcut: process.platform === "darwin" ? "cmd+c" : "ctrl+c",
-            },
-          ]
-        : []),
-      ...(this.pageMenu.linkURL
-        ? [
-            { id: "open-link-tab", label: "Open link in new tab", enabled: true, shortcut: "" },
-            { id: "copy-link", label: "Copy link address", enabled: true, shortcut: "" },
-          ]
-        : []),
-      this.grabMenuItem(),
-      ...this.toolMenuItems(),
-    ];
-    return { x: this.pageMenu.x, y: this.pageMenu.y, items };
+    if (this.pageMenu.kind === "action") {
+      return { x: this.pageMenu.x, y: this.pageMenu.y, cursor: [], groups: [this.pageMenu.items] };
+    }
+    const { params, canCopyImage, extensionItems } = this.pageMenu;
+    const groups = pageMenuGroups(params, {
+      searchEngine: this.searchEngineName(),
+      canCopyImage: canCopyImage,
+      canGoBack: this.tabs.activeState?.canGoBack ?? false,
+      canGoForward: this.tabs.activeState?.canGoForward ?? false,
+      shortcut: (id) => this.keymap.label(id),
+    });
+    return {
+      x: this.pageMenu.x,
+      y: this.pageMenu.y,
+      cursor: [],
+      groups: [...groups, extensionItems, [this.grabMenuItem(), ...this.toolMenuItems()]].filter((group) => group.length > 0),
+    };
+  }
+
+  private keywordDisposition(session: NewTabState): OmniboxDisposition {
+    return session.replacesPage ? "currentTab" : "newForegroundTab";
+  }
+
+  private keywordKey(session: NewTabState, event: EngineKeyEvent): boolean {
+    const result = this.keyword.key(event, this.keywordDisposition(session));
+    if (!result) return false;
+    if (result.done) {
+      this.closeNewTabModal();
+      return true;
+    }
+    session.query = result.text;
+    this.refreshAddressCapture();
+    this.render();
+    return true;
+  }
+
+  private refreshAddressCapture() {
+    if (!this.newTab) return;
+    this.setCaptureKeys([...new Set(["enter", "up", "down", "escape", ...this.keyword.captureKeys()])]);
   }
 
   private openUrlEdit() {
-    if (this.urlEditOpen) return;
-    this.urlEditOpen = true;
-    this.blurToOverlay();
-    this.render();
+    const url = this.tabs.activeState?.url ?? "";
+    this.openMenu({ replacesPage: true, query: url === "about:blank" ? "" : url });
   }
 
-  private closeUrlEdit() {
-    if (!this.urlEditOpen) return;
-    this.urlEditOpen = false;
-    this.refocusPage();
-    this.render();
+  private shownUrl(tab: Tab): string {
+    const replaced = this.extensions?.addressOf(tab) ?? null;
+    return addressBarUrl(tab.state.url, replaced);
+  }
+
+  private shownState(): WebViewState {
+    const tab = this.tabs.active;
+    if (!tab) return this.fallbackState;
+    const url = this.shownUrl(tab);
+    return url === tab.state.url ? tab.state : { ...tab.state, url };
   }
 
   private openNewTabModal() {
     if (this.newTab) return;
+    const override = this.extensions?.extensions.newTabUrl() ?? null;
+    if (override) {
+      this.tabs.create(override);
+      return;
+    }
+    this.openMenu({ replacesPage: false, query: "" });
+  }
+
+  private openMenu({ replacesPage, query }: { replacesPage: boolean; query: string }) {
+    if (this.newTab) return;
     this.newTab = {
-      query: "",
+      query,
+      earlyKeys: 0,
+      replacesPage,
+      typed: false,
       history: null,
       recent: [],
       suggestions: [],
@@ -1976,9 +2456,14 @@ class Session {
       openedWithoutTabs: this.tabs.count === 0,
       browsing: null,
     };
-    this.blurToOverlay();
-    this.setCaptureKeys(["enter", "up", "down"]);
+    this.enterOverlay(["enter", "up", "down", "escape"]);
     this.render();
+  }
+
+  private openFromMenu(session: NewTabState, url: string) {
+    if (session.replacesPage) this.tabs.activeHandle?.loadURL(url);
+    else this.tabs.create(url);
+    this.closeNewTabModal();
   }
 
   private pickNewTab(index: number) {
@@ -1987,15 +2472,14 @@ class Session {
     const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
-    if ("search" in item.open) return this.actions.newTabSubmit(item.open.search);
-    this.tabs.create(item.open.url);
-    this.closeNewTabModal();
+    if ("search" in item.open) return this.openFromMenu(session, this.resolveUrl(this.searchUrl()(item.open.search)));
+    this.openFromMenu(session, item.open.url);
   }
 
   private browseHistory(direct: boolean) {
     const session = this.newTab;
     if (!session) return;
-    session.browsing = { filter: "", index: 0, offset: 0, direct };
+    session.browsing = { filter: "", index: 0, direct };
     this.render();
   }
 
@@ -2007,41 +2491,40 @@ class Session {
     this.newTabQuery(session.query);
   }
 
+  private lastVisited(): NewTabItem[] {
+    if (!this.recentUrlsOn()) return [];
+    return this.recentUrls
+      .newestFirst()
+      .slice(0, NEWEST_LIMIT)
+      .map((entry) => withSavedFavicon(visitedItem(entry)));
+  }
+
   private browseRows(filter: string): NewTabItem[] {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-    const now = Date.now();
     return this.recentUrls
       .newestFirst()
       .map((entry) => ({ entry, shown: displayUrl(entry.url) }))
       .filter(({ entry, shown }) => words.every((word) => `${entry.title} ${shown}`.toLowerCase().includes(word)))
-      .map(({ entry, shown }) => ({
-        text: entry.title || shown,
-        detail: entry.title ? shown : null,
-        meta: ago(now - entry.lastVisit),
-        favicon: entry.favicon,
-        icon: /^https?:/.test(entry.url) ? "globe" : "file",
-        open: { url: entry.url },
-      }));
+      .slice(0, BROWSE_LIMIT)
+      .map(({ entry }) => visitedItem(entry));
   }
 
   private newTabView(session: NewTabState): NewTabView {
-    const base = { noTabs: this.tabs.count === 0 };
+    const base = {
+      noTabs: this.tabs.count === 0,
+      earlyKeys: session.earlyKeys,
+      selectQuery: session.replacesPage && !session.typed,
+    };
     const browsing = session.browsing;
     if (!browsing) {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
     }
     const rows = this.browseRows(browsing.filter);
-    const fits = this.layout ? newTabRowsFit(this.layout, BROWSE_ROWS) : BROWSE_ROWS;
-    browsing.offset = Math.min(browsing.offset, browsing.index, Math.max(0, rows.length - fits));
-    browsing.offset = Math.max(browsing.offset, browsing.index - fits + 1);
     const empty = rows.length > 0 ? null : this.recentUrls.size > 0 ? TAB_HISTORY_COPY.none : TAB_HISTORY_COPY.empty;
     return {
       ...base,
-      results: rows.slice(browsing.offset, browsing.offset + fits).map((row) => ({
-        ...row,
-        favicon: row.favicon && fs.existsSync(row.favicon) ? row.favicon : null,
-      })),
-      index: browsing.index - browsing.offset,
+      results: rows.map(withSavedFavicon),
+      index: browsing.index,
       browsing: true,
       query: browsing.filter,
       empty,
@@ -2050,6 +2533,7 @@ class Session {
 
   private closeNewTabModal() {
     if (!this.newTab) return;
+    this.keyword.cancel();
     if (this.newTab.timer) clearTimeout(this.newTab.timer);
     this.newTab = null;
     this.setCaptureKeys(this.pageKeyCapture());
@@ -2061,21 +2545,43 @@ class Session {
     if (this.tabs.count > 0) this.closeNewTabModal();
   }
 
+  private typeBeforeNewTabInput(event: EngineKeyEvent) {
+    const session = this.newTab;
+    const erase = event.key === "backspace";
+    if (!session || (!erase && !event.text) || event.mods.ctrl || event.mods.alt || event.mods.super) return;
+    const selected = session.replacesPage && !session.typed;
+    const typed = session.browsing?.filter ?? (selected ? "" : session.query);
+    session.earlyKeys++;
+    this.newTabQuery(erase ? [...typed].slice(0, -1).join("") : typed + event.text);
+  }
+
   private newTabQuery(text: string) {
     const session = this.newTab;
     if (!session) return;
     if (session.browsing) {
-      session.browsing = { ...session.browsing, filter: text, index: 0, offset: 0 };
+      session.browsing = { ...session.browsing, filter: text, index: 0 };
       this.render();
       return;
     }
-    session.query = text;
+    session.query = this.keyword.type(text);
+    session.typed = true;
+    session.index = -1;
+    this.refreshAddressCapture();
+    if (this.keyword.active) {
+      if (session.timer) clearTimeout(session.timer);
+      session.timer = null;
+      session.seq++;
+      session.suggestions = [];
+      this.render();
+      return;
+    }
     session.history = this.recentUrlsOn() ? historyMatch(text) : null;
     session.recent = this.recentUrlsOn() ? this.recentUrls.match(text) : [];
-    session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;
+    const confident = session.recent[0]?.confident && !namesLocalFile(text, this.ctx.cwd);
+    session.index = session.history === "exact" ? 0 : confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
-    if (!text.trim() || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
+    if (!text.trim() || hasScheme(text) || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
       session.seq++;
       session.suggestions = [];
       this.render();
@@ -2195,15 +2701,18 @@ class Session {
             },
           ]
         : []),
-      ...(this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET
+      ...(this.view.env.TERMINAL_BROWSER_DEV_SOCKET
         ? [
           {
             id: "dev-reload",
             label: "Reload instance",
             shortcut: "ctrl+shift+e",
-            run: () => this.requestDevReload(this.ctx.env.TERMINAL_BROWSER_DEV_SOCKET!),
+            run: () => this.requestDevReload(this.view.env.TERMINAL_BROWSER_DEV_SOCKET!),
           },
         ]
+        : []),
+      ...(this.extensions?.managed
+        ? [{ id: "extensions", label: EXTENSIONS_LABEL, shortcut: "", run: () => this.extensions?.openManager() }]
         : []),
       command("settings.open"),
     ];
@@ -2251,36 +2760,43 @@ class Session {
     return this.paletteActions().filter((action) => action.label.toLowerCase().includes(query));
   }
 
-  private recalculateLayout(placement: DevtoolsPlacement | null = this.devtoolsPlacement()) {
+  private recalculateLayout() {
     if (!this.root) return;
     const reviewing = this.activeRecord()?.reviewing ?? false;
-    const info = { ...this.root.info, basePx: this.root.info.basePx * this.uiZoom };
-    const result = computeLayout(
+    const result = this.layoutWith(this.root, this.tabs.active?.devtools ?? false, reviewing);
+    this.layout = result.chrome;
+    this.surfaceLayout = result.surface;
+    this.tabRects = {
+      plain: this.layoutWith(this.root, false, false).chrome.page,
+      docked: this.layoutWith(this.root, true, false).chrome.page,
+    };
+  }
+
+  private layoutWith(root: Root, devtools: boolean, reviewing: boolean): SessionLayout {
+    const info = { ...root.info, basePx: root.info.basePx * this.uiZoom };
+    return computeLayout(
       info,
-      this.root.displayScale,
-      reviewing ? null : placement,
+      root.displayScale,
+      devtools && !reviewing ? { dock: this.devtoolsDockSide, fraction: this.devtoolsFraction } : null,
       reviewing ? recordBarHeight(info) : 0,
       {
-        bare: this.ctx.env.TERMINAL_BROWSER_NO_CHROME === "1",
+        bare: this.view.env.TERMINAL_BROWSER_NO_CHROME === "1",
         padded: this.settings.get("window.padding") === "on",
         bordered: this.settings.get("window.border") === "on",
         rounded: this.settings.get("window.rounded") === "on",
         toolbar: reviewing || this.toolbarShown,
+        tabRow: !reviewing && this.tabs.count > 1,
       },
+      this.extensions?.sidePanel && !reviewing ? this.sidePanelCssWidth * root.displayScale : null,
     );
-    this.layout = result.chrome;
-    this.surfaceLayout = result.surface;
-  }
-
-  private devtoolsPlacement(): DevtoolsPlacement | null {
-    return this.tabs.active?.devtools
-      ? { dock: this.devtoolsDockSide, fraction: this.devtoolsFraction }
-      : null;
   }
 
   private resolveInput(text: string): string {
-    const search = this.searchUrl();
-    return normalizeUrl(searchOrUrl(text, this.ctx.cwd, search), this.ctx.cwd, search);
+    return this.resolveUrl(searchOrUrl(text, this.ctx.cwd, this.searchUrl()));
+  }
+
+  activeTargetId(): string | null {
+    return this.tabs.active?.targetId ?? null;
   }
 
   pageContext(): PageContext {
@@ -2303,6 +2819,15 @@ interface PaletteAction {
   label: string;
   shortcut: string;
   run(): void;
+}
+
+function terminalOf(env: NodeJS.ProcessEnv): Terminal | null {
+  const socket = terminalSocket(env);
+  return socket ? socketTerminal(socket) : detect(env);
+}
+
+function displayScaleAtCursor(): number {
+  return screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).scaleFactor;
 }
 
 function splitDirection(value: string | null): InstanceRow["splitDir"] {

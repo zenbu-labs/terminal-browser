@@ -7,6 +7,7 @@ import { Screen, screenSocketPath } from "./screen.mjs";
 const PIXEL = path.resolve(import.meta.dirname, "../../dist/bin.js");
 const APP = path.resolve(import.meta.dirname, "app");
 const TMUX_CONF = path.resolve(import.meta.dirname, "tmux.conf");
+const ONCE_BACKGROUND_KNOWN = path.resolve(import.meta.dirname, "once-background-known.mjs");
 
 const MAGENTA = "#ff00ff";
 const CYAN = "#00ffff";
@@ -38,6 +39,8 @@ const HOST_TERMINAL = [
   "THURM_PANE_ID",
   "REX_BLOCK",
   "HERDR_PANE_ID",
+  "HC_TERMINAL_ID",
+  "HC_TERMINAL_SOCKET",
   "TTY7_PANE",
   "SSH_CONNECTION",
   "SSH_TTY",
@@ -110,7 +113,8 @@ function shellWords(words) {
 
 function command(row, socket, app) {
   if (row.nested) {
-    const inner = shellWords(["env", "-u", "TMUX", ...inTmux(`${socket}-inner`, row.tmux, ["node", PIXEL, app])]);
+    // The inner tmux asks for the background color once, and never learns it if the outer one doesn't know it yet.
+    const inner = shellWords(["node", ONCE_BACKGROUND_KNOWN, "env", "-u", "TMUX", ...inTmux(`${socket}-inner`, row.tmux, ["node", PIXEL, app])]);
     return inTmux(socket, ["allow-passthrough on"], [inner]);
   }
   if (row.passthroughOff) return inTmux(socket, row.tmux, [`${shellWords(["node", PIXEL, app])}; echo ${EXIT_LINE} $?`]);

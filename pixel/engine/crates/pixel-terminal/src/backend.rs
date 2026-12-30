@@ -1,3 +1,4 @@
+use crate::display::DisplayScale;
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
@@ -67,6 +68,8 @@ pub struct TerminalBackend {
     presenter: Box<dyn Presenter>,
     term: Terminal,
     trackpad_helper: TrackpadHelper,
+    display: DisplayScale,
+    first_scale: Option<std::thread::JoinHandle<Vec<f32>>>,
     window: (u32, u32),
     cell: (u32, u32),
     cell_estimate: Option<(u32, u32)>,
@@ -101,6 +104,12 @@ pub(crate) fn window_from(ws: &WindowSize, cell: (u32, u32), cell_is_exact: bool
 
 impl TerminalBackend {
     pub fn new(options: TerminalOptions) -> io::Result<Self> {
+        let tty = options.tty.clone().or_else(|| options.host.as_ref().and_then(|host| host.tty.clone()));
+        let display = DisplayScale::of(&options.session_env, tty, options.stream.is_some());
+        let first_scale = std::thread::Builder::new().name("display-scale".into()).spawn({
+            let display = display.clone();
+            move || display.get()
+        });
         let open = |pixel_mouse: bool| match (&options.stream, &options.tty) {
             (Some(stream), _) => Terminal::connect_stream(&stream.socket, stream.size, options.wrapper, pixel_mouse),
             (None, Some(path)) => Terminal::open(path, options.wrapper, pixel_mouse),
@@ -129,6 +138,8 @@ impl TerminalBackend {
             presenter,
             term,
             trackpad_helper: options.trackpad_helper,
+            display,
+            first_scale: first_scale.ok(),
             window: (0, 0),
             cell: terminal::DEFAULT_CELL,
             cell_estimate: None,
@@ -285,6 +296,7 @@ impl TerminalBackend {
     fn translate(&mut self, event: terminal::Event) -> io::Result<Option<Event>> {
         Ok(match event {
             terminal::Event::HostClosed => Some(Event::Closed),
+            terminal::Event::StatusSupported => Some(Event::Message(json!({ "type": "statusSupported" }))),
             terminal::Event::Devtools => Some(Event::Message(json!({ "type": "devtools" }))),
             terminal::Event::Wheel { x, y, delta_x, delta_y, mods } => Some(Event::Wheel {
                 at: Some((x as f32, y as f32)),
@@ -293,17 +305,19 @@ impl TerminalBackend {
             }),
             terminal::Event::Key(key) => Some(Event::Key(key)),
             terminal::Event::Mouse(mouse) => {
-                self.pointer = Some((mouse.x as f32, mouse.y as f32));
-                self.last_pointer_activity = Some(Instant::now());
+                let previous = self.pointer.replace((mouse.x as f32, mouse.y as f32));
+                let last_activity = self.last_pointer_activity.replace(Instant::now());
                 let extent = self.pane_extent();
-                if self.presenter.swallows(&mouse, extent, self.term.reports_pixel_mouse()) {
-                    return Ok(None);
+                let pixel_mouse = self.term.reports_pixel_mouse();
+                if !self.presenter.swallows(&mouse, extent, pixel_mouse, previous, last_activity, &mut self.queued) {
+                    self.queued.push_back(Event::Mouse(mouse));
                 }
-                Some(Event::Mouse(mouse))
+                self.queued.pop_front()
             }
             terminal::Event::Paste(text) => Some(Event::Paste(text)),
             terminal::Event::ClipboardText(text) => Some(Event::ClipboardText(text)),
             terminal::Event::Focus(focused) => {
+                self.presenter.shown(focused, self.pane_extent(), self.term.reports_pixel_mouse());
                 if focused {
                     self.presenter.focused(&mut self.term)?;
                 }
@@ -314,7 +328,10 @@ impl TerminalBackend {
                 }
                 Some(Event::Focus(focused))
             }
-            terminal::Event::Visible(visible) => Some(Event::Visible(visible)),
+            terminal::Event::Visible(visible) => {
+                self.presenter.shown(visible, self.pane_extent(), self.term.reports_pixel_mouse());
+                Some(Event::Visible(visible))
+            }
             terminal::Event::WindowSize(ws) => {
                 self.presenter.window_reported();
                 self.apply_window(&ws, "in-band report")?;
@@ -353,6 +370,13 @@ impl TerminalBackend {
 }
 
 impl Backend for TerminalBackend {
+    fn display_scales(&mut self) -> Vec<f32> {
+        match self.first_scale.take() {
+            Some(first) => first.join().unwrap_or_else(|_| self.display.get()),
+            None => self.display.get(),
+        }
+    }
+
     fn start(&mut self) -> io::Result<HostInfo> {
         let colors = self.term.query_colors()?;
         let ws = self.term.size()?;

@@ -28,6 +28,7 @@ const AGENTS: Record<string, readonly string[]> = {
   muse: ["muse", "muse-code", "muse-cli"],
   auggie: ["auggie"],
   vibe: ["vibe", "vibe-acp"],
+  pixelcode: ["pixelcode"],
 };
 
 const PACKAGE_PATHS: readonly [string, string][] = [

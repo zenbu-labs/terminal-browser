@@ -257,6 +257,14 @@ fn place(tree: &ScrollTree, owners: &Owners<'_>, surface: Rect) -> HashMap<u64, 
 }
 
 impl WebLayers {
+    pub(super) fn layers(&self) -> impl Iterator<Item = &Layer> {
+        self.nodes.values().map(|node| &node.layer)
+    }
+
+    pub(super) fn layers_mut(&mut self) -> impl Iterator<Item = &mut Layer> {
+        self.nodes.values_mut().map(|node| &mut node.layer)
+    }
+
     pub(super) fn holding(&self) -> bool {
         self.nodes.values().any(|n| n.layer.holding())
     }

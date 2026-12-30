@@ -1,20 +1,20 @@
 import fs from "node:fs";
 import path from "node:path";
-import { ClipboardItem, clipboard } from "electron";
-import type { NativeImage, Rectangle, WebContents } from "electron";
+import { ClipboardItem, clipboard, nativeImage } from "electron";
+import type { NativeImage } from "electron";
 import type { WebViewHandle } from "@zenbu-labs/pixel";
+import { outputDir } from "shared";
 import { stampedName } from "../record/paths";
 import type { GrabRegion } from "./grab";
 import type { Screenshot } from "./target";
 
-const OUTPUT_ROOT = "/tmp/terminal-browser/screenshots";
 const CAPTION_MAX_LINES = 24;
 
 const OVERLAY = `document.querySelector("[data-react-grab]")`;
 const HIDE_OVERLAY = `(() => {
   const host = ${OVERLAY};
   if (host) host.style.visibility = "hidden";
-  return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  return { width: window.innerWidth, height: window.innerHeight };
 })()`;
 const SHOW_OVERLAY = `${OVERLAY}?.style.removeProperty("visibility")`;
 
@@ -59,30 +59,34 @@ const DRAW_CAPTION = `(async (args) => {
   return canvas.toDataURL("image/png");
 })`;
 
-function zoomed(contents: WebContents, region: GrabRegion): Rectangle {
-  const zoom = contents.getZoomFactor();
-  return {
-    x: Math.round(region.x * zoom),
-    y: Math.round(region.y * zoom),
-    width: Math.max(1, Math.round(region.width * zoom)),
-    height: Math.max(1, Math.round(region.height * zoom)),
-  };
+function crop(page: NativeImage, viewport: { width: number; height: number }, region: GrabRegion): NativeImage {
+  const size = page.getSize();
+  const scaleX = size.width / viewport.width;
+  const scaleY = size.height / viewport.height;
+  const x = Math.min(size.width - 1, Math.round(region.x * scaleX));
+  const y = Math.min(size.height - 1, Math.round(region.y * scaleY));
+  return page.crop({
+    x,
+    y,
+    width: Math.min(size.width - x, Math.max(1, Math.round(region.width * scaleX))),
+    height: Math.min(size.height - y, Math.max(1, Math.round(region.height * scaleY))),
+  });
 }
 
 async function captureRegion(view: WebViewHandle, region: GrabRegion): Promise<NativeImage | null> {
   const contents = view.webContents;
-  await contents.executeJavaScript(HIDE_OVERLAY, true).catch(() => {});
+  const viewport = await contents.executeJavaScript(HIDE_OVERLAY, true);
   try {
-    const image = await contents.capturePage(zoomed(contents, region));
-    return image.isEmpty() ? null : image;
+    const { data } = (await view.cdp("Page.captureScreenshot", { format: "png" })) as { data: string };
+    const page = nativeImage.createFromBuffer(Buffer.from(data, "base64"));
+    return page.isEmpty() ? null : crop(page, viewport, region);
   } finally {
     void contents.executeJavaScript(SHOW_OVERLAY, true).catch(() => {});
   }
 }
 
 function saveScreenshot(png: Buffer, pageUrl: string): string {
-  fs.mkdirSync(OUTPUT_ROOT, { recursive: true });
-  const base = path.join(OUTPUT_ROOT, stampedName(pageUrl));
+  const base = path.join(outputDir("screenshots"), stampedName(pageUrl));
   for (let i = 0; ; i++) {
     const file = i === 0 ? `${base}.png` : `${base}-${i + 1}.png`;
     if (fs.existsSync(file)) continue;

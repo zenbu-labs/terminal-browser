@@ -2,23 +2,29 @@ import type { RefObject } from "react";
 import type {
   DialogAnswer,
   DialogRequest,
+  DescriptionRun,
   DialogType,
   DownloadProgress,
   DragEvent,
+  Extensions,
   MediaCapture,
   OpenWindowDecision,
   PermissionCheck,
   PermissionCheckAnswer,
   PermissionRequest,
   PointerEvent,
+  Page,
+  ViewTab,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
+  Rgba,
 } from "@zenbu-labs/pixel";
 import type { RecordActions } from "../record/types";
 import type { ImportFailure } from "../import";
 import type { BrowsingDataKind } from "../session/browsing-data";
 import type { IconName } from "./icons";
+import type { ExtensionActions } from "./extension-types";
 
 export interface ToastView {
   text: string;
@@ -54,16 +60,16 @@ export interface PaletteView {
 
 export interface NewTabResult {
   text: string;
-  detail: string | null;
-  meta: string | null;
   favicon: string | null;
-  icon: "search" | "globe" | "file" | "history";
+  icon: "search" | "file" | "history" | null;
 }
 
 export interface NewTabView {
   results: NewTabResult[];
   index: number;
   noTabs: boolean;
+  earlyKeys: number;
+  selectQuery: boolean;
   browsing: boolean;
   query: string;
   empty: string | null;
@@ -92,6 +98,11 @@ export interface PageMenuItem {
   label: string;
   enabled: boolean;
   shortcut: string;
+  checked?: boolean;
+  separator?: boolean;
+  children?: PageMenuItem[];
+  badge?: { text: string; color: Rgba };
+  icon?: { src: string | null; name: string };
 }
 
 export interface ClearDataView {
@@ -104,15 +115,59 @@ export interface ImportView {
   browser: string | null;
   profiles: SettingChoiceView[];
   profile: string | null;
-  importing: boolean;
-  failure: { kind: ImportFailure | "unknown"; detail: string } | null;
+  phase: ImportPhase;
+  canStart: boolean;
+  stop: "available" | "stopping" | null;
+  logins: ImportLoginsView;
+  extensions: ImportExtensionsView | null;
+  failure: ImportFailure | "unknown" | null;
+}
+
+export type ImportPhase = "pick" | "running" | "finished";
+export type ImportStep = "queued" | "working" | "done" | "off" | "skipped" | "approval" | "failed";
+export type ImportBlocked = "unsupported" | "none" | "installed";
+
+export interface ImportLoginsView {
+  checked: boolean;
+  blocked: ImportBlocked | null;
+  step: ImportStep | null;
+  sites: number;
+}
+
+export interface ImportExtensionsView {
+  checked: boolean;
+  blocked: ImportBlocked | null;
+  open: boolean;
+  selected: number;
+  total: number;
+  rows: ImportExtensionView[];
+}
+
+export interface ImportExtensionView {
+  id: string;
+  name: string;
+  icon: string | null;
+  checked: boolean;
+  off: boolean;
+  unpacked: boolean;
+  blocked: "installed" | "not_on_store" | null;
+  step: ImportStep | null;
+  error: string | null;
+}
+
+export interface KeywordView {
+  name: string;
+  icon: string | null;
+  rows: { runs: DescriptionRun[]; deletable: boolean }[];
+  index: number;
 }
 
 export interface PageMenuView {
   x: number;
   y: number;
   zoom?: { percent: number; shortcut: string };
-  items: PageMenuItem[];
+  cursor: number[];
+  groups: PageMenuItem[][];
 }
 
 import type { SettingGroup } from "shared";
@@ -139,7 +194,7 @@ export type SettingRow = {
   key: string;
   group: SettingGroup;
   label: string;
-  hint: string;
+  hint: string | null;
   modified: boolean;
 } & (
   | { kind: "string"; value: string }
@@ -184,8 +239,8 @@ export interface ChromeActions {
   forward(): void;
   reload(): void;
   urlEdit(): void;
-  urlEditCancel(): void;
-  urlSubmit(text: string): void;
+  keywordPick(index: number): void;
+  keywordRemove(index: number): void;
   findChange(text: string): void;
   findNext(forward: boolean): void;
   findClose(): void;
@@ -220,10 +275,18 @@ export interface ChromeActions {
   clearDataCancel(): void;
   importPickBrowser(id: string): void;
   importPickProfile(id: string): void;
-  importConfirm(): void;
-  importCancel(): void;
+  importToggleLogins(): void;
+  importToggleExtensions(): void;
+  importToggleExtension(id: string): void;
+  importToggleList(): void;
+  importApprove(id: string): void;
+  importStart(): void;
+  importStop(): void;
+  importRetryLogins(): void;
+  importClose(): void;
   importOpenPrivacySettings(): void;
   settings: SettingsActions;
+  extensions: ExtensionActions;
   profileStop(): void;
   record: RecordActions;
 }
@@ -232,6 +295,8 @@ export interface ChromeLayout {
   width: number;
   height: number;
   toolbarHeight: number;
+  toolbarRow: number;
+  tabRow: boolean;
   recordBarHeight: number;
   contentHeight: number;
   page: { x: number; y: number; width: number; height: number };
@@ -242,6 +307,7 @@ export interface ChromeLayout {
     height: number;
     dock: "bottom" | "right";
   } | null;
+  sidePanel: { x: number; y: number; width: number; height: number } | null;
   rem: number;
   frame: number;
   stroke: number;
@@ -252,11 +318,16 @@ export interface TabView {
   id: number;
   url: string;
   ref: RefObject<WebViewHandle | null>;
+  page: Page | null;
   active: boolean;
+  agentControlled: boolean;
+  rect: ChromeLayout["page"];
   partition: string | null;
   proxy: string | null;
   preload: string | null;
   clipboardRead: boolean;
+  extensions: Extensions | null;
+  tab: ViewTab | null;
   transparent: boolean;
 }
 
@@ -269,6 +340,7 @@ export interface TabActions {
   permissionRequest(id: number, request: PermissionRequest): Promise<boolean>;
   permissionCheck(check: PermissionCheck): PermissionCheckAnswer;
   dialog(id: number, request: DialogRequest): Promise<DialogAnswer>;
+  closed(id: number): void;
 }
 
 export interface DevtoolsView {

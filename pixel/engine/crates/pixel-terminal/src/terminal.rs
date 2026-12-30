@@ -10,6 +10,7 @@ use pixel_kitty::{HerdrTarget, Wrapper};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    StatusSupported,
     HostClosed,
     Wheel {
         x: u32,
@@ -173,6 +174,7 @@ pub struct Terminal {
     host_target: Option<HerdrTarget>,
     pointer_shape_written: bool,
     status_written: bool,
+    status_supported: bool,
     mouse_pixels: bool,
     mouse_pixels_pending: bool,
     mouse_held: Option<(MouseButton, (i32, i32))>,
@@ -198,7 +200,12 @@ pub struct Terminal {
     color_scheme_updates: bool,
     color_query: Option<ColorQuery>,
     kitty_keyboard: bool,
+    asked_at: Option<Instant>,
+    answers_in_time: bool,
     pixel_mouse: bool,
+    on_screen: bool,
+    on_leave: Vec<u8>,
+    key_event_types: bool,
 }
 
 #[derive(Default)]
@@ -212,6 +219,8 @@ struct ClipRead {
 
 const CLIP_READ_MAX_BYTES: usize = 64 * 1024 * 1024;
 const PASTE_EVENT_NAME: &str = "Paste event";
+
+const LEAVE_REPLY_TIMEOUT: Duration = Duration::from_millis(500);
 
 const LONE_ESCAPE_WAIT: Duration = Duration::from_millis(50);
 
@@ -259,7 +268,7 @@ impl Waker {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SessionEnv {
     session: Option<std::collections::HashMap<String, String>>,
 }
@@ -392,16 +401,19 @@ impl Terminal {
 
         // would prefer if they weren't magic and linked to some known doc on the internet
         io.out().write_all(if pixel_mouse {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1016h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         } else {
-            b"\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
+            b"\x1b[?1003h\x1b[?1006h\x1b[?1004h\x1b[?2004h\x1b[?2048h\x1b[>1u"
         })?; // enable many reporting modes so we get info about mouse/keyboard
         io.out().flush()?;
 
         let mut terminal = Self::blank(io, saved, wrapper);
         terminal.pixel_mouse = pixel_mouse;
+        terminal.on_screen = false;
         terminal.kitty_keyboard = terminal.probe_kitty_keyboard()?;
         if !terminal.kitty_keyboard {
+            let enter = terminal.enter_screen();
+            terminal.io.out().write_all(&enter)?;
             terminal.io.out().write_all(b"\x1b[>4;2m")?;
             terminal.io.out().flush()?;
         }
@@ -427,6 +439,7 @@ impl Terminal {
         if terminal.color_scheme_updates {
             terminal.io.out().write_all(b"\x1b[?2031h")?;
         }
+        terminal.io.out().write_all(STATUS_SUPPORT_QUERY)?;
         terminal.io.out().write_all(b"\x1b[?2033h")?;
         terminal.io.out().flush()?;
         Ok(terminal)
@@ -440,6 +453,7 @@ impl Terminal {
             host_target: None,
             pointer_shape_written: false,
             status_written: false,
+            status_supported: false,
             mouse_pixels: false,
             mouse_pixels_pending: false,
             mouse_held: None,
@@ -463,8 +477,32 @@ impl Terminal {
             color_scheme_updates: false,
             color_query: None,
             kitty_keyboard: false,
+            asked_at: None,
+            answers_in_time: false,
             pixel_mouse: false,
+            on_screen: true,
+            on_leave: Vec::new(),
+            key_event_types: false,
         }
+    }
+
+    pub fn on_screen(&self) -> bool {
+        self.on_screen
+    }
+
+    pub fn write_on_leave(&mut self, bytes: &[u8]) {
+        self.on_leave.extend_from_slice(bytes);
+    }
+
+    pub fn enter_screen(&mut self) -> Vec<u8> {
+        if std::mem::replace(&mut self.on_screen, true) {
+            return Vec::new();
+        }
+        [b"\x1b[<u\x1b[?1049h\x1b[?25l", self.key_flags()].concat()
+    }
+
+    fn key_flags(&self) -> &'static [u8] {
+        if self.key_event_types { b"\x1b[>27u" } else { b"\x1b[>1u" }
     }
 
     fn host_send(&mut self, message: serde_json::Value) -> io::Result<()> {
@@ -492,9 +530,10 @@ impl Terminal {
         if self.hosted.is_some() {
             return Ok(());
         }
+        self.key_event_types = enabled;
+        let flags = self.key_flags();
         self.io.out().write_all(b"\x1b[<u")?;
-        self.io.out()
-            .write_all(if enabled { b"\x1b[>27u" } else { b"\x1b[>1u" })?;
+        self.io.out().write_all(flags)?;
         self.io.out().flush()
     }
 
@@ -539,7 +578,17 @@ impl Terminal {
                         self.cell = Some(cell);
                         Event::CellSize(cell)
                     }
-                    RawEvent::LateReply => continue,
+                    RawEvent::LateReply => {
+                        self.note_answer();
+                        continue;
+                    }
+                    RawEvent::StatusSupported => {
+                        self.note_answer();
+                        if std::mem::replace(&mut self.status_supported, true) {
+                            continue;
+                        }
+                        Event::StatusSupported
+                    }
                     RawEvent::MousePixels(pixels) => {
                         if pixels && self.mouse_pixels_pending {
                             self.enable_mouse_pixels()?;
@@ -897,21 +946,32 @@ impl Terminal {
         Ok(take_color_replies(&mut self.pending, start))
     }
 
+    fn ask_mode(&mut self, mode: u16) -> io::Result<()> {
+        let erase = if self.on_screen { "\r\x1b[2K" } else { "" };
+        self.io.out().write_all(format!("\x1b[?{mode}$p{erase}").as_bytes())?;
+        self.io.out().flush()
+    }
+
     fn probe_kitty_keyboard(&mut self) -> io::Result<bool> {
         self.io.out().write_all(b"\x1b[?u")?;
         self.io.out().flush()?;
+        self.asked_at = Some(Instant::now());
         Ok(self.read_report(150, parse_kitty_keyboard)?.unwrap_or(false))
     }
 
+    fn note_answer(&mut self) {
+        if self.asked_at.is_some_and(|at| at.elapsed() < LEAVE_REPLY_TIMEOUT) {
+            self.answers_in_time = true;
+        }
+    }
+
     fn probe_mouse_pixels(&mut self) -> io::Result<Option<bool>> {
-        self.io.out().write_all(b"\x1b[?1016$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(1016)?;
         self.read_report(150, parse_decrqm_1016)
     }
 
     fn probe_clipboard_data(&mut self) -> io::Result<Option<bool>> {
-        self.io.out().write_all(b"\x1b[?5522$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(5522)?;
         self.read_report(150, parse_decrqm_5522)
     }
 
@@ -931,8 +991,7 @@ impl Terminal {
     }
 
     fn probe_color_scheme(&mut self) -> io::Result<bool> {
-        self.io.out().write_all(b"\x1b[?2031$p")?;
-        self.io.out().flush()?;
+        self.ask_mode(2031)?;
         Ok(self.read_report(150, parse_decrqm_2031)?.unwrap_or(false))
     }
 
@@ -1000,6 +1059,9 @@ impl Terminal {
                 return Ok(None);
             }
             self.pending.extend_from_slice(&chunk[..n]);
+            if parse_kitty_keyboard(&self.pending).is_some() {
+                self.note_answer();
+            }
             if self.mouse_pixels_pending && parse_decrqm_1016(&self.pending[start..]).is_some_and(|(on, _)| on) {
                 self.enable_mouse_pixels()?;
             }
@@ -1020,12 +1082,6 @@ impl Terminal {
         self.io.out()
             .write_all(format!("\x1b]22;{drawn}\x1b\\").as_bytes())?;
         self.io.out().flush()
-    }
-
-    fn restore_pointer_shape(&mut self) {
-        if self.pointer_shape_written {
-            let _ = self.io.out().write_all(b"\x1b]22;text\x1b\\");
-        }
     }
 
     pub fn set_title(&mut self, text: &str) -> io::Result<()> {
@@ -1293,28 +1349,40 @@ impl Drop for Terminal {
         if let Some(slot) = self.resize_slot.take() {
             RESIZE_WAKE_FDS[slot].store(-1, std::sync::atomic::Ordering::Release);
         }
+        let mut out = std::mem::take(&mut self.on_leave);
+        if self.pointer_shape_written {
+            out.extend_from_slice(b"\x1b]22;text\x1b\\");
+        }
         if self.is_embedded() {
-            self.restore_pointer_shape();
-            let _ = self.io.out().flush();
+            let _ = self.write(&out);
             return;
         }
         if !self.kitty_keyboard {
-            let _ = self.io.out().write_all(b"\x1b[>4;0m");
+            out.extend_from_slice(b"\x1b[>4;0m");
         }
         if self.color_scheme_updates {
-            let _ = self.io.out().write_all(b"\x1b[?2031l");
+            out.extend_from_slice(b"\x1b[?2031l");
         }
         if self.paste_events {
-            let _ = self.io.out().write_all(b"\x1b[?5522l");
+            out.extend_from_slice(b"\x1b[?5522l");
         }
-        self.restore_pointer_shape();
         if self.status_written {
-            let _ = self.io.out().write_all(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
+            out.extend_from_slice(&self.wrapper.wrap(b"\x1b]7501;state=clear\x1b\\"));
         }
-        let _ = self.io.out().write_all(
-            b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l",
-        );
-        let _ = self.io.out().flush();
+        out.extend_from_slice(b"\x1b[?2033l\x1b[<u\x1b[?2048l\x1b[?2004l\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?25h");
+        if self.on_screen {
+            out = [b"\x1b[?2026h", out.as_slice(), b"\x1b[?1049l\x1b[?2026l"].concat();
+        }
+        let answers = self.saved.is_some() && self.answers_in_time;
+        if answers {
+            out.extend_from_slice(b"\x1b[c");
+        }
+        let written = self.write(&out);
+        if answers && written.is_ok() {
+            self.pending.clear();
+            self.mouse_pixels_pending = false;
+            let _ = self.read_report(LEAVE_REPLY_TIMEOUT.as_millis() as u64, parse_device_attributes);
+        }
         if let Some(saved) = &self.saved {
             let _ = retry_intr(|| {
                 termios::tcsetattr(self.io.read_fd(), OptionalActions::Flush, saved)
@@ -1338,6 +1406,7 @@ enum RawEvent {
     Visible(bool),
     MousePixels(bool),
     ClipboardMode(bool),
+    StatusSupported,
     LateReply,
 }
 
@@ -1438,6 +1507,7 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
                 Some(text) => (RawEvent::ClipboardText(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
                     Some((slot, rgba)) => (RawEvent::Color(slot, rgba), end),
+                    None if is_status_support_reply(&buf[..end]) => (RawEvent::StatusSupported, end),
                     None => (RawEvent::LateReply, end),
                 },
             })
@@ -1925,6 +1995,19 @@ fn parse_sgr_mouse(params: &[u8], press: bool) -> Option<(MouseKind, MouseButton
 
 type Report<T> = Option<(T, std::ops::Range<usize>)>;
 
+fn parse_device_attributes(buf: &[u8]) -> Report<()> {
+    let mut at = 0;
+    while let Some(found) = buf[at..].windows(3).position(|w| w == b"\x1b[?") {
+        let params = at + found + 3;
+        let end = params + buf[params..].iter().take_while(|b| b.is_ascii_digit() || **b == b';').count();
+        if buf.get(end) == Some(&b'c') {
+            return Some(((), at + found..end + 1));
+        }
+        at = params;
+    }
+    None
+}
+
 fn parse_kitty_keyboard(buf: &[u8]) -> Report<bool> {
     let mut at = 0;
     while let Some(found) = buf[at..].windows(3).position(|w| w == b"\x1b[?") {
@@ -1953,6 +2036,12 @@ fn parse_decrqm_1016(buf: &[u8]) -> Report<bool> {
 
 fn parse_decrqm_5522(buf: &[u8]) -> Report<bool> {
     parse_decrqm(buf, b"5522").map(|(ps, range)| (ps == b'1' || ps == b'2' || ps == b'3', range))
+}
+
+const STATUS_SUPPORT_QUERY: &[u8] = b"\x1b]7501;?\x1b\\";
+
+fn is_status_support_reply(seq: &[u8]) -> bool {
+    seq.strip_prefix(b"\x1b]7501;?").is_some_and(|rest| rest.first().is_some_and(|b| b":\x07\x1b".contains(b)))
 }
 
 const STATUS_STATES: [&str; 6] = ["idle", "working", "done", "blocked", "error", "clear"];
@@ -2973,6 +3062,11 @@ mod tty_tests {
                     Some(clip_reply("", ".", b"text/plain\n"))
                 } else if seen.ends_with(b"\x1b]5522;type=read:pw=c2VjcmV0MTIz:name=UGFzdGUgZXZlbnQ=;aW1hZ2UvcG5n\x1b\\") {
                     Some(clip_reply("", "image/png", b"png-bytes"))
+                } else if seen.ends_with(b"\x1b[?25h") {
+                    std::thread::sleep(Duration::from_millis(50));
+                    Some(b"\x1b[57442;1:3u\x1b[99;1:3u".to_vec())
+                } else if seen.ends_with(b"\x1b[c") {
+                    Some(b"\x1b[?62;22c".to_vec())
                 } else if seen.ends_with(b"\x1b[5n") {
                     Some(if pixels { b"\x1b[<0;485;329M".to_vec() } else { b"\x1b[<0;61;21M".to_vec() })
                 } else if seen.ends_with(b"\x1b\\") {
@@ -2997,6 +3091,219 @@ mod tty_tests {
             b64(data),
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn a_terminal_that_answers_keeps_its_screen_until_the_first_frame() {
+        let (master, _slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let mut term = open(&path, Wrapper::None);
+        assert!(!term.on_screen());
+        term.set_key_event_types(true).unwrap();
+        assert_eq!(term.enter_screen(), b"\x1b[<u\x1b[?1049h\x1b[?25l\x1b[>27u");
+        assert!(term.on_screen());
+        assert_eq!(term.enter_screen(), b"");
+    }
+
+    #[test]
+    fn keys_released_before_the_terminal_handles_the_exit_never_reach_the_shell() {
+        let (master, slave, path) = open_pty();
+        let _fake = fake_terminal(&master);
+        let term = open(&path, Wrapper::None);
+        drop(term);
+        let mut modes = termios::tcgetattr(&slave).unwrap();
+        assert!(modes.local_modes.contains(termios::LocalModes::ECHO), "the shell gets its terminal modes back");
+        modes.make_raw();
+        termios::tcsetattr(&slave, OptionalActions::Now, &modes).unwrap();
+        let [input] = pixel_core::backend::wait_readable([std::os::fd::AsFd::as_fd(&slave)], Some(Duration::from_millis(200))).unwrap();
+        assert!(!input, "the key releases were discarded");
+    }
+
+    fn bytes_written_by_a_session(delay: Duration, answer: impl Fn(&[u8]) -> Option<&'static [u8]> + Send + 'static) -> Vec<u8> {
+        let (mut master, slave, path) = open_pty();
+        let heard = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut byte = [0u8; 1];
+            while !seen.ends_with(b"end of session") && master.read_exact(&mut byte).is_ok() {
+                seen.push(byte[0]);
+                if let Some(reply) = answer(&seen) {
+                    let mut late = master.try_clone().unwrap();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(delay);
+                        late.write_all(reply).unwrap();
+                    });
+                }
+            }
+            seen
+        });
+        let mut term = open(&path, Wrapper::None);
+        while term.asked_at.unwrap().elapsed() < Duration::from_millis(800) {
+            term.poll_event(Some(Duration::from_millis(20))).unwrap();
+        }
+        drop(term);
+        (&slave).write_all(b"end of session").unwrap();
+        heard.join().unwrap()
+    }
+
+    #[test]
+    fn status_support_replies_are_told_apart_from_status_reports() {
+        for reply in [
+            b"\x1b]7501;?\x1b\\".as_slice(),
+            b"\x1b]7501;?\x07",
+            b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\",
+            b"\x1b]7501;?:later=1\x1b\\",
+        ] {
+            assert_eq!(parse_event(reply), Some((RawEvent::StatusSupported, reply.len())));
+            for cut in 1..reply.len() {
+                assert!(!matches!(parse_event(&reply[..cut]), Some((RawEvent::StatusSupported, _))), "cut at {cut}");
+            }
+        }
+        for other in [b"\x1b]7501;state=idle\x1b\\".as_slice(), b"\x1b]7501;?x\x1b\\", b"\x1b]75011;?\x1b\\"] {
+            assert_eq!(parse_event(other), Some((RawEvent::LateReply, other.len())));
+        }
+    }
+
+    fn events_after_startup(wrapper: Wrapper, reply: &'static [&'static [u8]], delay: Duration) -> (Vec<Event>, Vec<u8>, Duration) {
+        let (master, _slave, path) = open_pty();
+        let mut reader = master.try_clone().unwrap();
+        let (asked, heard) = std::sync::mpsc::channel();
+        let (answered, sent) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            let mut byte = [0u8; 1];
+            while reader.read_exact(&mut byte).is_ok() {
+                seen.push(byte[0]);
+                let answer: &[u8] = if seen.ends_with(b"\x1b[?u") {
+                    b"\x1b[?0u"
+                } else if seen.ends_with(b"\x1b[?1016$p") {
+                    b"\x1b[?1016;0$y"
+                } else if seen.ends_with(b"\x1b[?5522$p") {
+                    b"\x1b[?5522;0$y"
+                } else if seen.ends_with(b"\x1b[?2031$p") {
+                    b"\x1b[?2031;0$y"
+                } else if seen.ends_with(b"\x1b]7501;?\x1b\\") {
+                    let mut late = reader.try_clone().unwrap();
+                    let answered = answered.clone();
+                    std::thread::spawn(move || {
+                        for part in reply {
+                            std::thread::sleep(delay);
+                            late.write_all(part).unwrap();
+                        }
+                        answered.send(()).unwrap();
+                    });
+                    asked.send(seen.clone()).unwrap();
+                    continue;
+                } else {
+                    continue;
+                };
+                reader.write_all(answer).unwrap();
+            }
+        });
+        let started = Instant::now();
+        let mut term = open(&path, wrapper);
+        let startup = started.elapsed();
+        let mut events = Vec::new();
+        while sent.try_recv().is_err() {
+            events.extend(term.poll_event(Some(Duration::from_millis(20))).unwrap());
+        }
+        while let Some(event) = term.poll_event(Some(Duration::from_millis(100))).unwrap() {
+            events.push(event);
+        }
+        (events, heard.recv().unwrap(), startup)
+    }
+
+    #[test]
+    fn a_status_support_reply_is_reported_once_however_it_arrives() {
+        let whole: &[&[u8]] = &[b"\x1b]7501;?:states=idle,working\x1b\\"];
+        let split: &[&[u8]] = &[b"\x1b]75", b"01;?:sta", b"tes=idle\x1b", b"\\"];
+        let twice: &[&[u8]] = &[b"\x1b]7501;?\x07\x1b]7501;?\x07"];
+        for (reply, delay) in [(whole, 0), (whole, 700), (split, 10), (twice, 0)] {
+            let (events, _, _) = events_after_startup(Wrapper::None, reply, Duration::from_millis(delay));
+            assert!(matches!(events.as_slice(), [Event::StatusSupported]), "{reply:?} after {delay} ms: {events:?}");
+        }
+    }
+
+    #[test]
+    fn keys_typed_around_a_status_support_reply_are_kept() {
+        let (events, _, _) = events_after_startup(Wrapper::None, &[b"a\x1b]7501;?\x1b\\b"], Duration::ZERO);
+        let [Event::Key(a), Event::StatusSupported, Event::Key(b)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!((a.key, b.key), (Key::Char('a'), Key::Char('b')));
+    }
+
+    #[test]
+    fn startup_does_not_wait_for_a_status_support_reply() {
+        let (events, _, startup) = events_after_startup(Wrapper::None, &[], Duration::ZERO);
+        assert!(events.is_empty(), "{events:?}");
+        let (_, _, late) = events_after_startup(Wrapper::None, &[b"\x1b]7501;?\x07"], Duration::from_secs(2));
+        assert!(startup < Duration::from_secs(1) && late < Duration::from_secs(1), "{startup:?} {late:?}");
+    }
+
+    #[test]
+    fn tmux_is_asked_for_status_support_itself() {
+        let (_, written, _) = events_after_startup(Wrapper::Tmux, &[], Duration::ZERO);
+        assert!(!written.windows(7).any(|w| w == b"\x1bPtmux;"), "a reply relayed by tmux would be typed into a pane");
+    }
+
+    #[test]
+    fn a_mouse_reply_that_arrives_during_the_exit_leaves_pixel_reports_off() {
+        let written = bytes_written_by_a_session(Duration::ZERO, |seen| {
+            if seen.ends_with(b"\x1b[?u") {
+                Some(b"\x1b[?0u")
+            } else if seen.ends_with(b"\x1b[c") {
+                Some(b"\x1b[?1016;1$y\x1b[?62;22c")
+            } else {
+                None
+            }
+        });
+        let last = |mode: &[u8]| written.windows(mode.len()).rposition(|w| w == mode).unwrap();
+        assert!(last(b"\x1b[?1016l") > last(b"\x1b[?1016h"), "{:?}", String::from_utf8_lossy(&written));
+    }
+
+    #[test]
+    fn only_a_terminal_that_can_answer_before_the_exit_ends_is_asked() {
+        let kitty = |seen: &[u8]| seen.ends_with(b"\x1b[?u").then_some(b"\x1b[?0u".as_slice());
+        for (delay, asked) in [(200, true), (650, false)] {
+            let written = bytes_written_by_a_session(Duration::from_millis(delay), kitty);
+            assert_eq!(written.windows(3).any(|w| w == b"\x1b[c"), asked, "a reply after {delay} ms");
+        }
+    }
+
+    #[test]
+    fn a_terminal_that_answered_nothing_at_startup_is_not_asked_during_the_exit() {
+        let written = bytes_written_by_a_session(Duration::ZERO, |_| None);
+        assert!(!written.windows(3).any(|w| w == b"\x1b[c"), "a late answer would be typed into the shell");
+    }
+
+    #[test]
+    fn a_terminal_that_ignores_mode_queries_is_left_with_a_blank_screen() {
+        let (master, _slave, path) = open_pty();
+        let mut reader = master.try_clone().unwrap();
+        let (sent, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 256];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 || sent.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let _term = open(&path, Wrapper::None);
+        let mut written = Vec::new();
+        while let Ok(chunk) = heard.recv_timeout(Duration::from_millis(100)) {
+            written.extend_from_slice(&chunk);
+        }
+
+        let queries: Vec<usize> = written.windows(2).enumerate().filter(|(_, w)| w == b"$p").map(|(at, _)| at + 2).collect();
+        assert_eq!(queries.len(), 3, "{:?}", String::from_utf8_lossy(&written));
+        for after in queries {
+            assert!(
+                written[after..].starts_with(b"\r\x1b[2K"),
+                "a terminal without DECRQM prints the query's last letter, so the row must be erased right after it: {:?}",
+                String::from_utf8_lossy(&written[after..])
+            );
+        }
     }
 
     #[test]

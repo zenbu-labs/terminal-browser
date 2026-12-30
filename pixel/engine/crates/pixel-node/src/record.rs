@@ -9,9 +9,11 @@ use openh264::encoder::{
     BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, QpRange, UsageType,
 };
 use openh264::formats::YUVSource;
-use pixel_core::{PathCmd, build_path, fontdue, measure_text};
+use pixel_core::{PathCmd, build_path, measure_text};
 use pixel_raster::Canvas;
 use serde::Deserialize;
+
+mod splice;
 
 struct Yuv420 {
     y: Vec<u8>,
@@ -32,15 +34,14 @@ impl Yuv420 {
         }
     }
 
-    fn read_rgba(&mut self, rgba: &[u8]) {
+    fn read_rgba(&mut self, rgba: &[u8], conversion: &Conversion) {
         let width = self.width;
         for (row, y_row) in rgba
             .chunks_exact(width * 4)
             .zip(self.y.chunks_exact_mut(width))
         {
             for (px, y) in row.chunks_exact(4).zip(y_row.iter_mut()) {
-                let (r, g, b) = (u32::from(px[0]), u32::from(px[1]), u32::from(px[2]));
-                *y = (((66 * r + 129 * g + 25 * b) >> 8) + 16) as u8;
+                *y = conversion.y.of([px[0], px[1], px[2]].map(i32::from));
             }
         }
         let half_width = width / 2;
@@ -55,12 +56,46 @@ impl Yuv420 {
                 .zip(u_row.iter_mut())
                 .zip(v_row.iter_mut())
             {
-                let r = (i32::from(p0[0]) + i32::from(p0[4]) + i32::from(p1[0]) + i32::from(p1[4]) + 2) / 4;
-                let g = (i32::from(p0[1]) + i32::from(p0[5]) + i32::from(p1[1]) + i32::from(p1[5]) + 2) / 4;
-                let b = (i32::from(p0[2]) + i32::from(p0[6]) + i32::from(p1[2]) + i32::from(p1[6]) + 2) / 4;
-                *u = (((-38 * r - 74 * g + 112 * b) >> 8) + 128) as u8;
-                *v = (((112 * r - 94 * g - 18 * b) >> 8) + 128) as u8;
+                let rgb = [0, 1, 2].map(|c| (i32::from(p0[c]) + i32::from(p0[c + 4]) + i32::from(p1[c]) + i32::from(p1[c + 4]) + 2) / 4);
+                *u = conversion.u.of(rgb);
+                *v = conversion.v.of(rgb);
             }
+        }
+    }
+}
+
+struct Channel {
+    weights: [i32; 3],
+    offset: i32,
+}
+
+impl Channel {
+    fn new(weights: [f64; 3], offset: i32) -> Self {
+        Self { weights: weights.map(|weight| (weight * 65536.0).round() as i32), offset: (offset << 16) + (1 << 15) }
+    }
+
+    #[inline(always)]
+    fn of(&self, [r, g, b]: [i32; 3]) -> u8 {
+        ((self.weights[0] * r + self.weights[1] * g + self.weights[2] * b + self.offset) >> 16).clamp(0, 255) as u8
+    }
+}
+
+struct Conversion {
+    y: Channel,
+    u: Channel,
+    v: Channel,
+}
+
+impl Conversion {
+    fn new(bt709: bool, full_range: bool) -> Self {
+        let (kr, kb) = if bt709 { (0.2126, 0.0722) } else { (0.299, 0.114) };
+        let kg = 1.0 - kr - kb;
+        let (luma, chroma, black) = if full_range { (1.0, 1.0, 0) } else { (219.0 / 255.0, 224.0 / 255.0, 16) };
+        let (blue, red) = (chroma / (2.0 * (1.0 - kb)), chroma / (2.0 * (1.0 - kr)));
+        Self {
+            y: Channel::new([kr * luma, kg * luma, kb * luma], black),
+            u: Channel::new([-kr * blue, -kg * blue, (1.0 - kb) * blue], 128),
+            v: Channel::new([(1.0 - kr) * red, -kg * red, -kb * red], 128),
         }
     }
 }
@@ -192,7 +227,13 @@ enum Markup {
         #[serde(rename = "fontPx")]
         font_px: f32,
         color: String,
+        #[serde(default = "scrim_default")]
+        scrim: bool,
     },
+}
+
+fn scrim_default() -> bool {
+    true
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -228,7 +269,7 @@ pub fn run(job_json: &str, progress: &(dyn Fn(f64) + Sync)) -> Result<(), String
     let font_bytes = fs::read(&job.font_file).map_err(|e| format!("font: {e}"))?;
 
     let font = pixel_core::fonts::Font::single(
-        fontdue::Font::from_bytes(font_bytes, fontdue::FontSettings::default()).map_err(|e| format!("font: {e}"))?,
+        pixel_core::face::FontFace::parse(font_bytes).map_err(|e| format!("font: {e}"))?,
     );
     if job.stage.as_deref() != Some("video") {
         write_crops(&job, &mut source, &font)?;
@@ -236,7 +277,9 @@ pub fn run(job_json: &str, progress: &(dyn Fn(f64) + Sync)) -> Result<(), String
     }
     if job.stage.as_deref() != Some("stills") {
         // now we do the video shmeet, interesting
-        encode_video(&job, &mut source, &font, progress)?;
+        if !splice::splice_video(&job, &mut source, &font, progress)? {
+            encode_video(&job, &mut source, &font, progress)?;
+        }
         progress(100.0);
     }
     Ok(())
@@ -534,6 +577,7 @@ fn encode_video(
     )
     .map_err(|e| format!("mp4: {e}"))?;
 
+    let conversion = Conversion::new(false, false);
     let (step_tx, step_rx) = std::sync::mpsc::sync_channel::<Step>(2);
     let (pool_tx, pool_rx) = std::sync::mpsc::channel::<Box<Yuv420>>();
     for _ in 0..3 {
@@ -643,7 +687,7 @@ fn encode_video(
                         break; // the encode thread died; the join below carries the real error
                     };
                     if canvas.width == out_w && canvas.height == out_h {
-                        yuv.read_rgba(&canvas.pixels);
+                        yuv.read_rgba(&canvas.pixels, &conversion);
                     } else {
                         let out = boxed.get_or_insert_with(|| {
                             let mut out = Canvas::new(out_w, out_h);
@@ -651,7 +695,7 @@ fn encode_video(
                             out
                         });
                         letterbox(&canvas, out);
-                        yuv.read_rgba(&out.pixels);
+                        yuv.read_rgba(&out.pixels, &conversion);
                     }
                     scratch = canvas.pixels;
                     prepared = Some((index, active, overlay));
@@ -795,12 +839,7 @@ fn draw_link_toast(canvas: &mut Canvas, url: &str, fade: f32, font: &pixel_core:
     let title_px = (h * 0.02).clamp(12.0, 26.0);
     let title = "link opened";
     let url_px = fit_px(font, url, title_px * 1.15, w * 0.86);
-    let (Some(tm), Some(um)) = (
-        font.horizontal_line_metrics(title_px),
-        font.horizontal_line_metrics(url_px),
-    ) else {
-        return;
-    };
+    let (tm, um) = (font.horizontal_line_metrics(title_px), font.horizontal_line_metrics(url_px));
     let pad = title_px * 0.9;
     let card_w = measure_text(font, url, url_px).max(measure_text(font, title, title_px)) + pad * 2.0;
     let title_h = tm.ascent - tm.descent;
@@ -859,27 +898,25 @@ fn write_keyframes(job: &Job, source: &mut FrameSource, font: &pixel_core::fonts
         out.fill([14, 16, 21, 255]);
         let margin = px;
         let url_px = fit_px(font, &shot.url, px * 1.2, w as f32 - margin * 2.0);
-        if let Some(um) = font.horizontal_line_metrics(url_px) {
-            out.draw_text(
-                font,
-                &shot.url,
-                margin as i32,
-                (px * 0.55 + um.ascent) as i32,
-                url_px,
-                [235, 238, 245, 255],
-            );
-        }
+        let um = font.horizontal_line_metrics(url_px);
+        out.draw_text(
+            font,
+            &shot.url,
+            margin as i32,
+            (px * 0.55 + um.ascent) as i32,
+            url_px,
+            [235, 238, 245, 255],
+        );
         let meta = format!("t={}  ·  {}", fmt_clock(shot.t_ms), shot.taken_at);
-        if let Some(mm) = font.horizontal_line_metrics(px) {
-            out.draw_text(
-                font,
-                &meta,
-                margin as i32,
-                (px * 2.1 + mm.ascent) as i32,
-                px,
-                [150, 156, 168, 255],
-            );
-        }
+        let mm = font.horizontal_line_metrics(px);
+        out.draw_text(
+            font,
+            &meta,
+            margin as i32,
+            (px * 2.1 + mm.ascent) as i32,
+            px,
+            [150, 156, 168, 255],
+        );
         out.blit_opaque_rgba(0.0, header_h as f32, &pixels, w, h);
         write_png(Path::new(&shot.file), &out.pixels, w, h + header_h)?;
     }
@@ -924,11 +961,10 @@ fn composite(canvas: &mut Canvas, objects: &[Markup], font: &pixel_core::fonts::
                 pos,
                 font_px,
                 color,
+                scrim,
             } => {
-                let Some(metrics) = font.horizontal_line_metrics(*font_px) else {
-                    continue;
-                };
-                if !text.is_empty() {
+                let metrics = font.horizontal_line_metrics(*font_px);
+                if *scrim && !text.is_empty() {
                     draw_text_scrim(canvas, text, *pos, *font_px, &metrics, font);
                 }
                 let mut baseline = pos.y + metrics.ascent;
@@ -946,7 +982,7 @@ fn draw_text_scrim(
     text: &str,
     pos: Vec2,
     font_px: f32,
-    metrics: &fontdue::LineMetrics,
+    metrics: &pixel_core::text_metrics::LineMetrics,
     font: &pixel_core::fonts::Font,
 ) {
     let lines: Vec<&str> = text.split('\n').collect();

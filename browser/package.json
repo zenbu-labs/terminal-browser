@@ -2,20 +2,20 @@
   "name": "terminal-browser",
   "version": "0.1.0",
   "private": true,
+  "pixel": { "sandbox": true },
   "main": "dist/main.js",
   "scripts": {
     "postinstall": "bash ../scripts/copy-react-grab.sh",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-preloads.mjs",
     "start": "pnpm build && pnpm --filter terminal-browser-cli build && exec node ../cli/dist/main.js",
     "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.json && node --test \"test/*.test.js\""
+    "test": "tsc -p tsconfig.json && node scripts/bundle-preloads.mjs && node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@zenbu-labs/pixel": "workspace:*",
     "pele": "1.12.0",
     "react": "~19.2.0",
     "react-grab": "0.2.0",
-    "rehype-highlight": "7.0.2",
     "rehype-katex": "7.0.1",
     "rehype-raw": "7.0.0",
     "rehype-sanitize": "6.0.0",
@@ -27,13 +27,19 @@
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
     "shared": "workspace:*",
+    "shiki": "4.8.2",
+    "tldts": "7.4.19",
     "unified": "11.0.5",
+    "ws": "8.23.4",
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@types/chrome": "0.1.24",
     "@types/hast": "3.0.5",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
+    "@types/ws": "8.18.2",
+    "esbuild": "^0.25.12",
     "typescript": "^5.5.0"
   }
 }

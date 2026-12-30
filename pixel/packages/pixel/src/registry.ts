@@ -3,19 +3,25 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import type { EngineKeyEvent, LayoutSnapshot, PasteEvent, PixelRoot, PointerShape, TerminalColors } from "./react";
 import { createStore } from "./react/devtools/store";
 import type { Store } from "./react/devtools/store";
+import type { SharedPage } from "./shared-page";
+import type { Page } from "./web/page";
+import { browserHost } from "./web/provider";
 import type { PageHost } from "./web/host";
 import type { PageInput } from "./web/input";
 import type { TerminalTheme } from "./web/session";
+import type { WindowId } from "./extensions/types";
 
 export interface ViewEntry {
-  host: PageHost | null;
+  host: Page | null;
   handle: object | null;
+  windowId: WindowId | null;
   devtoolsEnabled: boolean;
   externalDevtools: boolean;
   externalDevtoolsAction: ((action: "close" | "dock-bottom" | "dock-right") => void) | null;
   externalDevtoolsCursor: ((shape: PointerShape) => void) | null;
   toggleDevtools(): void;
   handleKey(event: EngineKeyEvent): boolean;
+  release(): void;
 }
 
 export interface RegistryHooks {
@@ -24,8 +30,8 @@ export interface RegistryHooks {
 
 export class ViewRegistry {
   readonly views = new Set<ViewEntry>();
+  readonly sharedPages = new Map<string, SharedPage>();
   focused: ViewEntry | null = null;
-  readonly resizeListeners = new Set<() => void>();
   readonly rectWatchers = new Set<() => number | undefined>();
 
   readonly layout: Store<LayoutSnapshot> = createStore<LayoutSnapshot>({
@@ -37,6 +43,9 @@ export class ViewRegistry {
   });
   readonly colors: Store<TerminalColors>;
   pageZoom = 1;
+  readonly focusedWindow: Store<WindowId | null> = createStore<WindowId | null>(null);
+  private windowId: WindowId | null = null;
+  private terminalFocused = true;
 
   constructor(
     readonly root: PixelRoot,
@@ -49,14 +58,27 @@ export class ViewRegistry {
 
   register(entry: ViewEntry) {
     this.views.add(entry);
+    if (this.windowId === null) this.useWindow(entry.windowId);
+  }
+
+  private useWindow(id: WindowId | null) {
+    this.windowId = id;
+    this.focusedWindow.set(this.terminalFocused ? id : null);
   }
 
   unregister(entry: ViewEntry) {
     this.views.delete(entry);
     if (this.focused === entry) this.focused = null;
+    const windows = [...this.views].map((view) => view.windowId).filter((id) => id !== null);
+    if (this.windowId !== null && !windows.includes(this.windowId)) this.useWindow(windows.at(-1) ?? null);
   }
 
-  *hosts(): Iterable<PageHost> {
+  *localHosts(): Iterable<PageHost> {
+    if (!browserHost) return;
+    for (const host of this.hosts()) if (host instanceof browserHost.PageHost) yield host;
+  }
+
+  *hosts(): Iterable<Page> {
     for (const view of this.views) if (view.host) yield view.host;
   }
 
@@ -65,6 +87,7 @@ export class ViewRegistry {
       this.setActive(this.focused, false);
       this.focused = entry;
     }
+    if (entry.windowId !== null && entry.windowId !== this.windowId) this.useWindow(entry.windowId);
     const host = entry.host;
     if (!host) return;
     if (target === "devtools") host.focusDevtools();
@@ -157,6 +180,8 @@ export class ViewRegistry {
 
   handleTerminalFocus(focused: boolean) {
     this.setActive(this.focused, focused);
+    this.terminalFocused = focused;
+    this.useWindow(this.windowId);
   }
 
   private clipboardKeys(
@@ -165,11 +190,21 @@ export class ViewRegistry {
   ) {
     if (event.kind !== "press") return;
     if (this.clipboardHeld(event) && event.key === "v") this.root.requestClipboardImage();
-    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) {
-      void target.selectionText().then((text) => {
-        if (text) this.root.setClipboard(text);
-      });
-    }
+    if (this.clipboardHeld(event) && (event.key === "c" || event.key === "x")) this.copyFrom(target);
+  }
+
+  copySelection(entry: ViewEntry) {
+    const host = entry.host;
+    if (!host) return;
+    if (host.popup) this.copyFrom(host.popup.input);
+    else if (host.devtoolsFocused && host.devtools) this.copyFrom(host.devtools.input);
+    else this.copyFrom(host);
+  }
+
+  private copyFrom(target: { selectionText(): Promise<string> }) {
+    void target.selectionText().then((text) => {
+      if (text) this.root.setClipboard(text);
+    });
   }
 
   private cmdHeld(event: EngineKeyEvent): boolean {
@@ -200,6 +235,14 @@ const noVisibilityChanges = () => () => {};
 export function useTerminalVisible(): boolean {
   const root = useContext(RootContext)?.root;
   return useSyncExternalStore(root?.onVisibleChange ?? noVisibilityChanges, root?.visible ?? alwaysVisible);
+}
+
+const neverSupported = () => false;
+const noStatusSupportedChanges = () => () => {};
+
+export function useStatusSupported(): boolean {
+  const root = useContext(RootContext)?.root;
+  return useSyncExternalStore(root?.onStatusSupportedChange ?? noStatusSupportedChanges, root?.statusSupported ?? neverSupported);
 }
 
 export function useRegistryColors(registry: ViewRegistry): TerminalColors {

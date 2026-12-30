@@ -11,12 +11,12 @@
     "db:generate": "drizzle-kit generate && tsx scripts/embed-migrations.ts"
   },
   "dependencies": {
+    "@zenbu-labs/pixel": "workspace:*",
     "drizzle-orm": "^0.44.5",
     "zod": "^4.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@zenbu-labs/pixel": "workspace:*",
     "drizzle-kit": "0.31.5",
     "tsx": "^4.19.0",
     "typescript": "^5.5.0"

@@ -112,6 +112,7 @@ jobs:
           name: pixel-native-${{ matrix.target }}
           path: pixel/packages/native/${{ matrix.target }}/pixel.node
           if-no-files-found: error
+          retention-days: 3
       - run: node native/build.mjs --release
       - run: |
           newest="$(objdump -T native/dist/terminal-browser.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)"
@@ -121,6 +122,7 @@ jobs:
           name: terminal-browser-native-${{ matrix.target }}
           path: native/dist/terminal-browser.node
           if-no-files-found: error
+          retention-days: 3
 
   build:
     needs: [prepare, native-linux]
@@ -195,6 +197,7 @@ jobs:
             dist-release/terminal-browser-${{ matrix.target }}.tar.gz
             dist-release/manifest-${{ matrix.target }}.json
           if-no-files-found: error
+          retention-days: 3
 
   release:
     runs-on: ubuntu-latest
@@ -213,6 +216,18 @@ jobs:
           pattern: release-*
           merge-multiple: true
           path: dist-release
+
+      - name: Check every target was built
+        run: |
+          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
+            for file in "terminal-browser-$target.tar.gz" "manifest-$target.json"; do
+              if [ ! -f "dist-release/$file" ]; then
+                # fixme: placeholder copy
+                echo "::error::$file is missing. Its build artifact may have expired, so re-run all jobs instead of only the failed ones."
+                exit 1
+              fi
+            done
+          done
 
       - name: Publish
         id: publish

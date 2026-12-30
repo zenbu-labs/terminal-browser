@@ -62,7 +62,7 @@ pub fn drifted(fresh: &Item, kept: &Item) -> Option<String> {
         ("layer", fresh.layer != kept.layer),
         ("fills", fresh.fills != kept.fills),
         ("children", fresh.children.len() != kept.children.len() || fresh.children.iter().zip(&kept.children).any(|(a, b)| a.node != b.node)),
-        ("look", (fresh.clips, fresh.opaque, fresh.radius, fresh.surface) != (kept.clips, kept.opaque, kept.radius, kept.surface)),
+        ("look", (fresh.clips, fresh.zoom, fresh.opaque, fresh.radius, fresh.surface) != (kept.clips, kept.zoom, kept.opaque, kept.radius, kept.surface)),
     ];
     let differ: Vec<&str> = parts.iter().filter(|(_, d)| *d).map(|(name, _)| *name).collect();
     Some(format!("node {} ({}): fresh {:?} kept {:?}", fresh.node, differ.join(", "), short(fresh), short(kept)))

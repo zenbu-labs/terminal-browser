@@ -1,0 +1,24 @@
+diff --git a/shell/common/extensions/electron_extensions_client.cc b/shell/common/extensions/electron_extensions_client.cc
+--- a/shell/common/extensions/electron_extensions_client.cc
++++ b/shell/common/extensions/electron_extensions_client.cc
+@@ -13,6 +13,7 @@
+ #include "extensions/common/core_extensions_api_provider.h"
+ #include "extensions/common/extension_urls.h"
+ #include "extensions/common/features/simple_feature.h"
++#include "extensions/common/manifest_constants.h"
+ #include "extensions/common/permissions/permission_message_provider.h"
+ #include "extensions/common/url_pattern_set.h"
+ #include "extensions/common/user_scripts_availability.h"
+@@ -120,7 +121,11 @@ ElectronExtensionsClient::GetPermittedChromeSchemeHosts(
+ 
+ bool ElectronExtensionsClient::IsScriptableURL(const GURL& url,
+                                                std::string* error) const {
+-  // No restrictions on URLs.
++  if (extension_urls::IsWebstoreDomain(url)) {
++    if (error)
++      *error = extensions::manifest_errors::kCannotScriptGallery;
++    return false;
++  }
+   return true;
+ }
+ 

@@ -2,20 +2,8 @@ import type { Element, ElementContent, Root } from "hast";
 import type { Options as SanitizeSchema } from "rehype-sanitize" with { "resolution-mode": "import" };
 
 import type { Theme } from "../ui/theme";
-import { escape, pageColors } from "./scheme";
-
-export const MARKDOWN_CSP = [
-  "default-src 'none'",
-  "script-src 'none'",
-  "style-src 'unsafe-inline'",
-  "img-src 'self' https: http: data:",
-  "media-src 'self' https: http: data:",
-  "font-src 'self' data:",
-  "frame-src 'none'",
-  "object-src 'none'",
-  "form-action 'none'",
-  "base-uri 'none'",
-].join("; ");
+import { highlight } from "./highlight";
+import { BODY_FONT, MONO_FONT, escape, pageColors, syntaxStyles } from "./style";
 
 const VIDEO = /\.(?:mp4|m4v|webm|mov|ogv)$/i;
 const AUDIO = /\.(?:mp3|m4a|wav|ogg|oga|flac|aac)$/i;
@@ -27,8 +15,8 @@ const ALERT_TITLES: Record<string, string> = {
   warning: "Warning",
   caution: "Caution",
 };
-const BODY_FONT = `-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif`;
-const MONO_FONT = `ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+const DIAGRAM_COPY = { expand: "Show diagram at full size", close: "Close", expanded: "Diagram at full size" };
 
 const SVG_TAGS = [
   "svg", "g", "defs", "symbol", "use", "title", "desc",
@@ -64,7 +52,6 @@ async function buildPipeline() {
   const { default: rehypeSanitize, defaultSchema } = await import("rehype-sanitize");
   const { default: rehypeSlug } = await import("rehype-slug");
   const { default: rehypeKatex } = await import("rehype-katex");
-  const { default: rehypeHighlight } = await import("rehype-highlight");
   const { default: rehypeStringify } = await import("rehype-stringify");
   const pele = await import("pele");
 
@@ -106,28 +93,45 @@ async function buildPipeline() {
     const walk = (parent: Root | Element) =>
       parent.children.forEach((node, index) => {
         if (node.type !== "element") return;
-        const replacement = mermaid(node, () => `diagram-${++diagrams}-`) ?? media(node) ?? alert(node);
+        const replacement = mermaid(node, () => ++diagrams) ?? media(node) ?? alert(node);
         if (replacement) parent.children[index] = replacement;
         walk(node);
       });
     walk(tree);
   };
 
-  function mermaid(node: Element, idPrefix: () => string): ElementContent | null {
-    const code = node.tagName === "pre" ? node.children[0] : null;
-    if (code?.type !== "element") return null;
-    const language = code.properties.className;
-    if (!Array.isArray(language) || !language.includes("language-mermaid")) return null;
-    const source = code.children.map((child) => (child.type === "text" ? child.value : "")).join("");
+  function mermaid(node: Element, nextNumber: () => number): ElementContent | null {
+    const block = codeBlock(node);
+    if (block?.language !== "mermaid") return null;
+    const { source } = block;
     try {
-      const { svg } = pele.render(source, {
-        idPrefix: idPrefix(),
-        fontFamily: BODY_FONT,
-        fontFamilyMono: MONO_FONT,
-        links: false,
-        images: false,
+      const number = nextNumber();
+      const dialog = `expanded-diagram-${number}`;
+      const draw = (idPrefix: string): ElementContent => ({
+        type: "raw",
+        value: pele.render(source, {
+          idPrefix,
+          fontFamily: BODY_FONT,
+          fontFamilyMono: MONO_FONT,
+          links: false,
+          images: false,
+        }).svg,
       });
-      return element("div", { className: ["diagram"] }, [{ type: "raw", value: svg }]);
+      return element("div", { className: ["diagram"] }, [
+        element(
+          "button",
+          { className: ["diagram-expand"], type: "button", command: "show-modal", commandfor: dialog, ariaLabel: DIAGRAM_COPY.expand },
+          [draw(`diagram-${number}-`)],
+        ),
+        element("dialog", { className: ["diagram-expanded"], id: dialog, ariaLabel: DIAGRAM_COPY.expanded }, [
+          element("div", { className: ["diagram-scroll"], tabIndex: 0, autoFocus: true }, [draw(`${dialog}-`)]),
+          element(
+            "button",
+            { className: ["diagram-close"], type: "button", command: "close", commandfor: dialog, ariaLabel: DIAGRAM_COPY.close },
+            [text("\u00d7")],
+          ),
+        ]),
+      ]);
     } catch (error) {
       return element("div", { className: ["diagram-error"] }, [
         element("p", {}, [text(`Could not render diagram: ${error instanceof Error ? error.message : String(error)}`)]),
@@ -135,6 +139,25 @@ async function buildPipeline() {
       ]);
     }
   }
+
+  const highlightBlocks = () => async (tree: Root) => {
+    const pending: Promise<void>[] = [];
+    const walk = (parent: Root | Element) => {
+      for (const node of parent.children) {
+        if (node.type !== "element") continue;
+        const block = codeBlock(node);
+        if (block) {
+          pending.push(
+            highlight(block.source, block.language).then((value) => {
+              if (value !== null) block.code.children = [{ type: "raw", value }];
+            }),
+          );
+        } else walk(node);
+      }
+    };
+    walk(tree);
+    await Promise.all(pending);
+  };
 
   function media(node: Element): Element | null {
     if (node.tagName !== "img" || typeof node.properties.src !== "string") return null;
@@ -172,10 +195,24 @@ async function buildPipeline() {
     .use(rehypeSlug)
     .use(transform)
     .use(rehypeKatex, { output: "mathml", trust: false })
-    .use(rehypeHighlight, { plainText: ["mermaid"] })
+    .use(highlightBlocks)
     .use(rehypeStringify, { allowDangerousHtml: true });
 
   return async (source: string) => String(await processor.process(source));
+}
+
+function codeBlock(node: Element): { code: Element; language: string; source: string } | null {
+  const code = node.tagName === "pre" ? node.children[0] : null;
+  if (code?.type !== "element" || code.tagName !== "code") return null;
+  const names = code.properties.className;
+  const name = Array.isArray(names) ? names.map(String).find((value) => value.startsWith("language-")) : undefined;
+  return name ? { code, language: name.slice("language-".length).toLowerCase(), source: textOf(code) } : null;
+}
+
+function textOf(node: Element): string {
+  return node.children
+    .map((child) => (child.type === "text" ? child.value : child.type === "element" ? (child.tagName === "br" ? "\n" : textOf(child)) : ""))
+    .join("");
 }
 
 function element(tagName: string, properties: Element["properties"], children: ElementContent[]): Element {
@@ -188,7 +225,7 @@ function text(value: string): ElementContent {
 
 export async function renderMarkdown(source: string, title: string, theme: Theme | null): Promise<string> {
   const body = await (await pipeline)(source);
-  const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan } = pageColors(theme);
+  const { bg, fg, muted, accent, hairline, field, surface, red, green, yellow, magenta, cyan } = pageColors(theme);
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escape(title)}</title>
 <style>
@@ -228,7 +265,25 @@ export async function renderMarkdown(source: string, title: string, theme: Theme
   .alert-title { color: var(--alert); font-weight: 600; margin-bottom: 0.25em; }
   .alert-note { --alert: ${accent}; } .alert-tip { --alert: ${green}; } .alert-important { --alert: ${magenta}; }
   .alert-warning { --alert: ${yellow}; } .alert-caution { --alert: ${red}; }
-  .diagram { overflow-x: auto; }
+  .diagram-expand {
+    display: block; box-sizing: border-box; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: 6px;
+    background: none; color: inherit; font: inherit; text-align: inherit; cursor: zoom-in;
+  }
+  .diagram-expand:hover, .diagram-expand:focus-visible { outline: 1px solid ${muted}; outline-offset: 4px; }
+  .diagram-expanded {
+    box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+    background: ${surface}; color: inherit; overflow: hidden;
+  }
+  .diagram-scroll {
+    box-sizing: border-box; display: flex; width: 100%; height: 100%; padding: 48px; overflow: auto;
+    overscroll-behavior: contain; outline: none;
+  }
+  .diagram-scroll > svg { flex: none; margin: auto; max-width: none !important; }
+  .diagram-close {
+    position: absolute; top: 12px; right: 20px; width: 32px; height: 32px; padding: 0; border: 1px solid ${hairline};
+    border-radius: 6px; background: ${surface}; color: ${fg}; font: 20px/1 ${BODY_FONT}; cursor: pointer;
+  }
+  .diagram-close:hover { border-color: ${muted}; }
   .diagram-error { border-left: 3px solid ${red}; padding-left: 14px; } .diagram-error > p { color: ${red}; }
   .pele {
     --pele-bg: ${bg}; --pele-fg: ${fg}; --pele-muted: ${muted}; --pele-line: ${muted};
@@ -237,14 +292,7 @@ export async function renderMarkdown(source: string, title: string, theme: Theme
     --pele-series-1: ${accent}; --pele-series-2: ${green}; --pele-series-3: ${yellow}; --pele-series-4: ${magenta};
     --pele-series-5: ${cyan}; --pele-series-6: ${red}; --pele-series-7: ${muted}; --pele-series-8: ${fg};
   }
-  .hljs-comment, .hljs-quote, .hljs-meta { color: ${muted}; font-style: italic; }
-  .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-doctag { color: ${magenta}; }
-  .hljs-string, .hljs-regexp, .hljs-addition, .hljs-template-tag { color: ${green}; }
-  .hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: ${yellow}; }
-  .hljs-title, .hljs-section, .hljs-function .hljs-title { color: ${accent}; }
-  .hljs-type, .hljs-class .hljs-title, .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable { color: ${cyan}; }
-  .hljs-name, .hljs-tag, .hljs-selector-id, .hljs-selector-class, .hljs-deletion { color: ${red}; }
-  .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
+${syntaxStyles(theme)}
 </style></head>
 <body>${body}</body></html>`;
 }

@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::Range;
 use std::time::Instant;
 
-use crate::text_metrics::{char_advance, measure_marked};
+use crate::text_metrics::{advance_at, char_advance, measure_within};
 use crate::selection::{
     ClickGesture, ClickTracker, line_end, line_range_at, line_start, next_char, next_word_boundary,
     prev_char, prev_word_boundary, snap_to_boundary, word_range_at,
@@ -58,6 +58,14 @@ pub struct InputGeometry {
 }
 
 impl InputGeometry {
+    pub fn end_row(&self, text: &str, marks: &[Mark], fonts: &[crate::fonts::Font]) -> Option<f32> {
+        let font = &fonts[self.font.min(fonts.len() - 1)];
+        let end = text.len();
+        let (_, caret_y) = caret_point(self.caret, text, end, font, self.px, self.max_width, self.height, marks);
+        let (_, text_y) = offset_to_point(text, end, font, self.px, self.max_width, marks);
+        (caret_y > text_y).then_some(caret_y)
+    }
+
     pub fn offset_at(
         &self,
         text: &str,
@@ -66,6 +74,9 @@ impl InputGeometry {
         fonts: &[crate::fonts::Font],
     ) -> usize {
         let font = &fonts[self.font.min(fonts.len() - 1)];
+        if self.end_row(text, marks, fonts).is_some_and(|top| point.1 - self.origin.1 >= top) {
+            return text.len();
+        }
         point_to_offset(
             text,
             point.0 - self.origin.0,
@@ -150,15 +161,17 @@ pub(crate) fn caret_point(
     let width = caret_width(shape, text, cursor, font, px, marks);
     let line = line_height(font, px);
     match wrap {
+        Some(room) if cursor >= text.len() && caret_leaves_row(shape, text, x, width, room) && y + 2.0 * line <= height + 0.5 => (0.0, y + line),
         Some(room) if shape == CaretShape::Bar => (x.min(room - crate::wrap::WRAP_SLACK - width).max(0.0), y),
-        Some(room) if x + width > room => {
-            if cursor >= text.len() && y + 2.0 * line <= height + 0.5 {
-                (0.0, y + line)
-            } else {
-                (x.min(room - width).max(0.0), y)
-            }
-        }
+        Some(room) if x + width > room => (x.min(room - width).max(0.0), y),
         _ => (x, y),
+    }
+}
+
+pub(crate) fn caret_leaves_row(shape: CaretShape, text: &str, end: f32, cell: f32, room: f32) -> bool {
+    match shape {
+        CaretShape::Bar => text.ends_with(' ') && end > room,
+        CaretShape::Block | CaretShape::Underscore => end > 0.0 && end + cell > room,
     }
 }
 
@@ -478,7 +491,12 @@ impl TextInput {
         if self.delete_selection() {
             return;
         }
-        let start = self.left_boundary(granularity);
+        let boundary = self.left_boundary(granularity);
+        let start = if boundary == self.cursor {
+            prev_char(&self.text, self.cursor)
+        } else {
+            boundary
+        };
         let kind = if granularity == Granularity::Char {
             EditKind::Backspace
         } else {
@@ -633,12 +651,12 @@ impl TextInput {
         self.place(target, extend);
     }
 
-    pub fn move_up(&mut self, extend: bool, font: &crate::fonts::Font, px: f32, wrap: Option<f32>) {
-        self.move_vertical(true, extend, font, px, wrap);
+    pub fn move_up(&mut self, extend: bool, font: &crate::fonts::Font, px: f32, wrap: Option<f32>, end_row: bool) {
+        self.move_vertical(true, extend, font, px, wrap, end_row);
     }
 
-    pub fn move_down(&mut self, extend: bool, font: &crate::fonts::Font, px: f32, wrap: Option<f32>) {
-        self.move_vertical(false, extend, font, px, wrap);
+    pub fn move_down(&mut self, extend: bool, font: &crate::fonts::Font, px: f32, wrap: Option<f32>, end_row: bool) {
+        self.move_vertical(false, extend, font, px, wrap, end_row);
     }
 
     fn move_vertical(
@@ -648,6 +666,7 @@ impl TextInput {
         font: &crate::fonts::Font,
         px: f32,
         wrap: Option<f32>,
+        end_row: bool,
     ) {
         if !extend && let Some(range) = self.selection() {
             self.cursor = if up { range.start } else { range.end };
@@ -656,11 +675,17 @@ impl TextInput {
         let lines = wrap_lines(&self.text, font, px, wrap, &self.marks);
         let line = line_of_offset(&lines, self.cursor);
         let range = &lines[line];
+        let on_end_row = end_row && self.cursor == self.text.len();
         let x = self.goal_x.unwrap_or_else(|| {
-            measure_marked(font, &self.text, range.start..self.cursor, px, &self.marks)
+            if on_end_row {
+                return 0.0;
+            }
+            measure_within(font, &self.text, range.start..self.cursor, range.end, px, &self.marks)
         });
         let target = if up {
-            if line == 0 {
+            if on_end_row {
+                nearest_column(&self.text, range.start..prev_char(&self.text, range.end), x, font, px, &self.marks)
+            } else if line == 0 {
                 0
             } else {
                 nearest_column(&self.text, lines[line - 1].clone(), x, font, px, &self.marks)
@@ -799,11 +824,12 @@ impl TextInput {
         font: &crate::fonts::Font,
         px: f32,
         wrap: Option<f32>,
+        end_row: bool,
     ) -> InputReply {
         use Granularity::{Char, Line, Word};
         let m = key.mods;
         let associated = key.text.as_deref();
-        let combo = m.ctrl || m.sup;
+        let combo = m.edits_text();
         let horizontal = if m.alt {
             Word
         } else if m.sup {
@@ -839,11 +865,11 @@ impl TextInput {
                 InputReply::Moved
             }
             Key::Up => {
-                self.move_up(m.shift, font, px, wrap);
+                self.move_up(m.shift, font, px, wrap, end_row);
                 InputReply::Moved
             }
             Key::Down => {
-                self.move_down(m.shift, font, px, wrap);
+                self.move_down(m.shift, font, px, wrap, end_row);
                 InputReply::Moved
             }
             Key::Home => {
@@ -908,6 +934,10 @@ impl TextInput {
                 self.delete_forward(Line);
                 InputReply::Edited
             }
+            Key::Char('h') if m.ctrl => {
+                self.delete_backward(Char);
+                InputReply::Edited
+            }
             Key::Char('w') if m.ctrl => {
                 self.delete_backward(Word);
                 InputReply::Edited
@@ -934,14 +964,14 @@ impl TextInput {
     pub fn handle_mouse(
         &mut self,
         mouse: &Mouse,
+        at: (f32, f32),
         geometry: InputGeometry,
         fonts: &[crate::fonts::Font],
     ) -> InputReply {
-        let point = (mouse.x as f32, mouse.y as f32);
         match (mouse.kind, mouse.button) {
             (MouseKind::Down, MouseButton::Left) => {
-                let offset = geometry.offset_at(&self.text, &self.marks, point, fonts);
-                match ClickGesture::from_count(self.clicks.register(point, Some(0), Instant::now())) {
+                let offset = geometry.offset_at(&self.text, &self.marks, at, fonts);
+                match ClickGesture::from_count(self.clicks.register((mouse.x as f32, mouse.y as f32), Some(0), Instant::now())) {
                     ClickGesture::Place => {
                         self.set_cursor(offset, false);
                         self.selecting = true;
@@ -952,7 +982,7 @@ impl TextInput {
                 InputReply::Selected
             }
             (MouseKind::Move, MouseButton::Left) if self.selecting => {
-                let offset = geometry.offset_at(&self.text, &self.marks, point, fonts);
+                let offset = geometry.offset_at(&self.text, &self.marks, at, fonts);
                 self.set_cursor(offset, true);
                 InputReply::Selected
             }
@@ -966,8 +996,7 @@ impl TextInput {
 }
 
 pub fn line_height(font: &crate::fonts::Font, px: f32) -> f32 {
-    font.horizontal_line_metrics(px)
-        .map_or(px, |m| m.new_line_size)
+    font.horizontal_line_metrics(px).new_line_size
 }
 
 pub fn offset_to_point(
@@ -983,7 +1012,7 @@ pub fn offset_to_point(
     let line = line_of_offset(&lines, offset);
     let start = lines[line].start;
     (
-        measure_marked(font, text, start..offset.max(start), px, marks),
+        measure_within(font, text, start..offset.max(start), lines[line].end, px, marks),
         line as f32 * line_height(font, px),
     )
 }
@@ -1016,7 +1045,7 @@ pub fn point_to_char(
     let line = lines[line].clone();
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        pen += char_advance(font, c, line.start + i, px, marks);
+        pen += advance_at(font, text, c, line.start + i, line.end, px, marks);
         if x < pen {
             return line.start + i..line.start + i + c.len_utf8();
         }
@@ -1034,7 +1063,7 @@ fn nearest_column(
 ) -> usize {
     let mut pen = 0.0;
     for (i, c) in text[line.clone()].char_indices() {
-        let advance = char_advance(font, c, line.start + i, px, marks);
+        let advance = advance_at(font, text, c, line.start + i, line.end, px, marks);
         if x < pen + advance / 2.0 {
             return line.start + i;
         }
@@ -1046,12 +1075,13 @@ fn nearest_column(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text_metrics::measure_marked;
 
     static FONT_BYTES: &[u8] =
         include_bytes!("../../../assets/fonts/JetBrainsMono-Regular.ttf");
 
     fn font() -> crate::fonts::Font {
-        crate::fonts::Font::single(fontdue::Font::from_bytes(FONT_BYTES, fontdue::FontSettings::default()).unwrap())
+        crate::fonts::Font::single(crate::face::FontFace::parse(FONT_BYTES).unwrap())
     }
 
     fn input(text: &str, cursor: usize) -> TextInput {
@@ -1080,6 +1110,23 @@ mod tests {
         i.delete_backward(Granularity::Word);
         assert_eq!(i.text(), "hello ");
         assert_eq!(i.cursor(), 6);
+    }
+
+    #[test]
+    fn deleting_to_the_line_start_removes_the_line_break_when_already_there() {
+        let mut i = input("one\n\ntwo", 4);
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("one\ntwo", 3));
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("\ntwo", 0));
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("\ntwo", 0));
+
+        let mut i = input("one\ntwo", 4);
+        i.delete_backward(Granularity::Line);
+        assert_eq!((i.text(), i.cursor()), ("onetwo", 3));
+        assert!(i.undo());
+        assert_eq!((i.text(), i.cursor()), ("one\ntwo", 4));
     }
 
     #[test]
@@ -1136,17 +1183,17 @@ mod tests {
     fn vertical_movement_keeps_the_goal_column() {
         let f = font();
         let mut i = input("a long first line\nab\nanother long line", 12);
-        i.move_down(false, &f, 16.0, None);
+        i.move_down(false, &f, 16.0, None, false);
         assert_eq!(i.cursor(), 20, "short line clamps to its end");
-        i.move_down(false, &f, 16.0, None);
+        i.move_down(false, &f, 16.0, None, false);
         let (x, _) = offset_to_point(i.text(), i.cursor(), &f, 16.0, None, &[]);
         let (goal_x, _) = offset_to_point("a long first line", 12, &f, 16.0, None, &[]);
         assert!(
             (x - goal_x).abs() < 1.0,
             "goal column restored: {x} vs {goal_x}"
         );
-        i.move_up(false, &f, 16.0, None);
-        i.move_up(false, &f, 16.0, None);
+        i.move_up(false, &f, 16.0, None, false);
+        i.move_up(false, &f, 16.0, None, false);
         assert_eq!(i.cursor(), 12, "round trip returns home");
     }
 
@@ -1154,10 +1201,10 @@ mod tests {
     fn vertical_movement_at_the_edges_goes_to_doc_ends() {
         let f = font();
         let mut i = input("one\ntwo", 1);
-        i.move_up(false, &f, 16.0, None);
+        i.move_up(false, &f, 16.0, None, false);
         assert_eq!(i.cursor(), 0);
         i.set_cursor(5, false);
-        i.move_down(false, &f, 16.0, None);
+        i.move_down(false, &f, 16.0, None, false);
         assert_eq!(i.cursor(), 7);
     }
 
@@ -1167,7 +1214,7 @@ mod tests {
         let mut i = input("one\ntwo\nthree", 5);
         i.set_cursor(2, true);
         assert_eq!(i.selection(), Some(2..5));
-        i.move_down(false, &f, 16.0, None);
+        i.move_down(false, &f, 16.0, None, false);
         assert_eq!(i.selection(), None);
         assert!(i.cursor() > 7, "moved below the selection end line");
     }
@@ -1433,7 +1480,7 @@ mod tests {
         let mut i = input("go", 2);
         i.single_line = true;
         let shift = Mods { shift: true, ..Mods::default() };
-        assert_eq!(i.handle_key(key(Key::Enter, shift), &f, 16.0, None), InputReply::None);
+        assert_eq!(i.handle_key(key(Key::Enter, shift), &f, 16.0, None, false), InputReply::None);
         assert_eq!(i.text(), "go");
     }
 
@@ -1491,41 +1538,65 @@ mod tests {
         let f = font();
         let mut i = input("one two", 7);
         assert_eq!(
-            i.handle_key(key(Key::Char('a'), CTRL), &f, 16.0, None),
+            i.handle_key(key(Key::Char('a'), CTRL), &f, 16.0, None, false),
             InputReply::Moved
         );
         assert_eq!(i.cursor(), 0, "ctrl-a is line start, not select all");
         assert_eq!(
-            i.handle_key(key(Key::Char('x'), CTRL), &f, 16.0, None),
+            i.handle_key(key(Key::Char('x'), CTRL), &f, 16.0, None, false),
             InputReply::None,
             "cut without a selection does nothing"
         );
         assert_eq!(
-            i.handle_key(key(Key::Char('a'), SUPER), &f, 16.0, None),
+            i.handle_key(key(Key::Char('a'), SUPER), &f, 16.0, None, false),
             InputReply::Selected
         );
         assert_eq!(
-            i.handle_key(key(Key::Char('c'), SUPER), &f, 16.0, None),
+            i.handle_key(key(Key::Char('c'), SUPER), &f, 16.0, None, false),
             InputReply::Copy("one two".into(), Vec::new())
         );
         assert_eq!(
-            i.handle_key(key(Key::Char('x'), SUPER), &f, 16.0, None),
+            i.handle_key(key(Key::Char('x'), SUPER), &f, 16.0, None, false),
             InputReply::Cut("one two".into(), Vec::new())
         );
         assert_eq!(i.text(), "");
         assert_eq!(
-            i.handle_key(key(Key::Char('z'), SUPER), &f, 16.0, None),
+            i.handle_key(key(Key::Char('z'), SUPER), &f, 16.0, None, false),
             InputReply::Edited
         );
         assert_eq!(i.text(), "one two");
         assert_eq!(
-            i.handle_key(key(Key::Char('v'), CTRL), &f, 16.0, None),
+            i.handle_key(key(Key::Char('v'), SUPER), &f, 16.0, None, false),
             InputReply::RequestPaste
         );
         assert_eq!(
-            i.handle_key(key(Key::Char('!'), Mods::default()), &f, 16.0, None),
+            i.handle_key(key(Key::Char('!'), Mods::default()), &f, 16.0, None, false),
             InputReply::Edited
         );
+    }
+
+    #[test]
+    fn ctrl_edits_text_everywhere_but_macos() {
+        let f = font();
+        let mac = cfg!(target_os = "macos");
+        let press = |i: &mut TextInput, c| i.handle_key(key(Key::Char(c), CTRL), &f, 16.0, None, false);
+        let on_ctrl = |reply| if mac { InputReply::None } else { reply };
+
+        let mut i = input("one two", 7);
+        i.select_all();
+        assert_eq!(press(&mut i, 'c'), on_ctrl(InputReply::Copy("one two".into(), Vec::new())));
+        assert_eq!(press(&mut i, 'x'), on_ctrl(InputReply::Cut("one two".into(), Vec::new())));
+        assert_eq!(i.text(), if mac { "one two" } else { "" });
+        assert_eq!(press(&mut i, 'v'), on_ctrl(InputReply::RequestPaste));
+
+        let mut i = input("one two", 7);
+        assert_eq!(press(&mut i, 'h'), InputReply::Edited);
+        assert_eq!(i.text(), "one tw", "ctrl-h is backspace everywhere");
+
+        let mut i = input("one two", 7);
+        i.insert("!");
+        assert_eq!(press(&mut i, 'z'), on_ctrl(InputReply::Edited));
+        assert_eq!(i.text(), if mac { "one two!" } else { "one two" });
     }
 
     #[test]
@@ -1552,47 +1623,24 @@ mod tests {
             }
         };
 
-        let reply = i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        let send = |i: &mut TextInput, mouse: Mouse| i.handle_mouse(&mouse, (mouse.x as f32, mouse.y as f32), geometry, &fonts);
+        let reply = send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(reply, InputReply::Selected);
         assert_eq!(i.cursor(), 8, "click lands the caret at the point");
 
-        i.handle_mouse(
-            &event(MouseKind::Move, MouseButton::Left, 2),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Move, MouseButton::Left, 2));
         assert_eq!(i.selection(), Some(2..8), "dragging extends");
 
-        i.handle_mouse(
-            &event(MouseKind::Up, MouseButton::Left, 2),
-            geometry,
-            &fonts,
-        );
-        let reply = i.handle_mouse(
-            &event(MouseKind::Move, MouseButton::Left, 5),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Up, MouseButton::Left, 2));
+        let reply = send(&mut i, event(MouseKind::Move, MouseButton::Left, 5));
         assert_eq!(reply, InputReply::None, "no drag after release");
         assert_eq!(i.selection(), Some(2..8));
 
         // A second down at the first click's point within the chain window
         // is a double click: the word under it gets selected.
-        i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(i.selected_text(), Some("world"));
-        i.handle_mouse(
-            &event(MouseKind::Down, MouseButton::Left, 8),
-            geometry,
-            &fonts,
-        );
+        send(&mut i, event(MouseKind::Down, MouseButton::Left, 8));
         assert_eq!(
             i.selected_text(),
             Some("hello world"),

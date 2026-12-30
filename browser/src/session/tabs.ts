@@ -1,21 +1,23 @@
 import { createRef } from "react";
 import type { RefObject } from "react";
 import { initialWebViewState } from "@zenbu-labs/pixel";
-import type { OpenWindowDecision, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
+import type { OpenWindowDecision, Page, PageHandle, WebViewHandle, WebViewState } from "@zenbu-labs/pixel";
 
 import type { TabRow } from "../ui/types";
-import { DOC_SCHEME, displayUrl, isMarkdownDocument } from "../url";
+import { DOC_SCHEME, displayUrl, isLocalhost, isRenderedDocument } from "../url";
 
 export interface Tab {
   readonly id: number;
   readonly url: string;
   readonly ref: RefObject<WebViewHandle | null>;
   readonly transparent: boolean;
+  page: Page | null;
   state: WebViewState;
   customTitle: string | null;
   targetId: string | null;
   agentControlAt: number | null;
   devtools: boolean;
+  readonly openerId: number | null;
 }
 
 export interface TabTarget {
@@ -29,6 +31,7 @@ export interface TabTarget {
 }
 
 export interface TabHost {
+  createPage(tab: Tab): Page | null;
   onActivated(): void;
   onActiveState(state: WebViewState, urlChanged: boolean): void;
   onPageMenu(params: Electron.ContextMenuParams): void;
@@ -42,6 +45,10 @@ export interface TabHost {
 const parsedTtl = Number(process.env.TERMINAL_BROWSER_AGENT_CONTROL_MS);
 const AGENT_CONTROL_TTL_MS = Number.isFinite(parsedTtl) && parsedTtl > 0 ? parsedTtl : 10_000;
 const AGENT_CONTROL_SWEEP_MS = 500;
+
+export function tabHandle(tab: Tab | null | undefined): PageHandle | null {
+  return tab?.ref.current ?? tab?.page ?? null;
+}
 
 export class TabManager {
   private tabs: Tab[] = [];
@@ -74,7 +81,7 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true, after?: Tab): Tab {
+  create(url: string, activate = true, after?: Tab, openerId: number | null = null): Tab {
     const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
@@ -84,13 +91,16 @@ export class TabManager {
       // intentionally don't detect if a new .md tab was loaded because it would force us to destroy the webview and
       // recreate it to apply transparency. The most clever implementation simply rebuilds browser state when this
       // happens, but it's a little complex and this case is much less often than initially spawning on .md for our users
-      transparent: first && isMarkdownDocument(url),
+      transparent: first && isRenderedDocument(url),
       state: initialWebViewState(url),
       customTitle: null,
       targetId: null,
       agentControlAt: null,
       devtools: false,
+      page: null,
+      openerId,
     };
+    tab.page = this.host.createPage(tab);
     const at = after ? this.tabs.indexOf(after) : -1;
     if (at >= 0) this.tabs.splice(at + 1, 0, tab);
     else this.tabs.push(tab);
@@ -138,7 +148,7 @@ export class TabManager {
       if (details.url.startsWith(`${DOC_SCHEME}://`)) return "deny";
       return "popup";
     }
-    this.create(details.url, details.disposition === "foreground-tab");
+    this.create(details.url, details.disposition === "foreground-tab", undefined, tab.id);
     this.host.onTabOpened(tab, details.url);
     return "deny";
   }
@@ -148,7 +158,7 @@ export class TabManager {
   }
 
   private async resolveTargetId(tab: Tab) {
-    const handle = tab.ref.current;
+    const handle = tabHandle(tab);
     if (!handle) return;
     try {
       const info = (await handle.cdp("Target.getTargetInfo")) as {
@@ -162,7 +172,7 @@ export class TabManager {
   }
 
   private async fingerprint(tab: Tab): Promise<number | null> {
-    const handle = tab.ref.current;
+    const handle = tabHandle(tab);
     if (!handle) return null;
     try {
       const result = (await handle.cdp("Runtime.evaluate", {
@@ -179,7 +189,7 @@ export class TabManager {
     const tab = this.get(id);
     if (!tab || (id !== this.activeId && !this.host.tabSwitchAllowed())) return;
     this.activeId = id;
-    tab.ref.current?.focus();
+    tabHandle(tab)?.focus();
     this.host.onActivated();
     this.host.requestRender();
   }
@@ -187,7 +197,8 @@ export class TabManager {
   close(id: number) {
     const at = this.tabs.findIndex((t) => t.id === id);
     if (at < 0) return;
-    this.tabs.splice(at, 1);
+    const [closed] = this.tabs.splice(at, 1);
+    closed.page?.close();
     if (this.activeId === id) {
       const fallback = this.tabs[Math.min(at, this.tabs.length - 1)];
       if (fallback) this.activate(fallback.id);
@@ -270,7 +281,7 @@ export class TabManager {
     return (
       this.tabs.find((tab) => {
         try {
-          return tab.ref.current?.webContents.id === contentsId;
+          return tabHandle(tab)?.webContents.id === contentsId;
         } catch {
           return false;
         }
@@ -287,12 +298,17 @@ export class TabManager {
     return tab.customTitle ?? (tab.state.title || displayUrl(tab.state.url));
   }
 
-  view(renamingId: number | null, fullUrlWhenActive: boolean): TabRow[] {
+  private showsUrl(tab: Tab, url: string): boolean {
+    if (!url) return false;
+    return tab.customTitle === null && isLocalhost(tab.state.url);
+  }
+
+  view(renamingId: number | null, shownUrl: (tab: Tab) => string): TabRow[] {
     return this.tabs.map((tab) => ({
       id: tab.id,
       title:
-        fullUrlWhenActive && tab.id === this.activeId && tab.id !== renamingId
-          ? displayUrl(tab.state.url)
+        tab.id !== renamingId && this.showsUrl(tab, shownUrl(tab))
+          ? displayUrl(shownUrl(tab))
           : this.label(tab),
       renaming: tab.id === renamingId,
       favicon: tab.state.favicon,
@@ -334,6 +350,7 @@ export class TabManager {
 
   stopAll() {
     this.stopAgentSweep();
+    for (const tab of this.tabs) tab.page?.close();
     this.tabs = [];
     this.activeId = 0;
   }

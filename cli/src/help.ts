@@ -20,15 +20,49 @@ Options:
   --size <fraction>     How much of the space the split takes (0.2 to 0.95)
   --ssh <user@host>     Perform all network requests through a remote server, then
                         proxy the result back to the local terminal-browser instance
+  --load-extension <dir>
+                        Load an unpacked extension in this browser only, until
+                        it closes. Can be repeated
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
+  --headless            Run the browser without displaying its content to the terminal.
+                        Automatically closes after 30 minutes of inactivity
+  --viewport <w>x<h>    The page size of a --headless browser, in CSS pixels (default 1440x900)
 
 Examples:
   terminal-browser open localhost:3000
   terminal-browser open ./report.html --split right
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
+  terminal-browser open localhost:3000 --load-extension ./my-extension
+  terminal-browser --headless localhost:3000
+`,
+  },
+  attach: {
+    summary: "Show a headless browser in a terminal pane",
+    usage: "terminal-browser attach [id] [options]",
+    body: `
+Start displaying a headless browser instance in this terminal pane. If closed,
+the browser instance will continue running in the background headlessly
+
+Options:
+  --split <direction>   Show it in a new pane: right, left, down, up
+  --size <fraction>     How much of the space the split takes (0.2 to 0.95)
+
+Examples:
+  terminal-browser attach
+  terminal-browser attach 90107-1 --split right
+`,
+  },
+  close: {
+    summary: "Close a browser instance",
+    usage: "terminal-browser close <id>",
+    body: `
+Close a browser instance
+
+Examples:
+  terminal-browser close 90107-1
 `,
   },
   ls: {
@@ -40,7 +74,29 @@ ids it prints are what --tab takes in terminal-browser action.
 
 Options:
   --all               Every browser, not just this terminal tab
-  --json              Machine readable, including cdp ports and pane ids
+  --json              Machine readable, including pane ids
+`,
+  },
+  cdp: {
+    summary: "Connect your own tools to the browser over the Chrome DevTools Protocol",
+    usage: "terminal-browser cdp [options]",
+    body: `
+Prints a WebSocket address that Puppeteer, Playwright and other DevTools
+Protocol clients can connect to. The address contains a secret and works until
+the browser quits, so treat it like a password.
+
+Options:
+  --json              Print the WebSocket address and the http address, which
+                      serves /json/version and /json/list
+  --port <number>     Open a plain debugging port without a secret, for tools that
+                      only take a port. Any program on this computer, including
+                      browser extensions, can control the browser while it is open.
+                      Closes when this command stops
+
+Examples:
+  terminal-browser cdp
+  terminal-browser cdp --json
+  terminal-browser cdp --port 9222
 `,
   },
   setup: {
@@ -69,11 +125,11 @@ browser open in the current terminal tab, it will open a tab in that browser.
 If there are no browsers, a new browser will be opened with the specified tab
 as the initial (if ran from a shell without a TTY, it will open in a split to
 the right). If there are multiple browsers, new-tab will error and a
---browser <key> is a required argument (<key> can be found by running
+--browser <id> is a required argument (<id> can be found by running
 terminal-browser ls)
 
 Options:
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
 
 Examples:
   terminal-browser new-tab github.com
@@ -93,7 +149,7 @@ Options:
   --history           Only clear recently visited sites
   --cookies           Only clear cookies and site data
   --cache             Only clear cached images and files
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
 
 Examples:
   terminal-browser clear-browsing-data
@@ -137,6 +193,42 @@ Examples:
   terminal-browser config path
 `,
   },
+  extensions: {
+    summary: "Install and manage Chrome extensions",
+    usage: "terminal-browser extensions <command> [args]",
+    body: `
+Works whether or not a browser is open. Changes show up in open browsers right
+away. install, import and remove ask first when run in a terminal; otherwise
+they need --yes.
+
+Commands:
+  list [--json]              Installed extensions and their errors
+  install <id|url|file.crx>  Install from the Chrome Web Store or a .crx file
+  import                     Add another Chromium browser's extensions
+  load <dir>                 Load an unpacked extension (reloads on change)
+  remove <id>                Remove an extension
+  enable <id>                Turn an extension on
+  disable <id>               Turn an extension off
+  update [<id>]              Update Chrome Web Store extensions now
+  reload [<id>]              Reload unpacked extensions
+  pin <id>, unpin <id>       Show or hide the toolbar icon
+
+Options:
+  -y, --yes                  Do not ask first
+
+Import options:
+  --from <browser>           Browser to import from
+  --profile <name>           Profile to import from
+  --all                      Every browser and profile
+
+Examples:
+  terminal-browser extensions install https://chromewebstore.google.com/detail/json-formatter/bcjindcccaagfpapjjmafapmmgkkhgoa
+  terminal-browser extensions import --from chrome
+  terminal-browser extensions load ./my-extension
+  terminal-browser extensions list --json
+  terminal-browser extensions remove <id> --yes
+`,
+  },
   action: {
     summary: "Use the open browser through the agent-browser CLI",
     usage: "terminal-browser action [selectors] -- <command>",
@@ -146,7 +238,7 @@ Everything after -- is an agent-browser command. With no selectors it targets
 the browser in this terminal tab and that browser's active tab.
 
 Selectors:
-  --browser <key>     A browser key from terminal-browser ls
+  --browser <id>      A browser id from terminal-browser ls
   --tab <id>          A tab id from terminal-browser ls
   --target <id>       A CDP target id
   --follow            Bring the tab to the front before running the command
