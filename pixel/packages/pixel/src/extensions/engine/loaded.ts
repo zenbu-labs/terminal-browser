@@ -118,6 +118,13 @@ export class LoadedExtension {
     return cannotAccess(url, hasTabs);
   }
 
+  captureError(url: string): string | null {
+    const parsed = canonicalUrl(url);
+    const page = parsed?.scheme === "blob" || parsed?.scheme === "filesystem" ? canonicalUrl(parsed.origin ?? "") : parsed;
+    if (page && this.isOwnUrl(page)) return null;
+    return this.pageAccessError(page?.href ?? url);
+  }
+
   couldRunOn(url: string): boolean {
     if (restrictedUrlError(url, this.id, false)) return false;
     return canonicalUrl(url)?.scheme !== "file" || this.allowsFileAccess;
