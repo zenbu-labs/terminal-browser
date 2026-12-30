@@ -116,11 +116,11 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     server.close();
     fs.rmSync(DAEMON_SOCKET, { force: true });
     await stopAllAgentBrowsers();
+    await Promise.all([...panes].map((pane) => pane.handOver()));
     const leaving = [...sessions.values()].map((open) => open.handOver());
     for (const { key, argv } of leaving) reloadArgs.set(key, argv);
     writeHandovers(leaving);
     handOverTunnels(leaving.flatMap((handover) => handover.headless?.tunnel ?? []));
-    await Promise.all([...panes].map((pane) => pane.handOver()));
     stopEverything(0);
   };
 
