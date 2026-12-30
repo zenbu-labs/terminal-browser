@@ -83,7 +83,9 @@ import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
 import { browserIcon, findSources, importProfile } from "../import";
-import { extensionImporter } from "../extensions";
+import { browserScope, extensionImporter } from "../extensions";
+import type { ExtensionScope } from "../extensions";
+import type { PaneExtensions } from "../extensions/pane";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
 import { BrowserImport } from "./browser-import";
@@ -153,6 +155,7 @@ export interface SessionContext extends ViewContext {
   argv: string[];
   cdpPort: number | null;
   headless: HeadlessOptions | null;
+  paneExtensions: PaneExtensions | null;
 }
 
 export interface HeadlessOptions {
@@ -382,7 +385,7 @@ class Session {
     browserIcon: (source) => browserIcon(source.browser),
     extensions: () => {
       const { extensions } = this;
-      if (!extensions) return null;
+      if (!extensions?.managed) return null;
       const importer = extensionImporter();
       return {
         find: () => importer.find(),
@@ -462,7 +465,9 @@ class Session {
     const sshTarget = flagValue(this.argv, "--ssh");
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
-    this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    this.partition = sshTarget
+      ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}`
+      : (ctx.paneExtensions?.scope.partition ?? null);
     if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
@@ -533,7 +538,8 @@ class Session {
     await this.loadDevtoolsSettings();
     this.settings.watch();
     if (!this.ctx.headless) this.openRoot();
-    if (!this.partition) this.extensions = this.sessionExtensions();
+    const scope = this.ctx.paneExtensions?.scope ?? (this.partition ? null : browserScope());
+    if (scope) this.extensions = this.sessionExtensions(scope);
     const restoreId = flagValue(this.argv, "--restore");
     const saved = restoreId ? loadSession(restoreId) : null;
     if (saved) this.restoreTabs(saved);
@@ -830,7 +836,11 @@ class Session {
 
   private resumeArgs(): string[] {
     const kept = this.argv.filter(
-      (arg) => arg === "--transparent" || arg === "--allow-clipboard-read" || arg.startsWith("--ssh="),
+      (arg) =>
+        arg === "--transparent" ||
+        arg === "--allow-clipboard-read" ||
+        arg.startsWith("--ssh=") ||
+        arg.startsWith("--load-extension="),
     );
     return [...kept, `--restore=${this.resumeId}`];
   }
@@ -861,8 +871,8 @@ class Session {
     }
   }
 
-  private sessionExtensions(): SessionExtensions {
-    return new SessionExtensions(this.ctx.key, {
+  private sessionExtensions(scope: ExtensionScope): SessionExtensions {
+    return new SessionExtensions(this.ctx.key, scope, {
       tabs: this.tabs,
       attached: () => this.attached,
       openTab: (url, { active, openerId }) => this.tabs.create(this.newTabAddress(url), active, undefined, openerId),
@@ -2255,6 +2265,7 @@ class Session {
   }
 
   private toolbarMenuItems(): PageMenuItem[] {
+    const extensionItems = this.extensions?.toolbarMenuItems() ?? [];
     return [
       ...this.toolMenuItems(),
       {
@@ -2266,14 +2277,14 @@ class Session {
       ...(IMPORT_SUPPORTED
         ? [{ id: "import", label: commandLabel("data.import"), enabled: true, shortcut: this.keymap.label("data.import") }]
         : []),
-      ...(this.extensions
+      ...(extensionItems.length > 0
         ? [
             {
               id: "extensions",
               label: EXTENSIONS_LABEL,
               enabled: true,
               shortcut: "",
-              children: this.extensions.toolbarMenuItems(),
+              children: extensionItems,
             },
           ]
         : []),
@@ -2700,7 +2711,7 @@ class Session {
           },
         ]
         : []),
-      ...(this.extensions
+      ...(this.extensions?.managed
         ? [{ id: "extensions", label: EXTENSIONS_LABEL, shortcut: "", run: () => this.extensions?.openManager() }]
         : []),
       command("settings.open"),

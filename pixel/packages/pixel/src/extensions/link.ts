@@ -77,6 +77,7 @@ export interface BeginInstall {
 }
 
 export interface EngineOptions {
+  partition: string | null;
   storeName: string | null;
   nativeMessaging: { directories: string[] | null } | null;
   systemNotifications: boolean;

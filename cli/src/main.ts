@@ -720,6 +720,7 @@ async function openHeadless(args: string[]): Promise<void> {
     if (args.includes(flag)) fail(`${flag} cannot be used with --headless`);
   }
   takeSshFlags(args);
+  takeExtensionFlags(args);
   rejectUnknownFlags(args);
   onlyOneUrl(args);
   const argv = withLocalFiles(args);
@@ -798,6 +799,7 @@ const BROWSER_FLAGS = [
   "--allow-clipboard-read",
   "--transparent",
   "--ssh=",
+  "--load-extension=",
   "--split-dir=",
   "--parent-tty=",
   "--restore=",
@@ -849,6 +851,21 @@ function takeSshFlags(args: string[]): void {
   }
 }
 
+function takeExtensionFlags(args: string[]): void {
+  const directories: string[] = [];
+  for (let dir = takeFlag(args, "--load-extension"); dir !== undefined; dir = takeFlag(args, "--load-extension")) directories.push(dir);
+  for (let at = args.length - 1; at >= 0; at--) {
+    if (args[at].startsWith("--load-extension=")) directories.unshift(args.splice(at, 1)[0].slice("--load-extension=".length));
+  }
+  if (directories.length === 0) return;
+  if (flagEq(args, "--ssh") !== undefined) fail("--load-extension cannot be used with --ssh");
+  for (const directory of directories) {
+    const dir = path.resolve(directory);
+    if (!fs.existsSync(path.join(dir, "manifest.json"))) fail(`no manifest.json in ${dir}`);
+    args.push(`--load-extension=${dir}`);
+  }
+}
+
 function requirePaneAccess(): void {
   const refusal = sandboxRefusal();
   if (refusal) fail(refusal);
@@ -885,6 +902,7 @@ async function openCommand(args: string[]) {
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
   if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {
+    takeExtensionFlags(args);
     rejectUnknownFlags(args);
     return openHere(withLocalFiles(args));
   }
@@ -892,6 +910,7 @@ async function openCommand(args: string[]) {
   const size = takeSizeFlag(args);
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   takeSshFlags(args);
+  takeExtensionFlags(args);
   rejectUnknownFlags(args);
   onlyOneUrl(args);
   await requireGraphicsToOpen(await currentTerminal());

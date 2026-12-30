@@ -1,3 +1,4 @@
+import { BrowserWindow } from "electron";
 import type { Cookie, Session } from "electron";
 
 import { bareHost } from "./cookie";
@@ -125,4 +126,33 @@ async function apply(session: Session, writes: CookieWrite[]): Promise<ApplyResu
     sites: importedBySite.size - failedSites.size,
     restoredSites: failedSites.size,
   };
+}
+
+export async function copyCookies(from: Session, to: Session): Promise<void> {
+  const partitioned = await partitionedCookies(from);
+  const cookies = (await from.cookies.get({})).filter((cookie) => {
+    if (!cookie.secure) return true;
+    const left = partitioned.get(identity(cookie)) ?? 0;
+    if (left > 0) partitioned.set(identity(cookie), left - 1);
+    return left === 0;
+  });
+  await setAll(to, cookies.map(restoreWrite));
+}
+
+async function partitionedCookies(session: Session): Promise<Map<string, number>> {
+  const window = new BrowserWindow({ show: false, webPreferences: { session } });
+  try {
+    await window.loadURL("about:blank");
+    window.webContents.debugger.attach();
+    const { cookies } = (await window.webContents.debugger.sendCommand("Storage.getCookies")) as {
+      cookies: (Cookie & { partitionKey?: unknown })[];
+    };
+    const found = new Map<string, number>();
+    for (const cookie of cookies) {
+      if (cookie.partitionKey) found.set(identity(cookie), (found.get(identity(cookie)) ?? 0) + 1);
+    }
+    return found;
+  } finally {
+    window.destroy();
+  }
 }

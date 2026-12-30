@@ -5,9 +5,6 @@ const { test } = require("node:test");
 const load = Module._load;
 Module._load = function (request, ...rest) {
   if (request === "electron") return {};
-  if (request === "../extensions") {
-    return { browserExtensions: () => ({ onChange: () => () => {}, actions: () => [] }), addWindow() {}, removeWindow() {}, windowFocused() {} };
-  }
   return load.call(this, request, ...rest);
 };
 
@@ -16,7 +13,14 @@ const { SessionExtensions } = require("../dist/session/extensions.js");
 function pane() {
   const tabs = { active: null, all: () => [] };
   const hooks = new Proxy({ attached: () => true, tabs, windowToken: null }, { get: (target, key) => (key in target ? target[key] : () => {}) });
-  return new SessionExtensions("main", hooks);
+  const scope = {
+    extensions: { onChange: () => () => {}, actions: () => [] },
+    partition: null,
+    addWindow() {},
+    removeWindow() {},
+    windowFocused() {},
+  };
+  return new SessionExtensions("main", scope, hooks);
 }
 
 function ask(extensions, { shown = true } = {}) {
