@@ -139,11 +139,9 @@ test("a wide diagram opens at full size and closes again", async ({ launch }) =>
     await term.waitForStable(300);
     const small = await colorWidth(term, KEYWORD);
     await term.click(first);
-    // fixme: placeholder copy
     await until(async () => (await colorWidth(term, KEYWORD)) > small * 3, "the first step at full size");
     expect(await findColor(term, ACCENT)).toBe(null);
     await term.press("Escape");
-    // fixme: placeholder copy
     await until(async () => (await colorWidth(term, KEYWORD)) === small && (await findColor(term, ACCENT)), "the whole diagram in the page");
   } finally {
     await box.cleanup();

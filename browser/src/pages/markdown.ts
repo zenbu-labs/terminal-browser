@@ -16,7 +16,6 @@ const ALERT_TITLES: Record<string, string> = {
   caution: "Caution",
 };
 
-// fixme: placeholder copy
 const DIAGRAM_COPY = { expand: "Show diagram at full size", close: "Close", expanded: "Diagram at full size" };
 
 const SVG_TAGS = [
