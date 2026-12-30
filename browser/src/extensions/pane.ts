@@ -41,7 +41,9 @@ export async function openPaneExtensions(directories: string[]): Promise<PaneExt
   servePagesIn(session);
   const scope = new ExtensionScope(partition, { state: memoryState(), autoUpdate: false });
   const { extensions } = scope;
-  const dispose = async () => {
+  let disposed: Promise<void> | null = null;
+  const dispose = () => (disposed ??= remove());
+  const remove = async () => {
     for (const { id } of extensions.list()) await extensions.setEnabled(id, false).catch(() => {});
     await session.clearStorageData().catch(() => {});
     await session.clearCache().catch(() => {});

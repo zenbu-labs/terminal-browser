@@ -85,7 +85,7 @@ export function servePagesIn(session: Session) {
   };
   session.protocol.handle(SCHEME, async (request) => {
     if (startedByWebContent(request)) return new Response("", { status: 403 });
-    return routeInternalPage(new URL(request.url), context());
+    return routeInternalPage(new URL(request.url), context(), session === electronSession.defaultSession);
   });
   session.protocol.handle(DOC_SCHEME, async (request) => {
     const url = new URL(request.url);

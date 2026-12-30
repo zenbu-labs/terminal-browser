@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test, expect } from "testingterm";
-import { MAC, page, sandbox, until } from "./harness.mjs";
+import { MAC, alive, page, sandbox, until } from "./harness.mjs";
 import { colorBox } from "./color-box.mjs";
 import { openHeadless } from "./headless.mjs";
 
@@ -33,6 +33,11 @@ async function site() {
 function partitions(dir) {
   const found = fs.readdirSync(dir, { recursive: true }).map(String);
   return found.filter((name) => /Partitions\/pane-[^/]+$/.test(name));
+}
+
+function copiedCookies(dir) {
+  const found = fs.readdirSync(dir, { recursive: true }).map(String);
+  return found.filter((name) => /Partitions\/pane-[^/]+\/(Network\/)?Cookies$/.test(name));
 }
 
 test("--load-extension only changes the browser it was passed to", async ({ launch }) => {
@@ -68,6 +73,34 @@ test("--load-extension only changes the browser it was passed to", async ({ laun
     const later = box.open(launch, [web.url("/later")]);
     await shows(later, PAGE_COLOR);
     await neverStamped(later);
+  } finally {
+    web.close();
+    await box.cleanup();
+  }
+});
+
+test("--load-extension leaves out embedded sites' own cookies, and shutdown deletes the copies", async ({ launch }) => {
+  const box = sandbox();
+  const web = await site();
+  try {
+    const normal = await openHeadless(launch, box, [web.url("/login")]);
+    await normal.evaluate(`cookieStore.set({ name: "embedded", value: "1", partitioned: true, sameSite: "none", path: "/" }).then(() => 1)`);
+    await normal.evaluate(`cookieStore.set({ name: "plain", value: "1", path: "/" }).then(() => 1)`);
+    expect(await normal.evaluate("document.cookie")).toContain("embedded=1");
+    const custom = box.open(launch, [web.url("/custom"), "--load-extension", STAMP]);
+    await shows(custom, STAMPED);
+    const { cookie } = web.visits.find((visit) => visit.url === "/custom");
+    expect(cookie.split("; ").sort().join()).toBe("plain=1,user=rob");
+
+    await custom.press("ctrl+l");
+    await custom.type("chrome://extensions");
+    await custom.press("Enter");
+    await expect(custom).toHaveTitle(/not found/i);
+    const [{ pid }] = await box.browsers();
+    expect(copiedCookies(box.dir).length).toBe(1);
+    await box.cli(["shutdown"]);
+    await until(() => !alive(pid), "the daemon to exit");
+    expect(copiedCookies(box.dir).length).toBe(0);
   } finally {
     web.close();
     await box.cleanup();
