@@ -9,11 +9,6 @@ concurrency:
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
-# TEMPORARY: use the preview engine built from this branch's patches (0015/0016) until it is
-# promoted to production. Remove this and the patches hash in the cache keys once promoted.
-env:
-  PIXEL_ELECTRON_MIRROR: https://github.com/zenbu-labs/terminal-browser/releases/download/electron-v45.8.2-preview.security-hardening
-
 jobs:
   e2e:
     strategy:
@@ -44,7 +39,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: pixel/packages/pixel/electron
-          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}-${{ hashFiles('pixel/electron/patches/**') }}
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
 
       - id: addon
         uses: actions/cache@v4
@@ -136,12 +131,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: pixel/packages/pixel/electron
-          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}-${{ hashFiles('pixel/electron/patches/**') }}
+          key: pixel-electron-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
 
       - uses: actions/cache@v4
         with:
           path: ~/.cache/pixel
-          key: pixel-electron-zip-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}-${{ hashFiles('pixel/electron/patches/**') }}
+          key: pixel-electron-zip-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.electron }}
 
       - id: addon
         uses: actions/cache@v4
