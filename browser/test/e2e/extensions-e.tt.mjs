@@ -9,6 +9,8 @@ import { CLI, MAC, sandbox, until } from "./harness.mjs";
 import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
+const COUNTER = path.resolve(import.meta.dirname, "extensions/counter");
+const STORE_SWITCHER = path.resolve(import.meta.dirname, "extensions/store-switcher");
 const KIT = path.resolve(import.meta.dirname, "extensions/kit");
 const CLOSER = path.resolve(import.meta.dirname, "extensions/closer/closer.html");
 const ECHO_HOST = path.resolve(import.meta.dirname, "extensions/echo-host/host.mjs");
@@ -408,6 +410,20 @@ test("an extension can't learn about pages it has no access to from its action o
   } finally {
     await browser.close();
     server.close();
+  }
+});
+
+test("an extension can't turn off another one through the Chrome Web Store page", async ({ launch }) => {
+  const browser = new Browser(launch);
+  try {
+    await browser.ready();
+    await browser.cli(["load", COUNTER]);
+    await browser.cli(["load", STORE_SWITCHER]);
+    await expect(browser.term).toHaveTitle(/^outcome: .*(cannot be scripted|requires a user gesture)/, { timeout: 45000 });
+    const listed = JSON.parse(await browser.cli(["list", "--json"]));
+    expect(listed.map((extension) => extension.enabled)).toEqual([true, true]);
+  } finally {
+    await browser.close();
   }
 });
 
