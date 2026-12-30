@@ -31,13 +31,18 @@ fn frame_ms(frame: u64) -> u64 {
 }
 
 fn draw_on(dir: &Scratch, clip: &Path, frames: &[u64], region: Value) -> PathBuf {
+    let length = pixel_video::info(clip).unwrap().duration_ms.round() as u64;
+    draw_for(dir, clip, frames, region, length)
+}
+
+fn draw_for(dir: &Scratch, clip: &Path, frames: &[u64], region: Value, duration_ms: u64) -> PathBuf {
     let out = dir.path("edited.mp4");
     let markup: Vec<Value> = frames
         .iter()
         .map(|&frame| json!({ "atMs": frame_ms(frame), "untilMs": frame_ms(frame + 1), "objects": [pen("#ff0000", 24.0, (40.0, 40.0), (120.0, 40.0))] }))
         .collect();
     let job = json!({
-        "sourceFile": clip, "fontFile": font_file(), "videoOut": out, "cropsDir": dir.path("crops"), "durationMs": 4000,
+        "sourceFile": clip, "fontFile": font_file(), "videoOut": out, "cropsDir": dir.path("crops"), "durationMs": duration_ms,
         "markup": markup, "crops": [], "region": region, "stage": "video",
     });
     run(&job.to_string(), &|_| {}).unwrap();
@@ -211,10 +216,36 @@ fn hevc_videos_are_spliced() {
     ] {
         let dir = Scratch::new(&format!("splice-{name}"));
         let Some(clip) = moving_clip(&dir, &Clip { name, size, filter, video, ..PLAIN }) else { return };
+        fs::write(dir.path("edited.frames.mov"), "kept").unwrap();
         for source in [Some(clip.clone()), turned(&dir, &clip, "90")].into_iter().flatten() {
             let out = draw_on(&dir, &source, &[45], Value::Null);
             only_redraws(&source, &out, &[45], if name == "hevc-open-groups.mp4" { 27..60 } else { 30..60 });
-            assert!(!dir.path("edited.frames.mov").exists());
+            assert_eq!(fs::read(dir.path("edited.frames.mov")).unwrap(), b"kept", "{name}: other files are left alone");
+            assert!(!fs::read_dir(&dir.0).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".encoding")));
         }
     }
+}
+
+#[test]
+fn a_length_that_differs_from_the_video_is_encoded_whole() {
+    let dir = Scratch::new("splice-length");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    for (length, expected) in [(2000, 2000.0), (6000, 6000.0)] {
+        let out = draw_for(&dir, &clip, &[45], Value::Null, length);
+        let lasts = pixel_video::info(&out).unwrap().duration_ms;
+        assert!((lasts - expected).abs() < 40.0, "asked for {length} ms, got {lasts}");
+    }
+}
+
+#[test]
+fn a_saved_video_gets_the_permissions_of_a_new_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Scratch::new("splice-permissions");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    fs::set_permissions(&clip, fs::Permissions::from_mode(0o444)).unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let out = draw_on(&dir, &clip, &[45], Value::Null);
+    assert!(starts_with_source(&clip, &out));
+    fs::write(dir.path("new"), "").unwrap();
+    assert_eq!(mode(&out), mode(&dir.path("new")));
 }

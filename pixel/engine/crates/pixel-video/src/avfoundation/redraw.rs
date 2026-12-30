@@ -204,7 +204,6 @@ impl Writing {
             settings.push((unsafe { AVVideoColorPropertiesKey }.ok_or(missing)?, colors));
         }
         let settings = dictionary(&settings);
-        let _ = std::fs::remove_file(job.out);
         let writer = unsafe { AVAssetWriter::assetWriterWithURL_fileType_error(&file_url(job.out), AVFileTypeQuickTimeMovie.ok_or(missing)?) }
             .map_err(|error| error.localizedDescription().to_string())?;
         let input = unsafe { AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(AVMediaTypeVideo.ok_or(missing)?, Some(&settings)) };

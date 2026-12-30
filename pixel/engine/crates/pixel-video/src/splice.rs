@@ -1,14 +1,16 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::ops::Range;
-use std::os::unix::fs::{FileExt, PermissionsExt};
-use std::path::Path;
+use std::os::unix::fs::{DirBuilderExt, FileExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::blend::Overlay;
 use crate::boxes::{self, boxes, child, read_u32, read_u64};
 use crate::sps::{self, Color};
 
 const NAL_IDR: u8 = 5;
+const SAME_LENGTH_MS: f64 = 5.0;
 const HEVC_IRAP: Range<u8> = 16..24;
 const HEVC_CRA: u8 = 21;
 const HEVC_BLA_WITHOUT_LEADING: u8 = 18;
@@ -39,6 +41,28 @@ struct Entry {
     leading: usize,
 }
 
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    pub fn beside(out: &Path) -> std::io::Result<Self> {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let name = format!(".encoding-{}-{}", std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
+        let dir = out.with_file_name(name);
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        Ok(Self(dir))
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 pub struct Track {
     file: File,
     moov: Vec<u8>,
@@ -48,6 +72,7 @@ pub struct Track {
     chunk_starts: Vec<usize>,
     hidden_before: usize,
     frames: usize,
+    lengths_ms: (f64, f64),
     pub codec: Codec,
     pub width: u32,
     pub height: u32,
@@ -82,12 +107,11 @@ pub struct Replacement {
 }
 
 pub fn redraw(job: &Redraw<'_>, overlay: &mut dyn FnMut(usize) -> Option<Overlay>) -> Result<(Vec<NewSample>, Vec<u8>), String> {
-    let encoded = crate::platform::redraw(job, overlay).and_then(|()| {
-        // fixme: placeholder copy
-        read_encoded(job.out).filter(|(samples, _)| samples.len() == job.times_ms.len()).ok_or_else(|| "the encoded frames could not be read".to_string())
-    });
-    let _ = fs::remove_file(job.out);
-    encoded
+    crate::platform::redraw(job, overlay)?;
+    // fixme: placeholder copy
+    let encoded = read_encoded(job.out).filter(|(samples, _)| samples.len() == job.times_ms.len()).ok_or("the encoded frames could not be read")?;
+    fs::remove_file(job.out).map_err(|error| format!("{}: {error}", job.out.display()))?;
+    Ok(encoded)
 }
 
 fn read_encoded(path: &Path) -> Option<(Vec<NewSample>, Vec<u8>)> {
@@ -154,7 +178,17 @@ impl Track {
             return None;
         }
         let frames = times_ms.len();
-        Some(Self { file, samples, shown_order, chunk_starts, hidden_before, frames, codec, width, height, rotation, color, moov, moov_at })
+        let mvhd = child(body, b"mvhd")?;
+        let movie_timescale = f64::from(boxes::timescale(mvhd)?);
+        let track_ms = length_at(child(trak, b"tkhd")?, 20, 28)? as f64 * 1000.0 / movie_timescale;
+        let movie_ms = length_at(mvhd, 16, 24)? as f64 * 1000.0 / movie_timescale;
+        let lengths_ms = (*times_ms.last()?, movie_ms.max(track_ms));
+        Some(Self { file, samples, shown_order, chunk_starts, hidden_before, frames, lengths_ms, codec, width, height, rotation, color, moov, moov_at })
+    }
+
+    pub fn lasts(&self, ms: u64) -> bool {
+        let (last_frame, end) = self.lengths_ms;
+        (last_frame..=end + SAME_LENGTH_MS).contains(&(ms as f64))
     }
 
     pub fn shown_size(&self) -> (u32, u32) {
@@ -240,14 +274,13 @@ impl Track {
         Ok(Some(bytes))
     }
 
-    pub fn write(mut self, source: &Path, out: &Path, replacements: Vec<Replacement>) -> Result<(), String> {
+    pub fn write(mut self, source: &Path, out: &Path, scratch: &Scratch, replacements: Vec<Replacement>) -> Result<(), String> {
         let failed = |error: std::io::Error| format!("{}: {error}", out.display());
-        if out.exists() {
-            fs::remove_file(out).map_err(failed)?;
-        }
-        fs::copy(source, out).map_err(failed)?;
-        fs::set_permissions(out, fs::Permissions::from_mode(0o644)).map_err(failed)?;
-        let mut file = OpenOptions::new().write(true).open(out).map_err(failed)?;
+        let permissions = File::create_new(scratch.path("permissions")).and_then(|file| file.metadata()).map_err(failed)?.permissions();
+        let copy = scratch.path("video.mp4");
+        fs::copy(source, &copy).map_err(failed)?;
+        fs::set_permissions(&copy, permissions).map_err(failed)?;
+        let mut file = OpenOptions::new().write(true).open(&copy).map_err(failed)?;
         let mdat_at = file.seek(SeekFrom::End(0)).map_err(failed)?;
         let mut data: Vec<Vec<u8>> = Vec::new();
         let mut offset = mdat_at + 16;
@@ -289,7 +322,8 @@ impl Track {
         writer.write_all(&moov).map_err(failed)?;
         writer.flush().map_err(failed)?;
         drop(writer);
-        file.write_all_at(b"free", self.moov_at + 4).map_err(failed)
+        file.write_all_at(b"free", self.moov_at + 4).map_err(failed)?;
+        fs::rename(&copy, out).map_err(failed)
     }
 
     fn chunks(&self) -> Vec<Range<usize>> {
@@ -506,6 +540,10 @@ fn with_config(entry: &[u8], config: &[u8]) -> Option<Vec<u8>> {
         body.extend(boxed(&kind, if matches!(&kind, b"avcC" | b"hvcC") { config } else { extension }));
     }
     Some(boxed(entry.get(4..8)?.try_into().ok()?, &body))
+}
+
+fn length_at(header: &[u8], at: usize, wide_at: usize) -> Option<u64> {
+    if header.first()? == &1 { read_u64(header, wide_at) } else { read_u32(header, at).map(u64::from) }
 }
 
 fn timeline_start(moov: &[u8], trak: &[u8]) -> Option<(f64, i64)> {

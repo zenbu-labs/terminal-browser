@@ -7,7 +7,7 @@ use openh264::encoder::{
 };
 use pixel_raster::Canvas;
 use pixel_video::blend::Overlay;
-use pixel_video::splice::{Codec, Group, NewSample, Redraw, Replacement, Track, avc_config, redraw};
+use pixel_video::splice::{Codec, Group, NewSample, Redraw, Replacement, Scratch, Track, avc_config, redraw};
 use pixel_video::{Color, Matrix, turned_back};
 
 use super::{Conversion, FrameSource, Frames, Job, Yuv420, avcc_sample, composite, nal_type, nal_units};
@@ -21,6 +21,9 @@ pub(super) fn splice_video(job: &Job, source: &mut FrameSource, font: &pixel_cor
     let (Frames::Video(video), true) = (&source.frames, only_markup) else { return Ok(false) };
     let (path, times_ms) = (video.path.clone(), video.times_ms.clone());
     let Some(track) = Track::open(&path, &times_ms) else { return Ok(false) };
+    if !track.lasts(job.duration_ms) {
+        return Ok(false);
+    }
     let drawn: Vec<Vec<usize>> = (0..source.times.len()).map(|frame| markup_on(job, &source.times, frame)).collect();
     let changed: Vec<usize> = (0..drawn.len()).filter(|&frame| !drawn[frame].is_empty()).collect();
     if changed.is_empty() {
@@ -33,12 +36,14 @@ pub(super) fn splice_video(job: &Job, source: &mut FrameSource, font: &pixel_cor
         done += 1;
         progress((f64::from(done) / total as f64 * 97.0).floor());
     };
+    let video_out = Path::new(&job.video_out);
+    let scratch = Scratch::beside(video_out).map_err(|e| format!("{}: {e}", job.video_out))?;
     let replacements = match track.codec {
         Codec::H264 => encode_h264(job, source, font, &track, groups, &drawn, &mut step)?,
         Codec::Hevc { ten_bit } => {
             let mut encoded = Vec::with_capacity(groups.len());
             for group in groups {
-                let out = Path::new(&job.video_out).with_extension("frames.mov");
+                let out = scratch.path("frames.mov");
                 let redrawn = Redraw { source: &path, out: &out, from_ms: times_ms[group.read_from], times_ms: &times_ms[group.frames.clone()], ten_bit, size: (track.width, track.height) };
                 let first = group.frames.start;
                 let result = redraw(&redrawn, &mut |at| {
@@ -54,7 +59,7 @@ pub(super) fn splice_video(job: &Job, source: &mut FrameSource, font: &pixel_cor
         }
     };
     let Some(replacements) = replacements else { return Ok(false) };
-    track.write(&path, Path::new(&job.video_out), replacements)?;
+    track.write(&path, video_out, &scratch, replacements)?;
     Ok(true)
 }
 
