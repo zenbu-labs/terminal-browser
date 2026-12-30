@@ -29,7 +29,7 @@ import { actionCommand } from "./action";
 import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
-import { devAppExecutable } from "./dev-app";
+import { devElectron } from "./dev-app";
 import { checkBrowser, ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
@@ -95,8 +95,7 @@ function electronBinary(): string {
   if (DIST_ROOT) return path.join(DIST_ROOT, "electron", ...ELECTRON_DIST_BIN);
   const library = require.resolve("@zenbu-labs/pixel/package.json", { paths: [browserDirectory()] });
   const electronDist = path.join(path.dirname(library), "electron", "dist");
-  if (process.platform === "darwin") return devAppExecutable(path.join(electronDist, "Electron.app"));
-  return path.join(electronDist, "pixel");
+  return devElectron(electronDist);
 }
 
 // Without a display Chromium finds no mouse and no GPU, so pages would get their touch layout and
