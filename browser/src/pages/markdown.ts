@@ -16,6 +16,8 @@ const ALERT_TITLES: Record<string, string> = {
   caution: "Caution",
 };
 
+const DIAGRAM_COPY = { expand: "Show diagram at full size", close: "Close", expanded: "Diagram at full size" };
+
 const SVG_TAGS = [
   "svg", "g", "defs", "symbol", "use", "title", "desc",
   "path", "rect", "circle", "ellipse", "line", "polyline", "polygon",
@@ -91,26 +93,45 @@ async function buildPipeline() {
     const walk = (parent: Root | Element) =>
       parent.children.forEach((node, index) => {
         if (node.type !== "element") return;
-        const replacement = mermaid(node, () => `diagram-${++diagrams}-`) ?? media(node) ?? alert(node);
+        const replacement = mermaid(node, () => ++diagrams) ?? media(node) ?? alert(node);
         if (replacement) parent.children[index] = replacement;
         walk(node);
       });
     walk(tree);
   };
 
-  function mermaid(node: Element, idPrefix: () => string): ElementContent | null {
+  function mermaid(node: Element, nextNumber: () => number): ElementContent | null {
     const block = codeBlock(node);
     if (block?.language !== "mermaid") return null;
     const { source } = block;
     try {
-      const { svg } = pele.render(source, {
-        idPrefix: idPrefix(),
-        fontFamily: BODY_FONT,
-        fontFamilyMono: MONO_FONT,
-        links: false,
-        images: false,
+      const number = nextNumber();
+      const dialog = `expanded-diagram-${number}`;
+      const draw = (idPrefix: string): ElementContent => ({
+        type: "raw",
+        value: pele.render(source, {
+          idPrefix,
+          fontFamily: BODY_FONT,
+          fontFamilyMono: MONO_FONT,
+          links: false,
+          images: false,
+        }).svg,
       });
-      return element("div", { className: ["diagram"] }, [{ type: "raw", value: svg }]);
+      return element("div", { className: ["diagram"] }, [
+        element(
+          "button",
+          { className: ["diagram-expand"], type: "button", command: "show-modal", commandfor: dialog, ariaLabel: DIAGRAM_COPY.expand },
+          [draw(`diagram-${number}-`)],
+        ),
+        element("dialog", { className: ["diagram-expanded"], id: dialog, ariaLabel: DIAGRAM_COPY.expanded }, [
+          element("div", { className: ["diagram-scroll"], tabIndex: 0, autoFocus: true }, [draw(`${dialog}-`)]),
+          element(
+            "button",
+            { className: ["diagram-close"], type: "button", command: "close", commandfor: dialog, ariaLabel: DIAGRAM_COPY.close },
+            [text("\u00d7")],
+          ),
+        ]),
+      ]);
     } catch (error) {
       return element("div", { className: ["diagram-error"] }, [
         element("p", {}, [text(`Could not render diagram: ${error instanceof Error ? error.message : String(error)}`)]),
@@ -204,7 +225,7 @@ function text(value: string): ElementContent {
 
 export async function renderMarkdown(source: string, title: string, theme: Theme | null): Promise<string> {
   const body = await (await pipeline)(source);
-  const { bg, fg, muted, accent, hairline, field, red, green, yellow, magenta, cyan } = pageColors(theme);
+  const { bg, fg, muted, accent, hairline, field, surface, red, green, yellow, magenta, cyan } = pageColors(theme);
   return `<!doctype html>
 <html><head><meta charset="utf-8"><title>${escape(title)}</title>
 <style>
@@ -244,7 +265,25 @@ export async function renderMarkdown(source: string, title: string, theme: Theme
   .alert-title { color: var(--alert); font-weight: 600; margin-bottom: 0.25em; }
   .alert-note { --alert: ${accent}; } .alert-tip { --alert: ${green}; } .alert-important { --alert: ${magenta}; }
   .alert-warning { --alert: ${yellow}; } .alert-caution { --alert: ${red}; }
-  .diagram { overflow-x: auto; }
+  .diagram-expand {
+    display: block; box-sizing: border-box; max-width: 100%; margin: 0; padding: 0; border: 0; border-radius: 6px;
+    background: none; color: inherit; font: inherit; text-align: inherit; cursor: zoom-in;
+  }
+  .diagram-expand:hover, .diagram-expand:focus-visible { outline: 1px solid ${muted}; outline-offset: 4px; }
+  .diagram-expanded {
+    box-sizing: border-box; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
+    background: ${surface}; color: inherit; overflow: hidden;
+  }
+  .diagram-scroll {
+    box-sizing: border-box; display: flex; width: 100%; height: 100%; padding: 48px; overflow: auto;
+    overscroll-behavior: contain; outline: none;
+  }
+  .diagram-scroll > svg { flex: none; margin: auto; max-width: none !important; }
+  .diagram-close {
+    position: absolute; top: 12px; right: 20px; width: 32px; height: 32px; padding: 0; border: 1px solid ${hairline};
+    border-radius: 6px; background: ${surface}; color: ${fg}; font: 20px/1 ${BODY_FONT}; cursor: pointer;
+  }
+  .diagram-close:hover { border-color: ${muted}; }
   .diagram-error { border-left: 3px solid ${red}; padding-left: 14px; } .diagram-error > p { color: ${red}; }
   .pele {
     --pele-bg: ${bg}; --pele-fg: ${fg}; --pele-muted: ${muted}; --pele-line: ${muted};
