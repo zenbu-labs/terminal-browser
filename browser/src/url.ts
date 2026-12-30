@@ -23,6 +23,10 @@ function localFile(input: string, cwd?: string): { file: string; anchor: string 
   return target ? { file: target, anchor } : null;
 }
 
+export function namesLocalFile(text: string, cwd: string | undefined): boolean {
+  return localFile(text.trim(), cwd) !== null;
+}
+
 function existingPath(input: string, cwd?: string): string | null {
   const expanded =
     input === "~" || input.startsWith("~/") ? path.join(os.homedir(), input.slice(1)) : input;

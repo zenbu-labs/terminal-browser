@@ -75,7 +75,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, hasScheme, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, hasScheme, isLocalhost, namesLocalFile, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { internalHostOf } from "../pages/internal";
 import { addressBarUrl } from "../pages/navigation";
@@ -2461,7 +2461,7 @@ class Session {
     const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
-    if ("search" in item.open) return this.openFromMenu(session, this.resolveInput(this.searchUrl()(item.open.search)));
+    if ("search" in item.open) return this.openFromMenu(session, this.resolveUrl(this.searchUrl()(item.open.search)));
     this.openFromMenu(session, item.open.url);
   }
 
@@ -2566,7 +2566,8 @@ class Session {
     }
     session.history = this.recentUrlsOn() ? historyMatch(text) : null;
     session.recent = this.recentUrlsOn() ? this.recentUrls.match(text) : [];
-    session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;
+    const confident = session.recent[0]?.confident && !namesLocalFile(text, this.ctx.cwd);
+    session.index = session.history === "exact" ? 0 : confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
     if (!text.trim() || hasScheme(text) || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {

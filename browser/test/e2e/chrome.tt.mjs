@@ -236,6 +236,33 @@ test("editing the address lists results once something is typed, and picking one
   }
 });
 
+test("entering the path of a file opens that file when a longer path was visited", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const longer = path.join(box.dir, "report.html");
+  const shorter = path.join(box.dir, "report.htm");
+  fs.writeFileSync(longer, "<title>longer</title>");
+  fs.writeFileSync(shorter, "<title>shorter</title>");
+  const term = box.open(launch, [longer], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+
+  try {
+    await expect(term).toHaveTitle(/^longer$/, { timeout: 60000 });
+    await term.press(MAC ? "cmd+l" : "ctrl+l");
+    await screen.settledNode(`file://${longer}`);
+    await term.type(shorter);
+    await screen.settledNode(shorter);
+    // fixme: placeholder copy
+    await screen.until(startOf(longer, shorter.length + 1), "the longer path in the results");
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^shorter$/);
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("an address being edited is never sent for suggestions, and picking a suggestion searches for it", async ({ launch }) => {
   const asked = [];
   const server = http.createServer((request, response) => {
