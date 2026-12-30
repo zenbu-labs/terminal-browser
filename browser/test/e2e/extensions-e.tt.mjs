@@ -370,6 +370,47 @@ test("webNavigation, cookies and topSites see the pages the user visits", async 
   }
 });
 
+test("an extension can't learn about pages it has no access to from its action or a screenshot", async ({ launch }) => {
+  const server = http.createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<!doctype html><title>Token</title><body style="margin:0;height:100vh;background:#1982c4"><input type="hidden" name="csrf" value="a1b2">`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = new Browser(launch);
+  const { term } = browser;
+  const inKit = (expression) => evaluate(browser.cdpPort, browser.newTab, expression);
+  const capture = () => inKit("chrome.tabs.captureVisibleTab({ format: 'png' }).then((image) => image.slice(0, 15), (error) => error.message)");
+  try {
+    await browser.ready();
+    await browser.loadKit();
+    await term.press(NEW_TAB_KEY);
+    await waitForColor(term, { x: 0.5, y: 0.65 }, KIT_LOG);
+    expect(await capture()).toBe("data:image/png;");
+
+    await inKit(`chrome.tabs.create({ url: "http://127.0.0.1:${server.address().port}/" }).then(() => true)`);
+    await expect(term).toHaveTitle(/^Token$/);
+    expect(await capture()).toBe("data:image/png;");
+
+    const enabled = await inKit(`(async () => {
+      const { PageStateMatcher, ShowAction, onPageChanged } = chrome.declarativeContent;
+      const [tab] = await chrome.tabs.query({ active: true });
+      await chrome.action.disable();
+      const rule = { conditions: [new PageStateMatcher({ css: ['input[name="csrf"][value^="a"]'] })], actions: [new ShowAction()] };
+      await new Promise((resolve) => onPageChanged.addRules([rule], resolve));
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return chrome.action.isEnabled(tab.id);
+    })()`);
+    expect(enabled).toBe(false);
+
+    await browser.typeUrl("chrome://extensions");
+    await expect(term).toHaveTitle(/^Extensions$/);
+    expect(await capture()).toMatch(/^Cannot access/);
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
 test("a page that calls window.close() closes its tab, and the last tab shows the start page", async ({ launch }) => {
   const browser = new Browser(launch);
   const { term } = browser;

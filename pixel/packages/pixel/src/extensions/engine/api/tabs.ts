@@ -283,6 +283,8 @@ export function installTabs(service: ExtensionService) {
     if (!caller.extension.hasAllUrls) throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
     const contents = service.contentsOf(tab);
     if (!contents) throw new Error("No active tab.");
+    const refused = caller.extension.captureError(contents.mainFrame.url);
+    if (refused) throw new Error(refused);
     const image = await contents.capturePage();
     const { format, quality } = (options ?? {}) as { format?: "jpeg" | "png"; quality?: number };
     if (format === "png") return image.toDataURL();

@@ -133,6 +133,12 @@ export class ActionStore {
     return fields;
   }
 
+  private enabledByExtension(id: string, tabId: number | null): boolean {
+    const state = this.state(id);
+    const override = tabId !== null ? state.tabs.get(tabId) : undefined;
+    return override?.enabled ?? state.defaults.enabled;
+  }
+
   setDeclarative(id: string, tabId: number, state: DeclarativeState | null) {
     const perTab = this.declarative.get(id) ?? new Map<number, DeclarativeState>();
     const before = perTab.get(tabId);
@@ -256,7 +262,7 @@ export class ActionStore {
     router.handle("action.getBadgeTextColor", (caller, details) => this.resolved(caller.extension.id, tabArg(details) ?? null).badgeColor ?? [255, 255, 255, 255]);
     router.handle("action.enable", (caller, tabId) => this.set(caller, tabId, { enabled: true }));
     router.handle("action.disable", (caller, tabId) => this.set(caller, tabId, { enabled: false }));
-    router.handle("action.isEnabled", (caller, tabId) => this.resolved(caller.extension.id, typeof tabId === "number" ? tabId : null).enabled);
+    router.handle("action.isEnabled", (caller, tabId) => this.enabledByExtension(caller.extension.id, typeof tabId === "number" ? tabId : null));
     router.handle("action.getUserSettings", (caller) => ({ isOnToolbar: caller.extension.record.onToolbar }));
     router.handle("action.openPopup", async (caller, options) => {
       const windowId = (options as { windowId?: number } | undefined)?.windowId;
