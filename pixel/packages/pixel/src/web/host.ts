@@ -1,5 +1,6 @@
 import type { SurfaceSink } from "../react/surface";
 import { BrowserWindow, screen } from "electron";
+import type { Session } from "electron";
 import type { EngineKeyEvent, PasteEvent, PointerEvent, PointerShape, WheelEvent } from "../react";
 import {
   allowClipboardRead,
@@ -96,10 +97,10 @@ interface ExtensionEngine {
   attach(host: PageHost, placement: Placement): AttachedView;
 }
 
-let extensionEngine: ExtensionEngine | null = null;
+const extensionEngines = new WeakMap<Session, ExtensionEngine>();
 
-export function provideExtensionEngine(engine: ExtensionEngine) {
-  extensionEngine = engine;
+export function provideExtensionEngine(session: Session, engine: ExtensionEngine) {
+  extensionEngines.set(session, engine);
 }
 
 export class PageHost {
@@ -311,11 +312,11 @@ export class PageHost {
     });
   }
 
-  private attachExtensions({ placement, browserWindowOptions }: HostOptions): AttachedView | null {
+  private attachExtensions({ placement }: HostOptions): AttachedView | null {
     if (!placement) return null;
-    if (browserWindowOptions.webPreferences?.partition) throw new Error("A page with a partition cannot run extensions.");
-    if (!extensionEngine) throw new Error("extensions has to come from createExtensions() in this app.");
-    return extensionEngine.attach(this, placement);
+    const engine = extensionEngines.get(this.window.webContents.session);
+    if (!engine) throw new Error("extensions has to come from createExtensions() with the page's partition.");
+    return engine.attach(this, placement);
   }
 
   private rewrite(url: string): string {

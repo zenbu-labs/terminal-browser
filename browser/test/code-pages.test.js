@@ -109,6 +109,32 @@ test("html inside markdown code blocks keeps its line breaks and links", async (
   assert.ok(page.includes('<a href="https://example.com">this</a>'));
 });
 
+test("markdown parses raw html the way a browser does", async () => {
+  const page = await renderMarkdown(
+    '<table><tr><td>a &amp; b</td></tr></table>\n\n<details><summary>More</summary>\n\n**bold**\n\n</details>\n\n<svg viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>\n',
+    "a.md",
+    null,
+  );
+  assert.ok(page.includes("<table><tbody><tr><td>a &#x26; b</td></tr></tbody></table>"));
+  assert.match(page, /<details><summary>More<\/summary>\s*<p><strong>bold<\/strong><\/p>\s*<\/details>/);
+  assert.ok(page.includes('<svg viewBox="0 0 1 1"><linearGradient id="g"></linearGradient></svg>'));
+});
+
+test("markdown decodes a character reference that ends a raw html block", async () => {
+  for (const reference of ["&amp", "&#38", "&#x26"]) {
+    const page = await renderMarkdown(`<div>a ${reference}\n\nafter\n`, "a.md", null);
+    assert.match(page, /<div>\s*a &#x26;\s*<p>after<\/p>\s*<\/div>/, reference);
+    const last = await renderMarkdown(`<div>a ${reference}`, "a.md", null);
+    assert.match(last, /<div>a &#x26;\s*<\/div>/, reference);
+  }
+});
+
+test("markdown math is rendered as mathml", async () => {
+  const page = await renderMarkdown("$x^2$\n\n$$\ny_1\n$$\n", "a.md", null);
+  assert.match(page, /<math xmlns="http:\/\/www\.w3\.org\/1998\/Math\/MathML"><semantics><mrow><msup><mi>x<\/mi><mn>2<\/mn><\/msup>/);
+  assert.match(page, /<math xmlns="http:\/\/www\.w3\.org\/1998\/Math\/MathML" display="block"><semantics><mrow><msub><mi>y<\/mi><mn>1<\/mn><\/msub>/);
+});
+
 test("markdown code blocks accept other names for a language", async () => {
   for (const tag of ["objectivec", "obj-c++", "vbnet", "arduino", "python-repl", "php-template", "golang", "patch", "hpp", "mk", "svg", "gemspec"]) {
     const code = '// "a"\n+added\n# "b"\n<a href="c">\nx: y\nDim a = 1\n';

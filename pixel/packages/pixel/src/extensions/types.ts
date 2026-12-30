@@ -110,6 +110,7 @@ export interface SearchRequest {
 
 export interface ExtensionsOptions {
   state: ExtensionState;
+  partition?: string;
   prompt?(request: PromptRequest): Promise<boolean>;
   tabs?: ExtensionTabs;
   windows?: ExtensionWindows;

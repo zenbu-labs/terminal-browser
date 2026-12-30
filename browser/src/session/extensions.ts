@@ -13,7 +13,7 @@ import type {
 } from "@zenbu-labs/pixel";
 
 
-import { addWindow, browserExtensions, removeWindow, windowFocused } from "../extensions";
+import type { ExtensionScope } from "../extensions";
 import type { ExtensionsView, PopupWindowView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
 import { tabHandle } from "./tabs";
@@ -72,7 +72,8 @@ export interface SessionHooks {
 }
 
 export class SessionExtensions {
-  readonly extensions: Extensions = browserExtensions();
+  readonly extensions: Extensions;
+  readonly managed: boolean;
   popup: ExtensionPage | null = null;
   popupWindows: PopupWindowView[] = [];
   sidePanel: ExtensionPage | null = null;
@@ -87,10 +88,13 @@ export class SessionExtensions {
 
   constructor(
     readonly id: string,
+    private readonly scope: ExtensionScope,
     private readonly hooks: SessionHooks,
   ) {
+    this.extensions = scope.extensions;
+    this.managed = scope.partition === null;
     this.stopListening = this.extensions.onChange(() => this.extensionsChanged());
-    addWindow(this, hooks.windowToken);
+    scope.addWindow(this, hooks.windowToken);
   }
 
   private tabId(id: number): TabId {
@@ -418,8 +422,7 @@ export class SessionExtensions {
       ...(action.sidePanel ? [item("side-panel", action.sidePanel === "open" ? ACTION_MENU.closeSidePanel : ACTION_MENU.openSidePanel)] : []),
       item(action.onToolbar ? "unpin" : "pin", action.onToolbar ? ACTION_MENU.unpin : ACTION_MENU.pin),
       ...(this.extensions.get(extensionId)?.optionsUrl ? [item("options", ACTION_MENU.options)] : []),
-      item("manage", ACTION_MENU.manage),
-      item("remove", ACTION_MENU.remove),
+      ...(this.managed ? [item("manage", ACTION_MENU.manage), item("remove", ACTION_MENU.remove)] : []),
     ];
   }
 
@@ -448,6 +451,7 @@ export class SessionExtensions {
       );
     listed.push(...awaiting);
     listed.sort((a, b) => a.label.localeCompare(b.label));
+    if (!this.managed) return listed;
     const manage: PageMenuItem = { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, enabled: true, shortcut: "" };
     return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), manage];
   }
@@ -511,7 +515,7 @@ export class SessionExtensions {
   }
 
   terminalFocused() {
-    windowFocused(this);
+    this.scope.windowFocused(this);
   }
 
   viewClosed() {
@@ -523,7 +527,7 @@ export class SessionExtensions {
   dispose() {
     this.dismissAll();
     this.stopListening();
-    removeWindow(this);
+    this.scope.removeWindow(this);
   }
 
   private dismissAll() {

@@ -1,9 +1,9 @@
-import { ipcMain } from "electron";
 import type { IpcMainInvokeEvent, IpcMainServiceWorkerInvokeEvent, ServiceWorkerMain, Session, WebContents, WebFrameMain } from "electron";
 
 import type { LoadedExtension } from "./loaded";
 import { extensionIdFromOrigin, extensionIdFromUrl } from "./ids";
 import { API_METHODS, channelFor } from "./protocol";
+import { handleFrom } from "./session-events";
 import { hadRecentInput } from "./user-activation";
 
 export type Caller =
@@ -33,7 +33,7 @@ export class Router {
 
   listen() {
     for (const method of API_METHODS) {
-      ipcMain.handle(channelFor(method), (event, ...args) => this.fromFrame(method, event, args));
+      handleFrom(this.session, channelFor(method), (event, ...args) => this.fromFrame(method, event, args));
     }
   }
 

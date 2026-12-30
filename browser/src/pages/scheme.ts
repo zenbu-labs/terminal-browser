@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 
-import { protocol } from "electron";
+import { protocol, session as electronSession } from "electron";
+import type { Session } from "electron";
 
 import { renderCode } from "./code";
 import { decodeText } from "./decode";
@@ -75,12 +76,23 @@ export function mayReadDocuments(request: Request): boolean {
   return initiator === undefined || initiator === "null" || initiator === `${DOC_SCHEME}://file`;
 }
 
+let pageContext: (() => PageContext) | null = null;
+
 export function servePages(context: () => PageContext) {
-  protocol.handle(SCHEME, async (request) => {
+  pageContext = context;
+  servePagesIn(electronSession.defaultSession);
+}
+
+export function servePagesIn(session: Session) {
+  const context = () => {
+    if (!pageContext) throw new Error("pages are not being served yet");
+    return pageContext();
+  };
+  session.protocol.handle(SCHEME, async (request) => {
     if (startedByWebContent(request)) return new Response("", { status: 403 });
-    return routeInternalPage(new URL(request.url), context());
+    return routeInternalPage(new URL(request.url), context(), session === electronSession.defaultSession);
   });
-  protocol.handle(DOC_SCHEME, async (request) => {
+  session.protocol.handle(DOC_SCHEME, async (request) => {
     if (!mayReadDocuments(request)) return new Response("", { status: 403 });
     const url = new URL(request.url);
     return serveDocument(decodeURIComponent(url.pathname), request.headers, context().theme);

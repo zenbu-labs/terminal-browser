@@ -17,12 +17,16 @@ import { installPages } from "./pages/install";
 import { startExtensions } from "./extensions";
 import { extensionCommand } from "./extensions/remote";
 import type { ExtensionCommand } from "./extensions/remote";
+import { openPaneExtensions, removeOldPanes } from "./extensions/pane";
+import type { PaneExtensions } from "./extensions/pane";
 import { CdpAccess } from "./cdp/access";
 import type { CdpListener } from "./cdp/server";
 import type { CdpTransport } from "./cdp/pipe";
 
 // what
 const IDLE_EXIT_MS = 15_000;
+const PANE_REMOVAL_LIMIT_MS = 1_500;
+const LOAD_EXTENSION = "--load-extension=";
 
 
 interface OpenRequest {
@@ -58,6 +62,8 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
+  const panes = new Set<PaneExtensions>();
+  removeOldPanes();
   const cdp = openCdpPipe
     ? new CdpAccess(openCdpPipe(), () => [...sessions.values()].map((open) => open.activeTargetId()).filter((id): id is string => id !== null))
     : null;
@@ -91,7 +97,8 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
     void stopAllAgentBrowsers().finally(() =>
       setTimeout(() => {
         for (const open of sessions.values()) open.appWillExit();
-        app.exit(code);
+        const removed = Promise.allSettled([...panes].map((pane) => pane.dispose()));
+        void Promise.race([removed, new Promise((resolve) => setTimeout(resolve, PANE_REMOVAL_LIMIT_MS))]).finally(() => app.exit(code));
       }, delay),
     );
   };
@@ -112,12 +119,62 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
     let key: string | null = null;
     let session: SessionHandle | null = null;
     let viewed: SessionHandle | null = null;
+    let gone = false;
     let debugPort: Promise<CdpListener> | null = null;
     const refuse = (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
     const reply = (value: unknown) => {
       try {
         connection.write(`${JSON.stringify(value)}\n`);
       } catch {}
+    };
+
+    const open = async (message: Omit<OpenRequest, "cmd">, headless: HeadlessOptions | null) => {
+      const directories = (message.argv ?? []).flatMap((arg) => (arg.startsWith(LOAD_EXTENSION) ? [arg.slice(LOAD_EXTENSION.length)] : []));
+      let paneExtensions: PaneExtensions | null = null;
+      const endPane = () => {
+        const pane = paneExtensions;
+        if (pane) void pane.dispose().finally(() => panes.delete(pane));
+      };
+      const sessionKey = `${process.pid}-${++seq}`;
+      const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
+      try {
+        if (directories.length > 0) {
+          paneExtensions = await openPaneExtensions(directories);
+          panes.add(paneExtensions);
+        }
+        if (gone && !headless) throw new Error("the terminal closed");
+        session = createSession({
+          tty: message.tty ?? undefined,
+          headless,
+          paneExtensions,
+          key: sessionKey,
+          argv: message.argv ?? [],
+          env,
+          cwd: message.cwd ?? process.cwd(),
+          launcher: message.launcher ?? null,
+          resumeToken,
+          onClose: (code) => {
+            forget(sessionKey);
+            endPane();
+            reply({ event: "closed", code });
+            connection.end();
+            scheduleIdleExit();
+          },
+        });
+      } catch (error) {
+        endPane();
+        reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
+        connection.end();
+        scheduleIdleExit();
+        return;
+      }
+      sessions.set(sessionKey, session);
+      const reported = () => reply({ ok: true, session: sessionKey, pid: process.pid });
+      if (headless) void session.ready.then(reported);
+      else {
+        key = sessionKey;
+        reported();
+      }
     };
 
     let buffer = "";
@@ -148,38 +205,7 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
             return;
           }
           if (idleTimer) clearTimeout(idleTimer);
-          key = `${process.pid}-${++seq}`;
-          const sessionKey = key;
-          const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
-          try {
-            session = createSession({
-              tty: message.tty ?? undefined,
-              headless,
-              key: sessionKey,
-              argv: message.argv ?? [],
-              env,
-              cwd: message.cwd ?? process.cwd(),
-              launcher: message.launcher ?? null,
-              resumeToken,
-              onClose: (code) => {
-                forget(sessionKey);
-                reply({ event: "closed", code });
-                connection.end();
-                scheduleIdleExit();
-              },
-            });
-          } catch (error) {
-            reply({ ok: false, error: String(error) });
-            connection.end();
-            scheduleIdleExit();
-            return;
-          }
-          sessions.set(sessionKey, session);
-          const reported = () => reply({ ok: true, session: sessionKey, pid: process.pid });
-          if (headless) {
-            key = null;
-            void session.ready.then(reported);
-          } else reported();
+          void open(message, headless);
         } else if (message.cmd === "attach" && !session && !viewed) {
           const target = sessions.get(message.key ?? "");
           let refusal = target ? null : `no browser ${message.key}`;
@@ -250,6 +276,7 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
     });
     connection.on("error", () => {});
     connection.on("close", () => {
+      gone = true;
       debugPort?.then((listener) => listener.close(), () => {});
       viewed?.detach();
       if (key && sessions.has(key)) {
