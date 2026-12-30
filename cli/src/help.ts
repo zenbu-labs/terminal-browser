@@ -86,12 +86,23 @@ Sets up configuration to make terminal-browser work best, this includes:
 
 `,
   },
+  // fixme: placeholder copy
   upgrade: {
     summary: "Upgrade to the latest release",
     usage: "terminal-browser upgrade",
     body: `
-Checks this install's release channel and installs the latest version. Does
-nothing when already up to date.
+Checks this install's release channel and installs the latest version. Open
+browsers keep running the version they started with until they are reloaded.
+`,
+  },
+  // fixme: placeholder copy
+  reload: {
+    summary: "Restart every open browser with its tabs",
+    usage: "terminal-browser reload",
+    body: `
+Restarts the browser process that every open browser shares, using the installed
+version. Each browser comes back in its own pane with its tabs, and headless
+browsers keep their ids.
 `,
   },
   "new-tab": {

@@ -15,5 +15,9 @@ export const copy = {
   agent: "Configure with agent",
   version: "Version",
   update: (version: string, command: string) => `${version} is available. Run ${command}`,
+  // fixme: placeholder copy
+  updateReady: (version: string) => `${version} is installed`,
+  // fixme: placeholder copy
+  updateReload: "Reload",
   configFiles: "Config files",
 };

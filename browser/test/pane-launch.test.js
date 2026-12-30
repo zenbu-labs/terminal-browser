@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { mock, test } = require("node:test");
 
-for (const key of ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "TERMINAL_BROWSER_APPDATA", "TERMINAL_BROWSER_DIST_ROOT"]) {
+for (const key of ["XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "TERMINAL_BROWSER_APPDATA", "TERMINAL_BROWSER_DIST_ROOT", "TERMINAL_BROWSER_LAUNCHER"]) {
   delete process.env[key];
 }
 
@@ -82,6 +82,16 @@ test("a pane launch command carries only constants and the launch token, never t
     assert.deepEqual(claimLaunch(token), argv);
     assert.equal(claimLaunch(token), null);
   }
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("a pane is launched through the installed command, so a reload can move it to a new version", async () => {
+  const { root } = fakeDist();
+  const splits = [];
+  const terminal = { name: "fake", split: async (request) => splits.push(request) };
+  const env = { TERMINAL_BROWSER_DIST_ROOT: root, TERMINAL_BROWSER_LAUNCHER: "/installs/app/bin/terminal-browser" };
+  await launchPane({ terminal, from: { id: "p", tab: "1" }, env, argv: ["https://a.example/"], token: crypto.randomUUID(), tty: null });
+  assert.deepEqual(splits[0].command.slice(-2), ["/installs/app/bin/terminal-browser", "open"]);
   fs.rmSync(root, { recursive: true, force: true });
 });
 

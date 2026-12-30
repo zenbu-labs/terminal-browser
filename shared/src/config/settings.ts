@@ -98,7 +98,8 @@ export const SETTINGS = {
   "updates.check": setting({
     group: "general",
     label: "Disable update checks",
-    hint: "Prevents terminal-browser from making a network request to check if an update is available",
+    // fixme: placeholder copy
+    hint: "Prevents terminal-browser from checking for new versions and downloading them in the background",
     schema: z.enum(["on", "off"]),
     default: "on",
     choices: onOff,

@@ -12,6 +12,7 @@ if [ ! -x "$BINARY" ]; then
   exit 1
 fi
 BINARY="$(readlink -f "$BINARY")"
+EXEC_PATH="$(printf '%s' "$BINARY" | sed 's#/terminal-browser/builds/[^/]*/#/terminal-browser/builds/*/#')"
 
 # When a setuid chrome-sandbox binary sits next to electron, chromium builds its
 # sandbox with that root helper instead of user namespaces, so the profile this
@@ -20,7 +21,7 @@ BINARY="$(readlink -f "$BINARY")"
 
 # The kernel matches a profile against the path it actually executes, and one profile
 # per binary lets a checkout and an installed copy each keep their own.
-NAME="terminal-browser-$(printf '%s' "$BINARY" | sha256sum | cut -c1-12)"
+NAME="terminal-browser-$(printf '%s' "$EXEC_PATH" | sha256sum | cut -c1-12)"
 PROFILE="/etc/apparmor.d/$NAME"
 
 # Ubuntu 24.04 ships AppArmor 4.x (abi/4.0 only). Newer releases may have abi/5.0.
@@ -37,7 +38,7 @@ WANTED="abi <abi/${ABI}>,
 
 include <tunables/global>
 
-@{exec_path} = $BINARY
+@{exec_path} = $EXEC_PATH
 profile $NAME @{exec_path} flags=(unconfined) {
   userns,
   @{exec_path} mr,
@@ -68,4 +69,4 @@ if ! $SUDO apparmor_parser -r "$PROFILE"; then
   echo "the kernel refused the profile, so it is gone and the next run will retry" >&2
   exit 1
 fi
-echo "AppArmor profile installed for $BINARY"
+echo "AppArmor profile installed for $EXEC_PATH"

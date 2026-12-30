@@ -271,6 +271,12 @@ test("a headless browser over ssh keeps its tunnel until it closes", async ({ la
     await loaded(first, "over ssh: /first");
     const second = await open("http://box.test/second");
     await loaded(second, "over ssh: /second");
+    await box.cli(["reload"], env);
+    expect(tunnels().filter(alive).length).toBe(2);
+    for (const [key, name] of [[first, "first"], [second, "second"]]) {
+      await box.cli(["new-tab", "--browser", key, `http://box.test/${name}-reloaded`], env);
+      await loaded(key, `over ssh: /${name}-reloaded`);
+    }
     await box.cli(["close", second], env);
     await box.cli(["new-tab", "--browser", first, "http://box.test/later"], env);
     await loaded(first, "over ssh: /later");

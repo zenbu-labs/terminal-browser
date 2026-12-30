@@ -6,12 +6,16 @@ import { app } from "electron";
 import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
-import { DAEMON_SOCKET, ensureSocketsDir, isLaunchToken } from "shared";
+import { DAEMON_SOCKET, daemonStartLock, ensureSocketsDir, installedVersion, isLaunchToken } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
 import { claimLaunch } from "./session/pane-launch";
+import { takeHandovers, writeHandovers } from "./session/handover";
+import type { Handover, Reopened } from "./session/handover";
 import { pruneSessions } from "./session/resume";
-import type { HeadlessOptions, SessionHandle, ViewContext } from "./session/session";
+import type { HeadlessOptions, SessionHandle, Updates, ViewContext } from "./session/session";
+import { handOverTunnels } from "./session/tunnels";
+import { Updater } from "./updater";
 import { servePages } from "./pages/scheme";
 import { installPages } from "./pages/install";
 import { startExtensions } from "./extensions";
@@ -24,6 +28,8 @@ import type { PaneExtensions } from "./extensions/pane";
 const IDLE_EXIT_MS = 15_000;
 const PANE_REMOVAL_LIMIT_MS = 1_500;
 const LOAD_EXTENSION = "--load-extension=";
+const START_LOCK_LIMIT_MS = 5_000;
+const RESTORE = "--restore=";
 
 
 interface OpenRequest {
@@ -35,6 +41,10 @@ interface OpenRequest {
   cwd?: string;
   launcher?: ResumeLauncher;
   build?: string;
+}
+
+function restoreId(message: Pick<OpenRequest, "argv">): string {
+  return message.argv?.find((arg) => arg.startsWith(RESTORE))?.slice(RESTORE.length) ?? "";
 }
 
 export function buildStamp(): string {
@@ -60,7 +70,8 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
   const panes = new Set<PaneExtensions>();
-  removeOldPanes();
+  const handovers = takeHandovers();
+  removeOldPanes(new Set(handovers.map((handover) => handover.partition)));
   installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
@@ -80,6 +91,41 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     }, IDLE_EXIT_MS);
   };
   scheduleIdleExit();
+
+  const updater = new Updater();
+  const handedOver = new Map<string, Handover>();
+  const reloadArgs = new Map<string, string[]>();
+  const startLock = daemonStartLock();
+  let reloading = false;
+
+  const updates: Updates = {
+    get state() {
+      return updater.state;
+    },
+    subscribe: (listener) => updater.subscribe(listener),
+    reload: () => void reload(),
+  };
+
+  const ended = (sessionKey: string, command: "open" | "attach", code: number) =>
+    reloading
+      ? { event: "reload", pid: process.pid, args: command === "attach" ? ["attach", sessionKey] : ["open", ...(reloadArgs.get(sessionKey) ?? [])] }
+      : { event: "closed", code };
+
+  const reload = async () => {
+    if (reloading) return;
+    reloading = true;
+    const deadline = Date.now() + START_LOCK_LIMIT_MS;
+    while (!startLock.take() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    server.close();
+    fs.rmSync(DAEMON_SOCKET, { force: true });
+    await stopAllAgentBrowsers();
+    await Promise.all([...panes].map((pane) => pane.handOver()));
+    const leaving = [...sessions.values()].map((open) => open.handOver());
+    for (const { key, argv } of leaving) reloadArgs.set(key, argv);
+    writeHandovers(leaving);
+    handOverTunnels(leaving.flatMap((handover) => handover.headless?.tunnel ?? []));
+    stopEverything(0);
+  };
 
   const forget = (sessionKey: string) => {
     sessions.delete(sessionKey);
@@ -109,6 +155,69 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   process.on("SIGINT", () => stopEverything(130));
   process.on("SIGTERM", () => stopEverything(143));
 
+  const startSession = async (
+    message: Omit<OpenRequest, "cmd">,
+    headless: HeadlessOptions | null,
+    reopened: Reopened | null,
+    pane: { gone(): boolean; closed(key: string, code: number): void },
+  ): Promise<{ key: string; session: SessionHandle }> => {
+    const directories = (message.argv ?? []).flatMap((arg) => (arg.startsWith(LOAD_EXTENSION) ? [arg.slice(LOAD_EXTENSION.length)] : []));
+    let paneExtensions: PaneExtensions | null = null;
+    const endPane = () => {
+      const extensions = paneExtensions;
+      if (extensions) void extensions.dispose().finally(() => panes.delete(extensions));
+    };
+    const key = reopened?.key ?? `${process.pid}-${++seq}`;
+    const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
+    try {
+      if (directories.length > 0) {
+        paneExtensions = await openPaneExtensions(directories, reopened?.partition ?? null);
+        panes.add(paneExtensions);
+      }
+      if (reloading) throw new Error("stale");
+      if (pane.gone() && !headless) throw new Error("the terminal closed");
+      const session = createSession({
+        tty: message.tty ?? undefined,
+        headless,
+        paneExtensions,
+        key,
+        argv: message.argv ?? [],
+        env,
+        cwd: message.cwd ?? process.cwd(),
+        cdpPort,
+        launcher: message.launcher ?? null,
+        resumeToken,
+        reopened,
+        updates,
+        onClose: (code) => {
+          forget(key);
+          endPane();
+          pane.closed(key, code);
+          scheduleIdleExit();
+        },
+      });
+      sessions.set(key, session);
+      return { key, session };
+    } catch (error) {
+      endPane();
+      throw error;
+    }
+  };
+
+  const reopen = async (handover: Handover) => {
+    if (!handover.headless) {
+      handedOver.set(handover.restore, handover);
+      return;
+    }
+    try {
+      const { session } = await startSession({ tty: null, argv: handover.argv, env: handover.env, cwd: handover.cwd }, handover.headless, handover, { gone: () => false, closed: () => {} });
+      await session.ready;
+    } catch (error) {
+      // fixme: placeholder copy
+      process.stderr.write(`terminal-browser: could not reopen browser ${handover.key}: ${error}\n`);
+    }
+  };
+
   const server = net.createServer((connection) => {
     let key: string | null = null;
     let session: SessionHandle | null = null;
@@ -121,52 +230,28 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     };
 
     const open = async (message: Omit<OpenRequest, "cmd">, headless: HeadlessOptions | null) => {
-      const directories = (message.argv ?? []).flatMap((arg) => (arg.startsWith(LOAD_EXTENSION) ? [arg.slice(LOAD_EXTENSION.length)] : []));
-      let paneExtensions: PaneExtensions | null = null;
-      const endPane = () => {
-        const pane = paneExtensions;
-        if (pane) void pane.dispose().finally(() => panes.delete(pane));
-      };
-      const sessionKey = `${process.pid}-${++seq}`;
-      const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
+      const restore = restoreId(message);
+      const reopened = handedOver.get(restore) ?? null;
+      handedOver.delete(restore);
       try {
-        if (directories.length > 0) {
-          paneExtensions = await openPaneExtensions(directories);
-          panes.add(paneExtensions);
-        }
-        if (gone && !headless) throw new Error("the terminal closed");
-        session = createSession({
-          tty: message.tty ?? undefined,
-          headless,
-          paneExtensions,
-          key: sessionKey,
-          argv: message.argv ?? [],
-          env,
-          cwd: message.cwd ?? process.cwd(),
-          cdpPort,
-          launcher: message.launcher ?? null,
-          resumeToken,
-          onClose: (code) => {
-            forget(sessionKey);
-            endPane();
-            reply({ event: "closed", code });
+        const started = await startSession(message, headless, reopened, {
+          gone: () => gone,
+          closed: (sessionKey, code) => {
+            reply(ended(sessionKey, "open", code));
             connection.end();
-            scheduleIdleExit();
           },
         });
+        session = started.session;
+        const reported = () => reply({ ok: true, session: started.key, pid: process.pid });
+        if (headless) void session.ready.then(reported);
+        else {
+          key = started.key;
+          reported();
+        }
       } catch (error) {
-        endPane();
         reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
         connection.end();
         scheduleIdleExit();
-        return;
-      }
-      sessions.set(sessionKey, session);
-      const reported = () => reply({ ok: true, session: sessionKey, pid: process.pid });
-      if (headless) void session.ready.then(reported);
-      else {
-        key = sessionKey;
-        reported();
       }
     };
 
@@ -185,10 +270,15 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           continue;
         }
         if (message.cmd === "open" && !session) {
-          if (message.build && message.build !== build) {
+          if (reloading) {
             reply({ ok: false, error: "stale" });
             connection.end();
-            if (sessions.size === 0) app.exit(0);
+            return;
+          }
+          if (message.build && message.build !== build && !handedOver.has(restoreId(message))) {
+            reply({ ok: false, error: "stale" });
+            connection.end();
+            if (sessions.size === 0 && handedOver.size === 0) app.exit(0);
             return;
           }
           const headless = message.headless ?? null;
@@ -219,7 +309,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             resumeToken: undefined,
             onClose: (code) => {
               viewed = null;
-              reply({ event: "closed", code });
+              reply(ended(message.key!, "attach", code));
               connection.end();
             },
           };
@@ -247,6 +337,13 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           const argv = isLaunchToken(token) ? claimLaunch(token) : null;
           reply(argv ? { ok: true, argv } : { ok: false, error: "unknown launch" });
           connection.end();
+        } else if (message.cmd === "version") {
+          reply({ ok: true, version: installedVersion() });
+          connection.end();
+        } else if (message.cmd === "reload") {
+          reply({ ok: true, sessions: sessions.size, pid: process.pid });
+          connection.end();
+          void reload();
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
           connection.end();
@@ -270,7 +367,9 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     process.stderr.write(`terminal-browser daemon socket error: ${error}\n`);
     app.exit(1);
   });
+  await Promise.all(handovers.map(reopen));
   server.listen(DAEMON_SOCKET);
+  updater.start();
 }
 
 function socketAlive(): Promise<boolean> {

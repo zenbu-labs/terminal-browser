@@ -36,7 +36,9 @@ function physical(dir: string): string {
 export const INSTALL_ROOT = installRoot();
 
 function stableIdentity(root: string): string {
-  return root.replace(/([/\\]Caskroom[/\\]terminal-browser[/\\])[^/\\]+/, "$1");
+  return root
+    .replace(/([/\\]Caskroom[/\\]terminal-browser[/\\])[^/\\]+/, "$1")
+    .replace(/([/\\]terminal-browser[/\\])builds[/\\][^/\\]+$/, "$1app");
 }
 
 const suffix = crypto.createHash("sha256").update(stableIdentity(INSTALL_ROOT.root)).digest("hex").slice(0, 8);
@@ -62,6 +64,8 @@ export const SOCKETS_DIR = SOCKETS_IN_TMP ? tmpSocketsDir() : PREFERRED_SOCKETS_
 export const INSTANCES_DIR = path.join(SOCKETS_DIR, "instances");
 export const agentBrowserSession = (browserKey: string) => `tb-${browserKey}`;
 export const DAEMON_SOCKET = path.join(SOCKETS_DIR, "daemon.sock");
+export const DAEMON_START_LOCK = path.join(SOCKETS_DIR, "daemon-start.lock");
+export const RELOAD_FILE = path.join(SOCKETS_DIR, "reload.json");
 export const DB_FILE = path.join(DATA_DIR, "terminal-browser.db");
 export const EXTENSIONS_DIR = path.join(DATA_DIR, "extensions");
 

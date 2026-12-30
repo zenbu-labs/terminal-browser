@@ -22,6 +22,22 @@ export function installedVersion(): string | null {
   return distFile("VERSION");
 }
 
+export function launcherPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const launcher = env.TERMINAL_BROWSER_LAUNCHER;
+  return launcher && path.isAbsolute(launcher) ? launcher : null;
+}
+
+export function nextVersion(): string | null {
+  const launcher = launcherPath();
+  if (!launcher) return null;
+  try {
+    const root = path.dirname(path.dirname(fs.realpathSync(launcher)));
+    return fs.readFileSync(path.join(root, "VERSION"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export function installedChannel(): string {
   return distFile("CHANNEL") ?? "stable";
 }

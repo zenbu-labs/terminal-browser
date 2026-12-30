@@ -4,7 +4,7 @@ import { withAlpha } from "../theme";
 import type { Theme } from "../theme";
 import type { ReleaseView, SettingGroup, SettingRow, SettingsActions, SettingsView } from "../types";
 import { ScrollPane } from "./scroll-pane";
-import { IconButton, Toggle } from "./controls";
+import { IconButton, TextButton, Toggle } from "./controls";
 import { CUSTOM, Dropdown, withCustom } from "./dropdown";
 import type { OpenDropdown } from "./dropdown";
 import { PANE_PADDING_REMS } from "./index";
@@ -41,7 +41,7 @@ export function GeneralPane({
       resetKey={rows.length}
       style={{ flexGrow: 1, flexBasis: 0, flexDirection: "column", padding: { bottom: rem * 1 } }}
     >
-      {group === "general" && <VersionLine release={view.release} rem={rem} theme={theme} />}
+      {group === "general" && <VersionLine release={view.release} onReload={actions.reloadToUpdate} rem={rem} theme={theme} />}
       {rows.map((row, index) => (
         <SettingLine
           key={row.key}
@@ -62,7 +62,17 @@ export function GeneralPane({
   );
 }
 
-function VersionLine({ release, rem, theme }: { release: ReleaseView; rem: number; theme: Theme }) {
+function VersionLine({
+  release,
+  onReload,
+  rem,
+  theme,
+}: {
+  release: ReleaseView;
+  onReload(): void;
+  rem: number;
+  theme: Theme;
+}) {
   return (
     <Box
       style={{
@@ -79,10 +89,19 @@ function VersionLine({ release, rem, theme }: { release: ReleaseView; rem: numbe
         </Text>
         <Text style={{ fontSize: rem * 0.9, color: theme.muted, wrap: false, selectable: true }}>{release.version}</Text>
       </Box>
-      {release.latest && (
-        <Text style={{ fontSize: rem * 0.85, color: theme.green, selectable: false }}>
-          {copy.update(release.latest, release.upgrade)}
-        </Text>
+      {release.ready ? (
+        <Box style={{ alignItems: "center", gap: rem * 0.6 }}>
+          <Text style={{ flexGrow: 1, flexBasis: 0, minWidth: 0, fontSize: rem * 0.85, color: theme.green, selectable: false }}>
+            {copy.updateReady(release.ready)}
+          </Text>
+          <TextButton label={copy.updateReload} rem={rem} theme={theme} onClick={onReload} />
+        </Box>
+      ) : (
+        release.latest && (
+          <Text style={{ fontSize: rem * 0.85, color: theme.green, selectable: false }}>
+            {copy.update(release.latest, release.upgrade)}
+          </Text>
+        )
       )}
     </Box>
   );

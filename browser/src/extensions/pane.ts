@@ -15,6 +15,8 @@ const PREFIX = "pane-";
 
 export interface PaneExtensions {
   scope: ExtensionScope;
+  partition: string;
+  handOver(): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -28,21 +30,22 @@ function memoryState() {
   };
 }
 
-export function removeOldPanes() {
+export function removeOldPanes(kept: Set<string | null>) {
   const partitions = path.join(app.getPath("userData"), "Partitions");
   for (const name of fs.existsSync(partitions) ? fs.readdirSync(partitions) : []) {
-    if (name.startsWith(PREFIX)) fs.rmSync(path.join(partitions, name), { recursive: true, force: true });
+    if (name.startsWith(PREFIX) && !kept.has(name)) fs.rmSync(path.join(partitions, name), { recursive: true, force: true });
   }
 }
 
-export async function openPaneExtensions(directories: string[]): Promise<PaneExtensions> {
-  const partition = `${PREFIX}${randomUUID()}`;
+export async function openPaneExtensions(directories: string[], reopened: string | null): Promise<PaneExtensions> {
+  const partition = reopened ?? `${PREFIX}${randomUUID()}`;
   const session = browsingSession(partition);
   servePagesIn(session);
   const scope = new ExtensionScope(partition, { state: memoryState(), autoUpdate: false });
   const { extensions } = scope;
   let disposed: Promise<void> | null = null;
   const dispose = () => (disposed ??= remove());
+  const handOver = () => (disposed ??= session.cookies.flushStore());
   const remove = async () => {
     for (const { id } of extensions.list()) await extensions.setEnabled(id, false).catch(() => {});
     await session.clearStorageData().catch(() => {});
@@ -50,10 +53,10 @@ export async function openPaneExtensions(directories: string[]): Promise<PaneExt
     if (session.storagePath) await fs.promises.rm(session.storagePath, { recursive: true, force: true }).catch(() => {});
   };
   try {
-    await copyCookies(electronSession.defaultSession, session);
+    if (!reopened) await copyCookies(electronSession.defaultSession, session);
     await extensions.ready();
     for (const directory of directories) await extensions.loadUnpacked(directory);
-    return { scope, dispose };
+    return { scope, partition, handOver, dispose };
   } catch (error) {
     await dispose();
     throw error;
