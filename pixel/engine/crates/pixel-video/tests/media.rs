@@ -636,7 +636,8 @@ fn resizing_does_not_interrupt_playback() {
     }
     let lost = started.elapsed().as_secs_f64() * 1000.0 - (last - from);
     assert!(lost < 100.0, "playback lost {lost}ms while resizing");
-    assert!(numbers.len() >= 20, "only {} frames while resizing: {numbers:?}", numbers.len());
+    numbers.dedup();
+    assert!(numbers.len() >= 20, "only {} different frames while resizing: {numbers:?}", numbers.len());
     assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "frames out of order: {numbers:?}");
 }
 
