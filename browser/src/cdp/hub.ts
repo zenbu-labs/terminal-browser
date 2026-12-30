@@ -14,6 +14,7 @@ interface Owner {
   client: CdpClient;
   root: string;
   sessions: Set<string>;
+  pending: Set<number>;
 }
 
 export class CdpHub {
@@ -45,17 +46,18 @@ export class CdpHub {
           reject(new Error(reply.error?.message));
           return;
         }
-        const owner: Owner = { client, root, sessions: new Set([root]) };
+        const owner: Owner = { client, root, sessions: new Set([root]), pending: new Set() };
         this.owners.set(root, owner);
         resolve({ send: (command) => this.command(owner, command), close: () => this.disconnect(owner) });
       });
     });
   }
 
-  private forward(message: CdpMessage, onReply: (reply: CdpMessage) => void) {
+  private forward(message: CdpMessage, onReply: (reply: CdpMessage) => void): number {
     const id = ++this.nextId;
     this.waiting.set(id, onReply);
     this.transport.send({ ...message, id });
+    return id;
   }
 
   private command(owner: Owner, message: CdpMessage) {
@@ -65,7 +67,11 @@ export class CdpHub {
       reply({ error: { code: -32001, message: "Session with given id not found." } });
       return;
     }
-    this.forward({ method: message.method, params: message.params, sessionId }, reply);
+    const forwarded = this.forward({ method: message.method, params: message.params, sessionId }, (answer) => {
+      owner.pending.delete(forwarded);
+      reply(answer);
+    });
+    owner.pending.add(forwarded);
   }
 
   private disconnect(owner: Owner) {
@@ -77,6 +83,8 @@ export class CdpHub {
   private forget(owner: Owner) {
     for (const sessionId of owner.sessions) this.owners.delete(sessionId);
     owner.sessions.clear();
+    for (const id of owner.pending) this.waiting.delete(id);
+    owner.pending.clear();
   }
 
   private route(message: CdpMessage) {

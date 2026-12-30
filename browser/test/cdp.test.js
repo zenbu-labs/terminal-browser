@@ -61,6 +61,17 @@ test("a client only sees and uses the sessions it attached", async () => {
   assert.equal(sent.at(-1).sessionId, "page");
 });
 
+test("a client that disconnects while a command is unanswered drops its pending reply", async () => {
+  const { sent, client, connect, deliver } = setup();
+  const a = client();
+  const toA = await connect(a, "root-a");
+  toA.send({ id: 7, method: "Runtime.evaluate" });
+  const forwarded = sent.at(-1).id;
+  toA.close();
+  deliver({ id: forwarded, sessionId: "root-a", result: { value: "late" } });
+  assert.deepEqual(a.received, []);
+});
+
 test("closing a client detaches it, and a closed page ends the client attached to it", async () => {
   const { sent, client, connect, deliver } = setup();
   const [a, b] = [client(), client()];
