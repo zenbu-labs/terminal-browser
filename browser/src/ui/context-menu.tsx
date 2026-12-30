@@ -105,15 +105,32 @@ export function menuItems(groups: PageMenuItem[][]): PageMenuItem[] {
 
 const hasChecks = (items: PageMenuItem[]) => items.some((item) => item.checked !== undefined);
 const hasIcons = (items: PageMenuItem[]) => items.some((item) => item.icon !== undefined);
+
+function iconRows(items: PageMenuItem[]): Set<PageMenuItem> {
+  const rows = new Set<PageMenuItem>();
+  let section: PageMenuItem[] = [];
+  const flush = () => {
+    if (hasIcons(section)) section.forEach((item) => rows.add(item));
+    section = [];
+  };
+  for (const item of items) {
+    if (item.separator) flush();
+    else section.push(item);
+  }
+  flush();
+  return rows;
+}
+
 const iconSize = (rem: number) => Math.round(rem);
 
 function menuWidth(items: PageMenuItem[], m: MenuMetrics, min: number): number {
   const gutter = hasChecks(items) ? m.gutter : 0;
+  const icons = iconRows(items);
   return Math.round(
     items.reduce((widest, item) => {
       if (item.separator) return widest;
       let row = m.rem * 1.8 + m.pad * 2 + gutter + item.label.length * m.charW;
-      if (hasIcons(items)) row += iconSize(m.rem) + m.rem * 0.55;
+      if (icons.has(item)) row += iconSize(m.rem) + m.rem * 0.55;
       if (item.shortcut) row += m.rem * 1 + item.shortcut.length * m.shortcutW;
       if (item.badge) row += m.rem * 1.6 + item.badge.text.length * m.shortcutW;
       if (item.children) row += m.rem * 1.6;
@@ -159,7 +176,7 @@ function MenuCard({
   const aim = useSubmenuAim(setOpen);
   const rem = metrics.rem;
   const gutter = hasChecks(items);
-  const icons = hasIcons(items);
+  const icons = iconRows(items);
   let offset = metrics.pad;
   const tops = items.map((item) => {
     const top = offset;
@@ -209,7 +226,7 @@ function MenuCard({
               nodeRef={index === keyed ? keyedRow : undefined}
               item={item}
               gutter={gutter ? metrics.gutter : 0}
-              iconColumn={icons}
+              iconColumn={icons.has(item)}
               expanded={item.id === child?.id || index === keyed}
               rowH={metrics.rowH}
               rem={rem}
