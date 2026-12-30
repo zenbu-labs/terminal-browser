@@ -71,6 +71,11 @@ function startedByWebContent(request: Request): boolean {
   return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);
 }
 
+export function mayReadDocuments(request: Request): boolean {
+  const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
+  return initiator === undefined || initiator === "null" || initiator === `${DOC_SCHEME}://file`;
+}
+
 let pageContext: (() => PageContext) | null = null;
 
 export function servePages(context: () => PageContext) {
@@ -88,6 +93,7 @@ export function servePagesIn(session: Session) {
     return routeInternalPage(new URL(request.url), context(), session === electronSession.defaultSession);
   });
   session.protocol.handle(DOC_SCHEME, async (request) => {
+    if (!mayReadDocuments(request)) return new Response("", { status: 403 });
     const url = new URL(request.url);
     return serveDocument(decodeURIComponent(url.pathname), request.headers, context().theme);
   });

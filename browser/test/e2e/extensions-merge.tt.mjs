@@ -32,14 +32,14 @@ function waitForNoColor(term, color, what, timeout = 15000) {
   }, what, timeout);
 }
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -103,7 +103,7 @@ class Browser {
     await expect(this.term).toHaveTitle(/^first$/, { timeout: 60000 });
     await waitForColor(this.term, { x: 0.5, y: 0.3 }, MAGENTA);
     this.padding = (await this.term.info()).padding;
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
+    this.cdpUrl = await this.box.cdpUrl();
     await this.box.cli(["config", "set", "toolbar.extensions", "on"]);
   }
 
@@ -119,13 +119,13 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text, origin) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr });
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 15000) {
     return until(async () => {
-      const text = (await evaluate(this.cdpPort, urlPrefix, "document.body.innerText").catch(() => "")) ?? "";
+      const text = (await evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").catch(() => "")) ?? "";
       return (typeof wanted === "string" ? text.includes(wanted) : wanted.test(text)) && text;
     }, `${JSON.stringify(String(wanted))} on ${urlPrefix}`, timeout);
   }
@@ -185,7 +185,7 @@ test("identity.launchWebAuthFlow signs in through an auth popup window, rejects 
     const panelUrl = `chrome-extension://${id}/panel.html`;
     await browser.clickNode("auth");
     const panel = await waitForColorBox(term, PANEL, "the side panel");
-    await evaluate(browser.cdpPort, panelUrl, `chrome.storage.local.set({ auth: ${JSON.stringify(auth.origin)} })`);
+    await evaluate(browser.cdpUrl, panelUrl, `chrome.storage.local.set({ auth: ${JSON.stringify(auth.origin)} })`);
     await pause();
 
     await browser.clickInPage(panelUrl, "Sign in", { x: panel.x0, y: panel.y0 });

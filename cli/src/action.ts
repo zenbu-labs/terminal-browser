@@ -5,6 +5,7 @@ import path from "node:path";
 import { SOCKETS_DIR, agentBrowserSession, ensureSocketsDir } from "shared";
 import type { Terminal } from "@zenbu-labs/pixel/terminal";
 
+import { browserWebSocketUrl } from "./cdp";
 import { control } from "./control";
 import { browsers, describe, recordKey, targets } from "./instances";
 import type { Browser, TabTarget } from "./instances";
@@ -58,15 +59,23 @@ function sessionName(browser: Browser): string {
   return agentBrowserSession(recordKey(browser));
 }
 
-function childEnv(): NodeJS.ProcessEnv {
+type Agent = { binary: string; env: NodeJS.ProcessEnv };
+
+async function connectAgent(): Promise<Agent> {
+  const cdp = await browserWebSocketUrl();
   ensureSocketsDir();
-  return { ...process.env, AGENT_BROWSER_SOCKET_DIR: SOCKETS_DIR };
+  const config = path.join(SOCKETS_DIR, "agent-browser.json");
+  fs.writeFileSync(config, "{}\n", { mode: 0o600 });
+  return {
+    binary: agentBrowserPath(),
+    env: { ...process.env, AGENT_BROWSER_SOCKET_DIR: SOCKETS_DIR, AGENT_BROWSER_CONFIG: config, AGENT_BROWSER_CDP: cdp },
+  };
 }
 
-function runAgent(binary: string, args: string[]): { status: number; stdout: string } {
+function runAgent({ binary, env }: Agent, args: string[]): { status: number; stdout: string } {
   const result = spawnSync(binary, args, {
     encoding: "utf8",
-    env: childEnv(),
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (result.error) throw result.error;
@@ -98,28 +107,16 @@ function evalResult(stdout: string): unknown {
   return parsed.data?.result;
 }
 
-function agentTabs(binary: string, browser: Browser): AgentTab[] {
-  const session = sessionName(browser);
-  const port = String(browser.cdpPort);
-  const listing = runAgent(binary, ["--session", session, "--cdp", port, "tab", "list", "--json"]);
-  if (listing.status === 0) {
-    try {
-      return parseTabs(listing.stdout);
-    } catch {}
+function agentTabs(agent: Agent, browser: Browser): AgentTab[] {
+  const listing = runAgent(agent, ["--session", sessionName(browser), "tab", "list", "--json"]);
+  if (listing.status !== 0) {
+    throw new Error(`could not connect agent-browser to terminal browser ${recordKey(browser)}${agentError(listing.stdout)}`);
   }
-  const reconnect = runAgent(binary, ["--session", session, "connect", port, "--json"]);
-  if (reconnect.status !== 0) {
-    throw new Error(
-      `could not connect agent-browser to terminal browser ${recordKey(browser)} on port ${port}${agentError(reconnect.stdout)}`,
-    );
-  }
-  const retry = runAgent(binary, ["--session", session, "tab", "list", "--json"]);
-  if (retry.status !== 0) throw new Error(`agent-browser could not list tabs after reconnecting${agentError(retry.stdout)}`);
-  return parseTabs(retry.stdout);
+  return parseTabs(listing.stdout);
 }
 
 function matchTab(
-  binary: string,
+  agent: Agent,
   session: string,
   agentView: AgentTab[],
   tab: TabTarget,
@@ -135,8 +132,8 @@ function matchTab(
     );
   }
   for (const candidate of candidates) {
-    runAgent(binary, ["--session", session, "tab", candidate.tabId]);
-    const probe = runAgent(binary, [
+    runAgent(agent, ["--session", session, "tab", candidate.tabId]);
+    const probe = runAgent(agent, [
       "--session",
       session,
       "eval",
@@ -214,6 +211,7 @@ const BLOCKED_FLAGS = new Map([
   ["--cdp", "terminal-browser picks the port from the browser you target"],
   ["--auto-connect", "terminal-browser picks the port from the browser you target"],
   ["--session", "terminal-browser names the session after the browser you target"],
+  ["--config", "terminal-browser configures agent-browser for the browser you target"],
   ["--headed", "the browser is already visible in your terminal"],
   ["--executable-path", "terminal-browser drives its own browser, not another engine"],
   ["--profile", "terminal-browser drives its own browser, not another engine"],
@@ -282,26 +280,23 @@ export async function actionCommand(terminal: Terminal | null, options: ActionOp
 
   const tab = requireTab(selection);
 
-  if (browser.cdpPort === null) {
-    throw new Error(`browser ${recordKey(browser)} has no debugging port`);
-  }
   if (!tab.targetId) {
     throw new Error(`tab ${tab.id} has no CDP target yet — is the page still starting?`);
   }
 
-  const binary = agentBrowserPath();
+  const agent = await connectAgent();
   const session = sessionName(browser);
-  const match = matchTab(binary, session, agentTabs(binary, browser), tab);
+  const match = matchTab(agent, session, agentTabs(agent, browser), tab);
   if (!match.active) {
-    const switched = runAgent(binary, ["--session", session, "tab", match.tabId]);
+    const switched = runAgent(agent, ["--session", session, "tab", match.tabId]);
     if (switched.status !== 0) throw new Error(`agent-browser could not switch to ${match.tabId}`);
   }
   if (options.follow && !tab.active) {
     await control(browser.socket, { cmd: "activate-tab", tab: tab.id });
   }
 
-  const child = spawnSync(binary, ["--session", session, ...options.passthrough], {
-    env: childEnv(),
+  const child = spawnSync(agent.binary, ["--session", session, ...options.passthrough], {
+    env: agent.env,
     stdio: "inherit",
   });
   if (child.error) throw child.error;

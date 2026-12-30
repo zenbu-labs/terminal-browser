@@ -53,7 +53,6 @@ export class Registry {
   private readonly host: ControlHost;
   readonly socketPath: string;
   private readonly startedAt = Date.now();
-  private cdpPort: number | null = null;
   private server: net.Server | null = null;
   private disposed = false;
   private listed = true;
@@ -67,11 +66,6 @@ export class Registry {
     this.server = net.createServer((connection) => this.serve(connection));
     this.server.on("error", () => {});
     this.server.listen(this.socketPath);
-    this.write();
-  }
-
-  setCdpPort(port: number | null) {
-    this.cdpPort = port;
     this.write();
   }
 
@@ -90,7 +84,6 @@ export class Registry {
       splitDir: this.host.splitDir,
       parentTty: this.host.parentTty,
       socket: this.socketPath,
-      cdpPort: this.cdpPort,
       startedAt: this.startedAt,
     };
   }

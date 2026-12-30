@@ -19,6 +19,9 @@ import { extensionCommand } from "./extensions/remote";
 import type { ExtensionCommand } from "./extensions/remote";
 import { openPaneExtensions, removeOldPanes } from "./extensions/pane";
 import type { PaneExtensions } from "./extensions/pane";
+import { CdpAccess } from "./cdp/access";
+import type { CdpListener } from "./cdp/server";
+import type { CdpTransport } from "./cdp/pipe";
 
 // what
 const IDLE_EXIT_MS = 15_000;
@@ -47,7 +50,7 @@ export function buildStamp(): string {
   }
 }
 
-export async function runDaemon(cdpPort: number | null): Promise<void> {
+export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promise<void> {
   if (await socketAlive()) {
     process.stderr.write("terminal-browser daemon already running\n");
     app.exit(3);
@@ -61,6 +64,9 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const sessions = new Map<string, SessionHandle>();
   const panes = new Set<PaneExtensions>();
   removeOldPanes();
+  const cdp = openCdpPipe
+    ? new CdpAccess(openCdpPipe(), () => [...sessions.values()].map((open) => open.activeTargetId()).filter((id): id is string => id !== null))
+    : null;
   installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
@@ -114,6 +120,8 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     let session: SessionHandle | null = null;
     let viewed: SessionHandle | null = null;
     let gone = false;
+    let debugPort: Promise<CdpListener> | null = null;
+    const refuse = (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
     const reply = (value: unknown) => {
       try {
         connection.write(`${JSON.stringify(value)}\n`);
@@ -143,7 +151,6 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           argv: message.argv ?? [],
           env,
           cwd: message.cwd ?? process.cwd(),
-          cdpPort,
           launcher: message.launcher ?? null,
           resumeToken,
           onClose: (code) => {
@@ -242,6 +249,17 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             (data) => reply({ ok: true, data }),
             (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
           );
+        } else if (message.cmd === "cdp") {
+          if (!cdp) refuse("this browser was started without debugging support");
+          else void cdp.privateUrl().then((url) => reply({ ok: true, url }), refuse);
+        } else if (message.cmd === "cdp-port" && !debugPort) {
+          const { port } = message as unknown as { port?: unknown };
+          if (!cdp || typeof port !== "number") {
+            refuse("could not open a debugging port");
+            continue;
+          }
+          debugPort = cdp.openPort(port);
+          debugPort.then(({ url }) => reply({ ok: true, url }), refuse);
         } else if (message.cmd === "claim-launch") {
           const { token } = message as unknown as { token?: unknown };
           const argv = isLaunchToken(token) ? claimLaunch(token) : null;
@@ -257,6 +275,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     connection.on("error", () => {});
     connection.on("close", () => {
       gone = true;
+      debugPort?.then((listener) => listener.close(), () => {});
       viewed?.detach();
       if (key && sessions.has(key)) {
         const orphan = sessions.get(key)!;

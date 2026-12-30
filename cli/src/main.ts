@@ -7,6 +7,7 @@ import path from "node:path";
 import readline from "node:readline";
 
 import {
+  CDP_FD_ENV,
   DAEMON_SOCKET,
   ensureSocketsDir,
   LOGS_DIR,
@@ -28,7 +29,7 @@ import { actionCommand } from "./action";
 import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
-import { devAppExecutable } from "./dev-app";
+import { devElectron } from "./dev-app";
 import { checkBrowser, ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
 import { browsers, describe, recordKey } from "./instances";
@@ -41,6 +42,8 @@ import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
 import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
+import { cdpCommand } from "./cdp";
+import { socketPair } from "./socket-pair";
 import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
 
@@ -92,8 +95,7 @@ function electronBinary(): string {
   if (DIST_ROOT) return path.join(DIST_ROOT, "electron", ...ELECTRON_DIST_BIN);
   const library = require.resolve("@zenbu-labs/pixel/package.json", { paths: [browserDirectory()] });
   const electronDist = path.join(path.dirname(library), "electron", "dist");
-  if (process.platform === "darwin") return devAppExecutable(path.join(electronDist, "Electron.app"));
-  return path.join(electronDist, "pixel");
+  return devElectron(electronDist);
 }
 
 // Without a display Chromium finds no mouse and no GPU, so pages would get their touch layout and
@@ -109,6 +111,8 @@ function lacksLocale(): boolean {
   const { LANGUAGE, LC_ALL, LC_MESSAGES, LANG } = process.env;
   return /^(C|POSIX)?(\.|$)/.test(LANGUAGE || LC_ALL || LC_MESSAGES || LANG || "");
 }
+
+const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
@@ -137,11 +141,9 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   ensureDataDir();
   fs.mkdirSync(LOGS_DIR, { recursive: true });
   const log = path.join(LOGS_DIR, "stderr.log");
-  const quoted = [electron, main, ...argv]
-    .map((arg) => `'${arg.replaceAll("'", `'\\''`)}'`)
-    .join(" ");
+  const quoted = [electron, main, ...argv].map(shellQuote).join(" ");
   const language = lacksLocale() ? "export LANGUAGE=en_US; " : "";
-  const line = `${language}exec ${quoted} 2>>'${log.replaceAll("'", `'\\''`)}'`;
+  const line = `${language}exec ${quoted} 2>>${shellQuote(log)}`;
   return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
 }
 
@@ -195,6 +197,7 @@ function connectDaemon(): Promise<net.Socket> {
 
 const DAEMON_START_LIMIT_MS = 120_000;
 const DAEMON_STOP_LIMIT_MS = 5_000;
+const DAEMON_CDP_FD = 5;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -211,15 +214,19 @@ function fileSize(file: string): number {
   }
 }
 
-function spawnDaemon(): StartingDaemon {
+async function spawnDaemon(): Promise<StartingDaemon> {
   const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
   env.NODE_ENV ??= "production";
   delete env.OSC7577_TOKEN;
+  const [chromium, browser] = await socketPair();
+  env[CDP_FD_ENV] = String(DAEMON_CDP_FD);
   const logStart = fileSize(log);
-  const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "ignore", env });
+  const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: ["ignore", "ignore", "ignore", chromium, chromium, browser], env });
+  chromium.destroy();
+  browser.destroy();
   child.unref();
   const daemon: StartingDaemon = { child, log, logStart, exit: null };
   child.once("error", (error) => {
@@ -256,7 +263,7 @@ async function daemonSocket(): Promise<net.Socket> {
   try {
     return await connectDaemon();
   } catch {}
-  const daemon = spawnDaemon();
+  const daemon = await spawnDaemon();
   const deadline = Date.now() + DAEMON_START_LIMIT_MS;
   for (;;) {
     try {
@@ -1005,6 +1012,15 @@ async function main(): Promise<number> {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
     return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+  }
+  if (command === "cdp") {
+    requirePaneAccess();
+    const json = takeBoolFlag(args, "--json");
+    const raw = takeFlag(args, "--port");
+    const port = raw === undefined ? null : Number(raw);
+    if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) fail(`invalid --port ${raw} (a number from 1 to 65535)`);
+    if (args.length > 0) fail(`unexpected ${args[0]} (see terminal-browser cdp --help)`);
+    return cdpCommand({ port, json });
   }
   if (command === "attach") {
     requirePaneAccess();

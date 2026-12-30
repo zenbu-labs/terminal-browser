@@ -28,14 +28,14 @@ function waitForNoColor(term, color, what, timeout = 15000) {
   return until(async () => !(await colorBox(term, color)), what, timeout);
 }
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -86,8 +86,8 @@ class Browser {
     this.padding = padding;
     const magenta = await colorBox(this.term, MAGENTA);
     this.page = { x: magenta.x0, y: magenta.y0 };
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
-    this.page.bottom = this.page.y + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
+    this.cdpUrl = await this.box.cdpUrl();
+    this.page.bottom = this.page.y + (await evaluate(this.cdpUrl, "file://", "innerHeight * devicePixelRatio"));
   }
 
   cli(args) {
@@ -106,12 +106,12 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: (origin.bottom ? origin.bottom - rect.viewport * rect.dpr : origin.y) + (rect.y + rect.h / 2) * rect.dpr }, { button });
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 15000) {
@@ -254,10 +254,10 @@ async function dismissChromePromo(browser) {
     }
     return null;
   })()`;
-  const rect = await evaluate(browser.cdpPort, STORE, find);
+  const rect = await evaluate(browser.cdpUrl, STORE, find);
   if (!rect) return;
   await browser.term.click({ x: browser.page.x + (rect.x + rect.w / 2) * rect.dpr, y: browser.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
-  await until(async () => !(await evaluate(browser.cdpPort, STORE, find)), "the store's Chrome card to close");
+  await until(async () => !(await evaluate(browser.cdpUrl, STORE, find)), "the store's Chrome card to close");
   await pause();
 }
 
@@ -277,7 +277,7 @@ const VISIBLE_ADD_BUTTON = `(() => {
 
 async function addFromStore(browser) {
   await dismissChromePromo(browser);
-  const point = await until(() => evaluate(browser.cdpPort, STORE, VISIBLE_ADD_BUTTON), "a visible part of the Add button");
+  const point = await until(() => evaluate(browser.cdpUrl, STORE, VISIBLE_ADD_BUTTON), "a visible part of the Add button");
   await browser.term.click({ x: browser.page.x + point.x * point.dpr, y: browser.page.bottom + (point.y - point.viewport) * point.dpr });
   if (await browser.screen.node('Add "Dark Reader"?', 8000).catch(() => null)) return;
   await dismissChromePromo(browser);

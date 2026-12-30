@@ -153,7 +153,6 @@ export interface ViewContext {
 export interface SessionContext extends ViewContext {
   key: string;
   argv: string[];
-  cdpPort: number | null;
   headless: HeadlessOptions | null;
   paneExtensions: PaneExtensions | null;
 }
@@ -181,6 +180,7 @@ export interface SessionHandle {
   detach(): void;
   pageContext(): PageContext;
   showsStartPage(): boolean;
+  activeTargetId(): string | null;
 }
 
 export function createSession(ctx: SessionContext): SessionHandle {
@@ -202,6 +202,7 @@ export function createSession(ctx: SessionContext): SessionHandle {
     detach: () => session.detach(),
     pageContext: () => session.pageContext(),
     showsStartPage: () => session.showsStartPage(),
+    activeTargetId: () => session.activeTargetId(),
   };
 }
 
@@ -780,7 +781,6 @@ class Session {
       used: () => this.used(),
       close: () => this.shutdown(),
     });
-    this.registry.setCdpPort(this.ctx.cdpPort);
   }
 
   private findOwnPane(): Promise<Pane | null> {
@@ -2793,6 +2793,10 @@ class Session {
 
   private resolveInput(text: string): string {
     return this.resolveUrl(searchOrUrl(text, this.ctx.cwd, this.searchUrl()));
+  }
+
+  activeTargetId(): string | null {
+    return this.tabs.active?.targetId ?? null;
   }
 
   pageContext(): PageContext {

@@ -83,6 +83,9 @@ export function sandbox(extra = {}, options = {}) {
     async browsers() {
       return JSON.parse(await this.cli(["ls", "--all", "--json"])).browsers;
     },
+    async cdpUrl() {
+      return JSON.parse(await this.cli(["cdp", "--json"])).url;
+    },
     daemonLog(lines = 40) {
       const state = home && path.join(home, ".local", "state");
       if (!state || !fs.existsSync(state)) return "(no daemon log)";

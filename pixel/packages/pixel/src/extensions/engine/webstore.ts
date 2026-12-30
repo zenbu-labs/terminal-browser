@@ -24,6 +24,7 @@ const NO_BEGIN = "* does not match a previous call to beginInstallWithManifest3"
 const GESTURE_REQUIRED = "This function must be called during a user gesture";
 const UNINSTALL_GESTURE = "chrome.management.uninstall requires a user gesture.";
 const ESCALATION_GESTURE = "Re-enabling an extension disabled due to permissions increase requires a user gesture.";
+const SET_ENABLED_GESTURE = "chrome.management.setEnabled requires a user gesture.";
 
 function brandedPreload(name: string): string {
   const source = fs.readFileSync(preloadPath("chrome-web-store-preload.js"), "utf8");
@@ -118,23 +119,24 @@ export class WebStore {
       if (!(await this.service.app.approve(record.id, ref.window.key))) throw new Error(USER_CANCELLED);
       return;
     }
-    await this.service.app.setEnabled(record.id, enabled);
+    if (record.enabled === enabled) return;
+    if (!hadRecentInput(contents)) throw new Error(SET_ENABLED_GESTURE);
+    if (!(await this.confirm(enabled ? "enable" : "disable", ref, record))) throw new Error(USER_CANCELLED);
+    if (this.service.records.get(record.id)) await this.service.app.setEnabled(record.id, enabled);
   }
 
   private async uninstall(ref: TabRef, contents: WebContents, id: unknown) {
     const record = typeof id === "string" ? this.service.records.get(id) : null;
     if (!record) throw new Error(`Failed to find extension with id ${String(id)}.`);
     if (!hadRecentInput(contents)) throw new Error(UNINSTALL_GESTURE);
-    const accepted = await this.service.app.prompt({
-      kind: "remove",
-      extensionId: record.id,
-      windowId: ref.window.key,
-      name: record.name,
-      icon: iconOf(record),
-      warnings: [],
-    });
-    if (!accepted) throw new Error(`Extension ${record.id} uninstall canceled by user.`);
+    if (!(await this.confirm("remove", ref, record))) throw new Error(`Extension ${record.id} uninstall canceled by user.`);
     if (this.service.records.get(record.id)) await this.service.app.removeExtension(record.id);
+  }
+
+  private confirm(kind: "enable" | "disable" | "remove", ref: TabRef, record: StoredExtension): Promise<boolean> {
+    return Promise.resolve(
+      this.service.app.prompt({ kind, extensionId: record.id, windowId: ref.window.key, name: record.name, icon: iconOf(record), warnings: [] }),
+    );
   }
 
   private info(record: StoredExtension): chrome.management.ExtensionInfo | null {

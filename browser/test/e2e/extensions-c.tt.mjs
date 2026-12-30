@@ -41,14 +41,14 @@ function waitForNoColor(term, color, what, timeout = 15000) {
   }, what, timeout);
 }
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -108,7 +108,7 @@ class Browser {
     await waitForColor(this.term, { x: 0.5, y: 0.3 }, MAGENTA);
     const { padding } = await this.term.info();
     this.padding = padding;
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
+    this.cdpUrl = await this.box.cdpUrl();
     await this.box.cli(["config", "set", "toolbar.extensions", "on"]);
   }
 
@@ -127,12 +127,12 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text, origin) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr });
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 15000) {
@@ -208,7 +208,7 @@ test("the side panel opens from the action, follows tabs, has tab-specific panel
     panel = await waitForColorBox(term, PANEL, "the panel to reopen at its new width", (box) => Math.abs(box.w - wide) < 8);
     await pause(PAUSE_MS * 2);
 
-    await evaluate(browser.cdpPort, panelUrl, `document.getElementById("web").href = ${JSON.stringify(web.url("/panel"))}`);
+    await evaluate(browser.cdpUrl, panelUrl, `document.getElementById("web").href = ${JSON.stringify(web.url("/panel"))}`);
     await browser.clickInPage(panelUrl, "Open web page", { x: panel.x0, y: panel.y0 });
     await waitForColorBox(term, WEB_PAGE, "the web page in the side panel");
     await screen.node(/^localhost/);
@@ -268,7 +268,7 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     const openPopup = async () => {
       await browser.clickNode("win");
       const box = await waitForColorBox(term, POPUP, "the Windows popup");
-      await evaluate(browser.cdpPort, popupUrl, `chrome.storage.local.set({ web: ${JSON.stringify(web.url("/opened"))}, webcard: ${JSON.stringify(web.url("/card"))} })`);
+      await evaluate(browser.cdpUrl, popupUrl, `chrome.storage.local.set({ web: ${JSON.stringify(web.url("/opened"))}, webcard: ${JSON.stringify(web.url("/card"))} })`);
       return box;
     };
 
@@ -323,10 +323,10 @@ test("windows.create opens popup windows as cards with a title bar; prompts stay
     await pause();
     await browser.clickInPage(popupUrl, "window.open", { x: popup.x0, y: popup.y0 });
     await waitForNoColor(term, POPUP, "window.open to close the action popup");
-    await until(async () => (await cdpTargets(browser.cdpPort)).filter((entry) => entry.url === web.url("/opened")).length === 2, "a second tab opened from the action popup");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).filter((entry) => entry.url === web.url("/opened")).length === 2, "a second tab opened from the action popup");
     await pause(PAUSE_MS * 2);
 
-    const events = await evaluate(browser.cdpPort, popupUrl.replace("popup.html", ""), "chrome.storage.local.get('events').then((value) => value.events)").catch(() => null);
+    const events = await evaluate(browser.cdpUrl, popupUrl.replace("popup.html", ""), "chrome.storage.local.get('events').then((value) => value.events)").catch(() => null);
     if (events) {
       expect(events.some((line) => / popup$/.test(line))).toBe(true);
       expect(events.some((line) => /^removed /.test(line))).toBe(true);
@@ -373,7 +373,7 @@ tmuxTest("windows.create opens a new terminal pane, and windows.remove closes on
     await box.cli(["config", "set", "toolbar.extensions", "on"]);
     await box.cli(["extensions", "load", WINDOWS]);
     const id = JSON.parse(await box.cli(["extensions", "list", "--json"])).find((entry) => entry.name === "Windows").id;
-    const cdpPort = (await box.browsers())[0].cdpPort;
+    const cdpUrl = await box.cdpUrl();
     const badge = await waitForColorBox(term, "#6a1b9a", "the Windows toolbar icon", () => true, 15000, 0, TOOLBAR_PX);
     await pause();
 
@@ -381,7 +381,7 @@ tmuxTest("windows.create opens a new terminal pane, and windows.remove closes on
     const popup = await waitForColorBox(term, POPUP, "the Windows popup");
     await pause();
     const click = async (url, text, origin) => {
-      const rect = await until(() => evaluate(cdpPort, url, rectByText(text)), `${text} in ${url}`);
+      const rect = await until(() => evaluate(cdpUrl, url, rectByText(text)), `${text} in ${url}`);
       await term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: origin.y + (rect.y + rect.h / 2) * rect.dpr });
     };
     await click(`chrome-extension://${id}/popup.html`, "New window", { x: popup.x0, y: popup.y0 });
@@ -390,11 +390,11 @@ tmuxTest("windows.create opens a new terminal pane, and windows.remove closes on
     const { width } = readPng((await term.screenshot({ name: "size" })).path);
     const pane = await waitForColorBox(term, PANE_PAGE, "the new window in the right pane", () => true, 30000, TOOLBAR_PX, Infinity, Math.round(width * 0.52));
     await waitForColor(term, { x: 0.25, y: 0.3 }, MAGENTA);
-    await until(async () => /normal window \d+/.test(await evaluate(cdpPort, windowUrl, "document.body.innerText")), "the pane to know its window id");
+    await until(async () => /normal window \d+/.test(await evaluate(cdpUrl, windowUrl, "document.body.innerText")), "the pane to know its window id");
     await pause(PAUSE_MS * 2);
 
     await click(windowUrl, "Close the first window", { x: pane.x0, y: pane.y0 });
-    await until(async () => (await evaluate(cdpPort, windowUrl, "document.getElementById('error').textContent")).includes("cannot close"), "windows.remove to refuse the user's pane");
+    await until(async () => (await evaluate(cdpUrl, windowUrl, "document.getElementById('error').textContent")).includes("cannot close"), "windows.remove to refuse the user's pane");
     expect(panes().length).toBe(2);
     await waitForColor(term, { x: 0.25, y: 0.3 }, MAGENTA);
     await waitForColor(term, { x: 0.75, y: 0.6 }, PANE_PAGE);

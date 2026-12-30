@@ -74,15 +74,32 @@ export const CONFIG_DIR = configDir();
 export const SETTINGS_FILE = path.join(CONFIG_DIR, "settings.json");
 export const SHORTCUTS_FILE = path.join(CONFIG_DIR, "shortcuts.json");
 
-export function ensureSocketsDir(): void {
-  fs.mkdirSync(SOCKETS_DIR, { recursive: true, mode: 0o700 });
-  if (!SOCKETS_IN_TMP) return;
-  const stat = fs.lstatSync(SOCKETS_DIR);
-  if (!stat.isDirectory() || stat.uid !== os.userInfo().uid) {
-    throw new Error("permission error: Failed to spawn agent browser. Was this terminal-browser instance installed by a different user?");
-  }
-  if ((stat.mode & 0o077) !== 0) fs.chmodSync(SOCKETS_DIR, 0o700);
+function ensurePrivateDir(dir: string, refusal: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== os.userInfo().uid) throw new Error(refusal);
+  if ((stat.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
 }
+
+export function ensureSocketsDir(): void {
+  if (SOCKETS_IN_TMP) {
+    ensurePrivateDir(
+      SOCKETS_DIR,
+      "permission error: Failed to spawn agent browser. Was this terminal-browser instance installed by a different user?",
+    );
+  } else fs.mkdirSync(SOCKETS_DIR, { recursive: true, mode: 0o700 });
+}
+
+const OUTPUT_ROOT = path.join("/tmp", `terminal-browser-${os.userInfo().uid}`);
+
+export function outputDir(kind: "recordings" | "screenshots", root: string = OUTPUT_ROOT): string {
+  ensurePrivateDir(root, `${root} belongs to another user, so nothing can be saved there`);
+  const dir = path.join(root, kind);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
+
+export const CDP_FD_ENV = "TERMINAL_BROWSER_CDP_FD";
 
 export function ensureDataDir(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
