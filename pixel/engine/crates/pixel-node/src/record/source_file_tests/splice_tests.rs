@@ -1,0 +1,177 @@
+use super::*;
+
+const SPLICE_FPS: u64 = 30;
+const RED: [u8; 4] = [0, 0, 255, 255];
+
+struct Clip<'a> {
+    name: &'a str,
+    size: &'a str,
+    filter: &'a str,
+    video: &'a [&'a str],
+    audio: &'a [&'a str],
+}
+
+const PLAIN: Clip<'static> = Clip { name: "plain.mp4", size: "320x240", filter: "null", video: &["-g", "30", "-bf", "3"], audio: &["-c:a", "aac"] };
+
+fn moving_clip(dir: &Scratch, clip: &Clip<'_>) -> Option<PathBuf> {
+    let path = dir.path(clip.name);
+    let picture = format!("testsrc2=s={}:r={SPLICE_FPS}:d=4", clip.size);
+    let filter = format!("gblur=sigma=3,drawbox=w=160:h=80:color=gray:t=fill,{}", clip.filter);
+    let mut args = vec!["-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", "sine=d=4", "-vf", &filter, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-sc_threshold", "0"];
+    args.extend(clip.video);
+    args.extend(clip.audio);
+    args.push(path.to_str().unwrap());
+    ffmpeg(&args).then_some(path)
+}
+
+fn frame_ms(frame: u64) -> u64 {
+    frame * 1000 / SPLICE_FPS
+}
+
+fn draw_on(dir: &Scratch, clip: &Path, frames: &[u64], region: Value) -> PathBuf {
+    let out = dir.path("edited.mp4");
+    let markup: Vec<Value> = frames
+        .iter()
+        .map(|&frame| json!({ "atMs": frame_ms(frame), "untilMs": frame_ms(frame + 1), "objects": [pen("#ff0000", 24.0, (40.0, 40.0), (120.0, 40.0))] }))
+        .collect();
+    let job = json!({
+        "sourceFile": clip, "fontFile": font_file(), "videoOut": out, "cropsDir": dir.path("crops"), "durationMs": 4000,
+        "markup": markup, "crops": [], "region": region, "stage": "video",
+    });
+    run(&job.to_string(), &|_| {}).unwrap();
+    out
+}
+
+fn every_frame(path: &Path) -> Vec<(f64, pixel_video::Still)> {
+    pixel_video::frames(path, 0.0).unwrap().map(|frame| frame.unwrap_or_else(|e| panic!("{}: {e}", path.display()))).collect()
+}
+
+fn mean_difference(a: &pixel_video::Still, b: &pixel_video::Still) -> f64 {
+    let total: u64 = a.bgra.iter().zip(&b.bgra).map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+    total as f64 / a.bgra.len() as f64
+}
+
+fn is_marked(still: &pixel_video::Still) -> bool {
+    let at = (40 * still.width as usize + 80) * 4;
+    near(still.bgra[at..at + 4].try_into().unwrap(), RED, 40)
+}
+
+fn starts_with_source(source: &Path, out: &Path) -> bool {
+    let (source, out) = (fs::read(source).unwrap(), fs::read(out).unwrap());
+    out.len() > source.len() && source.iter().zip(&out).filter(|(a, b)| a != b).count() <= 4
+}
+
+fn only_redraws(source: &Path, out: &Path, drawn: &[u64], redone: std::ops::Range<usize>) {
+    let name = source.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(starts_with_source(source, out), "{name}: the source's own bytes are kept");
+    let (before, after) = (every_frame(source), every_frame(out));
+    let times = |frames: &[(f64, pixel_video::Still)]| frames.iter().map(|(ms, _)| ms.round() as u64).collect::<Vec<_>>();
+    assert_eq!(times(&before), times(&after), "{name}: the frames keep their times");
+    assert_eq!(pixel_video::frame_times(source).unwrap(), pixel_video::frame_times(out).unwrap(), "{name}: the index keeps its times");
+    let mut worst: f64 = 0.0;
+    for (at, ((_, old), (_, new))) in before.iter().zip(&after).enumerate() {
+        assert_eq!(is_marked(new), drawn.contains(&(at as u64)), "{name}: the drawing on frame {at}");
+        if !redone.contains(&at) {
+            assert!(old.bgra == new.bgra, "{name}: frame {at} is untouched");
+        } else if !drawn.contains(&(at as u64)) {
+            worst = worst.max(mean_difference(old, new));
+        }
+    }
+    eprintln!("{name}: redone frames differ by at most {worst:.2}");
+    assert!(worst < 3.5, "{name}: the redone frames look like the source ({worst:.2})");
+}
+
+#[test]
+fn a_drawing_only_redoes_the_frames_between_its_keyframes() {
+    let dir = Scratch::new("splice");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    let out = draw_on(&dir, &clip, &[45], Value::Null);
+    only_redraws(&clip, &out, &[45], 30..60);
+    let audio = |path: &Path| Command::new("ffmpeg").args(["-v", "error", "-i", path.to_str().unwrap(), "-map", "0:a", "-c", "copy", "-f", "md5", "-"]).output().unwrap().stdout;
+    assert!(!audio(&clip).is_empty());
+    assert_eq!(audio(&clip), audio(&out), "the sound is copied");
+}
+
+#[test]
+fn drawings_on_the_first_and_last_frames_are_spliced() {
+    let dir = Scratch::new("splice-ends");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    let out = draw_on(&dir, &clip, &[0, 119], Value::Null);
+    let (before, after) = (every_frame(&clip), every_frame(&out));
+    assert_eq!(before.len(), after.len());
+    assert!((30..90).all(|at| before[at].1.bgra == after[at].1.bgra), "the groups between the drawings are untouched");
+    let marked: Vec<usize> = (0..after.len()).filter(|&at| is_marked(&after[at].1)).collect();
+    assert_eq!(marked, [0, 119]);
+}
+
+#[test]
+fn redone_frames_keep_the_colors_of_the_source() {
+    let bt709 = "scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
+    let bt601 = "scale=out_color_matrix=bt601:out_range=tv,setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m:range=tv";
+    let full = "scale=out_color_matrix=bt709:out_range=pc,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=pc";
+    for (name, size, filter) in [
+        ("untagged-small.mp4", "320x240", "null"),
+        ("untagged-large.mp4", "1280x720", "null"),
+        ("bt709.mp4", "320x240", bt709),
+        ("bt601.mp4", "1280x720", bt601),
+        ("full-range.mp4", "320x240", full),
+    ] {
+        let dir = Scratch::new(&format!("splice-{name}"));
+        let Some(clip) = moving_clip(&dir, &Clip { name, size, filter, ..PLAIN }) else { return };
+        let out = draw_on(&dir, &clip, &[45], Value::Null);
+        only_redraws(&clip, &out, &[45], 30..60);
+    }
+}
+
+#[test]
+fn clips_with_other_layouts_are_spliced() {
+    for (name, video, audio, redone) in [
+        ("open-groups.mp4", &["-g", "30", "-bf", "3", "-x264opts", "open-gop=1"][..], &["-c:a", "aac"][..], None),
+        ("no-reordering.mp4", &["-g", "12", "-bf", "0"], &["-c:a", "aac"], Some(36..48)),
+        ("index-first.mp4", &["-g", "30", "-bf", "2", "-movflags", "+faststart"], &["-c:a", "aac"], Some(30..60)),
+        ("quicktime.mov", &["-g", "30", "-bf", "2"], &["-c:a", "pcm_s16le"], Some(30..60)),
+        ("one-keyframe.mp4", &["-g", "1000", "-bf", "2"], &["-c:a", "aac"], Some(0..120)),
+    ] {
+        let dir = Scratch::new(&format!("splice-{name}"));
+        let Some(clip) = moving_clip(&dir, &Clip { name, video, audio, ..PLAIN }) else { return };
+        let out = draw_on(&dir, &clip, &[45], Value::Null);
+        only_redraws(&clip, &out, &[45], redone.unwrap_or(0..120));
+    }
+}
+
+#[test]
+fn a_clip_cut_without_encoding_keeps_its_hidden_frames() {
+    let dir = Scratch::new("splice-cut");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    let cut = dir.path("cut.mp4");
+    if !ffmpeg(&["-ss", "1.4", "-i", clip.to_str().unwrap(), "-c", "copy", cut.to_str().unwrap()]) {
+        return;
+    }
+    let shown = every_frame(&cut).len() as u64;
+    let out = draw_on(&dir, &cut, &[shown - 20], Value::Null);
+    let after = every_frame(&out);
+    assert!(starts_with_source(&cut, &out));
+    assert_eq!(after.len() as u64, shown);
+    let marked: Vec<usize> = (0..after.len()).filter(|&at| is_marked(&after[at].1)).collect();
+    assert_eq!(marked, [shown as usize - 20]);
+}
+
+#[test]
+fn videos_that_cannot_be_spliced_are_encoded_whole() {
+    let dir = Scratch::new("splice-whole");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    let (rotated, fragmented) = (dir.path("rotated.mp4"), dir.path("fragmented.mp4"));
+    if !ffmpeg(&["-display_rotation", "90", "-i", clip.to_str().unwrap(), "-c", "copy", rotated.to_str().unwrap()])
+        || !ffmpeg(&["-i", clip.to_str().unwrap(), "-c:v", "libx264", "-bf", "0", "-an", "-movflags", "frag_keyframe+empty_moov", fragmented.to_str().unwrap()])
+    {
+        return;
+    }
+    let region = json!({ "x": 0.0, "y": 0.0, "width": 200.0, "height": 160.0 });
+    for (source, region, size) in [(&clip, region, (200, 160)), (&rotated, Value::Null, (240, 320)), (&fragmented, Value::Null, (320, 240))] {
+        let out = draw_on(&dir, source, &[45], region);
+        assert!(!starts_with_source(source, &out), "{}", source.display());
+        let after = every_frame(&out);
+        assert_eq!((after[45].1.width, after[45].1.height), size);
+        assert!(is_marked(&after[45].1) && !is_marked(&after[44].1), "{}", source.display());
+    }
+}

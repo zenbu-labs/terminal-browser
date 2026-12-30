@@ -1,8 +1,11 @@
 use std::path::Path;
 
+mod boxes;
 mod gif;
 mod hub;
 mod rotate;
+mod sps;
+pub mod splice;
 mod still;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -21,6 +24,7 @@ use avfoundation as platform;
 use linux as platform;
 
 pub use hub::{Command, Event, Surfaces, Videos};
+pub use sps::{Color, Matrix};
 pub use still::Still;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
