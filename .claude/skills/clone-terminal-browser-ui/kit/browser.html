@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="tools.css">
+<link rel="stylesheet" href="tb.css">
+<style>
+body { margin: 0 }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="tools.js"></script>
+<script src="icons.js"></script>
+<script src="tb.js"></script>
+<script>
+// fixme: placeholder copy
+const app = tb.screen("#app", { rows: 34 });
+const site = (title) => `<title>${title}</title><style>body{font:16px/1.5 system-ui;margin:48px;color:#222}</style><h1>${title}</h1><p>Any HTML can go here.</p>`;
+const pages = [{ url: "https://example.com/docs/start", title: "Getting started" }, { url: "https://example.com/pricing", title: "Pricing" }, { url: "https://news.example.com/", title: "News" }];
+const menu = [{ label: "Record", shortcut: "ctrl+shift+r" }, { label: "Inspect", shortcut: "cmd+shift+i" }, { label: "Clear browsing data", shortcut: "cmd+shift+x" }, { label: "Import from browser", shortcut: "cmd+shift+o" }, { label: "Extensions", children: [{ label: "Manage extensions" }] }, { label: "Settings", shortcut: "ctrl+," }];
+let tabs = [], zoom = 100, loading = null, agent = false;
+
+function draw(...over) {
+  const at = tabs.find((each) => each.active);
+  tb.browser(app, { tabs: tabs.map((each) => ({ ...each, agent: agent && each.active })), loading, page: site(at.title), on: {
+    tab: (each) => pick(tabs.findIndex((other) => other.url === each.url)),
+    close: (each) => close(tabs.findIndex((other) => other.url === each.url)),
+    tabmenu: (each, event) => draw(tb.menu([{ label: "Duplicate" }, { label: "Copy link" }, { label: "Rename" }, "-", { label: "Close" }], { x: event.clientX, y: event.clientY, onclose: draw, onpick: (item) => (item.label === "Close" ? close(tabs.findIndex((other) => other.url === each.url)) : draw()) })),
+    newtab: open, address: open, reload: () => mock.go("Loading"), more,
+  } }, ...over);
+}
+const pick = (i) => ((tabs = tabs.map((each, at) => ({ ...each, active: at === i }))), draw());
+const close = (i) => tabs.length > 1 && ((tabs = tabs.filter((_, at) => at !== i)), pick(Math.min(i, tabs.length - 1)));
+const add = (each) => ((tabs = [...tabs.filter((other) => other.url !== each.url), each]), pick(tabs.length - 1));
+const open = () => draw(tb.newTab({ results: pages.map((each) => ({ ...each, text: each.title, icon: "globe" })), onpick: add, onsubmit: (text) => (text ? add({ url: `https://${text.replace(/^https?:\/\//, "")}`, title: text }) : draw()), onclose: draw }));
+const more = () => draw(tb.menu(menu, { zoom: { percent: zoom, shortcut: "ctrl -/+" }, onzoom: (by) => ((zoom = by ? Math.max(25, zoom + by * 10) : 100), more()), onclose: draw, onpick: () => draw() }));
+const start = (count) => ((tabs = pages.slice(0, count).map((each, i) => ({ ...each, active: i === 0 }))), (loading = null), (agent = false));
+
+mock.tools({
+  cases: {
+    "One tab": () => (start(1), draw()),
+    "Several tabs": ({ state }) => {
+      start(3);
+      if (state["Many tabs"]) tabs.push(...Array.from({ length: 12 }, (_, i) => ({ url: `https://example.com/${i}`, title: `A page with a long title ${i + 1}` })));
+      draw();
+    },
+    "Loading": ({ after }) => {
+      if (!tabs.length) start(1);
+      const step = (at) => ((loading = at), draw(), after(120, () => (at < 0.9 ? step(at + 0.12) : ((loading = null), draw()))));
+      step(0.08);
+    },
+    "Agent in control": () => (start(2), (agent = true), draw()),
+    "New tab": () => (start(1), open()),
+    "Menu": () => (start(2), more()),
+    "Find": () => (start(1), draw(tb.find({ query: "start", count: "1/3", onclose: () => draw() }))),
+  },
+  toggles: { "Many tabs": false },
+});
+</script>
+</body>
+</html>
