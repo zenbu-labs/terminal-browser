@@ -73,7 +73,7 @@ test("a reload restarts the browser process and every pane keeps its tabs, tab i
 test("the shell never shows through during a reload, and is as it was left after quitting", async ({ launch }) => {
   const box = sandbox();
   try {
-    const term = box.run(launch, ["sh", "-c", 'echo "shell before"; "$@"; echo "shell after"', "sh", "node", CLI, "open", FIRST]);
+    const term = box.run(launch, ["sh", "-c", 'echo "shell before"; "$@"; echo "shell after"', "sh", "node", CLI, "open", FIRST], { env: { NODE_NO_WARNINGS: "1" } });
     await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
     const [{ pid }] = await box.browsers();
     const { frames } = await term.frames(async () => {
@@ -114,6 +114,34 @@ test("a reload reopens a headless browser under the same id and the pane attache
     await viewer.press("ctrl+q");
     await expectRestored(viewer, expect);
     expect((await box.browsers()).length).toBe(1);
+  } finally {
+    await box.cleanup();
+  }
+});
+
+test("browsers opened while a reload is running wait for it, and nothing is lost", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const opened = box.open(launch, [FIRST, "--headless"]);
+    await expect(opened).toHaveExited({ code: 0, timeout: 60000 });
+    const pane = box.open(launch, [SECOND]);
+    await expect(pane).toHaveTitle(/^second$/);
+    const before = await box.browsers();
+    const reload = box.cli(["reload"]);
+    const socket = fs.readdirSync(box.dir).map((name) => path.join(box.dir, name, "daemon.sock")).find((file) => fs.existsSync(file));
+    await until(() => !fs.existsSync(socket) || !alive(before[0].pid), "the reload to start");
+    const late = [box.open(launch, [THIRD]), box.open(launch, [THIRD])];
+    for (const term of late) await expect(term).toHaveTitle(/^third$/, { timeout: 60000 });
+    await reload;
+    await expect(pane).toHaveTitle(/^second$/);
+    const after = await box.untilWithLog(async () => {
+      const browsers = await box.browsers();
+      return browsers.length === 4 && browsers;
+    }, "all four browsers");
+    const keys = after.map((browser) => browser.key);
+    for (const { key } of before) expect(keys.includes(key)).toBe(true);
+    expect(new Set(after.map((browser) => browser.pid)).size).toBe(1);
+    expect(fs.readdirSync(path.join(box.dir, "appdata")).length).toBe(1);
   } finally {
     await box.cleanup();
   }

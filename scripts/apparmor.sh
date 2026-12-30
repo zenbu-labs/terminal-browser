@@ -21,7 +21,7 @@ EXEC_PATH="$(printf '%s' "$BINARY" | sed 's#/terminal-browser/builds/[^/]*/#/ter
 
 # The kernel matches a profile against the path it actually executes, and one profile
 # per binary lets a checkout and an installed copy each keep their own.
-NAME="terminal-browser-$(printf '%s' "$BINARY" | sha256sum | cut -c1-12)"
+NAME="terminal-browser-$(printf '%s' "$EXEC_PATH" | sha256sum | cut -c1-12)"
 PROFILE="/etc/apparmor.d/$NAME"
 
 # Ubuntu 24.04 ships AppArmor 4.x (abi/4.0 only). Newer releases may have abi/5.0.

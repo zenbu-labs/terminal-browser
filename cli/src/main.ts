@@ -5,11 +5,10 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
-import { DatabaseSync } from "node:sqlite";
 
 import {
   DAEMON_SOCKET,
-  DAEMON_START_LOCK,
+  daemonStartLock,
   ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
@@ -44,6 +43,7 @@ import { appExecutable } from "@zenbu-labs/pixel/app-executable";
 import { connectSsh, stopSshTunnel, validateSshTarget } from "@zenbu-labs/pixel/ssh";
 import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
+import type { StartLock } from "shared";
 import { installedVersion, upgradeCommand } from "./upgrade";
 import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
@@ -215,7 +215,6 @@ function connectDaemon(): Promise<net.Socket> {
 const DAEMON_START_LIMIT_MS = 120_000;
 const DAEMON_STOP_LIMIT_MS = 5_000;
 const RELOAD_STOP_LIMIT_MS = 10_000;
-const SQLITE_BUSY = 5;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -272,32 +271,22 @@ function startFailure(daemon: StartingDaemon, why: string): Error {
   return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
-function takeStartLock(lock: DatabaseSync): boolean {
-  try {
-    lock.exec("BEGIN IMMEDIATE");
-    return true;
-  } catch (error) {
-    if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return false;
-    throw error;
-  }
-}
-
 async function daemonSocket(): Promise<net.Socket> {
   ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}
-  const lock = new DatabaseSync(DAEMON_START_LOCK);
+  const lock = daemonStartLock();
   try {
     return await startDaemon(lock);
   } finally {
-    lock.close();
+    lock.release();
   }
 }
 
-async function startDaemon(lock: DatabaseSync): Promise<net.Socket> {
+async function startDaemon(lock: StartLock): Promise<net.Socket> {
   const deadline = Date.now() + DAEMON_START_LIMIT_MS;
-  while (!takeStartLock(lock)) {
+  while (!lock.take()) {
     await sleep(50);
     try {
       return await connectDaemon();

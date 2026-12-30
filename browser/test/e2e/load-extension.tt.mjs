@@ -31,8 +31,11 @@ async function site() {
 }
 
 function partitions(dir) {
-  const found = fs.readdirSync(dir, { recursive: true }).map(String);
-  return found.filter((name) => /Partitions\/pane-[^/]+$/.test(name));
+  const appdata = path.join(dir, "appdata");
+  return fs.readdirSync(appdata).flatMap((name) => {
+    const profiles = path.join(appdata, name, "Partitions");
+    return fs.existsSync(profiles) ? fs.readdirSync(profiles).filter((profile) => profile.startsWith("pane-")) : [];
+  });
 }
 
 function copiedCookies(dir) {
@@ -101,6 +104,28 @@ test("--load-extension leaves out embedded sites' own cookies, and shutdown dele
     await box.cli(["shutdown"]);
     await until(() => !alive(pid), "the daemon to exit");
     expect(copiedCookies(box.dir).length).toBe(0);
+  } finally {
+    web.close();
+    await box.cleanup();
+  }
+});
+
+test("--load-extension keeps its extension and sign-ins through a reload", async ({ launch }) => {
+  const box = sandbox();
+  const web = await site();
+  try {
+    const custom = box.open(launch, [web.url("/login"), "--load-extension", STAMP]);
+    await shows(custom, STAMPED);
+    const [profile] = partitions(box.dir);
+    const before = web.visits.length;
+    await box.cli(["reload"]);
+    await until(() => web.visits.length > before, "the page to load again");
+    await shows(custom, STAMPED);
+    expect(web.visits.at(-1).cookie).toBe("user=rob");
+    expect(partitions(box.dir)).toEqual([profile]);
+    await custom.press("ctrl+q");
+    await expect(custom).toHaveExited({ code: 0 });
+    await until(() => partitions(box.dir).length === 0, "the profile to be deleted");
   } finally {
     web.close();
     await box.cleanup();

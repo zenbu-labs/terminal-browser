@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { Pane, Terminal } from "@zenbu-labs/pixel/terminal";
-import { paneLaunchCommand } from "shared";
+import { launcherPath, paneLaunchCommand } from "shared";
 
 const LAUNCH_TTL_MS = 30_000;
 
@@ -42,7 +42,7 @@ export function hasPendingLaunches(): boolean {
 
 export function daemonPaneCommand(env: NodeJS.ProcessEnv, token: string): string[] | null {
   const root = env.TERMINAL_BROWSER_DIST_ROOT ?? process.env.TERMINAL_BROWSER_DIST_ROOT;
-  if (root) return paneLaunchCommand(env, [path.join(root, "bin", "terminal-browser")], token);
+  if (root) return paneLaunchCommand(env, [launcherPath(env) ?? launcherPath() ?? path.join(root, "bin", "terminal-browser")], token);
   const cli = path.resolve(__dirname, "../../../cli/dist/main.js");
   if (!fs.existsSync(cli)) return null;
   return paneLaunchCommand(env, [process.execPath, cli], token, { ELECTRON_RUN_AS_NODE: "1" });

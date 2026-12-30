@@ -866,6 +866,7 @@ class Session {
       key: this.ctx.key,
       restore: this.resumeId,
       tabIds: this.tabs.all().map((tab) => tab.id),
+      partition: this.ctx.paneExtensions?.partition ?? null,
       argv: [...kept, `--restore=${this.resumeId}`],
       cwd: this.ctx.cwd,
       headless: this.ctx.headless,

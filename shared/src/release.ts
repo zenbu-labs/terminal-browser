@@ -22,8 +22,8 @@ export function installedVersion(): string | null {
   return distFile("VERSION");
 }
 
-export function launcherPath(): string | null {
-  const launcher = process.env.TERMINAL_BROWSER_LAUNCHER;
+export function launcherPath(env: NodeJS.ProcessEnv = process.env): string | null {
+  const launcher = env.TERMINAL_BROWSER_LAUNCHER;
   return launcher && path.isAbsolute(launcher) ? launcher : null;
 }
 

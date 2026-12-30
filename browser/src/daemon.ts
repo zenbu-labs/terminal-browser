@@ -6,7 +6,7 @@ import { app } from "electron";
 import type { ResumeLauncher } from "@zenbu-labs/pixel";
 
 // why is this defined in pixel store?
-import { DAEMON_SOCKET, ensureSocketsDir, installedVersion, isLaunchToken } from "shared";
+import { DAEMON_SOCKET, daemonStartLock, ensureSocketsDir, installedVersion, isLaunchToken } from "shared";
 import { stopAgentBrowser, stopAllAgentBrowsers } from "./agent-browser";
 import { createSession } from "./session/session";
 import { claimLaunch } from "./session/pane-launch";
@@ -14,7 +14,7 @@ import { takeHandovers, writeHandovers } from "./session/handover";
 import type { Handover, Reopened } from "./session/handover";
 import { pruneSessions } from "./session/resume";
 import type { HeadlessOptions, SessionHandle, Updates, ViewContext } from "./session/session";
-import { leaveTunnelsRunning } from "./session/tunnels";
+import { handOverTunnels } from "./session/tunnels";
 import { Updater } from "./updater";
 import { servePages } from "./pages/scheme";
 import { installPages } from "./pages/install";
@@ -28,6 +28,7 @@ import type { PaneExtensions } from "./extensions/pane";
 const IDLE_EXIT_MS = 15_000;
 const PANE_REMOVAL_LIMIT_MS = 1_500;
 const LOAD_EXTENSION = "--load-extension=";
+const START_LOCK_LIMIT_MS = 5_000;
 const RESTORE = "--restore=";
 
 
@@ -65,7 +66,8 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
   const panes = new Set<PaneExtensions>();
-  removeOldPanes();
+  const handovers = takeHandovers();
+  removeOldPanes(new Set(handovers.map((handover) => handover.partition)));
   installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
@@ -89,6 +91,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const updater = new Updater();
   const handedOver = new Map<string, Handover>();
   const reloadArgs = new Map<string, string[]>();
+  const startLock = daemonStartLock();
   let reloading = false;
 
   const updates: Updates = {
@@ -108,13 +111,16 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
   const reload = async () => {
     if (reloading) return;
     reloading = true;
+    const deadline = Date.now() + START_LOCK_LIMIT_MS;
+    while (!startLock.take() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
     server.close();
     fs.rmSync(DAEMON_SOCKET, { force: true });
     await stopAllAgentBrowsers();
-    const handovers = [...sessions.values()].map((open) => open.handOver());
-    for (const { key, argv } of handovers) reloadArgs.set(key, argv);
-    writeHandovers(handovers);
-    leaveTunnelsRunning();
+    const leaving = [...sessions.values()].map((open) => open.handOver());
+    for (const { key, argv } of leaving) reloadArgs.set(key, argv);
+    writeHandovers(leaving);
+    handOverTunnels(leaving.flatMap((handover) => handover.headless?.tunnel ?? []));
+    await Promise.all([...panes].map((pane) => pane.handOver()));
     stopEverything(0);
   };
 
@@ -162,9 +168,10 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     const { OSC7577_TOKEN: resumeToken, ...env } = message.env ?? {};
     try {
       if (directories.length > 0) {
-        paneExtensions = await openPaneExtensions(directories);
+        paneExtensions = await openPaneExtensions(directories, reopened?.partition ?? null);
         panes.add(paneExtensions);
       }
+      if (reloading) throw new Error("stale");
       if (pane.gone() && !headless) throw new Error("the terminal closed");
       const session = createSession({
         tty: message.tty ?? undefined,
@@ -260,6 +267,11 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
           continue;
         }
         if (message.cmd === "open" && !session) {
+          if (reloading) {
+            reply({ ok: false, error: "stale" });
+            connection.end();
+            return;
+          }
           if (message.build && message.build !== build) {
             reply({ ok: false, error: "stale" });
             connection.end();
@@ -352,7 +364,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     process.stderr.write(`terminal-browser daemon socket error: ${error}\n`);
     app.exit(1);
   });
-  await Promise.all(takeHandovers().map(reopen));
+  await Promise.all(handovers.map(reopen));
   server.listen(DAEMON_SOCKET);
   updater.start();
 }
