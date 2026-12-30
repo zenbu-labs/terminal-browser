@@ -126,3 +126,7 @@ async function apply(session: Session, writes: CookieWrite[]): Promise<ApplyResu
     restoredSites: failedSites.size,
   };
 }
+
+export async function copyCookies(from: Session, to: Session): Promise<void> {
+  await setAll(to, (await from.cookies.get({})).map(restoreWrite));
+}

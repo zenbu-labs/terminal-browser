@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { app, webContents } from "electron";
+import { webContents } from "electron";
 import type { WebContents } from "electron";
 
 import { extensionIdFromUrl } from "./ids";
 import type { ExtensionService } from "./service";
+import { onContentsCreated } from "./session-events";
 
 const RELOAD_DEBOUNCE_MS = 300;
 const MAX_ERRORS = 100;
@@ -33,7 +34,7 @@ export class DevReloader {
       const id = extensionIdFromUrl(details.sourceUrl) ?? this.workerExtension(details.versionId);
       if (id) this.addError(id, `${details.message} (${details.sourceUrl}:${details.lineNumber})`);
     });
-    app.on("web-contents-created", (_event, contents) => this.watchContents(contents));
+    onContentsCreated(service.session, (contents) => this.watchContents(contents));
     for (const contents of webContents.getAllWebContents()) this.watchContents(contents);
   }
 
