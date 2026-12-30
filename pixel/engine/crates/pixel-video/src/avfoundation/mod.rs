@@ -24,10 +24,12 @@ use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 use scale::Scaler;
 
 mod frames;
+mod redraw;
 mod scale;
 mod still;
 
 pub use frames::{Frames, frame_times, frames};
+pub use redraw::redraw;
 pub use still::still;
 
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);

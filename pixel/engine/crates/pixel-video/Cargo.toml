@@ -12,7 +12,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSDictionary", "NSValue", "NSArray", "NSError", "NSObject"] }
 objc2-core-foundation = { version = "0.3", features = ["CFRunLoop"] }
 objc2-core-media = "0.3"

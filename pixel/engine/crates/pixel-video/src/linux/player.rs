@@ -95,7 +95,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
 fn decode(channel: &Channel, mut stream: Stream) {
     let rotation = stream.movie().rotation;
     let sps = &stream.movie().sps;
-    let colors = Colors::new(sps.matrix(), sps.full_range);
+    let colors = Colors::new(sps.color.matrix(), sps.color.full_range);
     let mut unrotated = Vec::new();
     loop {
         let (generation, target, size, buffer) = {

@@ -4,12 +4,14 @@ use std::path::Path;
 
 use mp4parse::{SampleEntry, TrackType, VideoCodecSpecific};
 
-use super::sps::{self, Sps};
 use super::{SUPPORTED, unsupported};
+use crate::boxes::{self, AvcConfig, boxes, child, parse_avcc, read_u32, read_u64};
+use crate::sps::{self, Sps};
 
 pub struct Sample {
     pub offset: u64,
     pub len: usize,
+    pub parameter_sets: usize,
 }
 
 pub struct Movie {
@@ -19,7 +21,7 @@ pub struct Movie {
     pub last_shown: usize,
     pub duration_us: u64,
     pub entries: Vec<(usize, usize)>,
-    pub parameter_sets: Vec<Vec<u8>>,
+    pub parameter_sets: Vec<Vec<Vec<u8>>>,
     pub length_size: usize,
     pub sps: Sps,
     pub width: u32,
@@ -40,25 +42,35 @@ impl Movie {
         let edit = edit(&header)?;
         let context = mp4parse::read_mp4(&mut std::io::Cursor::new(&header[..]))
             .map_err(|error| format!("the MP4/MOV file could not be read ({error:?}); {SUPPORTED}"))?;
-        let (track, avcc, width, height) = context
+        let (track, configs, width, height) = context
             .tracks
             .iter()
             .filter(|track| track.track_type == TrackType::Video)
             .find_map(|track| {
-                let entry = track.stsd.as_ref()?.descriptions.iter().find_map(|entry| match entry {
-                    SampleEntry::Video(video) => Some(video),
-                    _ => None,
-                })?;
-                match &entry.codec_specific {
-                    VideoCodecSpecific::AVCConfig(avcc) => Some((track, avcc, u32::from(entry.width), u32::from(entry.height))),
-                    _ => None,
-                }
+                let mut size = None;
+                let configs: Vec<&[u8]> = track
+                    .stsd
+                    .as_ref()?
+                    .descriptions
+                    .iter()
+                    .filter_map(|entry| {
+                        let SampleEntry::Video(entry) = entry else { return None };
+                        let VideoCodecSpecific::AVCConfig(avcc) = &entry.codec_specific else { return None };
+                        size.get_or_insert((u32::from(entry.width), u32::from(entry.height)));
+                        Some(&avcc[..])
+                    })
+                    .collect();
+                size.map(|(width, height)| (track, configs, width, height))
             })
             .ok_or_else(|| format!("the H.264 track has no decoder configuration (avcC); {SUPPORTED}"))?;
-        let config = parse_avcc(avcc).ok_or_else(|| format!("the H.264 track has a malformed avcC box; {SUPPORTED}"))?;
-        let first_sps = config.sps.first().ok_or_else(|| format!("the H.264 track has no sequence parameter set; {SUPPORTED}"))?;
-        let sps = sps::parse(first_sps)?;
-        sps.check()?;
+        let configs: Vec<AvcConfig> = configs
+            .into_iter()
+            .map(|avcc| parse_avcc(avcc).ok_or_else(|| format!("the H.264 track has a malformed avcC box; {SUPPORTED}")))
+            .collect::<Result<_, _>>()?;
+        let sps = read_sps(&configs[0])?;
+        for config in &configs[1..] {
+            read_sps(config)?;
+        }
         let timescale = track.timescale.map_or(1, |t| t.0.max(1));
         let mut table: Vec<Indexed> = mp4parse::unstable::create_sample_table(track, 0.into())
             .map(|table| {
@@ -101,18 +113,23 @@ impl Movie {
         let last_shown = order.iter().rposition(|&i| pts[i] < end).unwrap_or(first_shown).max(first_shown);
         let times_us: Vec<u64> = order.iter().map(|&i| delay_us + to_us(pts[i] - start)).collect();
         let duration_us = delay_us + to_us(end - start).max(1);
-        let samples: Vec<Sample> = table.iter().map(|s| Sample { offset: s.offset, len: s.len }).collect();
+        let descriptions = descriptions(&header).unwrap_or_default();
+        let samples: Vec<Sample> = table
+            .iter()
+            .enumerate()
+            .map(|(i, s)| Sample { offset: s.offset, len: s.len, parameter_sets: descriptions.get(i).copied().unwrap_or(0).min(configs.len() - 1) })
+            .collect();
         let syncs: Vec<usize> = table.iter().enumerate().filter(|(i, s)| *i == 0 || s.sync).map(|(i, _)| i).collect();
         let entries = closed_entries(&rank, &syncs);
-        let mut parameter_sets = config.sps.clone();
-        parameter_sets.extend(config.pps.iter().cloned());
+        let length_size = configs[0].length_size;
+        let parameter_sets: Vec<Vec<Vec<u8>>> = configs.into_iter().map(|config| config.parameter_sets).collect();
         let rotation = track.tkhd.as_ref().map_or(0, |tkhd| {
             let (a, b) = (f64::from(tkhd.matrix.a), f64::from(tkhd.matrix.b));
             (b.atan2(a).to_degrees().round() as i32).rem_euclid(360) as u32 / 90 * 90
         });
         let (width, height) = if width > 0 && height > 0 { (width, height) } else { (sps.width, sps.height) };
         Ok((
-            Movie { samples, times_us, first_shown, last_shown, duration_us, entries, parameter_sets, length_size: config.length_size, sps, width, height, rotation },
+            Movie { samples, times_us, first_shown, last_shown, duration_us, entries, parameter_sets, length_size, sps, width, height, rotation },
             file,
         ))
     }
@@ -251,14 +268,6 @@ fn track_id(trak: &[u8]) -> Option<u32> {
     read_u32(tkhd, if tkhd.first()? == &1 { 20 } else { 12 })
 }
 
-fn read_u32(data: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn read_u64(data: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(data.get(at..at + 8)?.try_into().ok()?))
-}
-
 struct Edit {
     delay: u64,
     media_time: i64,
@@ -266,7 +275,7 @@ struct Edit {
 }
 
 fn edit(header: &[u8]) -> Result<Option<Edit>, String> {
-    let Some(entries) = video_edit_list(header) else { return Ok(None) };
+    let Some(entries) = video_track(header).and_then(boxes::edit_list) else { return Ok(None) };
     let mut delay = 0;
     let mut media = entries.iter().skip_while(|&&(duration, media_time, _)| {
         if media_time == -1 {
@@ -286,32 +295,38 @@ fn edit(header: &[u8]) -> Result<Option<Edit>, String> {
 }
 
 fn movie_timescale(header: &[u8]) -> Option<u64> {
-    let mvhd = child(child(header, b"moov")?, b"mvhd")?;
-    let at = if mvhd.first()? == &1 { 20 } else { 12 };
-    Some(u64::from(u32::from_be_bytes(mvhd.get(at..at + 4)?.try_into().ok()?)))
+    boxes::timescale(child(child(header, b"moov")?, b"mvhd")?).map(u64::from)
 }
 
-fn video_edit_list(header: &[u8]) -> Option<Vec<(u64, i64, i32)>> {
-    let trak = video_track(header)?;
-    let elst = child(child(trak, b"edts")?, b"elst")?;
-    let version = *elst.first()?;
-    let count = u32::from_be_bytes(elst.get(4..8)?.try_into().ok()?) as usize;
-    let size = if version == 1 { 20 } else { 12 };
-    (0..count)
-        .map(|i| {
-            let entry = elst.get(8 + i * size..8 + (i + 1) * size)?;
-            let (duration, media_time, rate) = if version == 1 {
-                (u64::from_be_bytes(entry[..8].try_into().ok()?), i64::from_be_bytes(entry[8..16].try_into().ok()?), &entry[16..20])
-            } else {
-                (
-                    u64::from(u32::from_be_bytes(entry[..4].try_into().ok()?)),
-                    i64::from(i32::from_be_bytes(entry[4..8].try_into().ok()?)),
-                    &entry[8..12],
-                )
-            };
-            Some((duration, media_time, i32::from_be_bytes(rate.try_into().ok()?)))
-        })
-        .collect()
+fn descriptions(header: &[u8]) -> Option<Vec<usize>> {
+    let mdia = child(video_track(header)?, b"mdia")?;
+    let stbl = child(child(mdia, b"minf")?, b"stbl")?;
+    let chunks = read_u32(child(stbl, b"stco").or_else(|| child(stbl, b"co64"))?, 4)? as usize;
+    let shapes = boxes::chunk_shapes(child(stbl, b"stsc")?, chunks)?;
+    Some(shapes.into_iter().flat_map(|(samples, description)| std::iter::repeat_n((description as usize).saturating_sub(1), samples as usize)).collect())
+}
+
+fn check(sps: &Sps) -> Result<(), String> {
+    if sps.bit_depth != 8 {
+        return Err(unsupported(&format!("{}-bit H.264", sps.bit_depth)));
+    }
+    match sps.chroma_format {
+        1 => {}
+        0 => return Err(unsupported("monochrome (4:0:0) H.264")),
+        2 => return Err(unsupported("4:2:2 H.264")),
+        _ => return Err(unsupported("4:4:4 H.264")),
+    }
+    if !sps.frames_only {
+        return Err(unsupported("interlaced H.264"));
+    }
+    Ok(())
+}
+
+fn read_sps(config: &AvcConfig) -> Result<Sps, String> {
+    let first = config.parameter_sets.first().ok_or_else(|| format!("the H.264 track has no sequence parameter set; {SUPPORTED}"))?;
+    let sps = sps::parse(first).ok_or_else(|| format!("the H.264 sequence parameter set is malformed; {SUPPORTED}"))?;
+    check(&sps)?;
+    Ok(sps)
 }
 
 fn container_header(file: &File) -> Result<(Vec<u8>, Vec<(u64, Vec<u8>)>), String> {
@@ -376,35 +391,7 @@ fn video_sample_entry(header: &[u8]) -> Option<[u8; 4]> {
 
 fn video_track(header: &[u8]) -> Option<&[u8]> {
     let moov = child(header, b"moov")?;
-    boxes(moov).filter(|(kind, _)| kind == b"trak").map(|(_, trak)| trak).find(|trak| {
-        child(trak, b"mdia").and_then(|mdia| child(mdia, b"hdlr")).and_then(|hdlr| hdlr.get(8..12)) == Some(b"vide")
-    })
-}
-
-fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
-    boxes(data).find(|(k, _)| k == kind).map(|(_, body)| body)
-}
-
-fn boxes(data: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
-    let mut at = 0usize;
-    std::iter::from_fn(move || {
-        let head = data.get(at..at + 8)?;
-        let mut length = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let mut body_start = at + 8;
-        if length == 1 {
-            length = u64::from_be_bytes(data.get(at + 8..at + 16)?.try_into().ok()?) as usize;
-            body_start = at + 16;
-        } else if length == 0 {
-            length = data.len() - at;
-        }
-        if length < 8 {
-            return None;
-        }
-        let kind: [u8; 4] = head[4..8].try_into().ok()?;
-        let body = data.get(body_start..(at + length).min(data.len()))?;
-        at += length;
-        Some((kind, body))
-    })
+    boxes(moov).filter(|(kind, _)| kind == b"trak").map(|(_, trak)| trak).find(|trak| boxes::is_video(trak))
 }
 
 fn codec_name(fourcc: &[u8; 4]) -> String {
@@ -421,32 +408,6 @@ fn codec_name(fourcc: &[u8; 4]) -> String {
     };
     let fourcc = String::from_utf8_lossy(fourcc);
     if name.is_empty() { format!("{fourcc} video") } else { format!("{name} video ({fourcc})") }
-}
-
-struct AvcConfig {
-    sps: Vec<Vec<u8>>,
-    pps: Vec<Vec<u8>>,
-    length_size: usize,
-}
-
-fn parse_avcc(avcc: &[u8]) -> Option<AvcConfig> {
-    let length_size = usize::from(*avcc.get(4)? & 0x3) + 1;
-    let mut at = 5;
-    let mut read_sets = |count_mask: u8| -> Option<Vec<Vec<u8>>> {
-        let count = *avcc.get(at)? & count_mask;
-        at += 1;
-        (0..count)
-            .map(|_| {
-                let len = usize::from(u16::from_be_bytes([*avcc.get(at)?, *avcc.get(at + 1)?]));
-                let set = avcc.get(at + 2..at + 2 + len)?.to_vec();
-                at += 2 + len;
-                Some(set)
-            })
-            .collect()
-    };
-    let sps = read_sets(0x1f)?;
-    let pps = read_sets(0xff)?;
-    Some(AvcConfig { sps, pps, length_size })
 }
 
 pub fn avcc_to_annex_b(sample: &[u8], length_size: usize, out: &mut Vec<u8>) {
@@ -481,5 +442,21 @@ mod tests {
     fn codec_names_say_what_the_file_holds() {
         assert_eq!(codec_name(b"hvc1"), "HEVC (H.265) video (hvc1)");
         assert_eq!(codec_name(b"xyz1"), "xyz1 video");
+    }
+
+    #[test]
+    fn rejects_what_openh264_cannot_decode() {
+        let sps = |bit_depth, chroma_format, frames_only| Sps {
+            profile: 100,
+            chroma_format,
+            bit_depth,
+            frames_only,
+            width: 1920,
+            height: 1080,
+            color: sps::Color { primaries: 2, transfer: 2, coefficients: 2, full_range: false, hd: true },
+        };
+        assert!(check(&sps(10, 1, true)).unwrap_err().contains("10-bit H.264"));
+        assert!(check(&sps(8, 2, true)).unwrap_err().contains("4:2:2"));
+        assert!(check(&sps(8, 1, false)).unwrap_err().contains("interlaced"));
     }
 }
