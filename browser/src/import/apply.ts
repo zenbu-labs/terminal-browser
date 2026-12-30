@@ -131,6 +131,7 @@ async function apply(session: Session, writes: CookieWrite[]): Promise<ApplyResu
 export async function copyCookies(from: Session, to: Session): Promise<void> {
   const partitioned = await partitionedCookies(from);
   const cookies = (await from.cookies.get({})).filter((cookie) => {
+    if (!cookie.secure) return true;
     const left = partitioned.get(identity(cookie)) ?? 0;
     if (left > 0) partitioned.set(identity(cookie), left - 1);
     return left === 0;

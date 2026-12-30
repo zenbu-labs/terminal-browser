@@ -125,9 +125,8 @@ test("--load-extension reports a folder it cannot load", async ({ launch }) => {
     const missing = box.open(launch, [page("first.html"), "--load-extension", broken]);
     await expect(missing).toHaveText("no manifest.json in");
     fs.writeFileSync(path.join(broken, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "Broken" }));
-    const invalid = box.open(launch, [page("first.html"), "--load-extension", broken]);
-    await expect(invalid).toHaveText("could not start the browser");
-    await expect(invalid).toHaveText('"version"');
+    const invalid = box.open(launch, [page("first.html"), "--load-extension", broken], { cols: 200 });
+    await expect(invalid).toHaveText(/could not start the browser: .*invalid "version"/);
     const ssh = box.open(launch, ["localhost:3000", "--ssh", "someone@example", "--load-extension", STAMP]);
     await expect(ssh).toHaveText("--load-extension cannot be used with --ssh");
   } finally {
