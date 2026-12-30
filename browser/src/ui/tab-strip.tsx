@@ -46,6 +46,7 @@ function useCompactTabs(
     order: [] as number[],
     frozen: null as Map<number, number> | null,
     lastActive: null as number | null,
+    alone: false,
     mounted: false,
     timer: null as ReturnType<typeof setInterval> | null,
   }).current;
@@ -93,11 +94,16 @@ function useCompactTabs(
   s.order = s.order.map((id) => (live.has(id) ? liveOrder.next().value! : id));
   s.mounted = true;
   s.lastActive = activeId;
+  const alone = tabs.length === 1 && !s.frozen;
+  const stayedAlone = alone && s.alone;
+  s.alone = alone;
   for (const entry of s.entries.values()) {
     const target = entry.ghost
       ? 0
       : s.frozen?.get(entry.tab.id) ?? targetFor(entry.tab);
-    if (Math.round(target) !== Math.round(entry.to)) {
+    if (stayedAlone && !entry.ghost) {
+      entry.to = target;
+    } else if (Math.round(target) !== Math.round(entry.to)) {
       entry.from = added ? target : widthOf(entry, now);
       entry.to = target;
       entry.start = added ? now - ANIM_MS : now;
