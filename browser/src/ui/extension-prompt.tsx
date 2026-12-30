@@ -36,6 +36,12 @@ function copy(kind: Prompt["kind"], name: string): { title: string; confirm: str
       return { title: `"${name}" wants to:`, confirm: "Allow", danger: false };
     case "update":
       return { title: `"${name}" needs new permissions`, confirm: "Allow", danger: false };
+    case "enable":
+      // fixme: placeholder copy
+      return { title: `Turn on "${name}"?`, confirm: "Turn on", danger: false };
+    case "disable":
+      // fixme: placeholder copy
+      return { title: `Turn off "${name}"?`, confirm: "Turn off", danger: true };
     case "remove":
       return { title: `Remove "${name}"?`, confirm: "Remove", danger: true };
   }

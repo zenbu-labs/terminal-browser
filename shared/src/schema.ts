@@ -6,7 +6,6 @@ export const instances = sqliteTable("instances", {
   pid: integer("pid").notNull(),
   tty: text("tty"),
   socket: text("socket").notNull(),
-  cdpPort: integer("cdp_port"),
   url: text("url").notNull().default(""),
   title: text("title").notNull().default(""),
   favicon: text("favicon"),

@@ -30,6 +30,7 @@
     "shiki": "4.8.2",
     "tldts": "7.4.19",
     "unified": "11.0.5",
+    "ws": "8.23.4",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -37,6 +38,7 @@
     "@types/hast": "3.0.5",
     "@types/node": "^22.0.0",
     "@types/react": "~19.2.0",
+    "@types/ws": "8.18.2",
     "esbuild": "^0.25.12",
     "typescript": "^5.5.0"
   }

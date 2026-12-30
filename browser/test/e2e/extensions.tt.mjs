@@ -34,14 +34,14 @@ function waitForNoColor(term, color, what, timeout = 15000) {
   return until(async () => !(await colorBox(term, color)), what, timeout);
 }
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -92,8 +92,8 @@ class Browser {
     this.padding = padding;
     const magenta = await colorBox(this.term, MAGENTA);
     this.page = { x: magenta.x0, y: magenta.y0 };
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
-    this.page.bottom = this.page.y + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
+    this.cdpUrl = await this.box.cdpUrl();
+    this.page.bottom = this.page.y + (await evaluate(this.cdpUrl, "file://", "innerHeight * devicePixelRatio"));
   }
 
   cli(args) {
@@ -112,12 +112,12 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text, origin = this.page, button = "left") {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: origin.x + (rect.x + rect.w / 2) * rect.dpr, y: (origin.bottom ? origin.bottom - rect.viewport * rect.dpr : origin.y) + (rect.y + rect.h / 2) * rect.dpr }, { button });
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 15000) {
@@ -164,7 +164,7 @@ test("the extensions page loads, turns off, shows and removes an unpacked extens
     await pause();
     await term.press("Tab");
     await until(
-      () => evaluate(browser.cdpPort, page, "document.activeElement && document.activeElement.value"),
+      () => evaluate(browser.cdpUrl, page, "document.activeElement && document.activeElement.value"),
       "Tab to complete the path",
     ).then((value) => expect(value).toBe(`${STAMP}/`));
     await pause();
@@ -199,7 +199,7 @@ test("the extensions page loads, turns off, shows and removes an unpacked extens
     await term.type("chrome://extensions");
     await pause();
     await term.press("Enter");
-    await until(async () => (await cdpTargets(browser.cdpPort)).filter((entry) => entry.url.startsWith(page)).length > 0, "chrome://extensions to open the extensions page");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).filter((entry) => entry.url.startsWith(page)).length > 0, "chrome://extensions to open the extensions page");
     await expect(term).toHaveTitle(/^Extensions$/);
     await screen.waitForText("Extensions");
     await pause();
@@ -278,7 +278,7 @@ test("the action popup sits under its icon, grows with its content and closes", 
     let grow = await openPopup();
     const id = (await browser.cli(["list", "--json"])).match(/"id": "(\w+)"/)[1];
     await until(
-      () => evaluate(browser.cdpPort, `chrome-extension://${id}/popup.html`, 'document.getElementById("title").textContent'),
+      () => evaluate(browser.cdpUrl, `chrome-extension://${id}/popup.html`, 'document.getElementById("title").textContent'),
       "the popup to read the page title through chrome.scripting",
     ).then((title) => expect(title).toBe("1 alarm, page: first"));
     const before = await colorBox(term, POPUP);

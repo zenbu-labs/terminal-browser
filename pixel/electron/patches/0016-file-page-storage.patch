@@ -1,0 +1,20 @@
+diff --git a/shell/renderer/content_settings_observer.cc b/shell/renderer/content_settings_observer.cc
+--- a/shell/renderer/content_settings_observer.cc
++++ b/shell/renderer/content_settings_observer.cc
+@@ -11,6 +11,7 @@
+ #include "third_party/blink/public/platform/web_security_origin.h"
+ #include "third_party/blink/public/web/web_local_frame.h"
+ #include "third_party/blink/public/web/web_view.h"
++#include "url/url_constants.h"
+ 
+ namespace electron {
+ 
+@@ -36,6 +37,8 @@ bool ContentSettingsObserver::AllowStorageAccessSync(StorageType storage_type) {
+   if (frame->GetSecurityOrigin().IsOpaque() ||
+       frame->Top()->GetSecurityOrigin().IsOpaque())
+     return false;
++  if (frame->GetSecurityOrigin().Protocol().Utf8() == url::kFileScheme)
++    return true;
+   auto origin = blink::WebStringToGURL(frame->GetSecurityOrigin().ToString());
+   if (!origin.IsStandard())
+     return false;

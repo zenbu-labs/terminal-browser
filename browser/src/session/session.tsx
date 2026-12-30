@@ -151,7 +151,6 @@ export interface ViewContext {
 export interface SessionContext extends ViewContext {
   key: string;
   argv: string[];
-  cdpPort: number | null;
   headless: HeadlessOptions | null;
 }
 
@@ -774,7 +773,6 @@ class Session {
       used: () => this.used(),
       close: () => this.shutdown(),
     });
-    this.registry.setCdpPort(this.ctx.cdpPort);
   }
 
   private findOwnPane(): Promise<Pane | null> {

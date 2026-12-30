@@ -70,7 +70,30 @@ ids it prints are what --tab takes in terminal-browser action.
 
 Options:
   --all               Every browser, not just this terminal tab
-  --json              Machine readable, including cdp ports and pane ids
+  --json              Machine readable, including pane ids
+`,
+  },
+  // fixme: placeholder copy
+  cdp: {
+    summary: "Connect your own tools to the browser over the Chrome DevTools Protocol",
+    usage: "terminal-browser cdp [options]",
+    body: `
+Prints a WebSocket address that Puppeteer, Playwright and other DevTools
+Protocol clients can connect to. The address contains a secret and works until
+the browser quits, so treat it like a password.
+
+Options:
+  --json              Print the WebSocket address and the http address, which
+                      serves /json/version and /json/list
+  --port <number>     Open a plain debugging port without a secret, for tools that
+                      only take a port. Any program on this computer, including
+                      browser extensions, can control the browser while it is open.
+                      Closes when this command stops
+
+Examples:
+  terminal-browser cdp
+  terminal-browser cdp --json
+  terminal-browser cdp --port 9222
 `,
   },
   setup: {

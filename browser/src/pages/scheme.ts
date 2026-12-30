@@ -70,12 +70,18 @@ function startedByWebContent(request: Request): boolean {
   return initiator !== undefined && !initiator.startsWith(`${SCHEME}://`);
 }
 
+export function mayReadDocuments(request: Request): boolean {
+  const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
+  return initiator === undefined || initiator === `${DOC_SCHEME}://file`;
+}
+
 export function servePages(context: () => PageContext) {
   protocol.handle(SCHEME, async (request) => {
     if (startedByWebContent(request)) return new Response("", { status: 403 });
     return routeInternalPage(new URL(request.url), context());
   });
   protocol.handle(DOC_SCHEME, async (request) => {
+    if (!mayReadDocuments(request)) return new Response("", { status: 403 });
     const url = new URL(request.url);
     return serveDocument(decodeURIComponent(url.pathname), request.headers, context().theme);
   });
