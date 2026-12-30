@@ -100,6 +100,14 @@
 
   const away = (onclose) => h("tb-away", { onclick: () => onclose?.() });
 
+  function openSub(node, pad) {
+    node.classList.add("open");
+    const sub = node.lastElementChild, space = mock.root.getBoundingClientRect(), at = node.getBoundingClientRect();
+    const fits = at.right + sub.offsetWidth <= space.right - 4 * tb.m.d;
+    sub.style.left = fits ? "100%" : "auto";
+    sub.style.right = fits ? "auto" : `calc(100% - ${pad * 2}px)`;
+    sub.style.top = `${Math.min(-pad, space.bottom - 4 * tb.m.d - at.top - sub.offsetHeight)}px`;
+  }
   function menuCard(items, { zoom, onpick, onzoom, min }) {
     const { rem, d, snap } = tb.m, pad = snap(rem * 0.25), checks = items.some((each) => each.checked !== undefined), icons = items.some((each) => each.icon);
     const wide = items.reduce((most, each) => (each === "-" ? most : Math.max(most, rem * 1.8 + pad * 2 + (checks ? rem * 1.25 : 0) + each.label.length * rem * 0.492 + (icons ? snap(rem) + rem * 0.55 : 0) + (each.shortcut ? rem + each.shortcut.length * rem * 0.432 : 0) + (each.children ? rem * 1.6 : 0))), rem * min);
@@ -109,14 +117,14 @@
       const node = h(`tb-item ${each.off ? "off" : ""} ${each.children ? "sub" : ""}`, checks && h("check", each.checked && icon("tick", 0.85)), icons && h("tb-gap", { style: "width:var(--rem);height:var(--rem)" }, each.icon && icon(each.icon, 1)), t(each.label, 0.82, "grow"), each.shortcut && t(each.shortcut, 0.72, "muted"), each.children && h("muted", icon("chevronRight", 0.8)));
       if (each.children) {
         const sub = menuCard(each.children, { onpick, min: 8 });
-        sub.style.cssText += `;right:calc(100% - ${pad * 2}px);top:${-pad}px`;
+        sub.style.top = `${-pad}px`;
         node.append(sub);
       }
       node.onmouseenter = () => {
         for (const other of node.parentElement.children) other.classList.remove("open");
-        if (each.children) node.classList.add("open");
+        if (each.children) openSub(node, pad);
       };
-      node.onclick = stop(() => (each.children ? node.classList.add("open") : each.off || onpick?.(each)));
+      node.onclick = stop(() => (each.children ? openSub(node, pad) : each.off || onpick?.(each)));
       return node;
     });
     const step = (name, by) => h("tb-step", { onclick: stop(() => onzoom?.(by)) }, icon(name, 0.8));
@@ -125,7 +133,13 @@
   }
   function menu(items, { x, y, zoom, onpick, onzoom, onclose } = {}) {
     const card = menuCard(items, { zoom, onpick, onzoom, min: zoom ? 16.5 : 10 });
-    card.style.cssText += x === undefined ? ";right:calc(4 * var(--d));top:var(--toolbar)" : `;left:${x}px;top:${y}px`;
+    if (x === undefined) card.style.cssText += ";right:calc(4 * var(--d));top:var(--toolbar)";
+    else {
+      const { rem, d, snap } = tb.m, space = mock.root.getBoundingClientRect(), lines = items.filter((each) => each === "-").length;
+      const width = parseFloat(card.style.width), height = snap(rem * 0.25) * 2 + 2 * d + (items.length - lines) * snap(rem * 1.7) + lines * (snap(rem * 0.25) * 2 + d);
+      const keep = (at, size, most) => Math.max(2 * d, Math.min(at, most - size - 4 * d));
+      card.style.cssText += `;left:${keep(x - space.left, width, space.width)}px;top:${keep(y - space.top, height, space.height)}px`;
+    }
     return [away(onclose), card];
   }
 
@@ -175,7 +189,10 @@
     const input = field(0.9, { value: query, autofocus: true });
     input.oninput = () => onquery?.(input.value);
     input.onkeydown = (event) => (event.key === "Escape" ? onclose?.() : event.key === "Enter" && onnext?.(!event.shiftKey));
-    return h("tb-find", input, t(count, 0.8, "muted"), button("back", { size: 0.95, onclick: () => onnext?.(false) }), button("forward", { size: 0.95, onclick: () => onnext?.(true) }), button("close", { size: 0.95, onclick: onclose }));
+    const counter = t(count, 0.8, "muted");
+    const node = h("tb-find", input, counter, button("back", { size: 0.95, onclick: () => onnext?.(false) }), button("forward", { size: 0.95, onclick: () => onnext?.(true) }), button("close", { size: 0.95, onclick: onclose }));
+    node.setCount = (text) => (counter.textContent = text);
+    return node;
   }
 
   const pill = (label, onclick, main) => h(`tb-pill ${main ? "main" : ""}`, { onclick }, t(label, 0.95));

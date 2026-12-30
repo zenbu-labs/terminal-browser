@@ -38,10 +38,10 @@ Icons are read from `ui/icons.tsx` when the mock is made, so every name there wo
 | tab: `{ url, title, favicon, active, agent, audible, muted, capturing }` | one tab |
 | `page` | a string of HTML, which gets its own frame, or an element |
 | `on: { tab, close, tabmenu, mute, newtab, address, back, forward, reload, grab, more }` | clicks |
-| `tb.menu(items, { x, y, zoom, onpick, onzoom, onclose })` | a menu, under the `…` button without `x` and `y`. An item is `{ label, shortcut, icon, checked, off, children }` or `"-"` |
+| `tb.menu(items, { x, y, zoom, onpick, onzoom, onclose })` | a menu at the pointer's `clientX` and `clientY`, kept inside the app, or under the `…` button without them. An item is `{ label, shortcut, icon, checked, off, children }` or `"-"` |
 | `tb.palette({ items: [[label, shortcut]], onpick, onclose })` | the command palette, with search and keys |
 | `tb.newTab({ results: [{ text, favicon, icon }], query, empty, onquery, onpick, onsubmit, onclose })` | the new tab and address card |
-| `tb.find({ query, count, onquery, onnext, onclose })` | the find bar |
+| `tb.find({ query, count, onquery, onnext, onclose })` | the find bar. `.setCount(text)` changes the count without losing focus |
 | `tb.settings(app, { section, sections, rows, onsection, onclose })` | settings. Append it after `tb.browser`, because its size depends on the browser. A row is `{ label, hint, on, choices, value, text, node, modified, onchange, onreset }` |
 | `tb.dialog({ title, body, input, accept, cancel, onanswer })`, `tb.permission({ host, items, onpick })` | page dialogs and permission prompts |
 | `tb.toast({ text, detail, action, alert, failed, sticky, onclose })`, `tb.download({ name, status })` | notices |
