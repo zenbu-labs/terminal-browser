@@ -31,6 +31,7 @@ struct Sample {
     len: u32,
     decode: i64,
     shown: i64,
+    duration: u32,
     sync: bool,
     description: u32,
 }
@@ -73,6 +74,7 @@ pub struct Track {
     hidden_before: usize,
     frames: usize,
     lengths_ms: (f64, f64),
+    open_ended_hold: Option<u32>,
     pub codec: Codec,
     pub width: u32,
     pub height: u32,
@@ -170,7 +172,8 @@ impl Track {
         if shown_order.is_empty() || shown_order.windows(2).any(|pair| pair[0] == pair[1]) {
             return None;
         }
-        let (delay_ms, start) = timeline_start(&moov, trak)?;
+        let (delay_ms, listed_start) = timeline_start(&moov, trak)?;
+        let start = listed_start.unwrap_or(0);
         let hidden_before = shown_order.partition_point(|&shown| shown <= start).saturating_sub(1);
         let to_ms = |shown: i64| delay_ms + (shown - start).max(0) as f64 * 1000.0 / f64::from(timescale);
         let on_timeline = shown_order.get(hidden_before..hidden_before + times_ms.len())?;
@@ -183,9 +186,10 @@ impl Track {
         let track_ms = length_at(child(trak, b"tkhd")?, 20, 28)? as f64 * 1000.0 / movie_timescale;
         let movie_ms = length_at(mvhd, 16, 24)? as f64 * 1000.0 / movie_timescale;
         let last_frame_ms = *times_ms.last()?;
-        let hold_ms = f64::from(last_duration(child(stbl, b"stts")?)?) * 1000.0 / f64::from(timescale);
+        let open_ended_hold = if listed_start.is_none() { samples.iter().max_by_key(|sample| sample.shown).map(|sample| sample.duration) } else { None };
+        let hold_ms = f64::from(open_ended_hold.unwrap_or(0)) * 1000.0 / f64::from(timescale);
         let lengths_ms = (last_frame_ms, movie_ms.max(track_ms).max(last_frame_ms + hold_ms));
-        Some(Self { file, samples, shown_order, chunk_starts, hidden_before, frames, lengths_ms, codec, width, height, rotation, color, moov, moov_at })
+        Some(Self { file, samples, shown_order, chunk_starts, hidden_before, frames, lengths_ms, open_ended_hold, codec, width, height, rotation, color, moov, moov_at })
     }
 
     pub fn lasts(&self, ms: u64) -> bool {
@@ -306,7 +310,9 @@ impl Track {
                     offset += bytes.len() as u64;
                     data.push(bytes);
                 }
-                self.samples[end] = Sample { decode: self.samples[end].decode, ..original };
+                self.samples[end] = Sample { decode: self.samples[end].decode, duration: self.samples[end].duration, ..original };
+            } else if let (Some(hold), Some(last)) = (self.open_ended_hold, self.samples.last_mut()) {
+                last.duration = hold;
             }
             for at in first..self.samples.len().min(end + 1) {
                 self.samples[at].shown = self.shown_order[at];
@@ -371,7 +377,10 @@ impl Track {
             stsd.extend(with_config(entry, config)?);
         }
         let mut out = boxed(b"stsd", &stsd);
-        out.extend(boxed(b"stts", child(stbl, b"stts")?));
+        let holds = runs(self.samples.iter().map(|sample| sample.duration));
+        let mut stts = full_box(0, holds.len() as u32);
+        stts.extend(holds.iter().flat_map(|(count, duration)| [count.to_be_bytes(), duration.to_be_bytes()].concat()));
+        out.extend(boxed(b"stts", &stts));
 
         if self.samples.iter().any(|sample| sample.shown != sample.decode) {
             let runs = runs(self.samples.iter().map(|sample| (sample.shown - sample.decode) as i32));
@@ -548,13 +557,13 @@ fn length_at(header: &[u8], at: usize, wide_at: usize) -> Option<u64> {
     if header.first()? == &1 { read_u64(header, wide_at) } else { read_u32(header, at).map(u64::from) }
 }
 
-fn timeline_start(moov: &[u8], trak: &[u8]) -> Option<(f64, i64)> {
+fn timeline_start(moov: &[u8], trak: &[u8]) -> Option<(f64, Option<i64>)> {
     let entries = boxes::edit_list(trak).unwrap_or_default();
     let waits = entries.iter().take_while(|&&(_, media_time, _)| media_time == -1).count();
     let delay: u64 = entries[..waits].iter().map(|&(duration, ..)| duration).sum();
     let start = match &entries[waits..] {
-        [] => 0,
-        [(_, media_time, 0x1_0000)] => *media_time,
+        [] => None,
+        [(_, media_time, 0x1_0000)] => Some(*media_time),
         _ => return None,
     };
     let movie_timescale = boxes::timescale(child(child(moov, b"moov")?, b"mvhd")?)?;
@@ -593,18 +602,13 @@ fn read_samples(stbl: &[u8]) -> Option<Table> {
         let first = samples.len();
         for at in first..first + in_chunk as usize {
             let len = len(at)?;
-            samples.push(Sample { offset, len, decode, shown: decode + i64::from(*shifts.get(at)? as i32), sync: sync[at], description });
+            samples.push(Sample { offset, len, decode, duration: durations[at], shown: decode + i64::from(*shifts.get(at)? as i32), sync: sync[at], description });
             offset += u64::from(len);
             decode += i64::from(durations[at]);
         }
         chunk_starts.push(first);
     }
     (samples.len() == count).then_some((samples, chunk_starts))
-}
-
-fn last_duration(stts: &[u8]) -> Option<u32> {
-    let entries = read_u32(stts, 4)? as usize;
-    read_u32(stts, 12 + entries.checked_sub(1)? * 8)
 }
 
 fn expand(table: &[u8], count: usize) -> Option<Vec<u32>> {

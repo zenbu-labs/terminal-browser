@@ -255,11 +255,7 @@ fn a_video_without_an_edit_list_is_spliced() {
     let dir = Scratch::new("splice-no-edit-list");
     let clip = Clip { name: "no-edit-list.mp4", audio: &["-c:a", "aac", "-af", "atrim=end=3"], ..PLAIN };
     let Some(clip) = moving_clip(&dir, &clip) else { return };
-    let mut bytes = fs::read(&clip).unwrap();
-    let lists: Vec<usize> = (0..bytes.len() - 4).filter(|&at| &bytes[at..at + 4] == b"edts").collect();
-    assert!(!lists.is_empty());
-    lists.into_iter().for_each(|at| bytes[at..at + 4].copy_from_slice(b"free"));
-    fs::write(&clip, bytes).unwrap();
+    without_edit_lists(&clip);
     let before = every_frame(&clip);
     let end = (before.last().unwrap().0 + 1000.0 / SPLICE_FPS as f64).round() as u64;
     let out = draw_for(&dir, &clip, &[45], Value::Null, end);
@@ -268,4 +264,39 @@ fn a_video_without_an_edit_list_is_spliced() {
     assert_eq!(before.iter().map(|frame| frame.0).collect::<Vec<_>>(), after.iter().map(|frame| frame.0).collect::<Vec<_>>());
     let marked: Vec<u64> = after.iter().filter(|(_, still)| is_marked(still)).map(|(ms, _)| ms.round() as u64).collect();
     assert_eq!(marked, [frame_ms(45)]);
+}
+
+fn without_edit_lists(clip: &Path) {
+    let mut bytes = fs::read(clip).unwrap();
+    let lists: Vec<usize> = (0..bytes.len() - 4).filter(|&at| &bytes[at..at + 4] == b"edts").collect();
+    assert!(!lists.is_empty());
+    lists.into_iter().for_each(|at| bytes[at..at + 4].copy_from_slice(b"free"));
+    fs::write(clip, bytes).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_drawing_on_an_uneven_last_frame_keeps_the_length() {
+    let dir = Scratch::new("splice-uneven-end");
+    let Some(even) = moving_clip(&dir, &PLAIN) else { return };
+    let clip = dir.path("uneven.mp4");
+    let last_decoded_holds_longer = "setts=pts=PTS:dts=DTS:duration=if(eq(N\\,119)\\,3*DURATION\\,DURATION)";
+    if !ffmpeg(&["-i", even.to_str().unwrap(), "-map", "0:v", "-c", "copy", "-bsf:v", last_decoded_holds_longer, clip.to_str().unwrap()]) {
+        return;
+    }
+    without_edit_lists(&clip);
+    let before = every_frame(&clip);
+    let last = before.last().unwrap().0;
+    let out = dir.path("edited.mp4");
+    let length = pixel_video::info(&clip).unwrap().duration_ms;
+    let job = json!({
+        "sourceFile": clip, "fontFile": font_file(), "videoOut": out, "cropsDir": dir.path("crops"), "durationMs": length.round() as u64, "crops": [], "stage": "video",
+        "markup": [{ "atMs": last.floor() as u64, "untilMs": last.floor() as u64 + 1, "objects": [pen("#ff0000", 24.0, (40.0, 40.0), (120.0, 40.0))] }],
+    });
+    run(&job.to_string(), &|_| {}).unwrap();
+    assert!(starts_with_source(&clip, &out));
+    let after = every_frame(&out);
+    assert!(is_marked(&after.last().unwrap().1));
+    assert_eq!(before.iter().map(|frame| frame.0).collect::<Vec<_>>(), after.iter().map(|frame| frame.0).collect::<Vec<_>>());
+    assert_eq!(pixel_video::info(&out).unwrap().duration_ms, length);
 }
