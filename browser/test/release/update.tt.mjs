@@ -104,12 +104,6 @@ test("an update installs beside open browsers, and reloading brings every pane b
 
     await screen.node("Version v1.1.0 is installed");
     await right.screenshot();
-    await right.press(MAC ? "cmd+p" : "ctrl+k");
-    await right.type("reload to");
-    await screen.node("Reload to update to v1.1.0");
-    await right.screenshot();
-    await right.press("Escape");
-    await screen.waitForGone("Reload to update to v1.1.0");
     await right.click({ col: 108, row: 0 });
     await clickNode(await screen.node("Settings"));
     await screen.node("v1.1.0 is installed");

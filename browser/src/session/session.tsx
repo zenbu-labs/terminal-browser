@@ -2766,17 +2766,6 @@ class Session {
       ...(this.extensions?.managed
         ? [{ id: "extensions", label: EXTENSIONS_LABEL, shortcut: "", run: () => this.extensions?.openManager() }]
         : []),
-      ...(this.ctx.updates.state.ready
-        ? [
-            {
-              id: "update-reload",
-              // fixme: placeholder copy
-              label: `Reload to update to ${this.ctx.updates.state.ready}`,
-              shortcut: "",
-              run: () => this.ctx.updates.reload(),
-            },
-          ]
-        : []),
       command("settings.open"),
     ];
   }
