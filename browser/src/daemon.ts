@@ -43,6 +43,10 @@ interface OpenRequest {
   build?: string;
 }
 
+function restoreId(message: Pick<OpenRequest, "argv">): string {
+  return message.argv?.find((arg) => arg.startsWith(RESTORE))?.slice(RESTORE.length) ?? "";
+}
+
 export function buildStamp(): string {
   try {
     const built = Math.floor(fs.statSync(path.join(__dirname, "main.js")).mtimeMs);
@@ -227,7 +231,7 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
     };
 
     const open = async (message: Omit<OpenRequest, "cmd">, headless: HeadlessOptions | null) => {
-      const restore = message.argv?.find((arg) => arg.startsWith(RESTORE))?.slice(RESTORE.length) ?? "";
+      const restore = restoreId(message);
       const reopened = handedOver.get(restore) ?? null;
       handedOver.delete(restore);
       try {
@@ -272,10 +276,10 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
             connection.end();
             return;
           }
-          if (message.build && message.build !== build) {
+          if (message.build && message.build !== build && !handedOver.has(restoreId(message))) {
             reply({ ok: false, error: "stale" });
             connection.end();
-            if (sessions.size === 0) app.exit(0);
+            if (sessions.size === 0 && handedOver.size === 0) app.exit(0);
             return;
           }
           const headless = message.headless ?? null;

@@ -147,6 +147,25 @@ test("browsers opened while a reload is running wait for it, and nothing is lost
   }
 });
 
+test("panes started with different debug settings all come back from a reload", async ({ launch }) => {
+  const box = sandbox();
+  try {
+    const terms = [];
+    for (const name of ["a", "b", "c", "d"]) {
+      const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: path.join(box.dir, `${name}.sock`) } });
+      await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+      terms.push(term);
+    }
+    const before = await box.browsers();
+    await box.cli(["reload"]);
+    const after = await reopened(box, before);
+    expect(byKey(after)).toEqual(byKey(before));
+    for (const term of terms) expect((await term.info()).exited ?? false).toBe(false);
+  } finally {
+    await box.cleanup();
+  }
+});
+
 test("closing a pane during a reload does not bring its browser back", async ({ launch }) => {
   const box = sandbox();
   try {
