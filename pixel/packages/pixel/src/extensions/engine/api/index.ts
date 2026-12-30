@@ -10,6 +10,7 @@ import { installNotifications } from "./notifications";
 import { installOmnibox } from "./omnibox";
 import { installPageCapture } from "./page-capture";
 import { installPermissions } from "./permissions";
+import { installPrivacy } from "./privacy";
 import { installRuntime } from "./runtime";
 import { installSearch } from "./search";
 import { installSidePanel } from "./side-panel";
@@ -43,4 +44,5 @@ export function installApis(service: ExtensionService) {
   installTts(service);
   installDeclarativeContent(service);
   installIdentity(service);
+  installPrivacy(service);
 }

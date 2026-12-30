@@ -213,6 +213,22 @@ export const API_SPEC = {
     ],
     events: ["onSignInChanged"],
   },
+  privacy: {
+    methods: ["get", "set", "clear"],
+    events: ["onChange"],
+    settings: {
+      "services.alternateErrorPagesEnabled": { type: "boolean" },
+      "services.autofillAddressEnabled": { type: "boolean" },
+      "services.autofillCreditCardEnabled": { type: "boolean" },
+      "services.autofillEnabled": { type: "boolean" },
+      "services.passwordSavingEnabled": { type: "boolean" },
+      "services.safeBrowsingEnabled": { type: "boolean" },
+      "services.safeBrowsingExtendedReportingEnabled": { type: "boolean" },
+      "services.searchSuggestEnabled": { type: "boolean" },
+      "services.spellingServiceEnabled": { type: "boolean" },
+      "services.translationServiceEnabled": { type: "boolean" },
+    },
+  },
 } satisfies Record<string, ApiNamespace>;
 
 export type ApiSpec = typeof API_SPEC;

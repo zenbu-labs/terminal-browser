@@ -216,9 +216,7 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
         return null;
     }
   };
-  function validate(name: string, args: unknown[]) {
-    const params = schemas.functions[name];
-    if (!params) return;
+  function checkArgs(name: string, params: Spec[], args: unknown[]) {
     const fail = (error: string): never => {
       const signature = params.map((p) => `${p.optional ? "optional " : ""}${typeName(p)} ${p.name}`).join(", ");
       throw new TypeError(`Error in invocation of ${name}(${signature}): ${error}`);
@@ -246,6 +244,10 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
       const error = check(param, args[argumentFor[p]]);
       if (error) fail(`Error at parameter '${param.name}': ${error}`);
     });
+  }
+  function validate(name: string, args: unknown[]) {
+    const params = schemas.functions[name];
+    if (params) checkArgs(name, params, args);
   }
 
   function method(name: string, validated = true, leading: unknown[] = [], result = (value: unknown) => value): Fn {
@@ -761,6 +763,63 @@ export function installChromeApis(bridge: BridgeShape, isWorker: boolean, spec: 
   });
 
   gated("browsingData", () => has("browsingData"), () => void namespace("browsingData", { methods: spec.browsingData.methods }));
+  gated("privacy", () => has("privacy"), () => {
+    const scopes = ["regular", "regular_only", "incognito_persistent", "incognito_session_only"];
+    const settingEvents = new Map<string, LocalEvent>();
+    let changeListeners = 0;
+    localHandlers.set("privacy.onChange", ([key, details]) => {
+      settingEvents.get(key as string)?.dispatch(details);
+    });
+    const createSetting = (key: string, valueSpec: Spec) => {
+      const getParams: Spec[] = [
+        { name: "details", type: "object", optional: true, properties: { incognito: { type: "boolean", optional: true } } },
+        { name: "callback", type: "function", optional: true },
+      ];
+      const setParams: Spec[] = [
+        { name: "details", type: "object", properties: { value: valueSpec, scope: { type: "string", enum: scopes, optional: true } } },
+        { name: "callback", type: "function", optional: true },
+      ];
+      const clearParams: Spec[] = [
+        { name: "details", type: "object", optional: true, properties: { scope: { type: "string", enum: scopes, optional: true } } },
+        { name: "callback", type: "function", optional: true },
+      ];
+      const run = (op: "get" | "set" | "clear", params: Spec[]) => {
+        const invoke = method(`privacy.${op}`, false, [key]);
+        return function (this: unknown, ...args: unknown[]) {
+          checkArgs(`privacy.${key}.${op}`, params, args);
+          return invoke.apply(this, args);
+        };
+      };
+      const onChange = new LocalEvent();
+      settingEvents.set(key, onChange);
+      const add = onChange.addListener.bind(onChange);
+      const remove = onChange.removeListener.bind(onChange);
+      onChange.addListener = (listener: Fn, filter?: unknown) => {
+        if (typeof listener !== "function") return;
+        if (filter !== undefined) throw new TypeError("This event does not support filters");
+        if (onChange.hasListener(listener)) return;
+        add(listener);
+        if (++changeListeners === 1) bridge.listen("privacy.onChange");
+      };
+      onChange.removeListener = (listener: Fn) => {
+        if (!onChange.hasListener(listener)) return;
+        remove(listener);
+        if (--changeListeners === 0) bridge.unlisten("privacy.onChange");
+      };
+      return {
+        get: run("get", getParams),
+        set: run("set", setParams),
+        clear: run("clear", clearParams),
+        onChange,
+      };
+    };
+    const privacy = namespace("privacy", {});
+    for (const [key, valueSpec] of Object.entries(spec.privacy.settings)) {
+      const [group, prop] = key.split(".");
+      const bucket = (privacy[group] ??= {}) as Record<string, unknown>;
+      bucket[prop] = createSetting(key, valueSpec);
+    }
+  });
   gated("search", () => has("search"), () => void namespace("search", { methods: spec.search.methods }));
   gated("topSites", () => has("topSites"), () => void namespace("topSites", { methods: spec.topSites.methods }));
 
