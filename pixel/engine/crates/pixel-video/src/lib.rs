@@ -1,5 +1,6 @@
 use std::path::Path;
 
+pub mod blend;
 mod boxes;
 mod gif;
 mod hub;
@@ -145,6 +146,12 @@ pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
         return Err(format!("video file not found: {}", path.display()));
     }
     if gif::is_gif(path) { gif::frame_times(path) } else { platform::frame_times(path) }
+}
+
+pub fn turned_back(rgba: &[u8], width: u32, height: u32, rotation: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    rotate::rotate(rgba, width as usize, height as usize, (360 - rotation) % 360, &mut out);
+    out
 }
 
 pub(crate) fn us_of(ms: f64) -> u64 {

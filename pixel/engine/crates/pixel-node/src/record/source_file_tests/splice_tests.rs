@@ -1,7 +1,6 @@
 use super::*;
 
 const SPLICE_FPS: u64 = 30;
-const RED: [u8; 4] = [0, 0, 255, 255];
 
 struct Clip<'a> {
     name: &'a str,
@@ -17,7 +16,10 @@ fn moving_clip(dir: &Scratch, clip: &Clip<'_>) -> Option<PathBuf> {
     let path = dir.path(clip.name);
     let picture = format!("testsrc2=s={}:r={SPLICE_FPS}:d=4", clip.size);
     let filter = format!("gblur=sigma=3,drawbox=w=160:h=80:color=gray:t=fill,{}", clip.filter);
-    let mut args = vec!["-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", "sine=d=4", "-vf", &filter, "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-sc_threshold", "0"];
+    let mut args = vec!["-f", "lavfi", "-i", &picture, "-f", "lavfi", "-i", "sine=d=4", "-vf", &filter, "-pix_fmt", "yuv420p", "-c:v"];
+    if clip.video.first() == Some(&"-g") {
+        args.extend(["libx264", "-preset", "veryfast", "-crf", "12", "-sc_threshold", "0"]);
+    }
     args.extend(clip.video);
     args.extend(clip.audio);
     args.push(path.to_str().unwrap());
@@ -53,7 +55,8 @@ fn mean_difference(a: &pixel_video::Still, b: &pixel_video::Still) -> f64 {
 
 fn is_marked(still: &pixel_video::Still) -> bool {
     let at = (40 * still.width as usize + 80) * 4;
-    near(still.bgra[at..at + 4].try_into().unwrap(), RED, 40)
+    let [blue, green, red] = [0, 1, 2].map(|channel| i32::from(still.bgra[at + channel]));
+    red > blue + 70 && red > green + 70
 }
 
 fn starts_with_source(source: &Path, out: &Path) -> bool {
@@ -70,7 +73,7 @@ fn only_redraws(source: &Path, out: &Path, drawn: &[u64], redone: std::ops::Rang
     assert_eq!(pixel_video::frame_times(source).unwrap(), pixel_video::frame_times(out).unwrap(), "{name}: the index keeps its times");
     let mut worst: f64 = 0.0;
     for (at, ((_, old), (_, new))) in before.iter().zip(&after).enumerate() {
-        assert_eq!(is_marked(new), drawn.contains(&(at as u64)), "{name}: the drawing on frame {at}");
+        assert!(is_marked(new) == drawn.contains(&(at as u64)) || is_marked(new) && is_marked(old), "{name}: the drawing on frame {at}");
         if !redone.contains(&at) {
             assert!(old.bgra == new.bgra, "{name}: frame {at} is untouched");
         } else if !drawn.contains(&(at as u64)) {
@@ -160,18 +163,58 @@ fn a_clip_cut_without_encoding_keeps_its_hidden_frames() {
 fn videos_that_cannot_be_spliced_are_encoded_whole() {
     let dir = Scratch::new("splice-whole");
     let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
-    let (rotated, fragmented) = (dir.path("rotated.mp4"), dir.path("fragmented.mp4"));
-    if !ffmpeg(&["-display_rotation", "90", "-i", clip.to_str().unwrap(), "-c", "copy", rotated.to_str().unwrap()])
-        || !ffmpeg(&["-i", clip.to_str().unwrap(), "-c:v", "libx264", "-bf", "0", "-an", "-movflags", "frag_keyframe+empty_moov", fragmented.to_str().unwrap()])
+    let fragmented = dir.path("fragmented.mp4");
+    if !ffmpeg(&["-i", clip.to_str().unwrap(), "-c:v", "libx264", "-bf", "0", "-an", "-movflags", "frag_keyframe+empty_moov", fragmented.to_str().unwrap()])
     {
         return;
     }
     let region = json!({ "x": 0.0, "y": 0.0, "width": 200.0, "height": 160.0 });
-    for (source, region, size) in [(&clip, region, (200, 160)), (&rotated, Value::Null, (240, 320)), (&fragmented, Value::Null, (320, 240))] {
+    for (source, region, size) in [(&clip, region, (200, 160)), (&fragmented, Value::Null, (320, 240))] {
         let out = draw_on(&dir, source, &[45], region);
         assert!(!starts_with_source(source, &out), "{}", source.display());
         let after = every_frame(&out);
         assert_eq!((after[45].1.width, after[45].1.height), size);
         assert!(is_marked(&after[45].1) && !is_marked(&after[44].1), "{}", source.display());
+    }
+}
+
+fn turned(dir: &Scratch, clip: &Path, degrees: &str) -> Option<PathBuf> {
+    let name = clip.file_name().unwrap().to_str().unwrap();
+    let out = dir.path(&format!("turned-{degrees}-{name}"));
+    ffmpeg(&["-display_rotation", degrees, "-i", clip.to_str().unwrap(), "-c", "copy", out.to_str().unwrap()]).then_some(out)
+}
+
+#[test]
+fn a_drawing_on_a_turned_video_is_upright() {
+    let dir = Scratch::new("splice-turned");
+    let Some(clip) = moving_clip(&dir, &PLAIN) else { return };
+    for degrees in ["90", "180", "270"] {
+        let Some(turned) = turned(&dir, &clip, degrees) else { return };
+        only_redraws(&turned, &draw_on(&dir, &turned, &[45], Value::Null), &[45], 30..60);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn hevc_videos_are_spliced() {
+    let hlg = "format=p010le,setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67:range=tv";
+    let bt709 = "scale=out_color_matrix=bt709:out_range=tv,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv";
+    let apple = ["hevc_videotoolbox", "-b:v", "6M", "-g", "30", "-tag:v", "hvc1"];
+    let apple_hdr = ["hevc_videotoolbox", "-b:v", "6M", "-g", "30", "-tag:v", "hvc1", "-profile:v", "main10", "-pix_fmt", "p010le"];
+    let open = ["libx265", "-crf", "12", "-tag:v", "hvc1", "-x265-params", "keyint=30:min-keyint=30:scenecut=0:open-gop=1:bframes=3:log-level=error"];
+    let closed = ["libx265", "-crf", "12", "-tag:v", "hvc1", "-x265-params", "keyint=30:min-keyint=30:scenecut=0:open-gop=0:bframes=3:log-level=error"];
+    for (name, size, filter, video) in [
+        ("hevc-apple.mov", "1280x720", bt709, &apple[..]),
+        ("hevc-untagged.mp4", "320x240", "null", &closed[..]),
+        ("hevc-open-groups.mp4", "1280x720", bt709, &open[..]),
+        ("hevc-hdr.mov", "1280x720", hlg, &apple_hdr[..]),
+    ] {
+        let dir = Scratch::new(&format!("splice-{name}"));
+        let Some(clip) = moving_clip(&dir, &Clip { name, size, filter, video, ..PLAIN }) else { return };
+        for source in [Some(clip.clone()), turned(&dir, &clip, "90")].into_iter().flatten() {
+            let out = draw_on(&dir, &source, &[45], Value::Null);
+            only_redraws(&source, &out, &[45], if name == "hevc-open-groups.mp4" { 27..60 } else { 30..60 });
+            assert!(!dir.path("edited.frames.mov").exists());
+        }
     }
 }

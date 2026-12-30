@@ -33,6 +33,8 @@ pub struct Color {
 }
 
 impl Color {
+    pub const UNSPECIFIED: Self = Self { primaries: UNSPECIFIED, transfer: UNSPECIFIED, coefficients: UNSPECIFIED, full_range: false, hd: false };
+
     pub fn is_unspecified(&self) -> bool {
         (self.primaries, self.transfer, self.coefficients, self.full_range) == (UNSPECIFIED, UNSPECIFIED, UNSPECIFIED, false)
     }

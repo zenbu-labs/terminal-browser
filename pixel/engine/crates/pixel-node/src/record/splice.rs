@@ -6,8 +6,9 @@ use openh264::encoder::{
     TransferCharacteristics, UsageType, VuiConfig,
 };
 use pixel_raster::Canvas;
-use pixel_video::splice::{NewSample, ParameterSets, Replacement, Track};
-use pixel_video::{Color, Matrix};
+use pixel_video::blend::Overlay;
+use pixel_video::splice::{Codec, Group, NewSample, Redraw, Replacement, Track, avc_config, redraw};
+use pixel_video::{Color, Matrix, turned_back};
 
 use super::{Conversion, FrameSource, Frames, Job, Yuv420, avcc_sample, composite, nal_type, nal_units};
 
@@ -18,18 +19,68 @@ const GROUP_FRAMES: u32 = 120;
 pub(super) fn splice_video(job: &Job, source: &mut FrameSource, font: &pixel_core::fonts::Font, progress: &(dyn Fn(f64) + Sync)) -> Result<bool, String> {
     let only_markup = job.region.is_none() && job.trim.is_none() && job.pointer.is_empty() && job.clicks.is_empty() && job.links.is_empty();
     let (Frames::Video(video), true) = (&source.frames, only_markup) else { return Ok(false) };
-    let path = video.path.clone();
-    let Some(track) = Track::open(&path, &video.times_ms) else { return Ok(false) };
-    let Some(vui) = signalled(track.color) else { return Ok(false) };
-
+    let (path, times_ms) = (video.path.clone(), video.times_ms.clone());
+    let Some(track) = Track::open(&path, &times_ms) else { return Ok(false) };
     let drawn: Vec<Vec<usize>> = (0..source.times.len()).map(|frame| markup_on(job, &source.times, frame)).collect();
     let changed: Vec<usize> = (0..drawn.len()).filter(|&frame| !drawn[frame].is_empty()).collect();
     if changed.is_empty() {
         return Ok(false);
     }
     let Some(groups) = track.groups_with(&changed) else { return Ok(false) };
-    let total: usize = groups.iter().map(ExactSizeIterator::len).sum();
+    let total: usize = groups.iter().map(|group| group.frames.len()).sum();
+    let mut done = 0;
+    let mut step = || {
+        done += 1;
+        progress((f64::from(done) / total as f64 * 97.0).floor());
+    };
+    let replacements = match track.codec {
+        Codec::H264 => encode_h264(job, source, font, &track, groups, &drawn, &mut step)?,
+        Codec::Hevc { ten_bit } => {
+            let mut encoded = Vec::with_capacity(groups.len());
+            for group in groups {
+                let out = Path::new(&job.video_out).with_extension("frames.mov");
+                let redrawn = Redraw { source: &path, out: &out, from_ms: times_ms[group.read_from], times_ms: &times_ms[group.frames.clone()], ten_bit, size: (track.width, track.height) };
+                let first = group.frames.start;
+                let result = redraw(&redrawn, &mut |at| {
+                    step();
+                    overlay_of(job, font, &track, &drawn[first + at])
+                });
+                match result {
+                    Ok((samples, config)) if samples.first().is_some_and(|sample| sample.sync) => encoded.push(Replacement { group, samples, config }),
+                    _ => return Ok(false),
+                }
+            }
+            Some(encoded)
+        }
+    };
+    let Some(replacements) = replacements else { return Ok(false) };
+    track.write(&path, Path::new(&job.video_out), replacements)?;
+    Ok(true)
+}
 
+fn overlay_of(job: &Job, font: &pixel_core::fonts::Font, track: &Track, drawn: &[usize]) -> Option<Overlay> {
+    if drawn.is_empty() {
+        return None;
+    }
+    let (width, height) = track.shown_size();
+    let mut canvas = Canvas::from_rgba(vec![0; (width * height * 4) as usize], width, height);
+    for &markup in drawn {
+        composite(&mut canvas, &job.markup[markup].objects, font);
+    }
+    let rgba = turned_back(&canvas.pixels, width, height, track.rotation);
+    Some(Overlay { rgba, width: track.width as usize, height: track.height as usize })
+}
+
+fn encode_h264(
+    job: &Job,
+    source: &mut FrameSource,
+    font: &pixel_core::fonts::Font,
+    track: &Track,
+    groups: Vec<Group>,
+    drawn: &[Vec<usize>],
+    step: &mut dyn FnMut(),
+) -> Result<Option<Vec<Replacement>>, String> {
+    let Some(vui) = signalled(track.color) else { return Ok(None) };
     let mut config = EncoderConfig::new()
         .bitrate(BitRate::from_bps(BITRATE_BPS))
         .max_frame_rate(FrameRate::from_hz(60.0))
@@ -43,52 +94,48 @@ pub(super) fn splice_video(job: &Job, source: &mut FrameSource, font: &pixel_cor
     let mut encoder = Encoder::with_api_config(OpenH264API::from_source(), config).map_err(|e| format!("encoder: {e}"))?;
     let conversion = Conversion::new(track.color.matrix() == Matrix::Bt709, track.color.full_range);
     let mut yuv = Yuv420::new(track.width as usize, track.height as usize);
-    let mut sets: Option<ParameterSets> = None;
+    let mut sets: Option<Vec<u8>> = None;
     let mut annexb = Vec::new();
-    let mut done = 0;
     let mut replacements = Vec::with_capacity(groups.len());
     for group in groups {
         encoder.force_intra_frame();
-        let first = group.start;
-        let mut samples = Vec::with_capacity(group.len());
-        for at in group {
-            let frame = track.frame_of(at);
+        for frame in group.read_from..group.frames.start {
+            source.display_frame(job, frame)?;
+        }
+        let mut samples = Vec::with_capacity(group.frames.len());
+        for frame in group.frames.clone() {
             let (rgba, width, height) = source.display_frame(job, frame)?;
-            if (width, height) != (track.width, track.height) {
-                return Ok(false);
+            if (width, height) != track.shown_size() {
+                return Ok(None);
             }
-            if drawn[frame].is_empty() {
-                yuv.read_rgba(rgba, &conversion);
-            } else {
-                let mut canvas = Canvas::from_rgba(rgba.to_vec(), width, height);
-                for &markup in &drawn[frame] {
-                    composite(&mut canvas, &job.markup[markup].objects, font);
-                }
+            let mut canvas = Canvas::from_rgba(rgba.to_vec(), width, height);
+            for &markup in &drawn[frame] {
+                composite(&mut canvas, &job.markup[markup].objects, font);
+            }
+            if track.rotation == 0 {
                 yuv.read_rgba(&canvas.pixels, &conversion);
+            } else {
+                yuv.read_rgba(&turned_back(&canvas.pixels, width, height, track.rotation), &conversion);
             }
             let bitstream = encoder.encode(&yuv).map_err(|e| format!("encode: {e}"))?;
             annexb.clear();
             bitstream.write_vec(&mut annexb);
             let nals = nal_units(&annexb);
-            let set = |kind: u8| nals.iter().find(|nal| nal_type(nal) == kind).map(|nal| nal.to_vec());
+            let set = |kind: u8| nals.iter().copied().find(|nal| nal_type(nal) == kind);
             if let (Some(sps), Some(pps)) = (set(7), set(8)) {
-                if sets.as_ref().is_some_and(|known| known.sps != sps || known.pps != pps) {
-                    return Ok(false);
+                let config = avc_config(sps, pps);
+                if sets.is_some() && sets != config {
+                    return Ok(None);
                 }
-                sets = Some(ParameterSets { sps, pps });
+                sets = config;
             }
             samples.push(NewSample { bytes: avcc_sample(&nals), sync: bitstream.frame_type() == FrameType::IDR });
-            done += 1;
-            progress((done as f64 / total as f64 * 97.0).floor());
+            step();
         }
-        if !samples.first().is_some_and(|sample| sample.sync) {
-            return Ok(false);
-        }
-        replacements.push(Replacement { first, samples });
+        let (Some(config), true) = (sets.clone(), samples.first().is_some_and(|sample| sample.sync)) else { return Ok(None) };
+        replacements.push(Replacement { group, samples, config });
     }
-    let Some(sets) = sets else { return Ok(false) };
-    track.write(&path, Path::new(&job.video_out), &sets, &replacements)?;
-    Ok(true)
+    Ok(Some(replacements))
 }
 
 fn markup_on(job: &Job, times: &[u64], frame: usize) -> Vec<usize> {

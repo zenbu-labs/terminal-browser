@@ -45,6 +45,10 @@ fn info_of(movie: &Movie) -> Info {
     }
 }
 
+pub fn redraw(_: &crate::splice::Redraw<'_>, _: &mut dyn FnMut(usize) -> Option<crate::blend::Overlay>) -> Result<(), String> {
+    Err(unsupported("HEVC (H.265) video"))
+}
+
 pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     player::open(path)
 }
