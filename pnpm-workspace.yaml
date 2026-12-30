@@ -1,4 +1,5 @@
 packages:
+  - claude-code-plugin
   - browser
   - cli
   - shared
