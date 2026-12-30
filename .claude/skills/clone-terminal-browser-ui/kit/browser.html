@@ -16,7 +16,12 @@ body { margin: 0 }
 <script>
 // fixme: placeholder copy
 const app = tb.screen("#app", { rows: 34 });
-const site = (title) => `<title>${title}</title><style>body{font:16px/1.5 system-ui;margin:48px;color:#222}</style><h1>${title}</h1><p>Any HTML can go here.</p>`;
+function site(title) {
+  const page = tb.h("", { style: "height:100%" });
+  page.attachShadow({ mode: "open" }).innerHTML = `<style>main { box-sizing: border-box; height: 100%; overflow: auto; padding: 48px; font: 16px/1.5 system-ui; letter-spacing: normal } mark { background: #ff0 } mark.on { background: #ff9632 }</style><main><h1></h1><p>Any HTML can go here.</p></main>`;
+  page.shadowRoot.querySelector("h1").textContent = title;
+  return page;
+}
 const pages = [{ url: "https://example.com/docs/start", title: "Getting started" }, { url: "https://example.com/pricing", title: "Pricing" }, { url: "https://news.example.com/", title: "News" }];
 const menu = [{ label: "Record", shortcut: "ctrl+shift+r" }, { label: "Inspect", shortcut: "cmd+shift+i" }, { label: "Clear browsing data", shortcut: "cmd+shift+x" }, { label: "Import from browser", shortcut: "cmd+shift+o" }, { label: "Extensions", children: [{ label: "Manage extensions" }] }, { label: "Settings", shortcut: "ctrl+," }];
 let tabs = [], zoom = 100, loading = null, agent = false, made = 0;
@@ -40,20 +45,35 @@ function close(id) {
 const tabmenu = (each, event) => draw(tb.menu([{ label: "Duplicate" }, { label: "Copy link" }, { label: "Rename" }, "-", { label: "Close" }], { x: event.clientX, y: event.clientY, onclose: draw, onpick: ({ label }) => (label === "Close" ? close(each.id) : label === "Duplicate" ? add({ url: each.url, title: each.title }) : draw()) }));
 const choose = (open) => draw(tb.newTab({ results: pages.map((each) => ({ ...each, text: each.title, icon: "globe" })), onpick: open, onsubmit: (text) => (text ? open({ url: `https://${text.replace(/^https?:\/\//, "")}`, title: text }) : draw()), onclose: draw }));
 function find(query) {
-  let at = 1, total = 0;
+  let at = 0, marks = [];
   const show = (next) => {
-    at = total ? ((next - 1 + total) % total) + 1 : 0;
-    bar.setCount(query ? `${at}/${total}` : "");
+    at = marks.length ? (next + marks.length) % marks.length : 0;
+    marks.forEach((mark, i) => mark.classList.toggle("on", i === at));
+    marks[at]?.scrollIntoView({ block: "nearest" });
+    bar.setCount(query ? `${marks.length && at + 1}/${marks.length}` : "");
   };
   const search = (text) => {
     query = text;
-    const words = new DOMParser().parseFromString(site(current().title), "text/html").body.textContent.toLowerCase();
-    total = query ? words.split(query.toLowerCase()).length - 1 : 0;
-    show(1);
+    const main = app.querySelector(".tb-page > div").shadowRoot.querySelector("main");
+    for (const mark of marks) mark.replaceWith(mark.textContent);
+    main.normalize();
+    marks = [];
+    const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT), nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (let node of query ? nodes : []) {
+      for (let found; (found = node.data.toLowerCase().indexOf(query.toLowerCase())) >= 0; ) {
+        const hit = node.splitText(found), mark = document.createElement("mark");
+        node = hit.splitText(query.length);
+        hit.replaceWith(mark);
+        mark.append(hit);
+        marks.push(mark);
+      }
+    }
+    show(0);
   };
   const bar = tb.find({ query, onquery: search, onnext: (forward) => show(at + (forward ? 1 : -1)), onclose: () => draw() });
-  search(query);
   draw(bar);
+  search(query);
 }
 const more = () => draw(tb.menu(menu, { zoom: { percent: zoom, shortcut: "ctrl -/+" }, onzoom: (by) => ((zoom = by ? Math.max(25, zoom + by * 10) : 100), more()), onclose: draw, onpick: () => draw() }));
 const start = (count) => ((tabs = pages.slice(0, count).map((each, i) => make(each, i === 0))), (loading = null), (agent = false));

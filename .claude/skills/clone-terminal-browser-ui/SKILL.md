@@ -36,7 +36,7 @@ Icons are read from `ui/icons.tsx` when the mock is made, so every name there wo
 | `tb.screen("#app", { rows })` | the app's surface, `rows` terminal lines tall |
 | `tb.browser(app, { tabs, page, loading, back, forward, grab, glow, toolbar, extra, on }, ...over)` | draws the whole browser into `app`, with `over` on top. One tab gives one row, more give two. `loading` is 0 to 1, or null |
 | tab: `{ url, title, favicon, active, agent, audible, muted, capturing }` | one tab |
-| `page` | a string of HTML, which gets its own frame, or an element |
+| `page` | an element, or a string of HTML, which gets its own frame that the mock can't always reach into |
 | `on: { tab, close, tabmenu, mute, newtab, address, back, forward, reload, grab, more }` | clicks |
 | `tb.menu(items, { x, y, zoom, onpick, onzoom, onclose })` | a menu at the pointer's `clientX` and `clientY`, kept inside the app, or under the `…` button without them. An item is `{ label, shortcut, icon, checked, off, children }` or `"-"` |
 | `tb.palette({ items: [[label, shortcut]], onpick, onclose })` | the command palette, with search and keys |
