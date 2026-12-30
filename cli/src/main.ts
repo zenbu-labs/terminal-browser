@@ -1,17 +1,20 @@
 #!/usr/bin/env node
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import readline from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   DAEMON_SOCKET,
+  DAEMON_START_LOCK,
   ensureSocketsDir,
   LOGS_DIR,
   ensureDataDir,
   LAUNCH_ENV,
+  launcherPath,
   socketTerminal,
   terminalSocket,
   splitLineAnchor,
@@ -28,6 +31,7 @@ import { actionCommand } from "./action";
 import { extensionsCommand } from "./extensions";
 import { askToAllowPassthrough, passthroughHint } from "./passthrough";
 import { control } from "./control";
+import { handScreenOver, holdScreen, keepHeldScreen, releaseScreen } from "./hold-screen";
 import { devAppExecutable } from "./dev-app";
 import { checkBrowser, ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
@@ -37,7 +41,7 @@ import { lsCommand } from "./ls";
 import { instances } from "./registry";
 import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
 import { appExecutable } from "@zenbu-labs/pixel/app-executable";
-import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
+import { connectSsh, stopSshTunnel, validateSshTarget } from "@zenbu-labs/pixel/ssh";
 import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
@@ -49,7 +53,28 @@ const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIX
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
+const RELOADED_ENV = "TERMINAL_BROWSER_RELOADED";
+
+interface KeptTunnel extends SshTunnelRef {
+  socksPort: number;
+}
+
+interface Reloaded {
+  tunnel: KeptTunnel | null;
+}
+
+function takeReloaded(): Reloaded | null {
+  const text = process.env[RELOADED_ENV];
+  delete process.env[RELOADED_ENV];
+  return text ? (JSON.parse(text) as Reloaded) : null;
+}
+
+const reloaded = takeReloaded();
+let openTunnel: KeptTunnel | null = null;
+if (reloaded) keepHeldScreen();
+
 function fail(message: string): never {
+  releaseScreen();
   process.stderr.write(`terminal-browser: ${message}\n`);
   process.exit(1);
 }
@@ -146,15 +171,9 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
 }
 
 function clientLaunchCommand(command: "open" | "attach", argv: string[]): string[] {
-  const runner = DIST_ROOT
-    ? [path.join(DIST_ROOT, "bin", "terminal-browser")]
-    : [process.execPath, path.resolve(__dirname, "main.js")];
+  const launcher = launcherPath() ?? (DIST_ROOT ? path.join(DIST_ROOT, "bin", "terminal-browser") : null);
+  const runner = launcher ? [launcher] : [process.execPath, path.resolve(__dirname, "main.js")];
   return [...runner, command, ...argv];
-}
-
-function resumeCommand(): string[] {
-  const launcher = process.env.TERMINAL_BROWSER_LAUNCHER;
-  return launcher && path.isAbsolute(launcher) ? [launcher, "open"] : clientLaunchCommand("open", []);
 }
 
 function ownTtyPath(): string | null {
@@ -195,6 +214,8 @@ function connectDaemon(): Promise<net.Socket> {
 
 const DAEMON_START_LIMIT_MS = 120_000;
 const DAEMON_STOP_LIMIT_MS = 5_000;
+const RELOAD_STOP_LIMIT_MS = 10_000;
+const SQLITE_BUSY = 5;
 
 interface StartingDaemon {
   child: ChildProcess;
@@ -251,13 +272,43 @@ function startFailure(daemon: StartingDaemon, why: string): Error {
   return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
+function takeStartLock(lock: DatabaseSync): boolean {
+  try {
+    lock.exec("BEGIN IMMEDIATE");
+    return true;
+  } catch (error) {
+    if ((error as { errcode?: number }).errcode === SQLITE_BUSY) return false;
+    throw error;
+  }
+}
+
 async function daemonSocket(): Promise<net.Socket> {
   ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}
-  const daemon = spawnDaemon();
+  const lock = new DatabaseSync(DAEMON_START_LOCK);
+  try {
+    return await startDaemon(lock);
+  } finally {
+    lock.close();
+  }
+}
+
+async function startDaemon(lock: DatabaseSync): Promise<net.Socket> {
   const deadline = Date.now() + DAEMON_START_LIMIT_MS;
+  while (!takeStartLock(lock)) {
+    await sleep(50);
+    try {
+      return await connectDaemon();
+    } catch {}
+    // fixme: placeholder copy
+    if (Date.now() > deadline) throw new Error(`another terminal-browser was still starting the browser daemon after ${DAEMON_START_LIMIT_MS / 1000}s`);
+  }
+  try {
+    return await connectDaemon();
+  } catch {}
+  const daemon = spawnDaemon();
   for (;;) {
     try {
       return await connectDaemon();
@@ -274,7 +325,7 @@ async function daemonSocket(): Promise<net.Socket> {
       // fixme: placeholder copy
       throw startFailure(daemon, `was still not ready after ${DAEMON_START_LIMIT_MS / 1000}s, so it was stopped`);
     }
-    await sleep(200);
+    await sleep(50);
   }
 }
 
@@ -285,6 +336,9 @@ interface DaemonReply {
   event?: string;
   code?: number;
   sessions?: number;
+  pid?: number;
+  args?: string[];
+  version?: string | null;
 }
 
 function nextReply(socket: net.Socket, onLine: (reply: DaemonReply) => void): void {
@@ -321,7 +375,7 @@ async function openSession(
     argv,
     env: process.env,
     cwd: process.cwd(),
-    launcher: headless ? undefined : { pid: process.pid, command: resumeCommand(), cwd: process.cwd() },
+    launcher: headless ? undefined : { pid: process.pid, command: clientLaunchCommand("open", []), cwd: process.cwd() },
   };
   const ask = (socket: net.Socket, build: string | null) =>
     new Promise<DaemonReply>((resolve, reject) => {
@@ -373,6 +427,59 @@ async function gone(pid: number, within: number): Promise<boolean> {
     await sleep(100);
   }
   return false;
+}
+
+async function stopped(pid: number): Promise<void> {
+  if (await gone(pid, RELOAD_STOP_LIMIT_MS)) return;
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {}
+  await gone(pid, RELOAD_STOP_LIMIT_MS);
+}
+
+async function askDaemon(cmd: "version" | "reload"): Promise<DaemonReply | null> {
+  let socket: net.Socket;
+  try {
+    socket = await connectDaemon();
+  } catch {
+    return null;
+  }
+  return new Promise((resolve) => {
+    const settle = (reply: DaemonReply | null) => {
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(reply);
+    };
+    const timer = setTimeout(() => settle(null), DAEMON_STOP_LIMIT_MS);
+    nextReply(socket, settle);
+    socket.once("close", () => settle(null));
+    socket.write(`${JSON.stringify({ cmd })}\n`);
+  });
+}
+
+async function reloadCommand(): Promise<number> {
+  const reply = await askDaemon("reload");
+  if (!reply?.pid) {
+    // fixme: placeholder copy
+    process.stdout.write("no browsers are open\n");
+    return 0;
+  }
+  await stopped(reply.pid);
+  const count = reply.sessions ?? 0;
+  if (count > 0) (await daemonSocket()).destroy();
+  // fixme: placeholder copy
+  process.stdout.write(count === 0 ? "no browsers are open\n" : `reloaded ${count} open ${count === 1 ? "browser" : "browsers"}\n`);
+  return 0;
+}
+
+async function relaunch(pid: number, args: string[]): Promise<never> {
+  holdScreen();
+  await stopped(pid);
+  const command = [...clientLaunchCommand("open", []).slice(0, -1), ...args];
+  fs.accessSync(command[0], fs.constants.X_OK);
+  const env: NodeJS.ProcessEnv = { ...process.env, [RELOADED_ENV]: JSON.stringify({ tunnel: openTunnel } satisfies Reloaded) };
+  if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
+  return process.execve!(command[0], command, env);
 }
 
 async function daemonStopped(within: number): Promise<void> {
@@ -438,17 +545,30 @@ async function showHere(start: (tty: string) => Promise<{ socket: net.Socket; re
     socket.destroy();
     throw new Error(reply.error ?? "daemon refused the session");
   }
+  handScreenOver();
+  let reloading = false;
   nextReply(socket, (message) => {
     if (message.event === "closed") process.exit(message.code ?? 0);
+    if (message.event !== "reload") return;
+    reloading = true;
+    void relaunch(message.pid!, message.args!).catch((error) =>
+      // fixme: placeholder copy
+      fail(`could not reload the browser: ${error instanceof Error ? error.message : String(error)}${savedTabsHint(message.args!)}`),
+    );
   });
-  socket.on("close", () => process.exit(0));
-  socket.on("error", () => process.exit(1));
+  socket.on("close", () => {
+    if (!reloading) process.exit(0);
+  });
+  socket.on("error", () => {
+    if (!reloading) process.exit(1);
+  });
   process.on("SIGWINCH", () => {
     try {
       socket.write('{"cmd":"resize"}\n');
     } catch {}
   });
   const requestClose = () => {
+    if (reloading) process.exit(0);
     try {
       socket.write('{"cmd":"close","terminalClosed":true}\n');
     } catch {
@@ -462,34 +582,52 @@ async function showHere(start: (tty: string) => Promise<{ socket: net.Socket; re
   return new Promise<never>(() => {});
 }
 
+function savedTabsHint(argv: string[]): string {
+  const restore = argv.find((arg) => arg.startsWith("--restore="));
+  // fixme: placeholder copy
+  return restore ? `\nYour tabs are saved. To open them again, run: terminal-browser open ${restore}` : "";
+}
+
 async function openHere(argv: string[]): Promise<never> {
   await sshSetup(argv).catch((error) =>
     fail(error instanceof Error ? error.message : String(error)),
   );
-  return showHere((tty) => openSession(argv, tty)).catch((error) =>
+  return showHere((tty) => openSession(argv, tty)).catch((error) => {
     // fixme: placeholder copy
-    fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}`),
-  );
+    return fail(`could not start the browser: ${error instanceof Error ? error.message : String(error)}${savedTabsHint(argv)}`);
+  });
 }
 
 function flagEq(argv: string[], flag: string): string | undefined {
   return argv.find((arg) => arg.startsWith(`${flag}=`))?.slice(flag.length + 1);
 }
 
+function useKeptTunnel(argv: string[], tunnel: KeptTunnel): boolean {
+  const check = spawnSync("ssh", ["-S", tunnel.controlPath, "-O", "check", tunnel.destination], { stdio: "ignore", timeout: 5000 });
+  if (check.status !== 0) return false;
+  process.on("exit", () => stopSshTunnel(tunnel));
+  argv.push(`--socks-port=${tunnel.socksPort}`);
+  openTunnel = tunnel;
+  return true;
+}
+
 async function sshSetup(argv: string[]): Promise<SshSession | null> {
   const target = flagEq(argv, "--ssh");
   if (!target) return null;
+  if (reloaded?.tunnel && useKeptTunnel(argv, reloaded.tunnel)) return null;
+  releaseScreen();
   const interrupt = () => process.exit(130);
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const signal of signals) process.on(signal, interrupt);
   const session = await connectSsh({ target, status: (line) => process.stdout.write(`ssh: ${line}\n`) });
   argv.push(`--socks-port=${session.socksPort}`);
+  openTunnel = { ...session.tunnel, socksPort: session.socksPort };
   for (const signal of signals) process.removeListener(signal, interrupt);
   return session;
 }
 
 async function attachSession(key: string, tty: string): Promise<{ socket: net.Socket; reply: DaemonReply }> {
-  const socket = await connectDaemon();
+  const socket = reloaded ? await daemonSocket() : await connectDaemon();
   const reply = await new Promise<DaemonReply>((resolve, reject) => {
     nextReply(socket, resolve);
     socket.once("close", () => reject(new Error("the browser closed the connection")));
@@ -751,6 +889,7 @@ async function attachCommand(args: string[]): Promise<number> {
   const size = takeSizeFlag(args);
   if (size !== null && !split) fail("--size only applies to a split (--split <direction>)");
   if (args.length > 1 || args[0]?.startsWith("-")) fail(`unexpected ${args.at(-1)} (see terminal-browser attach --help)`);
+  if (reloaded) return attachHere(args[0]);
   const browser = await headlessBrowser(args[0]);
   const key = recordKey(browser);
   if (browser.attached) fail(`${key} is already attached in another pane`);
@@ -897,6 +1036,7 @@ async function claimLaunch(token: string): Promise<string[]> {
 
 async function openCommand(args: string[]) {
   requirePaneAccess();
+  if (reloaded) return openHere(args);
   const launch = process.env[LAUNCH_ENV];
   if (launch && args.length === 0) return openHere(await claimLaunch(launch));
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
@@ -996,7 +1136,8 @@ async function main(): Promise<number> {
     return 0;
   }
   if (command === "setup") return setupCommand(electronBinary());
-  if (command === "upgrade") return upgradeCommand();
+  if (command === "upgrade") return upgradeCommand(async () => (await askDaemon("version"))?.version ?? null);
+  if (command === "reload") return reloadCommand();
   if (command === "config") return configCommand(args);
   if (command === "claude-bridge") return claudeBridgeCommand(args);
   if (command === "shutdown") return shutdownDaemon();

@@ -52,15 +52,41 @@ echo "$SHA256  $TARBALL" | $CHECK >/dev/null || {
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 BIN_HOME="${XDG_BIN_HOME:-$HOME/.local/bin}"
 
-APP="$DATA_HOME/terminal-browser/app"
-rm -rf "$APP.new"
-mkdir -p "$APP.new"
-tar -xzf "$TARBALL" -C "$APP.new" --strip-components 1
-if [ -d "$APP" ]; then
-  pkill -f "$(cd "$APP" && pwd -P)/browser/dist/main\.js" 2>/dev/null || true
+mkdir -p "$DATA_HOME/terminal-browser/builds"
+INSTALLS="$(cd "$DATA_HOME/terminal-browser" && pwd -P)"
+APP="$INSTALLS/app"
+BUILD="$INSTALLS/builds/$VERSION-${SHA256:0:12}"
+
+if [ ! -d "$BUILD" ]; then
+  STAGING="$INSTALLS/builds/.staging-$$"
+  rm -rf "$STAGING"
+  mkdir "$STAGING"
+  trap 'rm -rf "$TMP" "$STAGING"' EXIT
+  tar -xzf "$TARBALL" -C "$STAGING" --strip-components 1
+  if ! "$STAGING/bin/terminal-browser" --version >/dev/null; then
+    # fixme: placeholder copy
+    echo "terminal-browser $VERSION does not start on this machine, so it was not installed" >&2
+    exit 1
+  fi
+  mv "$STAGING" "$BUILD"
 fi
-rm -rf "$APP"
-mv "$APP.new" "$APP"
+
+if [ -d "$APP" ] && [ ! -L "$APP" ]; then
+  pkill -f "$APP/browser/dist/main\.js" 2>/dev/null || true
+  rm -rf "$APP"
+fi
+ln -s "builds/${BUILD##*/}" "$APP.$$"
+if [ "$(uname -s)" = Darwin ]; then mv -fh "$APP.$$" "$APP"; else mv -fT "$APP.$$" "$APP"; fi
+
+RUNNING="$(ps -A -ww -o command=)"
+for old in "$INSTALLS/builds"/*; do
+  [ "$old" != "$BUILD" ] || continue
+  case "$RUNNING" in
+    *"$old/"*) ;;
+    *) rm -rf "$old" ;;
+  esac
+done
+find "$INSTALLS/builds" -maxdepth 1 -name '.staging-*' -mtime +1 -exec rm -rf {} +
 
 mkdir -p "$BIN_HOME"
 cat > "$BIN_HOME/terminal-browser" <<EOF

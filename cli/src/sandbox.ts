@@ -40,7 +40,7 @@ function setuidSandbox(electronBinary: string): boolean {
 
 function apparmorProfile(electronBinary: string): boolean {
   try {
-    const resolved = fs.realpathSync(electronBinary);
+    const resolved = fs.realpathSync(electronBinary).replace(/(\/terminal-browser\/builds\/)[^/]+\//, "$1*/");
     const slug = crypto.createHash("sha256").update(resolved).digest("hex").slice(0, 12);
     return fs.readFileSync(`/etc/apparmor.d/terminal-browser-${slug}`, "utf8").includes(resolved);
   } catch {

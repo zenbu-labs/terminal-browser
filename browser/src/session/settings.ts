@@ -36,6 +36,7 @@ export interface SettingsHost {
   overlayOpened(): void;
   overlayClosed(): void;
   release(): ReleaseView;
+  reloadToUpdate(): void;
 }
 
 interface Modal {
@@ -233,6 +234,7 @@ export class SettingsManager {
       if (this.modal && isSettingKey(key)) this.modal.drafts[key] = text;
     },
     reloadConfig: () => this.reload(true),
+    reloadToUpdate: () => this.host.reloadToUpdate(),
     copyAgentBrief: () => {
       this.host.setClipboard(agentBrief(this.config.files));
       this.host.toast("Copied to clipboard", "done");

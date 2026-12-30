@@ -8,6 +8,8 @@ export {
   SOCKETS_DIR,
   agentBrowserSession,
   DAEMON_SOCKET,
+  DAEMON_START_LOCK,
+  RELOAD_FILE,
   DB_FILE,
   EXTENSIONS_DIR,
   CONFIG_DIR,
@@ -41,7 +43,7 @@ export { LAUNCH_ENV, isLaunchToken, paneLaunchCommand } from "./pane-launch";
 export * from "./extension-import";
 export { TERMINAL_SOCKET_ENV, TERMINAL_SOCKET_PROTOCOL, socketTerminal, terminalSocket } from "./terminal-socket";
 export { splitLineAnchor } from "./line-anchor";
-export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, upgradeCommand } from "./release";
+export { fetchLatestRelease, installedByHomebrew, installedChannel, installedVersion, launcherPath, nextVersion, upgradeCommand } from "./release";
 export type { LatestRelease } from "./release";
 export * from "./config/commands";
 export * from "./config/config";

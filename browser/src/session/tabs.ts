@@ -54,6 +54,7 @@ export class TabManager {
   private tabs: Tab[] = [];
   private activeId = 0;
   private seq = 1;
+  private created = false;
   private agentSweep: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -82,7 +83,8 @@ export class TabManager {
   }
 
   create(url: string, activate = true, after?: Tab, openerId: number | null = null): Tab {
-    const first = this.seq === 1;
+    const first = !this.created;
+    this.created = true;
     const tab: Tab = {
       id: this.seq++,
       url,
@@ -108,6 +110,10 @@ export class TabManager {
     this.host.onTabsChanged();
     this.host.requestRender();
     return tab;
+  }
+
+  numberFrom(id: number) {
+    this.seq = id;
   }
 
   duplicate(id: number) {

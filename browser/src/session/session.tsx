@@ -26,9 +26,7 @@ import {
   commandLabel,
   engineBySearch,
   ENGINE_LOG_FILE,
-  fetchLatestRelease,
   imageRate,
-  installedChannel,
   installedVersion,
   LAUNCH_ENV,
   listStep,
@@ -105,6 +103,8 @@ import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager, tabHandle } from "./tabs";
 import { holdTunnel } from "./tunnels";
+import type { Handover, Reopened } from "./handover";
+import type { UpdateState } from "../updater";
 import { EXTENSIONS_PAGE, SessionExtensions } from "./extensions";
 import { AddressKeyword } from "./address-keyword";
 import { launchPane } from "./pane-launch";
@@ -156,6 +156,15 @@ export interface SessionContext extends ViewContext {
   cdpPort: number | null;
   headless: HeadlessOptions | null;
   paneExtensions: PaneExtensions | null;
+  reopened: Reopened | null;
+  updates: Updates;
+}
+
+export interface Updates {
+  readonly state: UpdateState;
+  subscribe(listener: () => void): () => void;
+  openBrowsers(): number;
+  reload(): void;
 }
 
 export interface HeadlessOptions {
@@ -181,6 +190,7 @@ export interface SessionHandle {
   detach(): void;
   pageContext(): PageContext;
   showsStartPage(): boolean;
+  handOver(): Handover;
 }
 
 export function createSession(ctx: SessionContext): SessionHandle {
@@ -202,6 +212,7 @@ export function createSession(ctx: SessionContext): SessionHandle {
     detach: () => session.detach(),
     pageContext: () => session.pageContext(),
     showsStartPage: () => session.showsStartPage(),
+    handOver: () => session.handOver(),
   };
 }
 
@@ -316,16 +327,13 @@ class Session {
       overlayOpened: () => this.enterOverlay([]),
       overlayClosed: () => this.leaveOverlay(),
       release: () => this.release,
+      reloadToUpdate: () => this.ctx.updates.reload(),
     },
     { settings: SETTINGS_FILE, shortcuts: SHORTCUTS_FILE },
   );
-  private readonly release: ReleaseView = {
-    version: installedVersion() ?? "dev",
-    latest: null,
-    upgrade: upgradeCommand(),
-  };
+  private readonly version = installedVersion() ?? "dev";
   private readonly telemetry = new Telemetry({
-    version: this.release.version,
+    version: this.version,
     usageEnabled: () => this.settings.get("telemetry.usage") !== "off",
     crashReportsEnabled: () => false,
     terminal: () => this.terminal?.name ?? null,
@@ -342,7 +350,10 @@ class Session {
 
   private shuttingDown = false;
   private appExiting = false;
-  private resumeId = "";
+  private readonly resumeId: string;
+  private started = false;
+  private announcedUpdate: string | null = null;
+  private stopWatchingUpdates: (() => void) | null = null;
   private resumeSave: ReturnType<typeof setTimeout> | null = null;
   private resumeSaved = "";
   private devtoolsDockSide: DevtoolsDock = "bottom";
@@ -457,6 +468,7 @@ class Session {
     this.terminal = ctx.headless ? null : terminalOf(ctx.env);
     this.marker = `terminal-browser:${ctx.key}`;
     this.argv = ctx.argv;
+    this.resumeId = flagValue(ctx.argv, "--restore") ?? newResumeId();
     this.agentPanes = this.findAgentPanes();
     this.sessionFlags = {
       clipboardRead: this.argv.includes("--allow-clipboard-read"),
@@ -533,25 +545,27 @@ class Session {
 
   async start(): Promise<void> {
     if (process.platform === "darwin") app.dock?.hide();
-    this.checkForUpdate();
     this.telemetry.launched();
     await this.loadDevtoolsSettings();
     this.settings.watch();
     if (!this.ctx.headless) this.openRoot();
     const scope = this.ctx.paneExtensions?.scope ?? (this.partition ? null : browserScope());
     if (scope) this.extensions = this.sessionExtensions(scope);
-    const restoreId = flagValue(this.argv, "--restore");
-    const saved = restoreId ? loadSession(restoreId) : null;
+    const saved = flagValue(this.argv, "--restore") ? loadSession(this.resumeId) : null;
     if (saved) this.restoreTabs(saved);
     else {
       const url = this.initialUrl() ?? (this.ctx.headless ? this.defaultUrl : null);
       if (url) this.tabs.create(url);
     }
-    this.resumeId = restoreId ?? newResumeId();
+    this.started = true;
     if (this.root?.resumeSupported) {
       this.saveResume();
       this.root.setResume(this.resumeArgs());
+    } else {
+      removeSession(this.resumeId);
     }
+    this.stopWatchingUpdates = this.ctx.updates.subscribe(() => this.updateChanged());
+    this.updateChanged();
     this.register();
     void this.findOwnPane();
     this.used();
@@ -616,6 +630,7 @@ class Session {
     this.extensions?.terminalFocused();
     zoomPages(this.pages(), this.root!.pageZoom);
     this.registry?.update();
+    this.updateChanged();
     void this.findOwnPane();
     this.render();
   }
@@ -677,6 +692,7 @@ class Session {
     this.zoomHud = null;
     this.download = null;
     this.toast = null;
+    this.announcedUpdate = null;
     this.profiling = false;
   }
 
@@ -825,13 +841,38 @@ class Session {
   }
 
   private restoreTabs(saved: SavedSession) {
-    const created = saved.tabs.map((entry) => {
+    const ids = this.ctx.reopened?.tabIds.length === saved.tabs.length ? this.ctx.reopened.tabIds : null;
+    const created = saved.tabs.map((entry, index) => {
+      if (ids) this.tabs.numberFrom(ids[index]!);
       const tab = this.tabs.create(entry.url, false);
       tab.customTitle = entry.customTitle;
       tab.state = { ...tab.state, title: entry.title };
       return tab;
     });
+    if (ids) this.tabs.numberFrom(Math.max(...ids) + 1);
     this.tabs.activate(created[saved.active]!.id);
+  }
+
+  handOver(): Handover {
+    if (this.started && this.tabs.count > 0) this.saveResume(true);
+    else if (this.started) removeSession(this.resumeId);
+    const kept = this.argv.filter(
+      (arg) =>
+        !arg.startsWith("--restore=") &&
+        (this.ctx.headless !== null || !arg.startsWith("--socks-port=")) &&
+        (!this.started || arg.startsWith("-")),
+    );
+    return {
+      key: this.ctx.key,
+      restore: this.resumeId,
+      tabIds: this.tabs.all().map((tab) => tab.id),
+      argv: [...kept, `--restore=${this.resumeId}`],
+      cwd: this.ctx.cwd,
+      headless: this.ctx.headless,
+      env: Object.fromEntries(
+        Object.entries(this.ctx.env).filter((entry): entry is [string, string] => entry[0].startsWith("TERMINAL_BROWSER_") && entry[1] !== undefined),
+      ),
+    };
   }
 
   private resumeArgs(): string[] {
@@ -953,6 +994,7 @@ class Session {
     this.shuttingDown = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.releaseTunnel?.();
+    this.stopWatchingUpdates?.();
     for (const record of this.records.values()) record.dispose();
     this.records.clear();
     this.shownRecord = null;
@@ -1777,15 +1819,27 @@ class Session {
     });
   }
 
-  private checkForUpdate() {
-    if (this.release.version === "dev" || this.settings.get("updates.check") === "off") return;
-    fetchLatestRelease(installedChannel(), AbortSignal.timeout(5000))
-      .then((latest) => {
-        if (latest.version === this.release.version) return;
-        this.release.latest = latest.version;
-        this.render();
-      })
-      .catch(() => {});
+  private get release(): ReleaseView {
+    return { version: this.version, ...this.ctx.updates.state, upgrade: upgradeCommand() };
+  }
+
+  private updateChanged() {
+    const { ready } = this.ctx.updates.state;
+    if (this.root && ready && ready !== this.announcedUpdate) {
+      this.announcedUpdate = ready;
+      const open = this.ctx.updates.openBrowsers();
+      this.showToast(
+        // fixme: placeholder copy
+        `Version ${ready} is installed`,
+        "done",
+        // fixme: placeholder copy
+        open > 1 ? `Reload to use it. All ${open} open browsers will reload and reopen their tabs.` : "Reload to use it. Your tabs will reopen.",
+        // fixme: placeholder copy
+        { label: "Reload", run: () => this.ctx.updates.reload() },
+        null,
+      );
+    }
+    this.render();
   }
 
   private applyRenderSettings() {
@@ -2713,6 +2767,17 @@ class Session {
         : []),
       ...(this.extensions?.managed
         ? [{ id: "extensions", label: EXTENSIONS_LABEL, shortcut: "", run: () => this.extensions?.openManager() }]
+        : []),
+      ...(this.ctx.updates.state.ready
+        ? [
+            {
+              id: "update-reload",
+              // fixme: placeholder copy
+              label: `Reload to update to ${this.ctx.updates.state.ready}`,
+              shortcut: "",
+              run: () => this.ctx.updates.reload(),
+            },
+          ]
         : []),
       command("settings.open"),
     ];

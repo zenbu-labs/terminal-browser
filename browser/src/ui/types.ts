@@ -215,6 +215,7 @@ export interface SettingsView {
 export interface ReleaseView {
   version: string;
   latest: string | null;
+  ready: string | null;
   upgrade: string;
 }
 
@@ -231,6 +232,7 @@ export interface SettingsActions {
   reset(key: string): void;
   reloadConfig(): void;
   copyAgentBrief(): void;
+  reloadToUpdate(): void;
   copyPath(file: "settings" | "shortcuts"): void;
 }
 

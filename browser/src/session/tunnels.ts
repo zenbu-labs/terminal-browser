@@ -8,6 +8,10 @@ app.once("quit", () => {
   for (const { tunnels } of held.values()) tunnels.forEach(stopSshTunnel);
 });
 
+export function leaveTunnelsRunning() {
+  held.clear();
+}
+
 // Browsers on the same ssh target share a profile, and a profile sends everything through the
 // newest tunnel, so none of its tunnels can stop until the last of those browsers closes.
 export function holdTunnel(partition: string, tunnel: SshTunnelRef): () => void {
