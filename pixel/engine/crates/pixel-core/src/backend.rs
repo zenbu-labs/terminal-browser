@@ -10,6 +10,12 @@ pub use crate::surfaces::{OpaqueArea, Rect, ScrollNode, ScrollTree, SurfaceCover
 
 pub const API_VERSION: u32 = 1;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ByteRateLimit {
+    Auto(f32),
+    Explicit(f32),
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HostColors {
     pub foreground: Option<[u8; 4]>,
@@ -153,7 +159,7 @@ pub trait Backend: Any + Send {
         None
     }
 
-    fn byte_rate_limit(&self) -> Option<f32> {
+    fn byte_rate_limit(&self) -> Option<ByteRateLimit> {
         None
     }
 

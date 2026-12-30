@@ -472,12 +472,13 @@ impl Kitty {
         }
     }
 
-    pub fn inline_byte_rate(&self, fallback: f32) -> Option<f32> {
+    pub fn inline_byte_rate(&self, fallback: f32) -> Option<pixel_core::backend::ByteRateLimit> {
+        use pixel_core::backend::ByteRateLimit;
         match self.forced_image_rate {
-            Some(ForcedImageRate::Auto) => Some(fallback),
+            Some(ForcedImageRate::Auto) => Some(ByteRateLimit::Auto(fallback)),
             Some(ForcedImageRate::Uncapped) => None,
-            Some(ForcedImageRate::BytesPerSec(rate)) => Some(rate),
-            None => Some(self.image_rate_override.unwrap_or(fallback)),
+            Some(ForcedImageRate::BytesPerSec(rate)) => Some(ByteRateLimit::Explicit(rate)),
+            None => Some(self.image_rate_override.map_or(ByteRateLimit::Auto(fallback), ByteRateLimit::Explicit)),
         }
     }
 
