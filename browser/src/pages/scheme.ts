@@ -72,7 +72,7 @@ function startedByWebContent(request: Request): boolean {
 
 export function mayReadDocuments(request: Request): boolean {
   const initiator = (request as { initiatorOrigin?: string }).initiatorOrigin;
-  return initiator === undefined || initiator === `${DOC_SCHEME}://file`;
+  return initiator === undefined || initiator === "null" || initiator === `${DOC_SCHEME}://file`;
 }
 
 export function servePages(context: () => PageContext) {

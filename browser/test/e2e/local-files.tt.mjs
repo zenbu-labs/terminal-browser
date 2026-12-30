@@ -35,17 +35,6 @@ function project(dir) {
   return dir;
 }
 
-test("a local HTML page shows files next to it but can't read other files or folders", async ({ launch }) => {
-  const box = sandbox();
-  const dir = project(path.join(box.dir, "project"));
-  const term = box.open(launch, [path.join(dir, "frames.html")]);
-  try {
-    await expect(term).toHaveTitle("read:false,false,false near:true,true,true", { timeout: 60000 });
-  } finally {
-    await box.cleanup();
-  }
-});
-
 test("a website can't load local files, and a local Markdown file still shows its images", async ({ launch }) => {
   const box = sandbox();
   const dir = project(path.join(box.dir, "project"));

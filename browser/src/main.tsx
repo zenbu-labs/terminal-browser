@@ -58,7 +58,10 @@ process.on("unhandledRejection", (reason) => {
 
 void (async () => {
   const openCdpPipe = claimCdpPipe();
-  if (openCdpPipe) app.commandLine.appendSwitch("remote-debugging-pipe");
+  if (openCdpPipe) {
+    app.commandLine.appendSwitch("remote-debugging-pipe");
+    app.commandLine.appendSwitch("disable-blink-features", "AutomationControlled");
+  }
   await app.whenReady();
   appLog(
     "info",
