@@ -434,6 +434,50 @@ test("tabs get their own row above the address once there are two, and one escap
   }
 });
 
+test("a tab on its own changes width at once when its address changes", async ({ launch }) => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end(`<title>ready</title><script>
+      addEventListener("keydown", (event) => {
+        const to = { l: "/a-much-longer-address-than-before", s: "/b" }[event.key];
+        if (to) history.pushState(null, "", to);
+      });
+    </script>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const host = `localhost:${server.address().port}`;
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [`${host}/b`], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const placesUntilSettled = async (key, rest) => {
+    const places = new Set();
+    const watching = screen.until((drawn) => {
+      const node = drawn.nodes.find((candidate) => candidate.text === host);
+      if (node) places.add(node.x);
+      return false;
+    }, "", 2000).catch(() => {});
+    await term.press(key);
+    await screen.node(rest);
+    await watching;
+    return [...places];
+  };
+
+  try {
+    await expect(term).toHaveTitle(/^ready$/, { timeout: 60000 });
+    await screen.settledNode(host);
+    const grown = await placesUntilSettled("l", "/a-much-longer-address-than-before");
+    expect(grown.length).toBe(2);
+    expect(grown[1]).toBeLessThan(grown[0]);
+    const shrunk = await placesUntilSettled("s", "/b");
+    expect(shrunk).toEqual([grown[1], grown[0]]);
+  } finally {
+    screen.close();
+    server.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("a click on a tab's close button closes it even when the pointer has only just arrived", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
