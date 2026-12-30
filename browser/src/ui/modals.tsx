@@ -77,6 +77,16 @@ export function ModalCard({
   );
 }
 
+const PALETTE_FIELD_HEIGHT = 2.4;
+const PALETTE_ROW = 2;
+const PALETTE_ROWS = 8;
+
+function rowsFit(layout: ChromeLayout, fieldHeight: number, rowHeight: number, most: number): number {
+  const top = layout.toolbarHeight + layout.rem * 1.2;
+  const room = layout.height - top - layout.rem * (fieldHeight + 1.2);
+  return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * rowHeight))));
+}
+
 export function PaletteCard({
   view,
   actions,
@@ -90,16 +100,22 @@ export function PaletteCard({
 }) {
   const rem = layout.rem;
   const cardW = Math.min(rem * 26, layout.width - rem * 4);
-  const rowH = rem * 2;
+  const rowH = rem * PALETTE_ROW;
+  const visibleRows = rowsFit(layout, PALETTE_FIELD_HEIGHT, PALETTE_ROW, PALETTE_ROWS);
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
   }, []);
+  const selectedRow = useRef<NodeHandle | null>(null);
+  const selectedId = view.items[view.index]?.id;
+  useLayoutEffect(() => {
+    selectedRow.current?.scrollIntoView(false, true, "nearest");
+  }, [selectedId, view.items.length, visibleRows, rowH]);
   return (
     <ModalCard layout={layout} theme={theme} width={cardW} onClose={actions.paletteClose}>
       <Box
         style={{
-          height: rem * 2.4,
+          height: rem * PALETTE_FIELD_HEIGHT,
           alignItems: "center",
           padding: { left: rem * 0.85, right: rem * 0.85 },
           border: { bottom: [1, theme.hairline] },
@@ -114,7 +130,13 @@ export function PaletteCard({
           onChange={(text) => actions.paletteQuery(text)}
         />
       </Box>
-      <Box style={{ flexDirection: "column" }}>
+      <Box
+        style={{
+          flexDirection: "column",
+          height: view.items.length > 0 ? rowH * Math.min(view.items.length, visibleRows) : undefined,
+          overflow: "scroll",
+        }}
+      >
         {view.items.length === 0 && (
           <Text
             style={{
@@ -130,8 +152,10 @@ export function PaletteCard({
         {view.items.map((item, i) => (
           <Box
             key={item.id}
+            ref={i === view.index ? selectedRow : undefined}
             style={{
               height: rowH,
+              flexShrink: 0,
               alignItems: "center",
               gap: rem * 0.55,
               padding: { left: rem * 0.85, right: rem * 0.85 },
@@ -293,12 +317,6 @@ const NEW_TAB_ROW = 2.6;
 const NEW_TAB_ROWS = 6;
 const BROWSE_ROWS = 10;
 
-function newTabRowsFit(layout: ChromeLayout, most: number): number {
-  const top = layout.toolbarHeight + layout.rem * 1.2;
-  const room = layout.height - top - layout.rem * (FIELD_HEIGHT + 1.2);
-  return Math.max(1, Math.min(most, Math.floor(room / (layout.rem * NEW_TAB_ROW))));
-}
-
 export function NewTabCard({
   view,
   keyword,
@@ -327,7 +345,7 @@ export function NewTabCard({
   }, [view.browsing, keyword?.name]);
   const list = useRef<NodeHandle | null>(null);
   const selectedRow = useRef<NodeHandle | null>(null);
-  const visibleRows = newTabRowsFit(layout, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
+  const visibleRows = rowsFit(layout, FIELD_HEIGHT, NEW_TAB_ROW, view.browsing ? BROWSE_ROWS : NEW_TAB_ROWS);
   useLayoutEffect(() => {
     if (view.index < 0) list.current?.scrollTo(0);
   }, [view.index, view.query]);
