@@ -103,7 +103,6 @@ export async function runDaemon(cdpPort: number | null): Promise<void> {
       return updater.state;
     },
     subscribe: (listener) => updater.subscribe(listener),
-    openBrowsers: () => sessions.size,
     reload: () => void reload(),
   };
 

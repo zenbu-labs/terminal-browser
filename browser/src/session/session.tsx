@@ -163,7 +163,6 @@ export interface SessionContext extends ViewContext {
 export interface Updates {
   readonly state: UpdateState;
   subscribe(listener: () => void): () => void;
-  openBrowsers(): number;
   reload(): void;
 }
 
@@ -1828,13 +1827,11 @@ class Session {
     const { ready } = this.ctx.updates.state;
     if (this.root && ready && ready !== this.announcedUpdate) {
       this.announcedUpdate = ready;
-      const open = this.ctx.updates.openBrowsers();
       this.showToast(
         // fixme: placeholder copy
         `Version ${ready} is installed`,
         "done",
-        // fixme: placeholder copy
-        open > 1 ? `Reload to use it. All ${open} open browsers will reload and reopen their tabs.` : "Reload to use it. Your tabs will reopen.",
+        undefined,
         // fixme: placeholder copy
         { label: "Reload", run: () => this.ctx.updates.reload() },
         null,

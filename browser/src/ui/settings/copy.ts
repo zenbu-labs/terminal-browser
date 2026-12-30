@@ -16,7 +16,7 @@ export const copy = {
   version: "Version",
   update: (version: string, command: string) => `${version} is available. Run ${command}`,
   // fixme: placeholder copy
-  updateReady: (version: string) => `${version} is installed. Reload to use it, and your tabs will reopen`,
+  updateReady: (version: string) => `${version} is installed`,
   // fixme: placeholder copy
   updateReload: "Reload",
   configFiles: "Config files",

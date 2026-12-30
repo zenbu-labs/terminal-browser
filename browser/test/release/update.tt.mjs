@@ -112,10 +112,10 @@ test("an update installs beside open browsers, and reloading brings every pane b
     await screen.waitForGone("Reload to update to v1.1.0");
     await right.click({ col: 108, row: 0 });
     await clickNode(await screen.node("Settings"));
-    await screen.node("v1.1.0 is installed. Reload to use it, and your tabs will reopen");
+    await screen.node("v1.1.0 is installed");
     await right.screenshot();
     await right.press("Escape");
-    await screen.waitForGone("v1.1.0 is installed. Reload to use it, and your tabs will reopen");
+    await screen.waitForGone("Search engine");
     await clickNode(await screen.node("Reload"));
 
     const after = await until(async () => {
