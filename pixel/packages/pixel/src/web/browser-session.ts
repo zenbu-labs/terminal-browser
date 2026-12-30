@@ -79,9 +79,31 @@ function originOf(url: string | undefined): string {
 }
 
 const SELECT_PICKER_PRELOAD = `const { webFrame } = require("electron");
-webFrame.insertCSS("select, ::picker(select) { appearance: base-select !important }", {
+webFrame.insertCSS("::picker(select) { appearance: base-select !important }", {
   cssOrigin: "user",
 });
+const promote = (select) => {
+  if (!(select instanceof HTMLSelectElement)) return;
+  if (getComputedStyle(select).appearance === "none") return;
+  select.style.setProperty("appearance", "base-select");
+};
+const scan = (root) => {
+  if (root instanceof HTMLSelectElement) promote(root);
+  if (root.querySelectorAll) {
+    for (const select of root.querySelectorAll("select")) promote(select);
+  }
+};
+const run = () => scan(document.documentElement);
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
+else run();
+window.addEventListener("load", run);
+new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1) scan(node);
+    }
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
 `;
 
 let selectPreloadFile: string | null = null;
