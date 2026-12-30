@@ -18,9 +18,7 @@ function ask(request: Record<string, unknown>): Promise<{ url: string; connectio
       connection.destroy();
       reject(new Error(message));
     };
-    // fixme: placeholder copy
     const timer = setTimeout(() => fail("the browser did not answer"), REPLY_TIMEOUT_MS);
-    // fixme: placeholder copy
     connection.once("error", () => fail("no terminal browsers running — start one with: terminal-browser open"));
     let buffer = "";
     connection.on("data", (chunk) => {
@@ -30,7 +28,6 @@ function ask(request: Record<string, unknown>): Promise<{ url: string; connectio
       connection.removeAllListeners("data");
       const reply = JSON.parse(buffer.slice(0, buffer.indexOf("\n"))) as Reply;
       if (reply.ok && reply.url) resolve({ url: reply.url, connection });
-      // fixme: placeholder copy
       else fail(reply.error ?? "the browser refused");
     });
     connection.write(`${JSON.stringify(request)}\n`);
@@ -55,7 +52,6 @@ export async function cdpCommand({ port, json }: { port: number | null; json: bo
     connection.destroy();
     return 0;
   }
-  // fixme: placeholder copy
   process.stderr.write("Any program on this computer can control the browser through this port until you press ctrl+c.\n");
   await new Promise<void>((resolve) => connection.once("close", () => resolve()));
   return 0;

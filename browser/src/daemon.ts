@@ -250,13 +250,11 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
             (error: unknown) => reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
           );
         } else if (message.cmd === "cdp") {
-          // fixme: placeholder copy
           if (!cdp) refuse("this browser was started without debugging support");
           else void cdp.privateUrl().then((url) => reply({ ok: true, url }), refuse);
         } else if (message.cmd === "cdp-port" && !debugPort) {
           const { port } = message as unknown as { port?: unknown };
           if (!cdp || typeof port !== "number") {
-            // fixme: placeholder copy
             refuse("could not open a debugging port");
             continue;
           }

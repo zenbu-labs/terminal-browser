@@ -1018,9 +1018,7 @@ async function main(): Promise<number> {
     const json = takeBoolFlag(args, "--json");
     const raw = takeFlag(args, "--port");
     const port = raw === undefined ? null : Number(raw);
-    // fixme: placeholder copy
     if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65535)) fail(`invalid --port ${raw} (a number from 1 to 65535)`);
-    // fixme: placeholder copy
     if (args.length > 0) fail(`unexpected ${args[0]} (see terminal-browser cdp --help)`);
     return cdpCommand({ port, json });
   }

@@ -77,7 +77,6 @@ Options:
   --json              Machine readable, including pane ids
 `,
   },
-  // fixme: placeholder copy
   cdp: {
     summary: "Connect your own tools to the browser over the Chrome DevTools Protocol",
     usage: "terminal-browser cdp [options]",

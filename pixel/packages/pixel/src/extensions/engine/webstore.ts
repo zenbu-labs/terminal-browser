@@ -24,7 +24,6 @@ const NO_BEGIN = "* does not match a previous call to beginInstallWithManifest3"
 const GESTURE_REQUIRED = "This function must be called during a user gesture";
 const UNINSTALL_GESTURE = "chrome.management.uninstall requires a user gesture.";
 const ESCALATION_GESTURE = "Re-enabling an extension disabled due to permissions increase requires a user gesture.";
-// fixme: placeholder copy
 const SET_ENABLED_GESTURE = "chrome.management.setEnabled requires a user gesture.";
 
 function brandedPreload(name: string): string {

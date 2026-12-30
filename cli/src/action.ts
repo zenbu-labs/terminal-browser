@@ -110,7 +110,6 @@ function evalResult(stdout: string): unknown {
 function agentTabs(agent: Agent, browser: Browser): AgentTab[] {
   const listing = runAgent(agent, ["--session", sessionName(browser), "tab", "list", "--json"]);
   if (listing.status !== 0) {
-    // fixme: placeholder copy
     throw new Error(`could not connect agent-browser to terminal browser ${recordKey(browser)}${agentError(listing.stdout)}`);
   }
   return parseTabs(listing.stdout);
@@ -212,7 +211,6 @@ const BLOCKED_FLAGS = new Map([
   ["--cdp", "terminal-browser picks the port from the browser you target"],
   ["--auto-connect", "terminal-browser picks the port from the browser you target"],
   ["--session", "terminal-browser names the session after the browser you target"],
-  // fixme: placeholder copy
   ["--config", "terminal-browser configures agent-browser for the browser you target"],
   ["--headed", "the browser is already visible in your terminal"],
   ["--executable-path", "terminal-browser drives its own browser, not another engine"],

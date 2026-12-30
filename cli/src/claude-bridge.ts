@@ -515,7 +515,6 @@ function serve(argv: string[]): void {
   const cellOverride = parseCell(flag(argv, "--cell"));
   const token = fs.readFileSync(0, "utf8").trim();
   if (!tty || !socket || !token) {
-    // fixme: placeholder copy
     process.stderr.write("claude-bridge serve needs --tty, --socket and a token on stdin\n");
     process.exit(2);
   }

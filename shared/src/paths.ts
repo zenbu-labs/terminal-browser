@@ -93,7 +93,6 @@ export function ensureSocketsDir(): void {
 const OUTPUT_ROOT = path.join("/tmp", `terminal-browser-${os.userInfo().uid}`);
 
 export function outputDir(kind: "recordings" | "screenshots", root: string = OUTPUT_ROOT): string {
-  // fixme: placeholder copy
   ensurePrivateDir(root, `${root} belongs to another user, so nothing can be saved there`);
   const dir = path.join(root, kind);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
