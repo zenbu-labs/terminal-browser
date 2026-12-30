@@ -64,8 +64,7 @@ if [ ! -d "$BUILD" ]; then
   trap 'rm -rf "$TMP" "$STAGING"' EXIT
   tar -xzf "$TARBALL" -C "$STAGING" --strip-components 1
   if ! "$STAGING/bin/terminal-browser" --version >/dev/null; then
-    # fixme: placeholder copy
-    echo "terminal-browser $VERSION does not start on this machine, so it was not installed" >&2
+    echo "install failed: terminal-browser $VERSION did not start" >&2
     exit 1
   fi
   mv "$STAGING" "$BUILD"
