@@ -289,56 +289,6 @@ const FIELD_HEIGHT = 3.4;
 const FIELD_ICON = 1.05;
 const FIELD_INSET = (FIELD_HEIGHT - FIELD_ICON) / 2;
 
-export function UrlCard({
-  text,
-  keyword,
-  actions,
-  layout,
-  theme,
-}: {
-  text: string;
-  keyword: KeywordView | null;
-  actions: ChromeActions;
-  layout: ChromeLayout;
-  theme: Theme;
-}) {
-  const rem = layout.rem;
-  const cardW = Math.min(rem * 38, layout.width - rem * 4);
-  const inset = rem * FIELD_INSET;
-  const iconGap = inset - layout.stroke;
-  const input = useRef<NodeHandle | null>(null);
-  useLayoutEffect(() => {
-    input.current?.focus();
-    input.current?.selectAll();
-  }, []);
-  return (
-    <ModalCard layout={layout} theme={theme} width={cardW} borderWidth={layout.stroke} onClose={actions.urlEditCancel}>
-      <Box
-        style={{
-          height: rem * FIELD_HEIGHT,
-          alignItems: "center",
-          gap: iconGap,
-          padding: { left: inset, right: inset },
-        }}
-      >
-        {keyword ? <KeywordChip keyword={keyword} rem={rem} theme={theme} /> : <TrimmedIcon icon="search" size={rem * FIELD_ICON} color={theme.muted} />}
-        <Input
-          key={keyword ? `keyword:${keyword.name}` : "url"}
-          ref={input}
-          autoFocus
-          defaultValue={text}
-          style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 1.35 }}
-          caretColor={theme.accent}
-          selectionColor={theme.selection}
-          onChange={(next) => actions.urlInput(next)}
-          onSubmit={(next) => actions.urlSubmit(next)}
-        />
-      </Box>
-      {keyword && <KeywordRows keyword={keyword} actions={actions} rem={rem} stroke={layout.stroke} theme={theme} />}
-    </ModalCard>
-  );
-}
-
 const NEW_TAB_ROW = 2.6;
 const NEW_TAB_ROWS = 6;
 const BROWSE_ROWS = 10;
@@ -373,6 +323,7 @@ export function NewTabCard({
   const input = useRef<NodeHandle | null>(null);
   useLayoutEffect(() => {
     input.current?.focus();
+    if (view.selectQuery) input.current?.selectAll();
   }, [view.browsing, keyword?.name]);
   const list = useRef<NodeHandle | null>(null);
   const selectedRow = useRef<NodeHandle | null>(null);
