@@ -142,6 +142,43 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
   }
 });
 
+test("the command palette shows 8 rows, and the wheel and arrow keys scroll to the rest", async ({ launch }) => {
+  const box = sandbox(IGNORE_THIS_MACS_TRACKPAD);
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press(PALETTE_KEY);
+    const row = await screen.settledNode("Record page");
+    await screen.node("Duplicate tab");
+    await screen.nodeGone("Copy tab link");
+    await term.wheel(3, { x: padding + row.x + row.w / 2, y: padding + row.y + row.h / 2 });
+    await screen.node("Copy tab link");
+    await screen.nodeGone("Find in page");
+
+    await term.press("Up");
+    await screen.node("Settings");
+    await term.press("Down");
+    await screen.node("Find in page");
+    await screen.nodeGone("Settings");
+
+    await term.resize(100, 14);
+    await screen.nodeGone("Duplicate tab");
+    await term.press("Up");
+    await screen.node("Settings");
+    await term.type("record");
+    await screen.node("Record page");
+    await screen.nodeGone("Settings");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("a new tab lists the last 100 pages visited and tab history lists them all, and the wheel and arrow keys scroll both", async ({ launch }) => {
   const box = sandbox(IGNORE_THIS_MACS_TRACKPAD);
   const profile = path.join(box.env.TERMINAL_BROWSER_APPDATA, APP_DIR_NAME);

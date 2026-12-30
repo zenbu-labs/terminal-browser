@@ -6,7 +6,7 @@ const { test } = require("node:test");
 
 const { ConfigStore } = require("shared");
 const { Keymap, parseChord, formatChord, chordFromEvent } = require("shared");
-const { defaultKeys } = require("shared");
+const { COMMAND_IDS, defaultKeys } = require("shared");
 const { searchUrlFor, searchOrUrl } = require("../dist/url.js");
 const { SEARCH_ENGINES, engineBySearch, parseSuggestions } = require("shared");
 const { SettingsManager } = require("../dist/session/settings.js");
@@ -58,6 +58,14 @@ test("keymap matches defaults, overrides, and unbinding", () => {
   assert.equal(custom.binding("tab.close").modified, true);
   assert.deepEqual(custom.labels("find"), []);
   assert.equal(custom.match(press("f", { super: true, shift: true })), null);
+});
+
+test("commands with a ctrl shortcut show it before the cmd one on macOS", () => {
+  for (const id of COMMAND_IDS) {
+    const keys = defaultKeys(id, "darwin");
+    if (keys.some((key) => key.startsWith("ctrl+"))) assert.match(keys[0], /^ctrl\+/, id);
+  }
+  assert.deepEqual(defaultKeys("page.back", "darwin"), ["ctrl+[", "cmd+["]);
 });
 
 test("keymap swaps super for alt when the terminal cannot report super", () => {
