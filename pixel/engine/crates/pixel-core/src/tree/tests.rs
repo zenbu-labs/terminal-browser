@@ -3228,6 +3228,17 @@ fn aspect_ratio_with_max_sizes_fits_wide_and_tall_media_inside_its_frame() {
 
 
 #[test]
+fn aspect_ratio_with_a_min_width_covers_its_frame_with_wide_and_tall_media() {
+    let covering = || Style { height: Dimension::Percent(1.0), min_width: Dimension::Percent(1.0), flex_shrink: 0.0, ..Style::default() };
+    let wide = tree_of((400.0, 400.0), framed(2.0, covering()));
+    let rect = wide.rect(wide.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (-150.0, 0.0, 600.0, 300.0));
+    let tall = tree_of((400.0, 400.0), framed(0.5, covering()));
+    let rect = tall.rect(tall.find("media").unwrap()).unwrap();
+    assert_eq!((rect.x, rect.y, rect.w, rect.h), (0.0, -150.0, 300.0, 600.0));
+}
+
+#[test]
 fn an_image_with_frames_draws_its_still_until_the_first_frame_arrives() {
     const FRAMES: u32 = 987_001;
     let mut tree = Tree::new((300.0, 200.0));
