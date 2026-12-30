@@ -1,10 +1,11 @@
-import { ipcMain, webFrameMain } from "electron";
+import { webFrameMain } from "electron";
 import type { IpcMainEvent, ServiceWorkerMain, Session } from "electron";
 
 import type { Records } from "../records";
 import { API_EVENTS, EVENT_CHANNEL, LISTEN_CHANNEL, READY_CHANNEL, UNLISTEN_CHANNEL } from "./protocol";
 import { extensionIdFromUrl } from "./ids";
 import type { Router } from "./router";
+import { listenFrom } from "./session-events";
 
 interface Listeners {
   unfiltered: boolean;
@@ -80,10 +81,10 @@ export class EventHub {
   ) {}
 
   listen() {
-    ipcMain.on(LISTEN_CHANNEL, (event, name: string, key?: number, filter?: unknown) =>
+    listenFrom(this.session, LISTEN_CHANNEL, (event, name: string, key?: number, filter?: unknown) =>
       this.frameListen(event, name, true, key, filter),
     );
-    ipcMain.on(UNLISTEN_CHANNEL, (event, name: string, key?: number) => this.frameListen(event, name, false, key));
+    listenFrom(this.session, UNLISTEN_CHANNEL, (event, name: string, key?: number) => this.frameListen(event, name, false, key));
     this.session.serviceWorkers.on("running-status-changed", ({ runningStatus, versionId }) => {
       const worker = this.session.serviceWorkers.getWorkerFromVersionID(versionId);
       const id = worker ? extensionIdFromUrl(worker.scope) : null;

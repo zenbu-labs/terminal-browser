@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="tools.css">
+<link rel="stylesheet" href="tb.css">
+<style>
+body { margin: 0 }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="tools.js"></script>
+<script src="icons.js"></script>
+<script src="tb.js"></script>
+<script>
+// fixme: placeholder copy
+const app = tb.screen("#app", { rows: 34 });
+const draw = (...over) => tb.browser(app, { tabs: [{ url: "https://example.com/", title: "Example", active: true }], page: "", on: { more: () => mock.go("Settings") } }, ...over);
+const done = () => mock.go("Closed");
+const values = { sounds: true, engine: "google" };
+
+function settings(section = "General") {
+  draw();
+  app.append(...tb.settings(app, { section, onsection: settings, onclose: done, rows: {
+    "General": [
+      { label: "Search engine", hint: "Default search engine used for search queries.", choices: [{ value: "google", name: "Google" }, { value: "duck", name: "DuckDuckGo" }], value: values.engine, onchange: (value) => (values.engine = value) },
+      { label: "Play sounds", hint: "Play a sound when a download finishes.", on: values.sounds, onchange: (on) => (values.sounds = on) },
+    ],
+  } }));
+}
+
+mock.tools({
+  start: "Settings",
+  cases: {
+    "Closed": () => draw(),
+    "Settings": () => settings(),
+    "Palette": () => draw(tb.palette({ items: [["Find in page", "cmd+shift+f"], ["Record page", "ctrl+shift+r"], ["Settings", "ctrl+,"]], onclose: done, onpick: ([label]) => (label === "Settings" ? mock.go("Settings") : done()) })),
+    "Dialog": ({ state }) => draw(tb.dialog({ title: "example.com says", body: "What should this be called?", input: state.Asks ? "Untitled" : undefined, onanswer: done })),
+    "Permission": () => draw(tb.permission({ host: "example.com", items: [{ icon: "mic", label: "Use your microphone" }, { icon: "bell", label: "Show notifications" }], onpick: done })),
+    "Toast": ({ after }) => {
+      draw(tb.toast({ text: "Link copied" }));
+      after(2500, done);
+    },
+    "Error": () => draw(tb.toast({ text: "The page crashed", detail: "It ran out of memory.", alert: true, sticky: true, action: ["Reload", done], onclose: done })),
+    "Download": () => draw(tb.download({ name: "report.pdf", status: "42%" })),
+  },
+  toggles: { Asks: true },
+});
+</script>
+</body>
+</html>

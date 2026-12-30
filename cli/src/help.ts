@@ -20,6 +20,9 @@ Options:
   --size <fraction>     How much of the space the split takes (0.2 to 0.95)
   --ssh <user@host>     Perform all network requests through a remote server, then
                         proxy the result back to the local terminal-browser instance
+  --load-extension <dir>
+                        Load an unpacked extension in this browser only, until
+                        it closes. Can be repeated
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
@@ -35,6 +38,7 @@ Examples:
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
   terminal-browser open localhost:3000 --split right --tab-key preview
+  terminal-browser open localhost:3000 --load-extension ./my-extension
   terminal-browser --headless localhost:3000
 `,
   },

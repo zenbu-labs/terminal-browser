@@ -105,6 +105,8 @@ export function createPageHost(
   hooks: Options = { theme: null },
 ): ViewHost {
   const passthrough = source.browserWindowOptions ?? {};
+  const extensions = source.extensions ? controllerOf(source.extensions) : null;
+  const partition = source.partition ?? extensions?.options.partition;
   return createHost(layout, {
     url: source.src,
     background: source.background,
@@ -116,8 +118,8 @@ export function createPageHost(
       webPreferences: {
         zoomFactor: source.zoomFactor,
         ...passthrough.webPreferences,
-        ...(source.partition
-          ? { partition: source.persist === false ? memoryPartition(source.partition) : persistentPartition(source.partition) }
+        ...(partition
+          ? { partition: source.persist === false ? memoryPartition(partition) : persistentPartition(partition) }
           : {}),
         ...(source.preload ? { preload: path.resolve(source.preload) } : {}),
       },
@@ -125,7 +127,7 @@ export function createPageHost(
   }, {
     ...hooks,
     openWindow: source.onOpenWindow,
-    ...(source.extensions ? { extensions: controllerOf(source.extensions) } : {}),
+    ...(extensions ? { extensions } : {}),
   });
 }
 

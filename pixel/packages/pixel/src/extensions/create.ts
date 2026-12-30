@@ -110,6 +110,7 @@ export class ExtensionController implements Extensions, AppCalls {
     });
     const native = options.nativeMessaging;
     this.engineOptions = {
+      partition: options.partition ?? null,
       storeName: options.webStore?.name ?? null,
       nativeMessaging: native ? { directories: native === true ? null : native.directories } : null,
       systemNotifications: options.systemNotifications ?? true,
@@ -564,12 +565,12 @@ export class ExtensionController implements Extensions, AppCalls {
 
 export const NEW_TAB_URL = "chrome://newtab/";
 
-let created: ExtensionController | null = null;
+const created = new Set<string | undefined>();
 
 export function createExtensions(options: ExtensionsOptions): Extensions {
-  if (browserHost && created) throw new Error("createExtensions() can only be called once in an app");
-  created = new ExtensionController(options);
-  return created;
+  if (browserHost && created.has(options.partition)) throw new Error("createExtensions() can only be called once for each partition");
+  created.add(options.partition);
+  return new ExtensionController(options);
 }
 
 export function controllerOf(extensions: Extensions): ExtensionController {

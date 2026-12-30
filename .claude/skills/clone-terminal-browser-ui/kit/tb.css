@@ -1,0 +1,87 @@
+@font-face { font-family: TbMono; src: url(fonts/Regular.ttf) }
+
+.tb, .tb * { box-sizing: border-box; cursor: default }
+.tb {
+  position: relative; overflow: hidden; width: 100%; background: var(--tb-bg); color: var(--tb-fg); user-select: none;
+  font-family: TbMono, monospace; font-weight: 400; font-kerning: none; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
+}
+.tb svg { display: block; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round }
+.tb img { display: block; flex: none }
+.tb .muted { color: var(--tb-muted) } .tb .disabled { color: var(--tb-disabled) } .tb .fg { color: var(--tb-fg) } .tb .accent { color: var(--tb-accent) } .tb .red { color: var(--tb-red) } .tb .green { color: var(--tb-green) }
+.tb .grow { flex: 1 1 0; min-width: 0 }
+.tb-t { white-space: pre; min-width: 0 } .tb-t.cut { overflow: hidden; text-overflow: ellipsis } .tb-t.wrap { white-space: pre-wrap }
+.tb-row { display: flex; align-items: center }
+.tb input { all: unset; flex: 1 1 0; min-width: 0; caret-color: var(--tb-accent); cursor: text; user-select: text } .tb input::selection { background: var(--tb-selection) }
+
+.tb-tabs { position: absolute; top: 0; height: var(--row); left: calc(var(--page-left) - var(--frame)); right: calc(var(--page-right) - var(--frame)); display: flex; align-items: center; gap: calc(var(--rem) * .25) }
+.tb-bar { position: absolute; left: 0; right: 0; height: var(--row); display: flex; align-items: center; gap: calc(var(--rem) * .25); padding: 0 calc(var(--rem) * .4) }
+.tb-button { flex: none; width: calc(var(--rem) * 1.5); height: calc(var(--rem) * 1.5); display: grid; place-items: center; color: var(--tb-muted) }
+.tb-button:hover { background: var(--tb-hover) } .tb-button.off { color: var(--tb-disabled); background: none } .tb-button.on { color: #b345a0; background: var(--tb-hover) }
+.tb-strip { flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: center; gap: calc(var(--rem) * .25) }
+.tb-strip > .hold { height: 100%; display: flex; align-items: center; overflow: hidden } .tb-strip > .hold.one { flex: 1 1 0; justify-content: center }
+.tb-tab { position: relative; flex: 0 1 auto; min-width: 0; height: calc(var(--rem) * 1.6); display: flex; align-items: center; gap: calc(var(--rem) * .35); border-radius: calc(var(--rem) * .25); overflow: hidden; color: var(--tb-muted) }
+.tb-tab.many { margin-right: calc(var(--rem) * .25); padding-right: calc(var(--rem) * .55) } .tb-tab.many:hover { background: rgb(var(--tb-ink) / .064) }
+.tb-tab.active { color: var(--tb-fg) } .tb-tab.many.active { background: rgb(var(--tb-ink) / .13) }
+.tb-tab.one { padding-right: calc(var(--rem) * .7) } .tb-tab.one:hover { background: var(--tb-hover) }
+.tb-tab.agent { color: color-mix(in srgb, var(--tb-muted) 40%, var(--tb-accent)) } .tb-tab.agent.active { color: var(--tb-accent) }
+.tb-tab .rest { color: var(--tb-muted); margin-left: calc(var(--rem) * -.35); flex-shrink: 1000 }
+.tb-tab.line::before { content: ""; position: absolute; left: 0; top: calc(var(--rem) * .4); width: var(--stroke); height: calc(var(--rem) * .8); background: var(--tb-frame) } .tb-tab:hover::before, .tb-tab:hover + .tb-tab::before { display: none }
+.tb-lead { flex: none; height: 100%; display: flex; align-items: center; padding-left: calc(var(--rem) * .55); width: calc(var(--rem) * 1.4) } .one > .tb-lead { padding-left: calc(var(--rem) * .7); width: calc(var(--rem) * 1.55) }
+.tb-lead img, .tb-slot { width: calc(var(--rem) * .85); height: calc(var(--rem) * .85) } .tb-slot { flex: none; display: grid; place-items: center }
+.tb-dot { width: calc(var(--rem) * .425); height: calc(var(--rem) * .425); background: var(--tb-accent) } .tb-dot.pulse { animation: tb-pulse 1.6s ease-in-out infinite } @keyframes tb-pulse { 50% { opacity: .35 } }
+.tb-lead > .x { display: none; color: var(--tb-muted) } .tb-tab:hover > .tb-lead.close { padding-left: 0; justify-content: center } .tb-tab:hover > .tb-lead.close > * { display: none } .tb-tab:hover > .tb-lead.close > .x { display: block } .tb-lead.close:hover { background: var(--tb-hover-strong) }
+.tb-address { flex: 1 1 0; min-width: 0; display: flex; justify-content: center }
+.tb-address > div { min-width: 0; height: calc(var(--rem) * 1.6); display: flex; align-items: center; padding: 0 calc(var(--rem) * .7); border-radius: calc(var(--rem) * .25); overflow: hidden } .tb-address > div:hover { background: var(--tb-hover) } .tb-address .rest { flex-shrink: 1000 }
+
+.tb-page { position: absolute; top: calc(var(--toolbar) - var(--frame)); left: calc(var(--page-left) - var(--frame)); right: calc(var(--page-right) - var(--frame)); bottom: calc(var(--page-bottom) - var(--frame)); border: var(--frame) solid var(--tb-frame); border-radius: var(--page-radius, 0); overflow: hidden; background: #fff padding-box; color: #111; user-select: text }
+.tb-page.agent { border-color: var(--tb-accent) } .tb-page.glow::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 calc(var(--rem) * 1.6) rgb(from var(--tb-accent) r g b / .55); animation: tb-pulse 1.6s ease-in-out infinite }
+.tb-page > iframe { display: block; width: 100%; height: 100%; border: 0 }
+.tb-progress { position: absolute; left: var(--page-left); top: calc(var(--toolbar) - var(--frame)); height: var(--frame); background: var(--tb-accent); pointer-events: none }
+
+.tb-away { position: absolute; inset: 0; z-index: 2 } .tb-card, .tb-menu, .tb-prompt, .tb-find, .tb-note, .tb-drop { position: absolute; z-index: 3; background: var(--tb-bg); overflow: hidden }
+.tb-card::after, .tb-menu::after, .tb-prompt::after, .tb-find::after, .tb-note::after, .tb-drop::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 var(--line, var(--d)) var(--tb-field-border) }
+.tb-card { top: calc(var(--toolbar) + round(calc(var(--rem) * 1.2), var(--d))); left: 50%; transform: translateX(-50%) }
+.tb-line { flex: none; height: var(--d); background: var(--tb-hairline) }
+.tb-query { position: relative; display: flex; align-items: center } .tb-query.under::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: var(--d); background: var(--tb-hairline) }
+.tb-option { display: flex; align-items: center; color: var(--tb-muted) } .tb-option.on, .tb-option:hover { background: var(--tb-hover) } .tb-option.on { color: var(--tb-fg) }
+
+.tb-menu { overflow: visible; padding: round(calc(var(--rem) * .25), var(--d)); z-index: 4 }
+.tb-item { position: relative; display: flex; align-items: center; gap: calc(var(--rem) * .45); height: round(calc(var(--rem) * 1.7), var(--d)); padding: 0 calc(var(--rem) * .6) 0 calc(var(--rem) * .4) } .tb-item.sub { padding-right: calc(var(--rem) * .3) }
+.tb-item:hover:not(.off), .tb-item.open { background: var(--tb-hover) } .tb-item.off { color: var(--tb-disabled) } .tb-item.off .muted { color: var(--tb-disabled) }
+.tb-item > .check { flex: none; width: calc(var(--rem) * .8) } .tb-menu .tb-line { margin: round(calc(var(--rem) * .25), var(--d)) 0 }
+.tb-item > .tb-menu { display: none } .tb-item.open > .tb-menu { display: block }
+.tb-zoom { display: flex; align-items: center; background: var(--tb-field); box-shadow: inset 0 0 0 var(--d) var(--tb-field-border) } .tb-zoom > .tb-line { width: var(--d); height: var(--ctl); margin: 0; background: var(--tb-field-border) }
+.tb-step { flex: none; width: var(--ctl); height: var(--ctl); display: grid; place-items: center; color: var(--tb-muted) } .tb-step:hover { background: var(--tb-hover) }
+
+.tb-find { top: calc(var(--toolbar) + var(--rem) * .45); right: calc(var(--rem) * .75); width: calc(var(--rem) * 16); height: calc(var(--rem) * 2); display: flex; align-items: center; gap: calc(var(--rem) * .2); padding: 0 calc(var(--rem) * .3) 0 calc(var(--rem) * .6) }
+.tb-find .tb-button { width: calc(var(--rem) * 1.2); height: calc(var(--rem) * 1.2) }
+.tb-body { display: flex; flex-direction: column; gap: calc(var(--rem) * .9); padding: var(--rem) calc(var(--rem) * 1.2) calc(var(--rem) * 1.1) }
+.tb-prompt { top: calc(var(--toolbar) + var(--rem) * .9); left: 50%; transform: translateX(-50%) }
+.tb-actions { display: flex; justify-content: flex-end; gap: calc(var(--rem) * .6); padding-top: calc(var(--rem) * .2) }
+.tb-pill { flex: none; display: flex; align-items: center; height: calc(var(--rem) * 1.9); padding: 0 calc(var(--rem) * 1.1); background: var(--tb-field) } .tb-pill:hover { background: var(--tb-hover-strong) }
+.tb-pill.main { background: color-mix(in srgb, var(--tb-bg) 78%, var(--tb-accent)) } .tb-pill.main:hover { background: color-mix(in srgb, var(--tb-bg) 62%, var(--tb-accent)) }
+.tb-field { position: relative; display: flex; align-items: center; background: var(--tb-field); box-shadow: inset 0 0 0 var(--d) var(--tb-field-border) }
+.tb-note { display: flex; flex-direction: column; justify-content: center; gap: calc(var(--rem) * .6) } .tb-note.toast { top: calc(var(--toolbar) + var(--rem) * .5); right: calc(var(--rem) * .75); max-width: min(calc(var(--rem) * 21), calc(100% - var(--rem) * 1.5)); padding: calc(var(--rem) * .5) calc(var(--rem) * .9) }
+.tb-note.alert { background: color-mix(in srgb, var(--tb-bg) 78%, var(--tb-red)) } .tb-note.failed .tb-t:first-child { color: #ff8f92 }
+.tb-note.low { left: calc(var(--rem) * .75); bottom: calc(var(--rem) * .6); height: calc(var(--rem) * 2); padding: 0 calc(var(--rem) * .8); flex-direction: row; align-items: center; gap: calc(var(--rem) * .5) }
+.tb-note .act { display: grid; place-items: center; height: calc(var(--rem) * 1.7); padding: 0 calc(var(--rem) * .8); background: rgb(var(--tb-ink) / .14); box-shadow: inset 0 0 0 var(--d) rgb(var(--tb-ink) / .3) } .tb-note .act:hover { background: rgb(var(--tb-ink) / .24) }
+
+.tb-settings { transform: none; display: flex; overflow: visible }
+.tb-side { position: relative; flex: none; display: flex; flex-direction: column; width: calc(var(--rem) * 15) } .tb-side::after { content: ""; position: absolute; right: 0; top: 0; bottom: 0; width: var(--d); background: var(--tb-hairline) }
+.tb-side > .list { flex: 1; display: flex; flex-direction: column; gap: calc(var(--rem) * .1); padding: calc(var(--rem) * .5) }
+.tb-section { flex: none; display: flex; align-items: center; gap: calc(var(--rem) * .6); height: calc(var(--rem) * 2.2); padding-left: calc(var(--rem) * .75); color: var(--tb-muted) } .tb-section:hover { background: var(--tb-field) } .tb-section.on { background: var(--tb-hover); color: var(--tb-fg) }
+.tb-side > .foot { padding: calc(var(--rem) * .5); box-shadow: inset 0 var(--d) 0 var(--tb-hairline) } .tb-side > .foot > div { display: flex; align-items: center; gap: calc(var(--rem) * .7); padding: calc(var(--rem) * .6) calc(var(--rem) * .7) calc(var(--rem) * .6) calc(var(--rem) * .9); color: var(--tb-muted) } .tb-side > .foot > div:hover { background: var(--tb-hover) }
+.tb-settings.compact .tb-side { width: calc(var(--rem) * 3.4) } .tb-settings.compact .tb-side .tb-t { display: none } .tb-settings.compact .tb-section, .tb-settings.compact .foot > div { padding-left: 0; padding-right: 0; justify-content: center }
+.tb-pane { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column } .tb-pane > .head { flex: none; display: flex; align-items: center; padding: calc(var(--rem) * 1.5) calc(var(--rem) * 1.75) calc(var(--rem) * 1.2); box-shadow: inset 0 calc(-1 * var(--d)) 0 var(--tb-hairline) }
+.tb-pane > .head .tb-button { width: calc(var(--rem) * 1.6); height: calc(var(--rem) * 1.6) } .tb-pane > .head .tb-button:hover { background: var(--tb-hover-strong) }
+.tb-lines { flex: 1 1 0; min-height: 0; overflow-y: auto; scrollbar-width: none; padding-bottom: var(--rem) }
+.tb-setting { display: flex; flex-direction: column; gap: calc(var(--rem) * .45); padding: calc(var(--rem) * 1.1) calc(var(--rem) * 1.75) } .tb-setting.line { box-shadow: inset 0 calc(-1 * var(--d)) 0 var(--tb-hairline) } .tb-setting > .tb-row { gap: calc(var(--rem) * .6) }
+.tb-gap { flex: none; width: calc(var(--rem) * 1.6); height: calc(var(--rem) * 1.6) }
+.tb-toggle { flex: none; display: flex; align-items: center; width: round(calc(var(--rem) * 2.2), var(--d)); height: var(--sw); padding: calc(2 * var(--d)); border-radius: 99px; background: var(--tb-field); box-shadow: inset 0 0 0 var(--d) var(--tb-field-border) } .tb-toggle:hover, .tb-toggle.on { background: var(--tb-hover-strong) } .tb-toggle.on { justify-content: flex-end }
+.tb-toggle i { width: calc(var(--sw) - 6 * var(--d)); height: calc(var(--sw) - 6 * var(--d)); border-radius: 50%; background: var(--tb-muted) } .tb-toggle.on i { background: var(--tb-fg) }
+.tb-select { position: relative; flex: none; display: flex; align-items: center; gap: calc(var(--rem) * .5); height: calc(var(--rem) * 2.1); padding: 0 calc(var(--rem) * .6) 0 calc(var(--rem) * .7); background: var(--tb-field); box-shadow: inset 0 0 0 var(--d) var(--tb-field-border) } .tb-select:hover, .tb-select.open { background: var(--tb-hover-strong) }
+.tb-drop { left: 0; right: 0; top: calc(100% + var(--rem) * .25); z-index: 5; padding: calc(var(--rem) * .2); background: color-mix(in srgb, var(--tb-bg) 92%, var(--tb-fg)); display: flex; flex-direction: column; gap: var(--d) }
+.tb-drop > div { display: flex; align-items: center; gap: calc(var(--rem) * .5); height: calc(var(--rem) * 1.9); padding: 0 calc(var(--rem) * .5) 0 calc(var(--rem) * .6) } .tb-drop > .on { background: var(--tb-hover) } .tb-drop > div:hover { background: var(--tb-hover-strong) }
+.tb-list { overflow-y: auto; scrollbar-width: none }
+html[data-fullscreen] body { min-height: var(--screen-height); display: flex; flex-direction: column } html[data-fullscreen] .tb { flex: 1; height: auto !important }
+@media (prefers-reduced-motion: reduce) { .tb * { animation: none !important } }

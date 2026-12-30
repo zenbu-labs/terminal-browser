@@ -48,6 +48,8 @@ const electron = {
   },
 };
 
+electron.session.defaultSession.protocol = electron.protocol;
+
 const load = Module._load;
 Module._load = function (request, ...rest) {
   if (request === "electron") return electron;

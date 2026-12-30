@@ -11,6 +11,7 @@ import type {
   DialogRequest,
   DownloadProgress,
   EngineKeyEvent,
+  OmniboxDisposition,
   Page,
   ResumeLauncher,
   Root,
@@ -74,7 +75,7 @@ import type {
   NewTabResult,
   NewTabView,
 } from "../ui/types";
-import { displayUrl, isLocalhost, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
+import { displayUrl, hasScheme, isLocalhost, namesLocalFile, normalizeUrl, searchOrUrl, searchUrlFor } from "../url";
 import type { SearchUrl } from "../url";
 import { internalHostOf } from "../pages/internal";
 import { addressBarUrl } from "../pages/navigation";
@@ -82,7 +83,9 @@ import { HOME_URL, START_URL } from "../pages/scheme";
 import type { PageContext } from "../pages/scheme";
 import { makeTheme } from "../ui/theme";
 import { browserIcon, findSources, importProfile } from "../import";
-import { extensionImporter } from "../extensions";
+import { browserScope, extensionImporter } from "../extensions";
+import type { ExtensionScope } from "../extensions";
+import type { PaneExtensions } from "../extensions/pane";
 import { BROWSING_DATA_KINDS, browsingSession, clearBrowsingData } from "./browsing-data";
 import type { BrowsingDataKind } from "./browsing-data";
 import { BrowserImport } from "./browser-import";
@@ -152,6 +155,7 @@ export interface SessionContext extends ViewContext {
   argv: string[];
   cdpPort: number | null;
   headless: HeadlessOptions | null;
+  paneExtensions: PaneExtensions | null;
 }
 
 export interface HeadlessOptions {
@@ -213,6 +217,8 @@ function bundledFontPath(): string {
 interface NewTabState {
   query: string;
   earlyKeys: number;
+  replacesPage: boolean;
+  typed: boolean;
   history: "exact" | "partial" | null;
   recent: RecentMatch[];
   suggestions: string[];
@@ -362,7 +368,6 @@ class Session {
     | null = null;
   private extensions: SessionExtensions | null = null;
   private pageMenuKeys: { menu: object | null; path: number[] } = { menu: null, path: [] };
-  private urlText = "";
   private readonly keyword = new AddressKeyword(
     () => this.extensions?.extensions ?? null,
     () => {
@@ -380,7 +385,7 @@ class Session {
     browserIcon: (source) => browserIcon(source.browser),
     extensions: () => {
       const { extensions } = this;
-      if (!extensions) return null;
+      if (!extensions?.managed) return null;
       const importer = extensionImporter();
       return {
         find: () => importer.find(),
@@ -405,7 +410,6 @@ class Session {
     },
   });
   private findOpen = false;
-  private urlEditOpen = false;
   private palette: { query: string; index: number } | null = null;
   private newTab: NewTabState | null = null;
   private zoomHud: number | null = null;
@@ -461,7 +465,9 @@ class Session {
     const sshTarget = flagValue(this.argv, "--ssh");
     const socksPort = Number(flagValue(this.argv, "--socks-port"));
     this.socksPort = Number.isInteger(socksPort) && socksPort > 0 ? socksPort : null;
-    this.partition = sshTarget ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}` : null;
+    this.partition = sshTarget
+      ? `ssh-${sshTarget.replace(/[^A-Za-z0-9@._-]/g, "-")}`
+      : (ctx.paneExtensions?.scope.partition ?? null);
     if (this.partition && ctx.headless?.tunnel) this.releaseTunnel = holdTunnel(this.partition, ctx.headless.tunnel);
     this.recentUrls = recentUrlsAt(browsingSession(this.partition).storagePath);
     this.applyRecentSettings();
@@ -532,7 +538,8 @@ class Session {
     await this.loadDevtoolsSettings();
     this.settings.watch();
     if (!this.ctx.headless) this.openRoot();
-    if (!this.partition) this.extensions = this.sessionExtensions();
+    const scope = this.ctx.paneExtensions?.scope ?? (this.partition ? null : browserScope());
+    if (scope) this.extensions = this.sessionExtensions(scope);
     const restoreId = flagValue(this.argv, "--restore");
     const saved = restoreId ? loadSession(restoreId) : null;
     if (saved) this.restoreTabs(saved);
@@ -666,7 +673,6 @@ class Session {
     this.clearData = null;
     this.browserImport.detach();
     this.findOpen = false;
-    this.urlEditOpen = false;
     this.palette = null;
     this.newTab = null;
     this.zoomHud = null;
@@ -837,7 +843,11 @@ class Session {
 
   private resumeArgs(): string[] {
     const kept = this.argv.filter(
-      (arg) => arg === "--transparent" || arg === "--allow-clipboard-read" || arg.startsWith("--ssh="),
+      (arg) =>
+        arg === "--transparent" ||
+        arg === "--allow-clipboard-read" ||
+        arg.startsWith("--ssh=") ||
+        arg.startsWith("--load-extension="),
     );
     return [...kept, `--restore=${this.resumeId}`];
   }
@@ -868,8 +878,8 @@ class Session {
     }
   }
 
-  private sessionExtensions(): SessionExtensions {
-    return new SessionExtensions(this.ctx.key, {
+  private sessionExtensions(scope: ExtensionScope): SessionExtensions {
+    return new SessionExtensions(this.ctx.key, scope, {
       tabs: this.tabs,
       attached: () => this.attached,
       openTab: (url, { active, openerId }) => this.tabs.create(this.newTabAddress(url), active, undefined, openerId),
@@ -1092,8 +1102,6 @@ class Session {
               ? this.newTabView(this.newTab)
               : null
           }
-          urlEdit={this.urlEditOpen}
-          urlText={this.urlText}
           keyword={this.keyword.view()}
           zoomHud={this.zoomHud}
           download={this.download}
@@ -1191,25 +1199,10 @@ class Session {
     importRetryLogins: () => void this.browserImport.retryLogins(),
     importClose: () => this.browserImport.close(),
     importOpenPrivacySettings: () => void shell.openExternal(FULL_DISK_ACCESS_SETTINGS),
-    urlEditCancel: () => this.closeUrlEdit(),
-    urlSubmit: (text) => {
-      if (this.keyword.active) {
-        this.keyword.enter(0, "currentTab");
-        this.closeUrlEdit();
-        return;
-      }
-      this.closeUrlEdit();
-      if (text.trim()) this.tabs.activeHandle?.loadURL(this.resolveInput(text));
-    },
-    urlInput: (text) => {
-      this.urlText = this.keyword.type(text);
-      this.refreshAddressCapture();
-      this.render();
-    },
     keywordPick: (index) => {
-      this.keyword.enter(index, this.newTab ? "newForegroundTab" : "currentTab");
-      if (this.newTab) this.closeNewTabModal();
-      else this.closeUrlEdit();
+      if (!this.newTab) return;
+      this.keyword.enter(index, this.keywordDisposition(this.newTab));
+      this.closeNewTabModal();
     },
     keywordRemove: (index) => this.keyword.remove(index),
     findChange: (text) => this.tabs.activeHandle?.find(text),
@@ -1238,9 +1231,9 @@ class Session {
     grab: () => void this.toggleGrab(),
     newTabQuery: (text) => this.newTabQuery(text),
     newTabSubmit: (text) => {
+      if (!this.newTab) return;
       if (!text.trim()) return this.dismissNewTabModal();
-      this.tabs.create(this.resolveInput(text));
-      this.closeNewTabModal();
+      this.openFromMenu(this.newTab, this.resolveInput(text));
     },
     newTabPick: (index) => this.pickNewTab(index),
     newTabCancel: () => this.dismissNewTabModal(),
@@ -1333,7 +1326,7 @@ class Session {
   }
 
   private openSettings() {
-    if (this.palette || this.newTab || this.urlEditOpen || this.clearData || this.browserImport.visible) return;
+    if (this.palette || this.newTab || this.clearData || this.browserImport.visible) return;
     this.closePageMenu();
     this.settings.open();
   }
@@ -1511,7 +1504,7 @@ class Session {
       } else if (event.key === "enter") this.runPalette();
       return true;
     }
-    if ((this.newTab || this.urlEditOpen) && this.keywordKey(event)) return true;
+    if (this.newTab && this.keywordKey(this.newTab, event)) return true;
     if (this.newTab?.browsing) {
       const browsing = this.newTab.browsing;
       const step = listStep(event);
@@ -1547,10 +1540,6 @@ class Session {
         if (session.index >= 0) this.pickNewTab(session.index);
         else this.actions.newTabSubmit(session.query);
       } else this.typeBeforeNewTabInput(event);
-      return true;
-    }
-    if (this.urlEditOpen) {
-      if (event.key === "escape") this.closeUrlEdit();
       return true;
     }
     if (this.renamingTab != null) {
@@ -1989,7 +1978,7 @@ class Session {
 
   private modalOpen(): boolean {
     return Boolean(
-      this.palette || this.newTab || this.urlEditOpen || this.settings.isOpen || this.clearData || this.browserImport.visible,
+      this.palette || this.newTab || this.settings.isOpen || this.clearData || this.browserImport.visible,
     );
   }
 
@@ -2012,6 +2001,7 @@ class Session {
   }
 
   private newTabResults(session: NewTabState): NewTabItem[] {
+    if (session.replacesPage && !session.typed) return [];
     if (!session.query.trim()) return this.lastVisited();
     const history: NewTabItem[] = session.history
       ? [{ text: TAB_HISTORY_COPY.label, favicon: null, icon: "history", open: "browse" }]
@@ -2282,6 +2272,7 @@ class Session {
   }
 
   private toolbarMenuItems(): PageMenuItem[] {
+    const extensionItems = this.extensions?.toolbarMenuItems() ?? [];
     return [
       ...this.toolMenuItems(),
       {
@@ -2293,14 +2284,14 @@ class Session {
       ...(IMPORT_SUPPORTED
         ? [{ id: "import", label: commandLabel("data.import"), enabled: true, shortcut: this.keymap.label("data.import") }]
         : []),
-      ...(this.extensions
+      ...(extensionItems.length > 0
         ? [
             {
               id: "extensions",
               label: EXTENSIONS_LABEL,
               enabled: true,
               shortcut: "",
-              children: this.extensions.toolbarMenuItems(),
+              children: extensionItems,
             },
           ]
         : []),
@@ -2407,43 +2398,31 @@ class Session {
     };
   }
 
-  private keywordKey(event: EngineKeyEvent): boolean {
-    const result = this.keyword.key(event, this.newTab ? "newForegroundTab" : "currentTab");
+  private keywordDisposition(session: NewTabState): OmniboxDisposition {
+    return session.replacesPage ? "currentTab" : "newForegroundTab";
+  }
+
+  private keywordKey(session: NewTabState, event: EngineKeyEvent): boolean {
+    const result = this.keyword.key(event, this.keywordDisposition(session));
     if (!result) return false;
     if (result.done) {
-      if (this.newTab) this.closeNewTabModal();
-      else this.closeUrlEdit();
+      this.closeNewTabModal();
       return true;
     }
-    if (this.newTab) this.newTab.query = result.text;
-    else this.urlText = result.text;
+    session.query = result.text;
     this.refreshAddressCapture();
     this.render();
     return true;
   }
 
   private refreshAddressCapture() {
-    if (!this.newTab && !this.urlEditOpen) return;
-    const base = this.newTab ? ["enter", "up", "down"] : ["escape"];
-    this.setCaptureKeys([...new Set([...base, ...this.keyword.captureKeys()])]);
+    if (!this.newTab) return;
+    this.setCaptureKeys([...new Set(["enter", "up", "down", "escape", ...this.keyword.captureKeys()])]);
   }
 
   private openUrlEdit() {
-    if (this.urlEditOpen) return;
-    this.urlEditOpen = true;
     const url = this.tabs.activeState?.url ?? "";
-    this.urlText = url === "about:blank" ? "" : url;
-    this.enterOverlay([]);
-    this.refreshAddressCapture();
-    this.render();
-  }
-
-  private closeUrlEdit() {
-    if (!this.urlEditOpen) return;
-    this.urlEditOpen = false;
-    this.keyword.cancel();
-    this.leaveOverlay();
-    this.render();
+    this.openMenu({ replacesPage: true, query: url === "about:blank" ? "" : url });
   }
 
   private shownUrl(tab: Tab): string {
@@ -2465,9 +2444,16 @@ class Session {
       this.tabs.create(override);
       return;
     }
+    this.openMenu({ replacesPage: false, query: "" });
+  }
+
+  private openMenu({ replacesPage, query }: { replacesPage: boolean; query: string }) {
+    if (this.newTab) return;
     this.newTab = {
-      query: "",
+      query,
       earlyKeys: 0,
+      replacesPage,
+      typed: false,
       history: null,
       recent: [],
       suggestions: [],
@@ -2477,9 +2463,14 @@ class Session {
       openedWithoutTabs: this.tabs.count === 0,
       browsing: null,
     };
-    this.blurToOverlay();
-    this.setCaptureKeys(["enter", "up", "down"]);
+    this.enterOverlay(["enter", "up", "down", "escape"]);
     this.render();
+  }
+
+  private openFromMenu(session: NewTabState, url: string) {
+    if (session.replacesPage) this.tabs.activeHandle?.loadURL(url);
+    else this.tabs.create(url);
+    this.closeNewTabModal();
   }
 
   private pickNewTab(index: number) {
@@ -2488,9 +2479,8 @@ class Session {
     const item = session.browsing ? this.browseRows(session.browsing.filter)[index] : this.newTabResults(session)[index];
     if (!item) return;
     if (item.open === "browse") return this.browseHistory(false);
-    if ("search" in item.open) return this.actions.newTabSubmit(item.open.search);
-    this.tabs.create(item.open.url);
-    this.closeNewTabModal();
+    if ("search" in item.open) return this.openFromMenu(session, this.resolveUrl(this.searchUrl()(item.open.search)));
+    this.openFromMenu(session, item.open.url);
   }
 
   private browseHistory(direct: boolean) {
@@ -2527,7 +2517,11 @@ class Session {
   }
 
   private newTabView(session: NewTabState): NewTabView {
-    const base = { noTabs: this.tabs.count === 0, earlyKeys: session.earlyKeys };
+    const base = {
+      noTabs: this.tabs.count === 0,
+      earlyKeys: session.earlyKeys,
+      selectQuery: session.replacesPage && !session.typed,
+    };
     const browsing = session.browsing;
     if (!browsing) {
       return { ...base, results: this.newTabResults(session), index: session.index, browsing: false, query: session.query, empty: null };
@@ -2562,7 +2556,8 @@ class Session {
     const session = this.newTab;
     const erase = event.key === "backspace";
     if (!session || (!erase && !event.text) || event.mods.ctrl || event.mods.alt || event.mods.super) return;
-    const typed = session.browsing?.filter ?? session.query;
+    const selected = session.replacesPage && !session.typed;
+    const typed = session.browsing?.filter ?? (selected ? "" : session.query);
     session.earlyKeys++;
     this.newTabQuery(erase ? [...typed].slice(0, -1).join("") : typed + event.text);
   }
@@ -2576,6 +2571,7 @@ class Session {
       return;
     }
     session.query = this.keyword.type(text);
+    session.typed = true;
     session.index = -1;
     this.refreshAddressCapture();
     if (this.keyword.active) {
@@ -2588,10 +2584,11 @@ class Session {
     }
     session.history = this.recentUrlsOn() ? historyMatch(text) : null;
     session.recent = this.recentUrlsOn() ? this.recentUrls.match(text) : [];
-    session.index = session.history === "exact" ? 0 : session.recent[0]?.confident ? (session.history ? 1 : 0) : -1;
+    const confident = session.recent[0]?.confident && !namesLocalFile(text, this.ctx.cwd);
+    session.index = session.history === "exact" ? 0 : confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
-    if (!text.trim() || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
+    if (!text.trim() || hasScheme(text) || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
       session.seq++;
       session.suggestions = [];
       this.render();
@@ -2721,7 +2718,7 @@ class Session {
           },
         ]
         : []),
-      ...(this.extensions
+      ...(this.extensions?.managed
         ? [{ id: "extensions", label: EXTENSIONS_LABEL, shortcut: "", run: () => this.extensions?.openManager() }]
         : []),
       command("settings.open"),

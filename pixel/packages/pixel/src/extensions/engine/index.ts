@@ -5,14 +5,16 @@ import type { EngineCalls, StartEngine } from "../link";
 import { ReplicaRecords } from "../records";
 import type { TabId } from "../types";
 import { provideExtensionEngine } from "../../web/host";
+import { persistentPartition } from "../../web/policy";
 import { installApis } from "./api";
 import { DevReloader } from "./dev";
 import { ExtensionService } from "./service";
 import { WebStore } from "./webstore";
 
 export const startEngine: StartEngine = (app, records, options): EngineCalls => {
-  const service = new ExtensionService(electronSession.defaultSession, app, records, options);
-  provideExtensionEngine(service);
+  const session = options.partition === null ? electronSession.defaultSession : electronSession.fromPartition(persistentPartition(options.partition));
+  const service = new ExtensionService(session, app, records, options);
+  provideExtensionEngine(session, service);
   if (options.storeName !== null) new WebStore(service, options.storeName);
   service.onActivate(() => {
     installApis(service);

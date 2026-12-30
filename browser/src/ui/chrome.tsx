@@ -15,7 +15,7 @@ import { ExtensionToolbar, ToolbarTooltip, toolbarActions } from "./extension-to
 import type { TooltipView } from "./extension-toolbar";
 import type { ExtensionsView } from "./extension-types";
 import { MarkupCanvas } from "./markup-canvas";
-import { NewTabCard, PaletteCard, UrlCard } from "./modals";
+import { NewTabCard, PaletteCard } from "./modals";
 import { DownloadHud, FindBar, Toast, ZoomHud } from "./overlays";
 import { PageDialog } from "./page-dialog";
 import { PermissionPrompt } from "./permission-prompt";
@@ -64,8 +64,6 @@ export function Chrome({
   palette,
   tabs,
   newTab,
-  urlEdit,
-  urlText,
   keyword,
   zoomHud,
   download,
@@ -99,8 +97,6 @@ export function Chrome({
   palette: PaletteView | null;
   tabs: TabRow[];
   newTab: NewTabView | null;
-  urlEdit: boolean;
-  urlText: string;
   keyword: KeywordView | null;
   zoomHud: number | null;
   download: DownloadView | null;
@@ -283,7 +279,6 @@ export function Chrome({
         </Box>
       )}
       {newTab && <NewTabCard view={newTab} keyword={keyword} actions={actions} layout={layout} theme={theme} />}
-      {urlEdit && <UrlCard text={urlText} keyword={keyword} actions={actions} layout={layout} theme={theme} />}
       {palette && <PaletteCard view={palette} actions={actions} layout={layout} theme={theme} />}
       {settings && (
         <SettingsCard view={settings} actions={actions.settings} layout={layout} theme={theme} />

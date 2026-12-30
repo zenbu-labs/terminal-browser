@@ -10,10 +10,10 @@ const CLIENT_PAGES = {
 
 const NOT_FOUND = "Not found";
 
-export function routeInternalPage(url: URL, context: PageContext): Response | Promise<Response> {
+export function routeInternalPage(url: URL, context: PageContext, clientPages = true): Response | Promise<Response> {
   const host = canonicalUrl(url.href)?.host ?? url.host;
   if (host === "start" || host === "newtab") return renderStartPage(url, context);
-  if (Object.prototype.hasOwnProperty.call(CLIENT_PAGES, host)) {
+  if (clientPages && Object.prototype.hasOwnProperty.call(CLIENT_PAGES, host)) {
     const page = host as keyof typeof CLIENT_PAGES;
     return pageHtml({ title: CLIENT_PAGES[page], theme: context.theme, script: page });
   }

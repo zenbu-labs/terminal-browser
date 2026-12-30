@@ -1,7 +1,8 @@
-import { app, webContents, webFrameMain } from "electron";
+import { webContents, webFrameMain } from "electron";
 import type { WebContents, WebFrameMain } from "electron";
 
 import type { ExtensionService } from "../service";
+import { onContentsCreated } from "../session-events";
 import { eventUrlFilterMatches } from "../url-filter";
 
 const permission = "webNavigation";
@@ -213,7 +214,7 @@ export function installWebNavigation(service: ExtensionService) {
     return navigation;
   };
 
-  app.on("web-contents-created", (_event, contents) => watch(contents));
+  onContentsCreated(service.session, watch);
   for (const contents of webContents.getAllWebContents()) watch(contents);
 
   service.onTabContents((contents, ref) => {
