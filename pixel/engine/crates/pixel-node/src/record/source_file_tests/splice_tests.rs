@@ -249,3 +249,23 @@ fn a_saved_video_gets_the_permissions_of_a_new_file() {
     fs::write(dir.path("new"), "").unwrap();
     assert_eq!(mode(&out), mode(&dir.path("new")));
 }
+
+#[test]
+fn a_video_without_an_edit_list_is_spliced() {
+    let dir = Scratch::new("splice-no-edit-list");
+    let clip = Clip { name: "no-edit-list.mp4", audio: &["-c:a", "aac", "-af", "atrim=end=3"], ..PLAIN };
+    let Some(clip) = moving_clip(&dir, &clip) else { return };
+    let mut bytes = fs::read(&clip).unwrap();
+    let lists: Vec<usize> = (0..bytes.len() - 4).filter(|&at| &bytes[at..at + 4] == b"edts").collect();
+    assert!(!lists.is_empty());
+    lists.into_iter().for_each(|at| bytes[at..at + 4].copy_from_slice(b"free"));
+    fs::write(&clip, bytes).unwrap();
+    let before = every_frame(&clip);
+    let end = (before.last().unwrap().0 + 1000.0 / SPLICE_FPS as f64).round() as u64;
+    let out = draw_for(&dir, &clip, &[45], Value::Null, end);
+    assert!(starts_with_source(&clip, &out));
+    let after = every_frame(&out);
+    assert_eq!(before.iter().map(|frame| frame.0).collect::<Vec<_>>(), after.iter().map(|frame| frame.0).collect::<Vec<_>>());
+    let marked: Vec<u64> = after.iter().filter(|(_, still)| is_marked(still)).map(|(ms, _)| ms.round() as u64).collect();
+    assert_eq!(marked, [frame_ms(45)]);
+}

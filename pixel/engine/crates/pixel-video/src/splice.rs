@@ -182,7 +182,9 @@ impl Track {
         let movie_timescale = f64::from(boxes::timescale(mvhd)?);
         let track_ms = length_at(child(trak, b"tkhd")?, 20, 28)? as f64 * 1000.0 / movie_timescale;
         let movie_ms = length_at(mvhd, 16, 24)? as f64 * 1000.0 / movie_timescale;
-        let lengths_ms = (*times_ms.last()?, movie_ms.max(track_ms));
+        let last_frame_ms = *times_ms.last()?;
+        let hold_ms = f64::from(last_duration(child(stbl, b"stts")?)?) * 1000.0 / f64::from(timescale);
+        let lengths_ms = (last_frame_ms, movie_ms.max(track_ms).max(last_frame_ms + hold_ms));
         Some(Self { file, samples, shown_order, chunk_starts, hidden_before, frames, lengths_ms, codec, width, height, rotation, color, moov, moov_at })
     }
 
@@ -598,6 +600,11 @@ fn read_samples(stbl: &[u8]) -> Option<Table> {
         chunk_starts.push(first);
     }
     (samples.len() == count).then_some((samples, chunk_starts))
+}
+
+fn last_duration(stts: &[u8]) -> Option<u32> {
+    let entries = read_u32(stts, 4)? as usize;
+    read_u32(stts, 12 + entries.checked_sub(1)? * 8)
 }
 
 fn expand(table: &[u8], count: usize) -> Option<Vec<u32>> {
