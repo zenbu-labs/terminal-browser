@@ -10,7 +10,7 @@ import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const COUNTER = path.resolve(import.meta.dirname, "extensions/counter");
-const STORE_SWITCHER = path.resolve(import.meta.dirname, "extensions/store-switcher");
+const STORE_SWITCHER = path.resolve(import.meta.dirname, "extensions/webstore-attacker");
 const KIT = path.resolve(import.meta.dirname, "extensions/kit");
 const CLOSER = path.resolve(import.meta.dirname, "extensions/closer/closer.html");
 const ECHO_HOST = path.resolve(import.meta.dirname, "extensions/echo-host/host.mjs");

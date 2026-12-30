@@ -40,7 +40,13 @@ function routeOf(request: http.IncomingMessage, secret: string | null): string |
   return sameSecret(given ?? "", secret) ? `/${rest.join("/")}` : null;
 }
 
-async function describe(hub: CdpHub, route: string, base: string): Promise<unknown> {
+function orderTargets(targets: TargetInfo[], active: string[]): TargetInfo[] {
+  const rank = new Map(active.map((id, index) => [id, index]));
+  const at = (id: string) => (rank.has(id) ? (rank.get(id) as number) : Infinity);
+  return [...targets].sort((a, b) => at(a.targetId) - at(b.targetId));
+}
+
+async function describe(hub: CdpHub, route: string, base: string, active: string[]): Promise<unknown> {
   const socketBase = base.replace(/^http/, "ws");
   switch (route.replace(/\/+$/, "")) {
     case "/json/version": {
@@ -56,7 +62,7 @@ async function describe(hub: CdpHub, route: string, base: string): Promise<unkno
     case "/json":
     case "/json/list": {
       const { targetInfos } = (await hub.call("Target.getTargets")) as unknown as { targetInfos: TargetInfo[] };
-      return targetInfos.map(({ targetId, type, title, url }) => ({
+      return orderTargets(targetInfos, active).map(({ targetId, type, title, url }) => ({
         id: targetId,
         type,
         title,
@@ -103,12 +109,15 @@ async function serveSocket(hub: CdpHub, socket: WebSocket, targetId: string | nu
   }
 }
 
-export function listen(hub: CdpHub, { port, secret }: { port: number; secret: string | null }): Promise<CdpListener> {
+export function listen(
+  hub: CdpHub,
+  { port, secret, activeTargets = () => [] }: { port: number; secret: string | null; activeTargets?: () => string[] },
+): Promise<CdpListener> {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE_BYTES, perMessageDeflate: false });
   let base = "";
   const server = http.createServer((request, response) => {
     const route = routeOf(request, secret);
-    void (route === null ? Promise.resolve(null) : describe(hub, route, base)).then(
+    void (route === null ? Promise.resolve(null) : describe(hub, route, base, activeTargets())).then(
       (body) => {
         response.writeHead(body === null ? 404 : 200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
         response.end(body === null ? "" : JSON.stringify(body, null, 2));

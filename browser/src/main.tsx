@@ -10,7 +10,6 @@ import type { CrashSource } from "./telemetry";
 import { appLog } from "@zenbu-labs/pixel";
 import { claimProfile } from "./profile";
 import { registerScheme } from "./pages/scheme";
-import { CdpAccess } from "./cdp/access";
 import { claimCdpPipe } from "./cdp/pipe";
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -69,5 +68,5 @@ void (async () => {
       .map((d) => `${d.size.width}x${d.size.height}@${d.scaleFactor}x`)
       .join(", ")}`,
   );
-  await runDaemon(openCdpPipe ? new CdpAccess(openCdpPipe()) : null);
+  await runDaemon(openCdpPipe);
 })().catch((error) => reportAndExit(error, "startup"));

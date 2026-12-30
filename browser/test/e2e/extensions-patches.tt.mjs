@@ -121,7 +121,7 @@ function acceptSockets(server) {
 
 function socketOutcome(cdpUrl, url, name) {
   return evaluate(
-    port,
+    cdpUrl,
     url,
     `new Promise((resolve) => {
       const socket = new WebSocket(location.origin.replace("http", "ws") + ${JSON.stringify(name)});
@@ -159,7 +159,7 @@ class Browser {
     await waitForColor(this.term, { x: 0.5, y: 0.25 }, MAGENTA);
     this.page = await until(() => colorBox(this.term, MAGENTA), "the first page");
     const [browser] = await this.box.browsers();
-    this.cdpUrl = browser.cdpUrl;
+    this.cdpUrl = await this.box.cdpUrl();
     this.pid = browser.pid;
     this.page.bottom = this.page.y0 + (await evaluate(this.cdpUrl, "file://", "innerHeight * devicePixelRatio"));
   }

@@ -42,7 +42,20 @@ export function claimCdpPipe(): (() => CdpTransport) | null {
     socket.on("error", () => {});
     return {
       send: (message) => void socket.write(`${JSON.stringify(message)}\0`),
-      onMessage: (listener) => void socket.on("data", splitMessages((text) => listener(JSON.parse(text) as CdpMessage))),
+      onMessage: (listener) =>
+        void socket.on("data", splitMessages((text) => {
+          let message: CdpMessage;
+          try {
+            message = JSON.parse(text) as CdpMessage;
+          } catch {
+            return;
+          }
+          try {
+            listener(message);
+          } catch (error) {
+            process.stderr.write(`cdp hub error: ${error instanceof Error ? error.stack : String(error)}\n`);
+          }
+        })),
     };
   };
 }

@@ -17,8 +17,9 @@ import { installPages } from "./pages/install";
 import { startExtensions } from "./extensions";
 import { extensionCommand } from "./extensions/remote";
 import type { ExtensionCommand } from "./extensions/remote";
-import type { CdpAccess } from "./cdp/access";
+import { CdpAccess } from "./cdp/access";
 import type { CdpListener } from "./cdp/server";
+import type { CdpTransport } from "./cdp/pipe";
 
 // what
 const IDLE_EXIT_MS = 15_000;
@@ -45,7 +46,7 @@ export function buildStamp(): string {
   }
 }
 
-export async function runDaemon(cdp: CdpAccess | null): Promise<void> {
+export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promise<void> {
   if (await socketAlive()) {
     process.stderr.write("terminal-browser daemon already running\n");
     app.exit(3);
@@ -57,6 +58,9 @@ export async function runDaemon(cdp: CdpAccess | null): Promise<void> {
 
   const build = buildStamp();
   const sessions = new Map<string, SessionHandle>();
+  const cdp = openCdpPipe
+    ? new CdpAccess(openCdpPipe(), () => [...sessions.values()].map((open) => open.activeTargetId()).filter((id): id is string => id !== null))
+    : null;
   installPages(startExtensions());
   servePages(() => {
     const all = [...sessions.values()];
