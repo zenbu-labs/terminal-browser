@@ -163,7 +163,9 @@ function launch() {
 function start(executable: string, views: Map<number, View>, extensionEvent: (event: ExtensionEvent) => unknown, closed: (error: Error) => void) {
   const sandbox = browserSandbox();
   const args: string[] = [];
-  if (!sandbox) args.push("--no-sandbox", "--enable-sandbox");
+  const linuxRoot = process.platform === "linux" && process.getuid?.() === 0;
+  if (!sandbox) args.push("--no-sandbox");
+  if (!sandbox && !linuxRoot) args.push("--enable-sandbox");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)
     args.push("--ozone-platform=headless", "--screen-info={8192x8192}");
   const binding = requireBinding();
