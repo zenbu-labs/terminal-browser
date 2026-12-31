@@ -1024,3 +1024,61 @@ fn hover(tree: &mut Tree, at: Option<(f32, f32)>) {
     let path = at.map_or_else(Vec::new, |(x, y)| tree.hit_path(x, y));
     tree.set_hovered(path);
 }
+
+#[test]
+fn content_changing_size_inside_tall_rows_matches_a_full_repaint() {
+    random_growth(false);
+}
+
+#[test]
+fn content_changing_size_inside_tall_rows_looks_right_through_a_scroll_layer() {
+    random_growth(true);
+}
+
+fn random_growth(layered: bool) {
+    let (mut kept, mut shifts) = (0, 0);
+    for seed in 1..=16u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut rows: Vec<Desc> = (0..5)
+            .map(|i| {
+                let mut head = boxed(&format!("head{i}"), Style { height: px(24.0), flex_shrink: 0.0, background: solid([40, 40, 60, 255]), ..Style::default() }, vec![text(&format!("head{i}-text"), "a stuck header")]);
+                head.style.position = Position::Sticky;
+                head.style.inset = Inset { top: Some(InsetValue::Px(0.0)), ..Inset::default() };
+                let mut parts = vec![head];
+                parts.extend((0..24).map(|n| {
+                    let key = format!("part{i}-{n}");
+                    if n % 4 == 1 {
+                        return boxed(&key, Style { height: px(rng.below(60) as f32), flex_shrink: 0.0, background: solid(rng.color()), ..Style::default() }, vec![]);
+                    }
+                    let mut words = text(&key, &format!("{key} {}", rng.words()));
+                    words.style.flex_shrink = 0.0;
+                    words
+                }));
+                boxed(&format!("row{i}"), Style { flex_direction: FlexDirection::Column, gap: rng.below(3) as f32 * 4.5, ..Style::default() }, parts)
+            })
+            .collect();
+        let mut screen = Screen::new((420, 320), transcript(rows.clone(), 17.5, None));
+        screen.layered = layered;
+        let list = screen.id("list");
+        for step in 0..60 {
+            let before = screen.tree.scroll_state(list, Axis::Y).unwrap().position;
+            let grows = rng.chance(60);
+            if grows {
+                let (row, part) = (rng.below(rows.len()), 2 + 4 * rng.below(6));
+                rows[row].children[part].style.height = px(rng.below(500) as f32 / 1.5);
+                screen.tree.reconcile(Desc { children: transcript(rows.clone(), 17.5, None), ..Desc::default() });
+            }
+            if !grows || rng.chance(30) {
+                let max = screen.tree.scroll_max(list, Axis::Y);
+                let state = screen.tree.scroll_state_mut(list, Axis::Y).unwrap();
+                state.position = (state.position + [3.0, 40.0, 260.0, 900.0][rng.below(4)] * if rng.chance(45) { -1.0 } else { 1.0 }).clamp(0.0, max);
+                screen.tree.invalidate(list, Invalidation::Place);
+            }
+            screen.label = format!("seed {seed} step {step}");
+            screen.frame();
+            kept += usize::from(grows && screen.tree.scroll_state(list, Axis::Y).unwrap().position != before);
+        }
+        shifts += screen.shifts;
+    }
+    assert!(kept > 50 && shifts > 0, "{kept} changes scrolled to keep the screen still, {shifts} frames moved pixels");
+}

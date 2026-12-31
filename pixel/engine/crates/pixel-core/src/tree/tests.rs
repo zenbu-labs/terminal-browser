@@ -3561,3 +3561,334 @@ fn a_box_pinned_to_the_right_keeps_its_place_when_a_sibling_before_it_appears() 
         assert_eq!(appeared, alone, "a sibling {}px wide moved the pinned box", width as f32 * 1.01);
     }
 }
+
+fn part(key: &str, height: f32) -> Desc {
+    Desc { key: Some(key.into()), style: Style { height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() }, ..Desc::default() }
+}
+
+fn picture(key: &str, height: f32) -> Desc {
+    let mut picture = part(key, height);
+    picture.style.width = Dimension::Px(50.0);
+    picture.surface = Some(7);
+    picture
+}
+
+fn words(key: &str) -> Desc {
+    Desc { text: Some(key.into()), ..part(key, 20.0) }
+}
+
+fn column(key: &str, children: Vec<Desc>) -> Desc {
+    Desc { key: Some(key.into()), style: Style { flex_direction: FlexDirection::Column, flex_shrink: 0.0, ..Style::default() }, children, ..Desc::default() }
+}
+
+fn reading_list(style: Style, rows: Vec<Desc>) -> Vec<Desc> {
+    vec![Desc {
+        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, layout: Layout::List, ..style },
+        key: Some("list".into()),
+        children: rows,
+        ..Desc::default()
+    }]
+}
+
+fn reading_turn(loading: f32, gap: f32) -> Desc {
+    let mut turn = column("turn", vec![words("intro"), part("page", loading)]);
+    turn.children.extend((0..30).map(|i| words(&format!("line{i}"))));
+    turn.style.gap = gap;
+    turn
+}
+
+fn show(tree: &mut Tree, children: Vec<Desc>) {
+    tree.reconcile(Desc { children, ..Desc::default() });
+    tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
+}
+
+fn screen_y(tree: &Tree, key: &str) -> f32 {
+    let list = tree.find("list").unwrap();
+    tree.content_y(tree.find(key).unwrap(), list).unwrap() - tree.scroll_state(list, Axis::Y).unwrap().position
+}
+
+fn position(tree: &Tree) -> f32 {
+    tree.scroll_state(tree.find("list").unwrap(), Axis::Y).unwrap().position
+}
+
+#[test]
+fn content_growing_or_shrinking_above_the_screen_in_the_same_row_leaves_the_screen_still() {
+    for scroll_anchor in [ScrollAnchor::Auto, ScrollAnchor::End] {
+        let list = |page: f32| reading_list(Style { scroll_anchor, ..Style::default() }, vec![reading_turn(page, 8.0)]);
+        let mut tree = tree_of((200.0, 100.0), list(20.0));
+        for into in [0.0, 5.0, 19.0, 21.0, 27.0] {
+            let top = tree.content_y(tree.find("line10").unwrap(), tree.find("list").unwrap()).unwrap();
+            scroll_list(&mut tree, top + into);
+            let held = if into < 20.0 { "line10" } else { "line11" };
+            let before = screen_y(&tree, held);
+            for page in [600.0, 610.5, 90.0, 20.0] {
+                show(&mut tree, list(page));
+                assert!((screen_y(&tree, held) - before).abs() < 0.01, "{held} moved {into} into it when the page became {page}");
+                assert_eq!(tree.scroll_state(tree.find("list").unwrap(), Axis::Y).unwrap().target, position(&tree));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_clipped_box_that_opens_above_the_screen_leaves_the_screen_still() {
+    let list = |open: bool| {
+        let mut clip = column("clip", vec![picture("web", 600.0)]);
+        clip.style.overflow = Overflow::Hidden;
+        clip.style.height = Dimension::Px(if open { 600.0 } else { 0.0 });
+        let mut page = column("holder", vec![clip]);
+        if !open {
+            page.children.insert(0, words("loading"));
+        }
+        let mut turn = column("turn", vec![words("intro"), page]);
+        turn.children.extend((0..30).map(|i| words(&format!("line{i}"))));
+        reading_list(Style::default(), vec![turn])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(false));
+    scroll_list(&mut tree, 245.0);
+    let before = screen_y(&tree, "line11");
+    show(&mut tree, list(true));
+    assert_eq!(screen_y(&tree, "line11"), before);
+    show(&mut tree, list(false));
+    assert_eq!(screen_y(&tree, "line11"), before);
+}
+
+#[test]
+fn pictures_beside_a_full_height_bar_hold_the_screen() {
+    let list = |page: f32| {
+        let bar = Desc { style: Style { width: Dimension::Px(2.0), background: Some(Paint::Solid([9, 9, 9, 255])), ..Style::default() }, key: Some("bar".into()), ..Desc::default() };
+        let pair = |i: usize| Desc { children: vec![picture(&format!("left{i}"), 60.0), picture(&format!("right{i}"), 60.0)], style: Style { flex_shrink: 0.0, ..Style::default() }, key: Some(format!("pair{i}")), ..Desc::default() };
+        let mut body = column("body", vec![part("page", page)]);
+        body.children.extend((0..12).map(pair));
+        body.style.gap = 10.0;
+        let quote = Desc { children: vec![bar, body], key: Some("quote".into()), ..Desc::default() };
+        reading_list(Style::default(), vec![quote])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(20.0));
+    for (position, held) in [(330.0, "left4"), (376.0, "left5")] {
+        scroll_list(&mut tree, position);
+        let before = screen_y(&tree, held);
+        show(&mut tree, list(700.0));
+        assert_eq!(screen_y(&tree, held), before, "{held}");
+        show(&mut tree, list(20.0));
+        assert_eq!(screen_y(&tree, held), before, "{held} on the way back");
+    }
+}
+
+#[test]
+fn content_growing_above_a_blank_end_of_a_row_leaves_the_next_row_still() {
+    let list = |page: f32| {
+        let turn = column("turn", vec![words("intro"), part("page", page), words("last"), part("blank", 40.0)]);
+        let next = column("next", (0..20).map(|i| words(&format!("next{i}"))).collect());
+        reading_list(Style::default(), vec![turn, next])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(20.0));
+    scroll_list(&mut tree, 70.0);
+    let before = screen_y(&tree, "next0");
+    assert_eq!(before, 30.0);
+    show(&mut tree, list(500.0));
+    assert_eq!(screen_y(&tree, "next0"), before);
+}
+
+#[test]
+fn content_growing_on_screen_or_below_does_not_scroll() {
+    let list = |page: f32| {
+        let mut turn = column("turn", (0..30).map(|i| words(&format!("line{i}"))).collect());
+        turn.children.insert(12, part("page", page));
+        reading_list(Style::default(), vec![turn])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(20.0));
+    for at in [0.0, 40.0, 200.0, 225.0] {
+        scroll_list(&mut tree, at);
+        show(&mut tree, list(500.0));
+        assert_eq!(position(&tree), at);
+        show(&mut tree, list(20.0));
+        assert_eq!(position(&tree), at);
+    }
+}
+
+#[test]
+fn a_list_at_its_top_shows_content_added_at_the_start_of_its_first_row() {
+    let mut tree = tree_of((200.0, 100.0), reading_list(Style::default(), vec![reading_turn(0.0, 0.0)]));
+    let mut turn = reading_turn(0.0, 0.0);
+    turn.children.insert(0, words("newest"));
+    show(&mut tree, reading_list(Style::default(), vec![turn]));
+    assert_eq!((position(&tree), screen_y(&tree, "newest")), (0.0, 0.0));
+}
+
+#[test]
+fn removing_the_content_at_the_top_of_the_screen_keeps_the_row_where_it_was() {
+    let list = |from: usize| {
+        let mut turn = column("turn", (from..60).map(|i| words(&format!("line{i}"))).collect());
+        turn.children.insert(0, words("intro"));
+        reading_list(Style::default(), vec![words("before"), turn])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(0));
+    scroll_list(&mut tree, 300.0);
+    show(&mut tree, list(30));
+    assert_eq!(position(&tree), 300.0);
+}
+
+#[test]
+fn content_growing_above_the_screen_leaves_what_shows_below_a_stuck_header_still() {
+    let list = |page: f32| {
+        let mut turn = reading_turn(page, 0.0);
+        let mut header = words("header");
+        header.style.position = Position::Sticky;
+        header.style.inset = crate::style::Inset { top: Some(crate::style::InsetValue::Px(0.0)), ..Default::default() };
+        turn.children.insert(0, header);
+        reading_list(Style::default(), vec![turn])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(20.0));
+    scroll_list(&mut tree, 305.0);
+    let before = screen_y(&tree, "line13");
+    show(&mut tree, list(640.0));
+    assert_eq!(screen_y(&tree, "line13"), before);
+    assert_eq!(tree.rect(tree.find("header").unwrap()).unwrap().y, 0.0);
+}
+
+#[test]
+fn a_nested_scroller_holds_the_screen_by_its_own_top() {
+    let list = |page: f32, lines: usize| {
+        let mut inner = column("inner", (0..lines).map(|i| words(&format!("inner{i}"))).collect());
+        inner.style = Style { height: Dimension::Px(120.0), overflow: Overflow::Hidden, scroll_anchor: ScrollAnchor::End, ..inner.style };
+        let mut turn = column("turn", vec![part("page", page), inner]);
+        turn.children.extend((0..30).map(|i| words(&format!("line{i}"))));
+        reading_list(Style::default(), vec![turn])
+    };
+    let mut tree = tree_of((200.0, 100.0), list(20.0, 10));
+    scroll_list(&mut tree, 70.0);
+    for (page, lines) in [(20.0, 14), (400.0, 14), (400.0, 30), (20.0, 31)] {
+        show(&mut tree, list(page, lines));
+        assert_eq!(screen_y(&tree, "inner"), -50.0, "page {page} with {lines} lines inside");
+    }
+}
+
+#[test]
+fn rows_on_screen_are_laid_out_at_once_when_content_above_them_changes_size() {
+    let height = |i: usize| 10.0 + (i % 3) as f32 * 10.0;
+    let list = |page: f32| {
+        let mut rows: Vec<Desc> = (0..40).map(|i| part(&format!("before{i}"), height(i))).collect();
+        rows.push(column("turn", vec![part("page", page), words("held")]));
+        rows.extend((0..300).map(|i| part(&format!("after{i}"), height(i))));
+        reading_list(Style::default(), rows)
+    };
+    for (from, to) in [(20.0, 900.0), (900.0, 20.0), (900.0, 0.0)] {
+        let mut tree = tree_of((200.0, 100.0), list(from));
+        for _ in 0..2 {
+            let top = tree.content_y(tree.find("held").unwrap(), tree.find("list").unwrap()).unwrap();
+            scroll_list(&mut tree, top - 0.0);
+        }
+        let before = screen_y(&tree, "held");
+        show(&mut tree, list(to));
+        assert!((screen_y(&tree, "held") - before).abs() < 0.01);
+        for i in 0..340 {
+            let (key, wanted) = if i < 40 { (format!("before{i}"), height(i)) } else { (format!("after{}", i - 40), height(i - 40)) };
+            let rect = tree.rect(tree.find(&key).unwrap()).unwrap();
+            if rect.y + rect.h > 0.0 && rect.y < 100.0 {
+                assert_eq!(rect.h, wanted, "{key} is on screen");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wheel_glide_keeps_its_remaining_distance_when_content_above_grows() {
+    let list = |page: f32| reading_list(Style::default(), vec![reading_turn(page, 0.0)]);
+    let mut tree = tree_of((200.0, 100.0), list(20.0));
+    scroll_list(&mut tree, 300.0);
+    let id = tree.find("list").unwrap();
+    tree.scroll_state_mut(id, Axis::Y).unwrap().target = 260.0;
+    show(&mut tree, list(620.0));
+    let state = tree.scroll_state(id, Axis::Y).unwrap();
+    assert_eq!((state.position, state.target), (900.0, 860.0));
+}
+
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+fn random_block(dice: &mut Dice, name: String, depth: usize) -> Desc {
+    match dice.below(if depth == 0 { 4 } else { 7 }) {
+        0 => picture(&name, 10.0 + dice.below(120) as f32),
+        1 => part(&name, dice.below(80) as f32),
+        2 | 3 => words(&name),
+        kind => {
+            let children = (0..1 + dice.below(5)).map(|i| random_block(dice, format!("{name}.{i}"), depth - 1)).collect();
+            let mut inner = column(&name, children);
+            inner.style.gap = dice.below(3) as f32 * 6.0;
+            if kind == 6 {
+                let bar = Desc { style: Style { width: Dimension::Px(3.0), ..Style::default() }, key: Some(format!("{name}|bar")), ..Desc::default() };
+                let body = Desc { key: Some(format!("{name}|body")), ..inner };
+                return Desc { children: vec![bar, body], style: Style { flex_shrink: 0.0, ..Style::default() }, key: Some(name), ..Desc::default() };
+            }
+            inner
+        }
+    }
+}
+
+fn random_change(dice: &mut Dice, desc: &mut Desc, count: &mut usize) {
+    let sized = matches!(desc.style.height, Dimension::Px(_)) && desc.text.is_none();
+    if sized && dice.below(6) == 0 {
+        desc.style.height = Dimension::Px(dice.below(700) as f32);
+    }
+    if desc.children.len() > 1 && !desc.children[0].key.as_deref().unwrap().ends_with("bar") {
+        if dice.below(12) == 0 {
+            desc.children.remove(dice.below(desc.children.len()));
+        }
+        if dice.below(12) == 0 {
+            *count += 1;
+            let added = random_block(dice, format!("new{count}"), 1);
+            desc.children.insert(dice.below(desc.children.len() + 1), added);
+        }
+    }
+    for child in &mut desc.children {
+        random_change(dice, child, count);
+    }
+}
+
+#[test]
+fn random_changes_never_move_the_first_content_on_screen() {
+    let (mut held, mut moved_rows) = (0, 0);
+    for seed in 1..=300u64 {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut list = reading_list(Style::default(), Vec::new());
+        list[0].children = (0..2 + dice.below(8)).map(|i| column(&format!("row{i}"), (0..1 + dice.below(8)).map(|j| random_block(&mut dice, format!("row{i}/{j}"), 2)).collect())).collect();
+        let mut tree = tree_of((200.0, 100.0), list.clone());
+        let id = tree.find("list").unwrap();
+        let mut count = 0;
+        for step in 0..12 {
+            catch_up(&mut tree);
+            let max = tree.scroll_max(id, Axis::Y);
+            if max < 2.0 {
+                break;
+            }
+            let at = 1.0 + dice.below(max as usize) as f32;
+            scroll_list(&mut tree, at.min(max));
+            let at = position(&tree);
+            let rows = tree.children(id).to_vec();
+            let first = rows.iter().position(|&row| tree.node(row).list_y + tree.laid_out_size(row).1 > at);
+            let anchor = first.and_then(|first| tree.content_at(&rows, first, at, 100.0)).map(|(_, held)| held);
+            random_change(&mut dice, &mut list[0], &mut count);
+            list[0].style.height = Dimension::Px(100.0);
+            show(&mut tree, list.clone());
+            catch_up(&mut tree);
+            let Some(anchor) = anchor.filter(|_| at > 0.0) else { continue };
+            let Some((row, top)) = tree.content_top(id, anchor) else { continue };
+            let now = position(&tree);
+            let wanted = tree.node(row).list_y + top - (anchor.y - at);
+            let (lowest, highest) = (0.0, tree.scroll_max(id, Axis::Y));
+            assert!((now - wanted.clamp(lowest, highest)).abs() < 0.05, "seed {seed} step {step}: at {now} instead of {wanted}, was {at}");
+            held += 1;
+            moved_rows += usize::from((now - at).abs() > 1.0);
+        }
+    }
+    assert!(held > 1000 && moved_rows > 300, "{held} held, {moved_rows} of them scrolled to stay in place");
+}
