@@ -13,10 +13,13 @@ const rootTest = process.platform === "linux" ? test : test.skip;
 
 function rootBox() {
   const dir = fs.mkdtempSync("/tmp/tb-");
-  const command = (...args) => [...AS_ROOT, "env", `HOME=${dir}`, `XDG_RUNTIME_DIR=${dir}`, `PATH=${process.env.PATH}`, `PIXEL_ELECTRON_APP=${ELECTRON}`, "TERM_PROGRAM=ghostty", "TERM_PROGRAM_VERSION=1.3.0", "node", CLI, ...args];
+  const shell = (...args) => [...AS_ROOT, "env", `HOME=${dir}`, `XDG_RUNTIME_DIR=${dir}`, `PATH=${process.env.PATH}`, `PIXEL_ELECTRON_APP=${ELECTRON}`, "TERM_PROGRAM=ghostty", "TERM_PROGRAM_VERSION=1.3.0", ...args];
+  const command = (...args) => shell("node", CLI, ...args);
   const run = ([program, ...args]) => execFileSync(program, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return {
     command,
+    shell,
+    run,
     cli: (...args) => run(command(...args)),
     cleanup() {
       try {
@@ -45,6 +48,27 @@ rootTest("root is told what --no-sandbox does, and can browse with it", async ({
     await term.press("ctrl+q");
     await expect(term).toHaveExited({ code: 0 });
   } finally {
+    box.cleanup();
+  }
+});
+
+rootTest("root is told the same when the browser would open in a split", async ({ launch }) => {
+  const box = rootBox();
+  const socket = `tb-root-${process.pid}`;
+  const tmux = (...args) => box.shell("tmux", "-L", socket, ...args);
+  const term = launch(tmux("-f", "/dev/null", "new-session", "bash", "--noprofile", "--norc"), { cols: 100, rows: 30, isolate: true, timeout: 30000 });
+  try {
+    await expect(term).toHaveText("#");
+    await term.type(`node ${CLI} open --split right ${page("first.html")}`);
+    await term.press("Enter");
+    await expect(term).toHaveText("To display graphics inside tmux, passthrough needs to be enabled:");
+    await term.press("1");
+    await expect(term).toHaveText("Warning: the sandbox keeps websites away", { timeout: 10000 });
+    expect(box.run(tmux("list-panes")).trim().split("\n").length).toBe(1);
+  } finally {
+    try {
+      box.run(tmux("kill-server"));
+    } catch {}
     box.cleanup();
   }
 });

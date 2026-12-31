@@ -540,12 +540,29 @@ async function splitWith(terminal: Terminal, direction: Direction, command: stri
   await terminal.split!({ from, direction, command, size, tty: ownTtyPath() ?? callerTty().path });
 }
 
+async function requireSandbox(): Promise<void> {
+  const socket = await connectDaemon().catch(() => null);
+  if (socket) {
+    const reply = await new Promise<DaemonReply>((resolve) => {
+      nextReply(socket, resolve);
+      socket.once("close", () => resolve({ ok: true }));
+      socket.write('{"cmd":"check-sandbox"}\n');
+    });
+    socket.destroy();
+    if (!reply.ok) fail(reply.error!);
+  }
+  if (process.platform !== "linux" || process.getuid?.() !== 0) return;
+  const error = linuxSandboxError(electronBinary());
+  if (error) fail(`${error}\n\n${withoutSandboxHint()}`);
+}
+
 async function launchInSplit(
   terminal: Terminal,
   direction: Direction,
   argv: string[],
   size?: number | null,
 ): Promise<InstanceRecord> {
+  if (!argv.includes(NO_SANDBOX)) await requireSandbox();
   const before = new Set((await instances()).map(recordKey));
   await splitWith(terminal, direction, clientLaunchCommand("open", argv), size ?? null);
   // ssh auth prompts run inside the new pane first

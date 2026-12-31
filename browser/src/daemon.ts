@@ -28,6 +28,8 @@ const IDLE_EXIT_MS = 15_000;
 const PANE_REMOVAL_LIMIT_MS = 1_500;
 const LOAD_EXTENSION = "--load-extension=";
 const NO_SANDBOX = "--no-sandbox";
+// fixme: placeholder copy
+const OPEN_WITHOUT_SANDBOX = "another browser is open without the sandbox. Close it first, or pass --no-sandbox to open this one without the sandbox too";
 const WITHOUT_SANDBOX = app.commandLine.hasSwitch("no-sandbox");
 
 
@@ -201,8 +203,7 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
             return;
           }
           if (WITHOUT_SANDBOX && !message.argv?.includes(NO_SANDBOX)) {
-            // fixme: placeholder copy
-            reply({ ok: false, error: "another browser is open without the sandbox. Close it first, or pass --no-sandbox to open this one without the sandbox too" });
+            reply({ ok: false, error: OPEN_WITHOUT_SANDBOX });
             connection.end();
             return;
           }
@@ -272,6 +273,9 @@ export async function runDaemon(openCdpPipe: (() => CdpTransport) | null): Promi
           const { token } = message as unknown as { token?: unknown };
           const argv = isLaunchToken(token) ? claimLaunch(token) : null;
           reply(argv ? { ok: true, argv: WITHOUT_SANDBOX ? [...argv, NO_SANDBOX] : argv } : { ok: false, error: "unknown launch" });
+          connection.end();
+        } else if (message.cmd === "check-sandbox") {
+          reply(WITHOUT_SANDBOX && sessions.size > 0 ? { ok: false, error: OPEN_WITHOUT_SANDBOX } : { ok: true });
           connection.end();
         } else if (message.cmd === "shutdown") {
           reply({ ok: true, sessions: sessions.size });
