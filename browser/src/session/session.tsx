@@ -685,6 +685,7 @@ class Session {
     const { env, cwd } = this.view;
     return new AgentPaneFinder({
       terminal: this.terminal,
+      tty: this.view.tty ?? null,
       parentTty: flagValue(this.argv, "--parent-tty"),
       cwd,
       self: () => this.findOwnPane(),

@@ -76,13 +76,28 @@ export const ghostty: Detect = (env, run) => {
   const osascript = appleScript("Ghostty", run, "JavaScript");
   const directories = new Map<string, string>();
 
-  let owner: Promise<number> | null = null;
+  const owners = new Map<string | null, Promise<number>>();
+  let callerTty: string | null = null;
   function ownerPid(tty: string | null): Promise<number> {
-    owner ??= findOwner(tty).catch((error) => {
-      owner = null;
+    callerTty ??= tty;
+    const key = tty ?? callerTty;
+    const known = owners.get(key);
+    if (known) return known;
+    const finding = findOwner(key).catch((error) => {
+      owners.delete(key);
       throw error;
     });
-    return owner;
+    owners.set(key, finding);
+    return finding;
+  }
+
+  async function runningProcesses(): Promise<Map<number, Process>> {
+    const processes = new Map<number, Process>();
+    for (const line of (await run("ps", ["-axo", "pid=,ppid=,tty=,command="])).split("\n")) {
+      const parts = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+      if (parts) processes.set(Number(parts[1]), { parent: Number(parts[2]), tty: parts[3], command: parts[4] });
+    }
+    return processes;
   }
 
   async function ghosttyAncestor(): Promise<number | null> {
@@ -97,22 +112,19 @@ export const ghostty: Detect = (env, run) => {
   }
 
   async function findOwner(tty: string | null): Promise<number> {
-    const ancestor = await ghosttyAncestor();
-    if (ancestor !== null) return ancestor;
-    const processes = new Map<number, Process>();
-    for (const line of (await run("ps", ["-axo", "pid=,ppid=,tty=,command="])).split("\n")) {
-      const parts = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
-      if (parts) processes.set(Number(parts[1]), { parent: Number(parts[2]), tty: parts[3], command: parts[4] });
-    }
-    const above = ghosttyAbove(process.pid, processes);
-    if (above !== null) return above;
     if (tty) {
+      const processes = await runningProcesses();
       for (const [pid, { tty: owned }] of processes) {
         if (`/dev/${owned}` !== tty) continue;
         const found = ghosttyAbove(pid, processes);
         if (found !== null) return found;
       }
     }
+    const ancestor = await ghosttyAncestor();
+    if (ancestor !== null) return ancestor;
+    const processes = await runningProcesses();
+    const above = ghosttyAbove(process.pid, processes);
+    if (above !== null) return above;
     const running = [...processes].filter(([, { command }]) => GHOSTTY_BINARY.test(command)).map(([pid]) => pid);
     if (running.length === 1) return running[0];
     if (running.length === 0) {

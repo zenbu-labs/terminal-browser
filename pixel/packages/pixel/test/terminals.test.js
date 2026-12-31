@@ -415,6 +415,40 @@ test("ghostty finds the instance through the caller tty when ancestry does not r
   assert.ok(commands.includes("osascript -l JavaScript - 7000 list"));
 });
 
+const TWO_TERMINALS = processTable([
+  [process.pid, process.ppid, "??", "node daemon"],
+  [process.ppid, 1, "??", FORKY_BIN],
+  [7000, 1, "??", GHOSTTY_BIN],
+  [7001, 7000, "ttys102", "login"],
+  [7002, 7001, "ttys102", "terminal-browser open"],
+]);
+
+test("ghostty scripts the app that holds the caller tty, not the one the daemon started in", onMac, async () => {
+  const { run, commands } = recorder({
+    "ps -axo pid=,ppid=,tty=,command=": TWO_TERMINALS,
+    "osascript -l JavaScript - 7000 list": "w1\tt1\tAAAA\t\t/dev/ttys102\t/Users/me\n",
+    "osascript -l JavaScript - 7000 focus AAAA": "ok",
+  });
+  const terminal = detect(GHOSTTY_ENV, run);
+  const pane = await terminal.getCurrentPane({ tty: "/dev/ttys102", cwd: "/" });
+  assert.deepEqual(pane, { id: "AAAA", tab: "w1:t1", tty: "/dev/ttys102", command: null });
+  await terminal.focusPane("AAAA");
+  assert.ok(!commands.some((command) => command.startsWith(`osascript -l JavaScript - ${process.ppid} `)));
+});
+
+test("ghostty finds the caller's app even after a request that had no tty", onMac, async () => {
+  const { run } = recorder({
+    "ps -axo pid=,ppid=,tty=,command=": TWO_TERMINALS,
+    [`osascript -l JavaScript - ${process.ppid} list`]: "w9\tt9\tZZZZ\t\t/dev/ttys001\t/Users/me\n",
+    "osascript -l JavaScript - 7000 list": "w1\tt1\tAAAA\t\t/dev/ttys102\t/Users/me\n",
+    "osascript -l JavaScript - 7000 focus AAAA": "ok",
+  });
+  const terminal = detect(GHOSTTY_ENV, run);
+  assert.equal((await terminal.listPanes())[0].id, "ZZZZ");
+  assert.equal((await terminal.getCurrentPane({ tty: "/dev/ttys102", cwd: "/" })).id, "AAAA");
+  await terminal.focusPane("AAAA");
+});
+
 test("ghostty refuses to guess between instances it cannot connect to this shell", onMac, async () => {
   const { run } = recorder({
     "ps -axo pid=,ppid=,tty=,command=": processTable([
