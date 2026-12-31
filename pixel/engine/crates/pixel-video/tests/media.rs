@@ -364,6 +364,33 @@ fn letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it() {
     }
 }
 
+fn playing_on_after_a_scrub_backwards_keeps_showing_new_frames() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut hub = Hub::open(clip);
+    hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
+    wait_for_every_frame(clip);
+    for _ in 0..4 {
+        hub.command(pixel_video::Command::Pause { id: 1 });
+        hub.command(pixel_video::Command::Seek { id: 1, ms: frame_ms(80), exact: true });
+        hub.settle();
+        let release = 11.0 * 1000.0 / FPS - 0.5;
+        hub.command(pixel_video::Command::Scrub { id: 1, ms: release });
+        hub.tick();
+        hub.command(pixel_video::Command::Seek { id: 1, ms: release, exact: true });
+        hub.command(pixel_video::Command::Play { id: 1 });
+        std::thread::sleep(Duration::from_millis(120));
+        let mut shown = Vec::new();
+        let until = Instant::now() + Duration::from_millis(1000);
+        while Instant::now() < until {
+            hub.tick();
+            shown.push(hub.number());
+        }
+        assert!(shown.iter().all(|&frame| (10..70).contains(&frame)), "{shown:?}");
+        shown.dedup();
+        assert!(shown.len() > 5, "the picture froze: {shown:?}");
+    }
+}
+
 fn stills_read_together_show_the_requested_frames() {
     let Some(clip) = barcode_clip() else { return };
     let wanted = [0, 7, 45, 46, 89, 12];
@@ -755,6 +782,10 @@ fn main() {
         (
             "letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it",
             letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it,
+        ),
+        (
+            "playing_on_after_a_scrub_backwards_keeps_showing_new_frames",
+            playing_on_after_a_scrub_backwards_keeps_showing_new_frames,
         ),
         ("stills_read_together_show_the_requested_frames", stills_read_together_show_the_requested_frames),
         ("a_scrub_shows_each_frame_and_lands_on_the_newest_one", a_scrub_shows_each_frame_and_lands_on_the_newest_one),

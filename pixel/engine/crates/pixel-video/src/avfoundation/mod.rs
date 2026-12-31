@@ -35,6 +35,7 @@ pub use frames::{Frames, frame_times, frames};
 pub use redraw::redraw;
 pub use still::{still, stills};
 
+const PLAYED_ON_SLACK_MS: f64 = 50.0;
 const NEW_PICTURE_WAIT: Duration = Duration::from_millis(500);
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
 
@@ -128,8 +129,9 @@ struct Seek {
 }
 
 impl Seek {
-    fn is_stale(&self, picture_ms: f64) -> bool {
-        self.target_ms.zip(self.scrubbed_over).is_some_and(|(target, old)| if old < target { picture_ms <= old } else { picture_ms > target })
+    fn is_stale(&self, picture_ms: f64, playing_rate: Option<f64>) -> bool {
+        let played_on = playing_rate.map_or(0.0, |rate| self.started.elapsed().as_secs_f64() * 1000.0 * rate.abs() + PLAYED_ON_SLACK_MS);
+        self.target_ms.zip(self.scrubbed_over).is_some_and(|(target, old)| if old < target { picture_ms <= old } else { picture_ms > target + played_on })
     }
 }
 
@@ -203,7 +205,8 @@ impl AvPlayer {
         let picture = unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, &mut shown) }?;
         let picture: CFRetained<CVPixelBuffer> = picture.into();
         self.last_output = self.scrubbable.then(|| picture.clone());
-        let stale = self.seek.as_ref().is_some_and(|seek| seek.is_stale(ms_of(shown)));
+        let playing_rate = self.playing.then_some(self.rate);
+        let stale = self.seek.as_ref().is_some_and(|seek| seek.is_stale(ms_of(shown), playing_rate));
         (!stale).then_some(picture)
     }
 
