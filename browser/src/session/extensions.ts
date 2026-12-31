@@ -14,6 +14,7 @@ import type {
 
 
 import type { ExtensionScope } from "../extensions";
+import { WEBSTORE_ORIGIN } from "../webstore";
 import type { ExtensionsView, PopupWindowView } from "../ui/extension-types";
 import type { PageMenuItem } from "../ui/types";
 import { tabHandle } from "./tabs";
@@ -30,6 +31,7 @@ const ACTION_MENU = {
   manage: "Manage extension",
   remove: "Remove",
   manageAll: "Manage extensions",
+  store: "Extension store",
   openSidePanel: "Open side panel",
   closeSidePanel: "Close side panel",
 };
@@ -39,6 +41,7 @@ const NEEDS_APPROVAL = "Needs approval";
 const ACTION_ITEM = "action:";
 const RUN_ITEM = "run:";
 const MANAGE_ITEM = "manage-extensions";
+const STORE_ITEM = "extension-store";
 const MENU_ITEM = "ext:";
 const APPROVE_ITEM = "approve:";
 
@@ -453,7 +456,8 @@ export class SessionExtensions {
     listed.sort((a, b) => a.label.localeCompare(b.label));
     if (!this.managed) return listed;
     const manage: PageMenuItem = { id: MANAGE_ITEM, label: ACTION_MENU.manageAll, enabled: true, shortcut: "" };
-    return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), manage];
+    const store: PageMenuItem = { id: STORE_ITEM, label: ACTION_MENU.store, enabled: true, shortcut: "" };
+    return [...listed, ...(listed.length > 0 ? [separator("extensions-actions-separator")] : []), manage, store];
   }
 
   runMenuItem(id: string, extensionId?: string): boolean {
@@ -471,6 +475,10 @@ export class SessionExtensions {
     }
     if (id === MANAGE_ITEM) {
       this.openManager();
+      return true;
+    }
+    if (id === STORE_ITEM) {
+      this.hooks.openTab(WEBSTORE_ORIGIN, { active: true, openerId: null });
       return true;
     }
     if (!id.startsWith(ACTION_ITEM) || !extensionId) return false;

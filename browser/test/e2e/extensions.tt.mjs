@@ -260,6 +260,25 @@ test("the … menu lists extensions with badges and runs their actions", async (
   }
 });
 
+test("Extension store in the … menu opens the Chrome Web Store in a new tab", async ({ launch }) => {
+  const browser = new Browser(launch);
+  const { term, screen } = browser;
+  try {
+    await browser.ready();
+    await browser.openMoreMenu();
+    await browser.hoverNode("Extensions");
+    await screen.node("Manage extensions");
+    await browser.clickNode("Extension store");
+    await expect(term).toHaveTitle(/Chrome Web Store/, { timeout: 30000 });
+    const urls = (await cdpTargets(browser.cdpUrl)).map((entry) => entry.url);
+    expect(urls.some((url) => url.startsWith("https://chromewebstore.google.com/"))).toBe(true);
+    expect(urls.some((url) => url.startsWith("file://") && url.endsWith("/first.html"))).toBe(true);
+    await pause();
+  } finally {
+    await browser.close();
+  }
+});
+
 test("the action popup sits under its icon, grows with its content and closes", async ({ launch }) => {
   const browser = new Browser(launch);
   const { term } = browser;
