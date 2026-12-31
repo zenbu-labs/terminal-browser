@@ -265,6 +265,10 @@ impl WebLayers {
         self.nodes.values_mut().map(|node| &mut node.layer)
     }
 
+    pub(super) fn sent_layers(&self) -> impl Iterator<Item = &Layer> {
+        self.layers().chain(self.retired.iter().map(|(_, layer)| layer))
+    }
+
     pub(super) fn holding(&self) -> bool {
         self.nodes.values().any(|n| n.layer.holding())
     }

@@ -320,6 +320,7 @@ impl TerminalBackend {
                 self.presenter.shown(focused, self.pane_extent(), self.term.reports_pixel_mouse());
                 if focused {
                     self.presenter.focused(&mut self.term)?;
+                    self.presenter.check_images()?;
                 }
                 let gained = focused && !self.focused;
                 self.focused = focused;
@@ -330,8 +331,12 @@ impl TerminalBackend {
             }
             terminal::Event::Visible(visible) => {
                 self.presenter.shown(visible, self.pane_extent(), self.term.reports_pixel_mouse());
+                if visible {
+                    self.presenter.check_images()?;
+                }
                 Some(Event::Visible(visible))
             }
+            terminal::Event::ImageChecked { id, found } => self.presenter.image_checked(id, found)?.then_some(Event::Redraw),
             terminal::Event::WindowSize(ws) => {
                 self.presenter.window_reported();
                 self.apply_window(&ws, "in-band report")?;

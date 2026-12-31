@@ -11,6 +11,7 @@ pub(crate) enum Placement {
 }
 
 pub(crate) const PLACEMENT_ID: u32 = 1;
+pub const CHECK_PLACEMENT_ID: u32 = 2;
 pub(crate) const TOP_Z: i32 = (1 << 29) + 2;
 
 pub(crate) fn below_text(z: i32) -> i32 {
@@ -245,6 +246,11 @@ pub(crate) fn kitty_delete_one(image_id: u32) -> Vec<u8> {
 
 pub(crate) fn kitty_delete_placement(image_id: u32) -> Vec<u8> {
     format!("\x1b_Ga=d,d=i,i={image_id},p={PLACEMENT_ID},q=2\x1b\\").into_bytes()
+}
+
+pub(crate) fn kitty_check_image(image_id: u32, always_answers: bool) -> Vec<u8> {
+    let quiet = if always_answers { 0 } else { 1 };
+    format!("\x1b_Ga=p,U=1,i={image_id},p={CHECK_PLACEMENT_ID},c=1,r=1,q={quiet}\x1b\\\x1b_Ga=d,d=i,i={image_id},p={CHECK_PLACEMENT_ID},q=2\x1b\\").into_bytes()
 }
 
 // verify this is needed later

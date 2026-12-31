@@ -18,7 +18,7 @@ mod transport_tests;
 mod wrapper;
 
 pub use herdr::HerdrTarget;
-pub use kitty::kitty_transmit;
+pub use kitty::{CHECK_PLACEMENT_ID, kitty_transmit};
 pub use wrapper::Wrapper;
 
 use kitty::Placement;
@@ -99,6 +99,8 @@ pub struct Kitty {
     present: Presenter,
     patches: present::Patched,
     animation: present::Animation,
+    image_check: Option<ImageCheck>,
+    images_lost: bool,
     highlight_transmits: bool,
     force_tiles: Option<bool>,
     present_at: Option<Instant>,
@@ -209,6 +211,8 @@ impl Kitty {
             present: Presenter::Full,
             patches: present::Patched::default(),
             animation: present::Animation::default(),
+            image_check: None,
+            images_lost: false,
             highlight_transmits: false,
             force_tiles: None,
             present_at: None,
@@ -494,6 +498,40 @@ impl Kitty {
         self.payload_bytes
     }
 
+    pub fn check_images(&mut self) -> io::Result<()> {
+        if !self.draws_locally() || self.wrapper.relayed() {
+            return Ok(());
+        }
+        let left = self.images_on_terminal();
+        self.ask_for_images(left)
+    }
+
+    fn ask_for_images(&mut self, mut left: Vec<u32>) -> io::Result<()> {
+        let on_terminal = self.images_on_terminal();
+        left.retain(|id| on_terminal.contains(id));
+        let asked = left.split_off(left.len().saturating_sub(IMAGES_CHECKED_AT_ONCE));
+        self.image_check = asked.last().map(|&last| ImageCheck { last, left });
+        let Some(check) = &self.image_check else { return Ok(()) };
+        let questions: Vec<u8> = asked.iter().flat_map(|&id| crate::kitty::kitty_check_image(id, id == check.last)).collect();
+        self.io.out().write_all(&questions)?;
+        self.io.out().flush()
+    }
+
+    pub fn image_checked(&mut self, id: u32, found: bool) -> io::Result<bool> {
+        let Some(check) = self.image_check.take() else { return Ok(false) };
+        if !found && self.images_on_terminal().contains(&id) {
+            self.images_lost = true;
+            pixel_core::logging::warn("present", format!("the terminal dropped image {id}, sending every image again"));
+            return Ok(true);
+        }
+        if id == check.last {
+            self.ask_for_images(check.left)?;
+        } else {
+            self.image_check = Some(check);
+        }
+        Ok(false)
+    }
+
     pub fn holds_a_frame(&self) -> bool {
         self.patches.holds_a_frame()
     }
@@ -553,6 +591,9 @@ impl Kitty {
             }
         }
         let mut out = Vec::new();
+        if std::mem::take(&mut self.images_lost) {
+            self.start_over(&mut out);
+        }
         let drawn = match self.present {
             Presenter::Full => {
                 let pixels = present::straight_pixels(canvas, frame.premultiplied);
@@ -723,6 +764,13 @@ impl Kitty {
     pub fn frames_are_inline(&self) -> bool {
         self.transport == FrameTransport::Inline
     }
+}
+
+const IMAGES_CHECKED_AT_ONCE: usize = 8;
+
+struct ImageCheck {
+    last: u32,
+    left: Vec<u32>,
 }
 
 const SHM_PROBE_ID: u32 = 299;

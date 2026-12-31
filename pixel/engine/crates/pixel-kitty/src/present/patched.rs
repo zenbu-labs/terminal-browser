@@ -19,6 +19,7 @@ pub(crate) struct Patched {
     pub(super) live: Vec<Patch>,
     pub(super) next_z: i32,
     pub(super) base: Option<(u32, u32)>,
+    pub(super) base_sent: bool,
     pub(super) opaque: Vec<pixel_core::surfaces::OpaqueArea>,
     pub(super) opaque_shape_changed: bool,
     pub(super) ui_over_surfaces: Vec<Rect>,
@@ -45,6 +46,15 @@ impl Patched {
         self.opaque.iter().map(|area| area.rect).collect()
     }
 
+    fn sent_images(&self) -> impl Iterator<Item = u32> + '_ {
+        let web = self.web.iter().flat_map(super::webview::WebLayers::sent_layers);
+        self.live
+            .iter()
+            .map(|patch| patch.id)
+            .chain(self.tiles.iter().filter(|tile| tile.sent).map(|tile| tile.id))
+            .chain(self.layers.iter().chain(web).flat_map(super::layer::Layer::image_ids))
+    }
+
     fn tile_holes(&self) -> Vec<Rect> {
         self.opaque_rects().into_iter().chain(self.layers.iter().map(|layer| layer.area)).chain(self.web.as_ref().map(|web| web.area)).collect()
     }
@@ -63,6 +73,30 @@ fn rects(rs: impl Iterator<Item = Rect>) -> String {
 }
 
 impl Kitty {
+    pub(crate) fn images_on_terminal(&self) -> Vec<u32> {
+        match self.present {
+            super::Presenter::Patched => self.patches.base_sent.then_some(self.image_id).into_iter().chain(self.patches.sent_images()).collect(),
+            super::Presenter::Full | super::Presenter::Animation => self.last_frame_size.map(|_| self.image_id).into_iter().collect(),
+        }
+    }
+
+    pub(crate) fn start_over(&mut self, out: &mut Vec<u8>) {
+        for id in self.images_on_terminal() {
+            out.extend_from_slice(&crate::kitty::kitty_delete_one(id));
+        }
+        for layer in &mut self.patches.layers {
+            layer.forget_images(&mut self.patches.ids);
+        }
+        if let Some(mut web) = self.patches.web.take() {
+            web.forget_images(&mut self.patches.ids);
+        }
+        self.patches.live.clear();
+        self.patches.tiles.clear();
+        self.patches.base = None;
+        self.patches.base_sent = false;
+        self.animation = super::Animation::default();
+    }
+
     pub(crate) fn draw_patched(&mut self, frame: Frame<'_>, out: &mut Vec<u8>) -> io::Result<usize> {
 
         let canvas = frame.canvas;
@@ -394,8 +428,19 @@ impl Kitty {
         self.patches.next_z = FIRST_PATCH_Z;
         self.patches.base = Some(size);
         self.patches.last_flatten = Some(std::time::Instant::now());
+        let opaque = self.patches.opaque_rects();
+        let had_base = std::mem::replace(&mut self.patches.base_sent, !opaque.is_empty());
+        if opaque.is_empty() {
+            let start = out.len();
+            out.extend_from_slice(&prelude);
+            if had_base {
+                out.extend_from_slice(&crate::kitty::kitty_delete_one(self.image_id));
+            }
+            self.clear_if_shrunk(canvas, out);
+            return Ok(out.len() - start);
+        }
         let mut pixels = super::straight_pixels(canvas, frame.premultiplied).into_owned();
-        mask_outside(&mut pixels, canvas.width, canvas.height, &self.patches.opaque_rects());
+        mask_outside(&mut pixels, canvas.width, canvas.height, &opaque);
         self.draw_full(canvas, &pixels, &prelude, out)
     }
 
@@ -595,5 +640,181 @@ mod tests {
             .count();
         assert_eq!(tiles_sent, 0, "unchanged tiles were sent again");
         assert_eq!(model.mismatch(&open, false), None);
+    }
+
+    #[derive(Clone, Default)]
+    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Written {
+        fn take(&self) -> String {
+            String::from_utf8(std::mem::take(&mut *self.0.lock().unwrap())).unwrap()
+        }
+    }
+
+    fn kitty_writing(wrapper: crate::wrapper::Wrapper) -> (Kitty, Written) {
+        let written = Written::default();
+        let mut kitty = Kitty::blank(crate::Output::new(Box::new(written.clone()), None), wrapper, None);
+        kitty.present = super::super::Presenter::Patched;
+        (kitty, written)
+    }
+
+    #[test]
+    fn a_frame_without_opaque_areas_sends_no_image_of_the_whole_window() {
+        let (mut kitty, mut model) = (kitty(), ScreenModel::default());
+        let canvas = painted([10, 20, 30, 255], None);
+        let out = String::from_utf8_lossy(&draw(&mut kitty, &mut model, &canvas, &[])).into_owned();
+        assert!(!out.contains(&format!("s={},v={}", SIZE.0, SIZE.1)), "an image the size of the window was sent");
+        assert!(!kitty.images_on_terminal().contains(&kitty.image_id));
+        assert_eq!(model.mismatch(&canvas, false), None);
+    }
+
+    #[test]
+    fn the_image_of_the_whole_window_is_deleted_when_the_last_opaque_area_goes_away() {
+        let (mut kitty, mut model) = (kitty(), ScreenModel::default());
+        let with_modal = painted([10, 20, 30, 255], Some([200, 0, 0, 255]));
+        let area = OpaqueArea { surface: None, rect: MODAL };
+        draw(&mut kitty, &mut model, &with_modal, &[area]);
+        assert!(kitty.images_on_terminal().contains(&kitty.image_id));
+        assert_eq!(model.mismatch(&with_modal, false), None);
+
+        let without = painted([10, 20, 30, 255], None);
+        let out = String::from_utf8_lossy(&draw(&mut kitty, &mut model, &without, &[])).into_owned();
+        assert!(out.contains(&format!("a=d,d=I,i={},", kitty.image_id)), "the old image was left behind");
+        assert!(!kitty.images_on_terminal().contains(&kitty.image_id));
+        assert_eq!(model.mismatch(&without, false), None);
+
+        draw(&mut kitty, &mut model, &with_modal, &[area]);
+        assert!(kitty.images_on_terminal().contains(&kitty.image_id));
+        assert_eq!(model.mismatch(&with_modal, false), None);
+    }
+
+    #[test]
+    fn a_missing_image_brings_the_whole_picture_back_and_only_once_per_check() {
+        let (mut kitty, written) = kitty_writing(crate::wrapper::Wrapper::None);
+        let mut model = ScreenModel::default();
+        let canvas = rows(SIZE.1);
+        let layers = [pixel_raster::ScrollLayer { unchanged: true, area: MODAL, origin_y: 0, serial: 0, moved: None, under: Vec::new(), overlays: Vec::new() }];
+        let redraw = |kitty: &mut Kitty, model: &mut ScreenModel| {
+            let frame = Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &layers, surfaces: None };
+            let mut out = Vec::new();
+            if std::mem::take(&mut kitty.images_lost) {
+                kitty.start_over(&mut out);
+            }
+            kitty.draw_patched(frame, &mut out).unwrap();
+            model.feed(&out, kitty.cell());
+            out.len()
+        };
+        redraw(&mut kitty, &mut model);
+        assert_eq!(model.mismatch(&canvas, false), None);
+        let sent = kitty.images_on_terminal();
+        assert!(sent.len() > 2, "tiles and strips are both on screen");
+
+        assert!(!kitty.image_checked(sent[0], false).unwrap(), "nothing was asked yet");
+        assert_eq!(answer_checks(&mut kitty, &written, &[]), sent.len(), "every image is asked about once");
+        assert_eq!(redraw(&mut kitty, &mut model), 0, "nothing is sent while every image is there");
+
+        model.feed(b"\x1b_Ga=d,d=A\x1b\\", kitty.cell());
+        assert!(model.mismatch(&canvas, false).is_some(), "the screen is blank");
+        redraw(&mut kitty, &mut model);
+        assert!(model.mismatch(&canvas, false).is_some(), "an unchanged frame sends nothing by itself");
+
+        kitty.check_images().unwrap();
+        let asked = asked_about(&written.take());
+        assert!(!kitty.image_checked(299, false).unwrap(), "a reply about another image changes nothing");
+        assert!(kitty.image_checked(asked[0].0, false).unwrap());
+        assert!(!kitty.image_checked(asked[1].0, false).unwrap(), "one redraw covers every missing image");
+        redraw(&mut kitty, &mut model);
+        assert_eq!(model.mismatch(&canvas, false), None, "the whole picture is back");
+        assert!(!kitty.image_checked(asked[2].0, false).unwrap(), "late replies do not start another redraw");
+        assert_eq!(redraw(&mut kitty, &mut model), 0, "and the next frame sends nothing");
+        assert_eq!(written.take(), "", "nothing more is asked");
+    }
+
+    fn asked_about(questions: &str) -> Vec<(u32, bool)> {
+        questions
+            .split("\x1b_Ga=p,U=1,i=")
+            .skip(1)
+            .map(|question| (question.split(',').next().unwrap().parse().unwrap(), question.contains(",q=0\x1b")))
+            .collect()
+    }
+
+    fn answer_checks(kitty: &mut Kitty, written: &Written, missing: &[u32]) -> usize {
+        const UNREAD_INPUT_A_MACOS_TTY_HOLDS: usize = 1022;
+        const LONGEST_REPLY: &str = "\x1b_Gi=1000001,p=2;ENOENT:Put command refers to non-existent image with id: 1000001 and number: 0\x1b\\";
+        kitty.check_images().unwrap();
+        let mut asked = 0;
+        loop {
+            let questions = written.take();
+            let batch = asked_about(&questions);
+            if batch.is_empty() {
+                return asked;
+            }
+            assert!(questions.len() <= UNREAD_INPUT_A_MACOS_TTY_HOLDS, "{} bytes of questions", questions.len());
+            assert!(batch.len() * LONGEST_REPLY.len() <= UNREAD_INPUT_A_MACOS_TTY_HOLDS, "{} replies at once", batch.len());
+            asked += batch.len();
+            for (id, always_answers) in batch {
+                let found = !missing.contains(&id);
+                if (always_answers || !found) && kitty.image_checked(id, found).unwrap() {
+                    return asked;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_image_missing_from_the_last_group_asked_about_is_noticed() {
+        let (mut kitty, written) = kitty_writing(crate::wrapper::Wrapper::None);
+        let canvas = rows(4096);
+        let mut out = Vec::new();
+        kitty.draw_patched(Frame { canvas: &canvas, premultiplied: false, changed: &[], opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: None }, &mut out).unwrap();
+        let sent = kitty.images_on_terminal();
+        assert!(sent.len() > 24, "{} images take several groups", sent.len());
+        assert_eq!(answer_checks(&mut kitty, &written, &[sent[0]]), sent.len());
+        assert!(kitty.images_lost);
+    }
+
+    #[test]
+    fn an_image_the_app_deleted_during_a_check_is_not_reported_as_lost() {
+        let (mut kitty, written) = kitty_writing(crate::wrapper::Wrapper::None);
+        let canvas = rows(4096);
+        let blank = Canvas::new(SIZE.0, 4096);
+        let draw = |kitty: &mut Kitty, canvas: &Canvas| {
+            let changed = [Rect::sized(SIZE.0, 4096)];
+            kitty.draw_patched(Frame { canvas, premultiplied: false, changed: &changed, opaque: &[], ui_over_surfaces: &[], layers: &[], surfaces: None }, &mut Vec::new()).unwrap();
+        };
+        draw(&mut kitty, &canvas);
+        kitty.check_images().unwrap();
+        let asked = asked_about(&written.take());
+        draw(&mut kitty, &blank);
+        assert!(kitty.images_on_terminal().is_empty());
+        for (id, _) in asked {
+            assert!(!kitty.image_checked(id, false).unwrap());
+        }
+        assert_eq!(written.take(), "", "no image is left to ask about");
+        assert!(!kitty.images_lost);
+    }
+
+    #[test]
+    fn images_are_not_checked_through_tmux_or_before_the_first_frame() {
+        let (mut kitty, written) = kitty_writing(crate::wrapper::Wrapper::None);
+        kitty.check_images().unwrap();
+        assert_eq!(written.take(), "");
+
+        let (mut kitty, written) = kitty_writing(crate::wrapper::Wrapper::Tmux);
+        let canvas = painted([10, 20, 30, 255], None);
+        draw(&mut kitty, &mut ScreenModel::default(), &canvas, &[]);
+        kitty.check_images().unwrap();
+        assert_eq!(written.take(), "");
     }
 }
