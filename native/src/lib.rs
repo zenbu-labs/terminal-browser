@@ -3,6 +3,17 @@ mod keychain;
 #[cfg(target_os = "linux")]
 mod keyring;
 
+use std::os::fd::IntoRawFd;
+use std::os::unix::net::UnixStream;
+
+use napi_derive::napi;
+
+#[napi]
+pub fn socket_pair() -> napi::Result<Vec<i32>> {
+    let (one, other) = UnixStream::pair().map_err(|error| napi::Error::from_reason(error.to_string()))?;
+    Ok(vec![one.into_raw_fd(), other.into_raw_fd()])
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use napi::bindgen_prelude::*;

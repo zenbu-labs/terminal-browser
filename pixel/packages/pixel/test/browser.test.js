@@ -114,7 +114,8 @@ test("Linux rechecks the AppArmor profile for the selected executable", { skip: 
   assert.equal(setup.mock.callCount(), 1);
 });
 
-test("Linux installs the packages shown by the probe and rechecks the renderer", { skip: process.platform !== "linux" }, t => {
+for (const [user, uid, prefix] of [["root", 0, []], ["another user", 1000, ["sudo"]]]) test(`Linux installs the packages shown by the probe as ${user} and rechecks the renderer`, { skip: process.platform !== "linux" }, t => {
+  t.mock.method(process, "getuid", () => uid);
   const fs = require("node:fs");
   const read = fs.readFileSync;
   t.mock.method(fs, "readFileSync", (file, ...args) => file === "/etc/os-release" ? "ID=debian\nVERSION_ID=12" : read(file, ...args));
@@ -131,5 +132,5 @@ test("Linux installs the packages shown by the probe and rechecks the renderer",
   const support = checkMachineWebViewSupport({ executable, sandbox: false });
   assert.deepEqual(support.packages, ["libnspr4", "libnss3"]);
   assert.equal(installSystemLibraries(executable).available, true);
-  assert.deepEqual(commands, [["sudo", "apt-get", "update"], ["sudo", "apt-get", "install", ...support.packages]]);
+  assert.deepEqual(commands, [[...prefix, "apt-get", "update"], [...prefix, "apt-get", "install", ...support.packages]]);
 });

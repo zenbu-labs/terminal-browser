@@ -43,6 +43,7 @@ import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
 import type { InstanceRecord } from "./registry";
 import { installedVersion, upgradeCommand } from "./upgrade";
 import { cdpCommand } from "./cdp";
+import { selfCommand } from "./self-command";
 import { socketPair } from "./socket-pair";
 import { claudeBridgeCommand } from "./claude-bridge";
 import { configCommand } from "./config";
@@ -148,10 +149,7 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
 }
 
 function clientLaunchCommand(command: "open" | "attach", argv: string[]): string[] {
-  const runner = DIST_ROOT
-    ? [path.join(DIST_ROOT, "bin", "terminal-browser")]
-    : [process.execPath, path.resolve(__dirname, "main.js")];
-  return [...runner, command, ...argv];
+  return [...selfCommand(), command, ...argv];
 }
 
 function resumeCommand(): string[] {
@@ -221,12 +219,12 @@ async function spawnDaemon(): Promise<StartingDaemon> {
   );
   env.NODE_ENV ??= "production";
   delete env.OSC7577_TOKEN;
-  const [chromium, browser] = await socketPair();
+  const [chromium, browser] = socketPair();
   env[CDP_FD_ENV] = String(DAEMON_CDP_FD);
   const logStart = fileSize(log);
   const child = spawn(command[0], command.slice(1), { cwd, detached: true, stdio: ["ignore", "ignore", "ignore", chromium, chromium, browser], env });
-  chromium.destroy();
-  browser.destroy();
+  fs.closeSync(chromium);
+  fs.closeSync(browser);
   child.unref();
   const daemon: StartingDaemon = { child, log, logStart, exit: null };
   child.once("error", (error) => {

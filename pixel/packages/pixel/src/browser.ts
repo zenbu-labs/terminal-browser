@@ -15,6 +15,10 @@ export function browserSandbox(): boolean {
   return process.env.PIXEL_BROWSER_SANDBOX !== "0";
 }
 
+export function runsAsRoot(): boolean {
+  return process.getuid?.() === 0;
+}
+
 function osRelease() {
   try {
     return fs.readFileSync("/etc/os-release", "utf8");
@@ -27,7 +31,8 @@ export function installSystemLibraries(executable?: string): WebViewSupport {
   const support = checkMachineWebViewSupport({ executable, sandbox: false });
   if (support.available || !support.packages) return support;
   for (const args of [["update"], ["install", ...support.packages]]) {
-    const result = spawnSync("sudo", ["apt-get", ...args], { stdio: "inherit" });
+    const [command, ...rest] = [...(runsAsRoot() ? [] : ["sudo"]), "apt-get", ...args];
+    const result = spawnSync(command, rest, { stdio: "inherit" });
     if (result.error) throw result.error;
     // fixme: placeholder copy
     if (result.status !== 0) throw new Error("Could not install the system libraries.");
@@ -69,7 +74,8 @@ export function checkMachineWebViewSupport(options: { executable?: string; sandb
     const libraries = missingLibraries(output);
     if (libraries.length) {
       const packages = packagesFor(libraries, osRelease());
-      const command = packages && "sudo apt-get update && sudo apt-get install " + packages.join(" ");
+      const aptGet = runsAsRoot() ? "apt-get" : "sudo apt-get";
+      const command = packages && `${aptGet} update && ${aptGet} install ${packages.join(" ")}`;
       // fixme: placeholder copy
       const message = `WebViews require the following system libraries to be installed:\n  ${(packages ?? libraries).join(", ")}\n\n${command ? `To install them, run:\n  ${command}` : "Install them with your package manager."}`;
       return { available: false, reason: "libraries", libraries, packages, message, command };

@@ -32,6 +32,13 @@ read -r _ DOWNLOAD_URL SHA256 SIZE <<EOF
 $ROW
 EOF
 
+CPU_FLAGS="$(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null || true)"
+if [ "$TARGET" = linux-x64 ] && [ -n "$CPU_FLAGS" ] && [[ " $CPU_FLAGS " != *" sse4_2 "* ]]; then
+  # fixme: placeholder copy
+  echo "terminal-browser needs a processor with SSE4.2. In a virtual machine, choose a CPU type that includes it, such as host." >&2
+  exit 1
+fi
+
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
