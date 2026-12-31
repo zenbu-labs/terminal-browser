@@ -11,6 +11,7 @@ const { APP_DIR_NAME } = shared;
 const IGNORE_THIS_MACS_TRACKPAD = { NATIVE_SCROLL_HELPER: path.resolve(import.meta.dirname, "no-trackpad-helper") };
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
 const SECOND = path.resolve(import.meta.dirname, "pages/second.html");
+const THIRD = path.resolve(import.meta.dirname, "pages/third.html");
 const MAGENTA = "#ff00ff";
 const PAGE = { x: 0.5, y: 0.3 };
 const NEW_TAB_CARD = { x: 0.5, y: 0.14 };
@@ -376,6 +377,49 @@ test("localhost pages show their url in an inactive tab and in the pages visited
   } finally {
     screen.close();
     server.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("with several tabs, clicking the active tab edits its address and clicking another tab only switches to it", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+  const clickTab = async (title) => {
+    const node = await screen.settledNode(title);
+    await term.click({ x: padding + node.x + node.w / 2, y: padding + node.y + node.h / 2 });
+  };
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    await term.type(SECOND);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^second$/);
+
+    await clickTab("first");
+    await expect(term).toHaveTitle(/^first$/);
+    await screen.settledNode("second");
+    await screen.nodeGone(`file://${FIRST}`);
+
+    await clickTab("first");
+    await screen.node(`file://${FIRST}`);
+    await term.press("Escape");
+    await screen.nodeGone(`file://${FIRST}`);
+
+    await clickTab("first");
+    await screen.node(`file://${FIRST}`);
+    await term.type(THIRD);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^third$/);
+    await screen.settledNode("third");
+    await screen.node("second");
+    await screen.nodeGone("first");
+  } finally {
+    screen.close();
     await box.cleanup();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }

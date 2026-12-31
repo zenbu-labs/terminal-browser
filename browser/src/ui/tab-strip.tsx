@@ -798,7 +798,7 @@ export function TabStrip({
   }, [edgeScrolling]);
   const press = (tab: TabRow) => {
     if (!tab.active) actions.tabSwitch(tab.id);
-    else if (single) actions.urlEdit();
+    else actions.urlEdit();
   };
   const dragTab = (tab: TabRow, event: DragEvent) => {
     if (event.phase === "start") {
