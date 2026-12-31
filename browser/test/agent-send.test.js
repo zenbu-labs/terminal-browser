@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
+const { codingAgent } = require("../dist/grab/agents.js");
 const { AgentPaneFinder } = require("../dist/grab/target.js");
 
 const FILE = "/tmp/terminal-browser/screenshots/page.png";
@@ -82,4 +83,22 @@ test("nobody to send to means no delivery at all", async () => {
   const { agentPanes, calls, screenshot } = finder([]);
   assert.equal(await agentPanes.send("<Button>", screenshot), null);
   assert.deepEqual(calls, []);
+});
+
+test("wrapped agent binaries and antigravity are recognized without matching unrelated commands", async () => {
+  assert.equal(codingAgent("/Users/me/.local/bin/claude-work --resume"), "claude");
+  assert.equal(codingAgent("codex-api --profile work"), "codex");
+  assert.equal(codingAgent("env FOO=1 gemini-work"), "gemini");
+  assert.equal(codingAgent("/opt/homebrew/Caskroom/antigravity-cli/1.6.4/antigravity --flag"), "antigravity");
+
+  assert.equal(codingAgent("agent-browser snapshot"), null);
+  assert.equal(codingAgent("pi-hole status"), null);
+  assert.equal(codingAgent("claude-"), null);
+  assert.equal(codingAgent("node server.js ./claude-demo"), null);
+
+  const wrappedPane = { id: "5", tab: "t", tty: "/dev/ttys005", command: "/Users/me/.local/bin/codex-api" };
+  const { agentPanes, calls, screenshot } = finder([SHELL_PANE, wrappedPane]);
+  const delivery = await agentPanes.send("<Button>", screenshot);
+  assert.deepEqual(delivery, { target: { pane: "5", tier: "agent", agent: true }, pasted: true });
+  assert.equal(calls[0][2], "<Button>\n\n");
 });
