@@ -314,10 +314,16 @@ fn a_seek_during_a_decode_shows_the_frame_it_asked_for() {
     }
 }
 
+fn wait_for_every_frame(clip: &Path) {
+    let times: Vec<f64> = (0..FRAMES).map(frame_ms).collect();
+    pixel_video::stills(clip, &times, 320, 240).unwrap();
+}
+
 fn letting_go_of_a_scrub_shows_no_older_frame() {
     let Some(clip) = barcode_clip() else { return };
     let mut hub = Hub::open(clip);
     hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
+    wait_for_every_frame(clip);
     for (rest, last) in [(5, 80), (70, 20), (2, 60), (85, 40)] {
         hub.command(pixel_video::Command::Scrub { id: 1, ms: frame_ms(rest) });
         assert_eq!(hub.settle(), rest, "the resting frame");
@@ -335,6 +341,26 @@ fn letting_go_of_a_scrub_shows_no_older_frame() {
             shown.push(hub.number());
         }
         assert!(shown.iter().all(|&frame| frame == last), "after letting go at {last}: {shown:?}");
+    }
+}
+
+fn letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut hub = Hub::open(clip);
+    hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
+    wait_for_every_frame(clip);
+    let start = |frame: u32| f64::from(frame) * 1000.0 / FPS;
+    for (rest, last, frame) in [(start(30) + 25.0, start(31) + 27.0, 31), (start(31) + 2.0, start(30) + 3.0, 30), (start(40) + 2.0, start(40) + 28.0, 40)] {
+        hub.command(pixel_video::Command::Seek { id: 1, ms: rest, exact: true });
+        hub.settle();
+        for _ in 0..10 {
+            hub.command(pixel_video::Command::Scrub { id: 1, ms: last });
+            hub.tick();
+        }
+        let before = hub.screen.writes;
+        hub.command(pixel_video::Command::Seek { id: 1, ms: last, exact: true });
+        assert_eq!(hub.settle(), frame);
+        assert!(hub.screen.writes > before, "frame {frame} was not drawn again after letting go");
     }
 }
 
@@ -358,10 +384,7 @@ fn a_scrub_shows_each_frame_and_lands_on_the_newest_one() {
     }
     assert_eq!(hub.settle(), 45, "without cached pictures");
     hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
-    let filled = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < filled {
-        hub.tick();
-    }
+    wait_for_every_frame(clip);
     let mut shown = Vec::new();
     let wanted: Vec<u32> = (0..FRAMES).rev().chain([3, 88, 31, 29, 60]).collect();
     for &frame in &wanted {
@@ -729,6 +752,10 @@ fn main() {
     let tests: Vec<(&str, fn())> = vec![
         ("an_exact_still_shows_the_requested_frame", an_exact_still_shows_the_requested_frame),
         ("letting_go_of_a_scrub_shows_no_older_frame", letting_go_of_a_scrub_shows_no_older_frame),
+        (
+            "letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it",
+            letting_go_of_a_scrub_shows_the_exact_frame_wherever_the_pointer_is_in_it,
+        ),
         ("stills_read_together_show_the_requested_frames", stills_read_together_show_the_requested_frames),
         ("a_scrub_shows_each_frame_and_lands_on_the_newest_one", a_scrub_shows_each_frame_and_lands_on_the_newest_one),
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,10 @@ impl State {
 
     fn wants_elsewhere(&self, from: i64, keyframes: &[i64]) -> bool {
         self.at(self.wanted).is_none() && keyframe_before(keyframes, self.wanted) != keyframe_before(keyframes, from)
+    }
+
+    fn is_past_reach(&self, us: i64) -> bool {
+        us > self.wanted.saturating_add(REACH_US)
     }
 
     fn abandoned(&self) -> bool {
@@ -322,7 +327,7 @@ impl Filler {
                     return Some(());
                 }
                 let group_done = keyframe_before(keyframes, at) > start;
-                if group_done && kept >= FRAMES_BEFORE_MOVING && state.wants_elsewhere(at, keyframes) {
+                if state.is_past_reach(at) || group_done && kept >= FRAMES_BEFORE_MOVING && state.wants_elsewhere(at, keyframes) {
                     drop(state);
                     return held.map_or(Some(()), |(start, image)| self.keep(encoder, start, at, &image));
                 }
@@ -355,6 +360,7 @@ struct Encoder {
     session: CFRetained<VTCompressionSession>,
     pool: CFRetained<CVPixelBufferPool>,
     scaling: CFRetained<VTPixelTransferSession>,
+    encoded: Cell<i64>,
     _shared: Arc<Shared>,
 }
 
@@ -395,18 +401,20 @@ impl Encoder {
         let mut scaling = std::ptr::null_mut();
         unsafe { VTPixelTransferSession::create(None, NonNull::from(&mut scaling)) };
         let scaling = unsafe { CFRetained::from_raw(NonNull::new(scaling)?) };
-        Some(Encoder { session, pool, scaling, _shared: shared })
+        Some(Encoder { session, pool, scaling, encoded: Cell::new(0), _shared: shared })
     }
 
     fn encode(&self, image: &CVImageBuffer, us: i64, preview: bool) -> Option<()> {
         let mut scaled = std::ptr::null_mut();
+        let order = self.encoded.replace(self.encoded.get() + 1);
+        let tag = std::ptr::without_provenance_mut((us as usize) << 1 | usize::from(preview));
         let status = unsafe {
             CVPixelBufferPool::create_pixel_buffer(None, &self.pool, NonNull::from(&mut scaled));
             let scaled = CFRetained::from_raw(NonNull::new(scaled)?);
             if self.scaling.transfer_image(image, &scaled) != 0 {
                 return None;
             }
-            self.session.encode_frame(&scaled, CMTime::new(us, 1_000_000), kCMTimeInvalid, None, std::ptr::without_provenance_mut(usize::from(preview)), std::ptr::null_mut())
+            self.session.encode_frame(&scaled, CMTime::new(order, 60), kCMTimeInvalid, None, tag, std::ptr::null_mut())
         };
         (status == 0).then_some(())
     }
@@ -422,14 +430,13 @@ impl Drop for Encoder {
     }
 }
 
-unsafe extern "C-unwind" fn encoded(shared: *mut c_void, preview: *mut c_void, status: i32, _: VTEncodeInfoFlags, sample: *mut CMSampleBuffer) {
+unsafe extern "C-unwind" fn encoded(shared: *mut c_void, tag: *mut c_void, status: i32, _: VTEncodeInfoFlags, sample: *mut CMSampleBuffer) {
     let shared = unsafe { &*shared.cast::<Shared>() };
     let Some(sample) = NonNull::new(sample).filter(|_| status == 0) else { return };
     let sample = unsafe { CFRetained::retain(sample) };
-    let time = unsafe { sample.presentation_time_stamp() };
-    let us = us_of(super::ms_of(time));
+    let (us, preview) = ((tag.addr() >> 1) as i64, tag.addr() & 1 == 1);
     let mut state = shared.lock();
-    if !preview.is_null() {
+    if preview {
         state.previews.insert(us, Some(Sample(sample)));
     } else if let Some(kept) = state.frames.get_mut(&us) {
         kept.sample = Some(Sample(sample));
@@ -507,6 +514,8 @@ mod tests {
         let hour = 3_600_000_000;
         let near = state(&[(0, 60_000_000)], 0);
         assert_eq!(near.next_gap(hour, &KEYFRAMES), None);
+        assert!(!near.is_past_reach(60_000_000));
+        assert!(near.is_past_reach(60_000_001));
         let mut moved = state(&[(0, 60_000_000)], 1_800_000_000);
         moved.forget_far();
         assert!(moved.frames.is_empty());

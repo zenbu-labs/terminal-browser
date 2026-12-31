@@ -35,7 +35,7 @@ pub use frames::{Frames, frame_times, frames};
 pub use redraw::redraw;
 pub use still::{still, stills};
 
-const STALE_PICTURES: Duration = Duration::from_millis(500);
+const NEW_PICTURE_WAIT: Duration = Duration::from_millis(500);
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
 
 #[link(name = "QuartzCore", kind = "framework")]
@@ -117,6 +117,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
         scrubbable: false,
         cache: None,
         scrubbed: None,
+        last_output: None,
     }))
 }
 
@@ -128,8 +129,7 @@ struct Seek {
 
 impl Seek {
     fn is_stale(&self, picture_ms: f64) -> bool {
-        self.started.elapsed() < STALE_PICTURES
-            && self.target_ms.zip(self.scrubbed_over).is_some_and(|(target, old)| (picture_ms - old).abs() < (picture_ms - target).abs())
+        self.target_ms.zip(self.scrubbed_over).is_some_and(|(target, old)| if old < target { picture_ms <= old } else { picture_ms > target })
     }
 }
 
@@ -155,6 +155,7 @@ struct AvPlayer {
     scrubbable: bool,
     cache: Option<ScrubCache>,
     scrubbed: Option<Scrubbed>,
+    last_output: Option<CFRetained<CVPixelBuffer>>,
 }
 
 impl AvPlayer {
@@ -185,16 +186,25 @@ impl AvPlayer {
         }
     }
 
-    fn output_picture(&self) -> Option<CFRetained<CVPixelBuffer>> {
+    fn stayed_on_its_picture(&self) -> bool {
+        self.seek.as_ref().is_some_and(|seek| {
+            let arrived = seek.target_ms.is_some_and(|target| (self.current_ms() - target).abs() < 1.0);
+            seek.scrubbed_over.is_some() && arrived && seek.started.elapsed() >= NEW_PICTURE_WAIT
+        })
+    }
+
+    fn output_picture(&mut self) -> Option<CFRetained<CVPixelBuffer>> {
         let output = &self.output;
         let now = unsafe { output.itemTimeForHostTime(CACurrentMediaTime()) };
         if !unsafe { output.hasNewPixelBufferForItemTime(now) } {
-            return None;
+            return if self.stayed_on_its_picture() { self.last_output.clone() } else { None };
         }
         let mut shown = now;
         let picture = unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, &mut shown) }?;
+        let picture: CFRetained<CVPixelBuffer> = picture.into();
+        self.last_output = self.scrubbable.then(|| picture.clone());
         let stale = self.seek.as_ref().is_some_and(|seek| seek.is_stale(ms_of(shown)));
-        (!stale).then(|| picture.into())
+        (!stale).then_some(picture)
     }
 
     fn at_end(&self) -> bool {
