@@ -13,6 +13,12 @@ pub enum ImageStatus {
 
 type ScaledKey = (u32, u32, [u32; 4]);
 
+#[derive(Clone)]
+struct Scaled {
+    pixels: Arc<tiny_skia::Pixmap>,
+    drawn_in_frame: u64,
+}
+
 struct Decoding {
     queued: Instant,
     seq: u64,
@@ -49,7 +55,7 @@ struct Entry {
     status: ImageStatus,
     pixels: Option<Arc<tiny_skia::Pixmap>>,
     decoding: Option<Decoding>,
-    scaled: HashMap<ScaledKey, Arc<tiny_skia::Pixmap>>,
+    scaled: HashMap<ScaledKey, Scaled>,
     revision: u64,
     drawn_in_frame: u64,
     on_disk: OnDisk,
@@ -566,7 +572,7 @@ pub(crate) fn queue_pasted_bytes(
 
 fn entry_bytes(entry: &Entry) -> usize {
     let pixels = entry.pixels.as_ref().map_or(0, |p| p.data().len());
-    pixels + entry.scaled.values().map(|p| p.data().len()).sum::<usize>()
+    pixels + entry.scaled.values().map(|s| s.pixels.data().len()).sum::<usize>()
 }
 
 fn evict_over_budget(cache: &mut Cache) {
@@ -591,9 +597,14 @@ fn evict_over_budget(cache: &mut Cache) {
     }
 }
 
-pub fn begin_frame() {
+pub fn begin_frame<'a>(on_screen: impl IntoIterator<Item = &'a str>) {
     CACHE.with_borrow_mut(|cache| {
         cache.frame += 1;
+        for src in on_screen {
+            if let Some(entry) = cache.entries.get_mut(src) {
+                entry.drawn_in_frame = cache.frame;
+            }
+        }
         evict_over_budget(cache);
     });
 }
@@ -715,16 +726,16 @@ pub fn with_scaled_image<R>(
                 || format!("{} → {w}×{h}", basename(src)),
                 || make_scaled((**pixels).as_ref(), w, h, radius),
             )?;
-            cache.bytes += scaled.data().len();
-            cache
-                .entries
-                .get_mut(src)?
-                .scaled
-                .insert(key, Arc::new(scaled));
+            let entry = cache.entries.get_mut(src)?;
+            let old = entry_bytes(entry);
+            entry.scaled.retain(|_, copy| copy.drawn_in_frame + 1 >= frame);
+            entry.scaled.insert(key, Scaled { pixels: Arc::new(scaled), drawn_in_frame: frame });
+            cache.bytes = cache.bytes - old + entry_bytes(entry);
             evict_over_budget(cache);
         }
-        let entry = cache.entries.get(src)?;
-        Some(f((*entry.scaled[&key]).as_ref()))
+        let copy = cache.entries.get_mut(src)?.scaled.get_mut(&key)?;
+        copy.drawn_in_frame = frame;
+        Some(f((*copy.pixels).as_ref()))
     })
 }
 
@@ -1219,7 +1230,7 @@ mod tests {
             }
         };
 
-        begin_frame();
+        begin_frame([]);
         lay_out();
         for src in &srcs {
             drawn_status(src, &[], side as u32, side as u32);
@@ -1228,7 +1239,7 @@ mod tests {
         assert!(CACHE.with_borrow(|c| c.bytes) <= BUDGET_BYTES + count * side * side * 4);
 
         for _ in 0..5 {
-            begin_frame();
+            begin_frame([]);
             lay_out();
             for src in &srcs[..2] {
                 drawn_status(src, &[], side as u32, side as u32);
@@ -1245,5 +1256,72 @@ mod tests {
         }
     }
 
+    fn held() -> usize {
+        CACHE.with_borrow(|cache| {
+            assert_eq!(cache.bytes, cache.entries.values().map(entry_bytes).sum::<usize>(), "the running total matches what is held");
+            cache.bytes
+        })
+    }
 
+    #[test]
+    fn a_picture_drawn_at_a_new_size_every_frame_keeps_its_pixels_and_one_earlier_copy() {
+        let src = "mem://zoomed";
+        insert_decoded(src.into(), &image::RgbaImage::from_pixel(1000, 1000, image::Rgba([1, 2, 3, 255])));
+        let mut drawn = 0;
+        for side in (400..=1000).step_by(6).chain((400..1000).rev().step_by(6)) {
+            begin_frame([src]);
+            assert_eq!(drawn_status(src, &[], side, side), ImageStatus::Ready, "blank at {side}px after {drawn} bytes of copies");
+            assert_eq!(with_scaled_image(src, side, side, [0.0; 4], &[], |p| p.width()), Some(side));
+            drawn += (side * side * 4) as usize;
+            assert!(held() <= 3 * 1000 * 1000 * 4);
+        }
+        assert!(drawn > BUDGET_BYTES);
+    }
+
+    #[test]
+    fn a_picture_drawn_at_two_sizes_in_every_frame_keeps_both_copies() {
+        let src = "mem://twice";
+        insert_decoded(src.into(), &image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255])));
+        let copy = |side: u32| with_scaled_image(src, side, side, [0.0; 4], &[], |p| p.data().as_ptr() as usize);
+        begin_frame([src]);
+        let first = (copy(2), copy(4));
+        for _ in 0..3 {
+            begin_frame([src]);
+            assert_eq!((copy(2), copy(4)), first);
+        }
+        begin_frame([src]);
+        copy(2);
+        begin_frame([src]);
+        copy(2);
+        copy(6);
+        CACHE.with_borrow(|cache| {
+            let mut sides: Vec<u32> = cache.entries[src].scaled.keys().map(|key| key.0).collect();
+            sides.sort_unstable();
+            assert_eq!(sides, [2, 6], "the 4px copy was last drawn two frames ago");
+        });
+        held();
+    }
+
+    #[test]
+    fn pictures_on_screen_keep_their_pixels_when_the_budget_runs_out() {
+        let side = 1200;
+        let count = BUDGET_BYTES / (side * side * 4) + 4;
+        let img = image::RgbaImage::from_pixel(side as u32, side as u32, image::Rgba([1, 2, 3, 255]));
+        let still = "mem://still";
+        begin_frame([]);
+        insert_decoded(still.into(), &img);
+        for i in 0..count {
+            begin_frame([still]);
+            insert_decoded(format!("mem://passing-{i}"), &img);
+            assert!(with_image(still, &[], |_| ()).is_some(), "cleared while on screen");
+        }
+        begin_frame([still]);
+        assert!(with_image("mem://passing-0", &[], |_| ()).is_none());
+        assert!(held() <= BUDGET_BYTES);
+        for i in 0..count {
+            begin_frame([]);
+            insert_decoded(format!("mem://later-{i}"), &img);
+        }
+        assert!(with_image(still, &[], |_| ()).is_none(), "cleared once it left the screen");
+    }
 }

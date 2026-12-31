@@ -1549,6 +1549,10 @@ impl Tree {
         self.image_sweep_left > 0 || !self.mounted_images.is_empty()
     }
 
+    pub fn images_on_screen(&self) -> impl Iterator<Item = &str> {
+        self.images.iter().filter_map(|&id| self.get(id)).filter(|node| !node.visible.is_empty()).filter_map(|node| node.image.as_ref()).map(|image| image.src.as_str())
+    }
+
     pub fn refresh_changed_images(&mut self) -> bool {
         let src = |tree: &Tree, id: NodeId| tree.get(id).and_then(|node| node.image.as_ref()).map(|image| image.src.clone());
         let mut checked = HashSet::new();

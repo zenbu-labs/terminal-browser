@@ -166,7 +166,7 @@ impl Engine {
             return Ok(());
         }
         let cpu = crate::profiler::cpu_us();
-        crate::image_cache::begin_frame();
+        crate::image_cache::begin_frame(active.iter().flat_map(|&i| self.comp.views[i].tree.images_on_screen()));
         crate::profiler::span("frame", || -> io::Result<()> {
             let start = Instant::now();
             let interval = self.frame_interval();
