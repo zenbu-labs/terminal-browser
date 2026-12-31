@@ -829,7 +829,14 @@ export function TabStrip({
     dragRef.current = null;
     setDrag(null);
     if (!next.moved) {
-      press(tab);
+      const rect = tabRects.get(tab.id);
+      const released =
+        rect != null &&
+        event.x >= rect.x &&
+        event.x < rect.x + rect.width &&
+        event.y >= rect.y &&
+        event.y < rect.y + rect.height;
+      if (!tab.active || released) press(tab);
       return;
     }
     const index = dropIndexOf(next);

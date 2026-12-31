@@ -425,6 +425,34 @@ test("with several tabs, clicking the active tab edits its address and clicking 
   }
 });
 
+test("pressing the active tab and releasing below it does not edit its address", async ({ launch }) => {
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [SECOND], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle(/^second$/, { timeout: 60000 });
+    await term.press("ctrl+t");
+    await term.type(FIRST);
+    await term.press("Enter");
+    await expect(term).toHaveTitle(/^first$/);
+    const tab = await screen.settledNode("first");
+    const start = { x: padding + tab.x + tab.w / 2, y: padding + tab.y + tab.h / 2 };
+    const below = { x: start.x, y: start.y + tab.h * 8 };
+    await term.down(start);
+    await term.move(below);
+    await term.up(below);
+    await term.type("a");
+    await expect(term).toHaveTitle("typed:a");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("clicking the corner of a tab's close button closes the tab, and clicking the title switches to it", async ({ launch }) => {
   const box = sandbox();
   const screenSocket = screenSocketPath();
