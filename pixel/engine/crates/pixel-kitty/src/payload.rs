@@ -37,15 +37,16 @@ impl Payloads {
     }
 
     fn track(&mut self, payload: Payload) {
-        self.remove_stale();
+        self.remove_stale(Instant::now());
         self.pending.push_back((Instant::now(), payload));
     }
 
-    pub(super) fn remove_stale(&mut self) {
-        while let Some((at, _)) = self.pending.front() {
-            if at.elapsed() < HANDOFF_STALE_AFTER && self.pending.len() <= HANDOFF_MAX_PENDING {
-                break;
-            }
+    pub(super) fn cleanup_at(&self) -> Option<Instant> {
+        self.pending.front().map(|(at, _)| *at + HANDOFF_STALE_AFTER)
+    }
+
+    pub(super) fn remove_stale(&mut self, now: Instant) {
+        while self.cleanup_at().is_some_and(|at| now >= at || self.pending.len() > HANDOFF_MAX_PENDING) {
             self.remove_front();
         }
     }

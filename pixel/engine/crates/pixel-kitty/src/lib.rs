@@ -258,6 +258,14 @@ impl Kitty {
         self.native.wake_due()
     }
 
+    pub fn payload_cleanup_at(&self) -> Option<Instant> {
+        self.payloads.cleanup_at()
+    }
+
+    pub fn remove_stale_payloads(&mut self, now: Instant) {
+        self.payloads.remove_stale(now);
+    }
+
     pub fn terminal(&self) -> &'static str {
         self.identity.name()
     }
@@ -1030,6 +1038,30 @@ mod tests {
 
         drop(file);
         assert!(!path.exists(), "the frame file outlived the terminal");
+    }
+
+    #[test]
+    fn an_unread_payload_expires_without_another_handoff() {
+        let mut kitty = Kitty::blank(Output::new(Box::new(io::sink()), None), Wrapper::None, None);
+        assert_eq!(kitty.payload_cleanup_at(), None);
+
+        let before = Instant::now();
+        let path = kitty.hand_off_payload(crate::kitty::Medium::Temporary, 4, |bytes| bytes.fill(7)).unwrap();
+        let after = Instant::now();
+        let cleanup_at = kitty.payload_cleanup_at().unwrap();
+        let grace = Duration::from_secs(3);
+        assert!((before + grace..=after + grace).contains(&cleanup_at));
+
+        kitty.remove_stale_payloads(cleanup_at - Duration::from_millis(1));
+        assert_eq!(std::fs::read(&path).unwrap(), [7; 4]);
+        assert_eq!(kitty.payload_cleanup_at(), Some(cleanup_at));
+
+        kitty.remove_stale_payloads(cleanup_at);
+        let remaining = std::fs::read(&path);
+        let next_cleanup = kitty.payload_cleanup_at();
+        kitty.close(false);
+        assert_eq!(remaining.unwrap_err().kind(), io::ErrorKind::NotFound);
+        assert_eq!(next_cleanup, None);
     }
 
     #[test]
