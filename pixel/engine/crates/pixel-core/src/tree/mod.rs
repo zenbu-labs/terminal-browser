@@ -2956,11 +2956,7 @@ impl Tree {
     }
 
     pub fn hit_path(&self, x: f32, y: f32) -> Vec<NodeId> {
-        let Some(target) = self
-            .nodes_at(x, y)
-            .into_iter()
-            .find(|&id| self.node(id).resolved.hit_testable)
-        else {
+        let Some(target) = self.hit_node(x, y) else {
             return Vec::new();
         };
         let mut path = self.ancestry(target);
@@ -3041,12 +3037,18 @@ impl Tree {
         y
     }
 
+    fn hit_node(&self, x: f32, y: f32) -> Option<NodeId> {
+        self.nodes_at(x, y)
+            .into_iter()
+            .find(|&id| self.node(id).resolved.hit_testable)
+    }
+
     pub fn hit_any(&self, x: f32, y: f32) -> Option<NodeId> {
         self.nodes_at(x, y).into_iter().next()
     }
 
     pub fn over_link(&self, x: f32, y: f32, fonts: &[crate::fonts::Font]) -> bool {
-        let Some(id) = self.hit_any(x, y).filter(|&id| !self.inert(id)) else {
+        let Some(id) = self.hit_node(x, y).filter(|&id| !self.inert(id)) else {
             return false;
         };
         let Some(node) = self.get(id) else {
@@ -3059,7 +3061,7 @@ impl Tree {
     }
 
     pub fn pointer_shape_at(&self, x: f32, y: f32) -> &str {
-        let mut current = self.hit_any(x, y).filter(|&id| !self.inert(id));
+        let mut current = self.hit_node(x, y).filter(|&id| !self.inert(id));
         let mut over_text = false;
         while let Some(id) = current {
             let Some(node) = self.get(id) else {
