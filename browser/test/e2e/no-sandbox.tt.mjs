@@ -60,7 +60,7 @@ rootTest("content scripts run for root without the sandbox", async ({ launch }) 
   }
 });
 
-(process.getuid() === 0 ? test.skip : test)("the sandbox is back on the next time the browser starts without --no-sandbox", async ({ launch }) => {
+(process.getuid() === 0 ? test.skip : test)("a browser only opens without the sandbox when --no-sandbox is passed", async ({ launch }) => {
   const box = sandbox();
   const daemon = async () => {
     const { key } = await only(box);
@@ -69,6 +69,9 @@ rootTest("content scripts run for root without the sandbox", async ({ launch }) 
   try {
     await openHeadless(launch, box, ["--no-sandbox", page("first.html")]);
     expect(await daemon()).toContain("--no-sandbox");
+    const refused = await box.cli(["--headless", page("second.html")]).then(() => null, (error) => error.message);
+    expect(refused).toContain("another browser is open without the sandbox");
+    expect((await box.browsers()).length).toBe(1);
     await box.cli(["close", (await only(box)).key]);
     await openHeadless(launch, box, [page("first.html")]);
     expect((await daemon()).includes("--no-sandbox")).toBe(false);
