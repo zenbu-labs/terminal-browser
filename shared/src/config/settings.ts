@@ -69,14 +69,6 @@ export const SETTINGS = {
     default: "on",
     choices: onOff,
   }),
-  "mouse.focusClick": setting({
-    group: "general",
-    label: "Click on focus",
-    hint: "Simulate a click when the browser gains focus after recent mouse movement, for terminals that don't forward the click used to focus the pane.",
-    schema: z.enum(["on", "off"]),
-    default: "on",
-    choices: onOff,
-  }),
   "telemetry.usage": setting({
     group: "general",
     label: "Disable anonymous telemetry",
@@ -110,6 +102,14 @@ export const SETTINGS = {
     hint: "The terminal background will show through pages without a background color",
     schema: z.enum(["on", "off"]),
     default: "off",
+    choices: onOff,
+  }),
+  "mouse.focusClick": setting({
+    group: "general",
+    label: "Click on focus",
+    hint: "Simulate a click at the location of mouse position when clicking terminal-browser when it's unfocused",
+    schema: z.enum(["on", "off"]),
+    default: "on",
     choices: onOff,
   }),
   "tabs.scroll": setting({
