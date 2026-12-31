@@ -25,6 +25,10 @@ Options:
                         it closes. Can be repeated
   --allow-clipboard-read
                         Lets websites read from clipboard.
+  --no-sandbox          Turn off Chromium's sandbox, which cannot run as root. A website
+                        that exploits a bug in Chromium can then read and change
+                        everything your user can. Applies to every browser that opens
+                        while this one is running
   --transparent         Draw websites with no background colors as transparent pixels
   --headless            Run the browser without displaying its content to the terminal.
                         Automatically closes after 30 minutes of inactivity

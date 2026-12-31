@@ -839,6 +839,7 @@ class Session {
       (arg) =>
         arg === "--transparent" ||
         arg === "--allow-clipboard-read" ||
+        arg === "--no-sandbox" ||
         arg.startsWith("--ssh=") ||
         arg.startsWith("--load-extension="),
     );

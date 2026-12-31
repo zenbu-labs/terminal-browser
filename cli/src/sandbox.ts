@@ -50,7 +50,8 @@ function apparmorProfile(electronBinary: string): boolean {
 
 export function linuxSandboxError(electronBinary: string): string | null {
   if (process.getuid?.() === 0) {
-    return "Linux sandbox cannot run as root. Run terminal-browser as a non-root user.";
+    // fixme: placeholder copy
+    return "Chromium's sandbox cannot run as root. Run terminal-browser as another user.";
   }
 
   if (setuidSandbox(electronBinary)) return null;
@@ -66,6 +67,20 @@ export function linuxSandboxError(electronBinary: string): string | null {
   }
 
   return null;
+}
+
+export function withoutSandboxHint(): string {
+  // fixme: placeholder copy
+  const reach = process.getuid?.() === 0 ? "everything on this system" : "all of your files";
+  // fixme: placeholder copy
+  return `To turn the sandbox off instead, run:
+
+  terminal-browser --no-sandbox
+
+Warning: the sandbox keeps websites away from the rest of your system.
+Without it, a website that exploits a bug in Chromium can read and change
+${reach}. Only turn it off in a container you can throw away,
+or for websites you trust.`;
 }
 
 export function apparmorSetup(electronBinary: string): number {
