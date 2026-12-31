@@ -12,6 +12,7 @@ import { z } from "zod";
 
 import { callerTty } from "@zenbu-labs/pixel/terminal";
 
+import { selfCommand } from "./self-command";
 import { installedVersion } from "./upgrade";
 
 const execFile = promisify(execFileCb);
@@ -30,10 +31,6 @@ function log(event: string, detail?: unknown): void {
 function flag(argv: string[], name: string): string | undefined {
   const at = argv.indexOf(name);
   return at >= 0 ? argv[at + 1] : undefined;
-}
-
-function selfCommand(): string[] {
-  return [process.execPath, process.argv[1]];
 }
 
 

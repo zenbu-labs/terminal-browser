@@ -47,18 +47,29 @@ jobs:
           path: ${{ matrix.native }}
           key: pixel-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pixel/engine/**', 'pixel/packages/pixel/scripts/build-native.mjs') }}
 
+      - id: tb-native
+        uses: actions/cache@v4
+        with:
+          path: native/dist/terminal-browser.node
+          key: tb-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/src/**', 'native/Cargo.*', 'native/build.*') }}
+
       - uses: dtolnay/rust-toolchain@stable
-        if: steps.addon.outputs.cache-hit != 'true'
+        if: steps.addon.outputs.cache-hit != 'true' || steps.tb-native.outputs.cache-hit != 'true'
 
       - uses: Swatinem/rust-cache@v2
-        if: steps.addon.outputs.cache-hit != 'true'
+        if: steps.addon.outputs.cache-hit != 'true' || steps.tb-native.outputs.cache-hit != 'true'
         with:
-          workspaces: pixel/engine
+          workspaces: |
+            pixel/engine
+            native
 
       - run: pnpm install --frozen-lockfile --filter terminal-browser-cli... --filter terminal-browser...
 
       - run: pnpm --filter @zenbu-labs/pixel build:native -- --release
         if: steps.addon.outputs.cache-hit != 'true'
+
+      - run: pnpm --filter terminal-browser-native build -- --release
+        if: steps.tb-native.outputs.cache-hit != 'true'
 
       - run: pnpm --filter terminal-browser-cli... --filter terminal-browser... build
 
@@ -179,6 +190,12 @@ jobs:
       - run: scripts/release.sh "ci-${GITHUB_SHA::7}" dev
         env:
           TB_NATIVE_PREBUILT: "1"
+
+      - run: |
+          for image in debian:12 debian:13 ubuntu:22.04 rockylinux:8; do
+            docker run --rm -v "$PWD/dist-release:/dist:ro" "$image" sh -ec 'tar -xzf /dist/terminal-browser-linux-*.tar.gz -C /tmp; /tmp/terminal-browser/bin/terminal-browser --version'
+          done
+        if: runner.os == 'Linux'
 
       - run: curl -fsSL https://testingterm.com/install | sh
 

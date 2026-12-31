@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { checkMachineWebViewSupport, installSystemLibraries } from "@zenbu-labs/pixel/browser";
+import { checkMachineWebViewSupport, installSystemLibraries, runsAsRoot } from "@zenbu-labs/pixel/browser";
 import { enableTerminalImages } from "./editors";
 import { apparmorSetup } from "./sandbox";
 import { installedVersion } from "./upgrade";
@@ -247,7 +247,7 @@ function setupLibraries(executable: string): boolean {
   // fixme: placeholder copy
   console.error(`terminal-browser requires the following system libraries to be installed:\n  ${packages.join(", ")}\n`);
   // fixme: placeholder copy
-  const answer = askOnTerminal("Install them using sudo? [Y/n] ");
+  const answer = askOnTerminal(runsAsRoot() ? "Install them? [Y/n] " : "Install them using sudo? [Y/n] ");
   if (answer === null || !/^(y|yes|)$/i.test(answer.trim())) {
     // fixme: placeholder copy
     console.error("To install later, run terminal-browser setup");

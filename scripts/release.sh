@@ -111,15 +111,19 @@ grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
 grep -q "GrantFileProtocolExtraPrivileges is Disabled" "$OUT/fuses.txt"
 
 CLI_RUNTIME="export ELECTRON_RUN_AS_NODE=1"
+RUNTIME_FLAGS=""
 STAY_UNDER_ROOT_PARENT="if [ \"\$(ps -o uid= -p \"\$PPID\" | tr -d ' ')\" = 0 ]; then
   \"\$ROOT/$ELECTRON_EXE\" \"\$ROOT/cli/dist/main.js\" \"\$@\"
   exit \$?
 fi"
 if [[ "$TARGET" == linux-* ]]; then
-  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "node-$TARGET@26.12.0")
-  cp "$TOOLS/node_modules/node-$TARGET/bin/node" "$STAGE/bin/node"
-  cp "$TOOLS/node_modules/node-$TARGET/LICENSE" "$STAGE/bin/node.LICENSE"
-  ELECTRON_EXE="bin/node"
+  BUN_VERSION=1.5.0
+  BUN_PACKAGE="@oven/bun-${TARGET/arm64/aarch64}"
+  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "$BUN_PACKAGE@$BUN_VERSION")
+  cp "$TOOLS/node_modules/$BUN_PACKAGE/bin/bun" "$STAGE/bin/bun"
+  curl -fsSL --retry 3 "https://raw.githubusercontent.com/oven-sh/bun/bun-v$BUN_VERSION/LICENSE.md" -o "$STAGE/bin/bun.LICENSE.md"
+  ELECTRON_EXE="bin/bun"
+  RUNTIME_FLAGS="--no-env-file --no-install --config=/dev/null "
   CLI_RUNTIME=""
   STAY_UNDER_ROOT_PARENT=""
 fi
@@ -143,7 +147,7 @@ export TERMINAL_BROWSER_DIST_ROOT="\$ROOT"
 $CLI_RUNTIME
 $NATIVE_SCROLL
 $STAY_UNDER_ROOT_PARENT
-exec "\$ROOT/$ELECTRON_EXE" "\$ROOT/cli/dist/main.js" "\$@"
+exec "\$ROOT/$ELECTRON_EXE" $RUNTIME_FLAGS"\$ROOT/cli/dist/main.js" "\$@"
 EOF
 chmod +x "$STAGE/bin/terminal-browser"
 echo "$VERSION" > "$STAGE/VERSION"

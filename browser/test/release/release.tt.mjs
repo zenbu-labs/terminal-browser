@@ -62,6 +62,19 @@ for (const bin of [BIN, TB]) {
   });
 }
 
+test("the installed command ignores bunfig.toml and .env in the current folder", () => {
+  const cwd = path.join(home, "untrusted");
+  const marker = path.join(cwd, "ran");
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, "bunfig.toml"), 'preload = ["./preload.js"]\n');
+  fs.writeFileSync(path.join(cwd, "preload.js"), `require("fs").writeFileSync(${JSON.stringify(marker)}, "")\n`);
+  fs.writeFileSync(path.join(cwd, ".env"), "PIXEL_ELECTRON_APP=/missing\n");
+  const options = { cwd, env: { ...process.env, ...env, PIXEL_ELECTRON_APP: undefined }, encoding: "utf8" };
+  expect(execFileSync(BIN, ["--version"], options)).toContain(releaseVersion());
+  execFileSync(BIN, ["setup"], options);
+  expect(fs.existsSync(marker)).toBe(false);
+});
+
 test("the installer keeps a tb command from another program", async ({ launch }) => {
   const binHome = path.join(home, "other-bin");
   const other = path.join(binHome, "tb");
