@@ -73,6 +73,10 @@ pub trait Player {
     fn status(&mut self) -> Status;
     fn set_playing(&mut self, playing: bool);
     fn seek(&mut self, ms: f64, tolerance: Tolerance);
+    fn set_scrubbable(&mut self, _on: bool) {}
+    fn scrub(&mut self, _ms: f64) -> bool {
+        false
+    }
     fn step(&mut self, frames: i64, within: (f64, f64));
     fn set_rate(&mut self, rate: f64);
     fn set_volume(&mut self, volume: f64);
@@ -107,6 +111,14 @@ pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool)
         return gif::still(path, ms, max_width, max_height);
     }
     platform::still(path, ms, max_width, max_height, exact)
+}
+
+pub fn stills(path: &Path, times: &[f64], max_width: u32, max_height: u32) -> Result<Vec<Still>, String> {
+    #[cfg(target_os = "macos")]
+    if path.exists() && !gif::is_gif(path) {
+        return platform::stills(path, times, max_width.max(1), max_height.max(1));
+    }
+    times.iter().map(|&ms| still(path, ms, max_width, max_height, true)).collect()
 }
 
 enum Source {

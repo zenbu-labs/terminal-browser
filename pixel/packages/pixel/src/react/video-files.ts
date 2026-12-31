@@ -45,3 +45,11 @@ export function videoStill(path: string, ms: number, options: StillOptions): Pro
     (json) => JSON.parse(json) as VideoStill,
   );
 }
+
+export function videoStills(path: string, times: number[], size: Pick<StillOptions, "width" | "height">): Promise<VideoStill[]> {
+  const stills = requireBinding().videoStills;
+  if (!stills) return Promise.reject(new Error("this engine can't decode video stills"));
+  const width = Math.max(1, Math.round(size.width));
+  const height = Math.max(1, Math.round(size.height));
+  return stills(path, times.map((ms) => Math.max(ms, 0)), width, height).then((json) => JSON.parse(json) as VideoStill[]);
+}

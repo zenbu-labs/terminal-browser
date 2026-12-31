@@ -37,10 +37,10 @@ pub(super) fn video_track(asset: &AVURLAsset, path: &Path) -> Result<Retained<AV
 }
 
 fn start(path: &Path, decode: bool, from_ms: f64) -> Result<Reading, String> {
-    start_as(path, decode.then_some(kCVPixelFormatType_32BGRA), from_ms)
+    start_as(path, decode.then_some(kCVPixelFormatType_32BGRA), from_ms, false)
 }
 
-pub(super) fn start_as(path: &Path, pixel_format: Option<u32>, from_ms: f64) -> Result<Reading, String> {
+pub(super) fn start_as(path: &Path, pixel_format: Option<u32>, from_ms: f64, writable: bool) -> Result<Reading, String> {
     let asset = open_asset(path);
     let track = video_track(&asset, path)?;
     let reader = unsafe { AVAssetReader::assetReaderWithAsset_error(&asset) }
@@ -55,7 +55,7 @@ pub(super) fn start_as(path: &Path, pixel_format: Option<u32>, from_ms: f64) -> 
         AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(&track, settings.as_deref())
     };
     unsafe {
-        output.setAlwaysCopiesSampleData(pixel_format.is_some_and(|format| format != kCVPixelFormatType_32BGRA));
+        output.setAlwaysCopiesSampleData(writable);
         if from_ms > 0.0 {
             reader.setTimeRange(CMTimeRange { start: cm_time(from_ms), duration: kCMTimePositiveInfinity });
         }
@@ -95,16 +95,20 @@ pub(super) fn shown_at(sample: &CMSampleBuffer) -> f64 {
     ms_of(unsafe { sample.presentation_time_stamp() })
 }
 
-fn indexed_times(track: &AVAssetTrack) -> Option<Vec<f64>> {
+fn indexed_times(track: &AVAssetTrack, keyframes: bool) -> Option<Vec<f64>> {
     if !unsafe { track.canProvideSampleCursors() } {
         return None;
     }
     let cursor = unsafe { track.makeSampleCursorAtFirstSampleInDecodeOrder() }?;
-    let mut times = vec![ms_of(unsafe { cursor.presentationTimeStamp() })];
-    while unsafe { cursor.stepInDecodeOrderByCount(1) } == 1 {
-        times.push(ms_of(unsafe { cursor.presentationTimeStamp() }));
+    let mut times = Vec::new();
+    loop {
+        if !keyframes || unsafe { cursor.currentSampleSyncInfo() }.sampleIsFullSync.as_bool() {
+            times.push(ms_of(unsafe { cursor.presentationTimeStamp() }));
+        }
+        if unsafe { cursor.stepInDecodeOrderByCount(1) } != 1 {
+            return Some(times);
+        }
     }
-    Some(times)
 }
 
 fn read_times(path: &Path) -> Result<Vec<f64>, String> {
@@ -119,10 +123,19 @@ fn read_times(path: &Path) -> Result<Vec<f64>, String> {
 pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
     let asset = open_asset(path);
     let track = video_track(&asset, path)?;
-    let mut media_times = match indexed_times(&track) {
+    let media_times = match indexed_times(&track, false) {
         Some(times) => times,
         None => read_times(path)?,
     };
+    Ok(as_edited(&track, media_times))
+}
+
+pub(super) fn keyframe_times(path: &Path) -> Vec<f64> {
+    let asset = open_asset(path);
+    video_track(&asset, path).ok().and_then(|track| Some(as_edited(&track, indexed_times(&track, true)?))).unwrap_or_default()
+}
+
+fn as_edited(track: &AVAssetTrack, mut media_times: Vec<f64>) -> Vec<f64> {
     media_times.sort_by(f64::total_cmp);
     media_times.dedup();
     let edits: Vec<Edit> = unsafe { track.segments() }
@@ -137,9 +150,9 @@ pub fn frame_times(path: &Path) -> Result<Vec<f64>, String> {
         })
         .collect();
     if edits.is_empty() {
-        return Ok(media_times);
+        return media_times;
     }
-    Ok(on_the_timeline(&media_times, &edits))
+    on_the_timeline(&media_times, &edits)
 }
 
 struct Edit {

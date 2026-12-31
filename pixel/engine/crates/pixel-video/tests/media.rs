@@ -314,6 +314,72 @@ fn a_seek_during_a_decode_shows_the_frame_it_asked_for() {
     }
 }
 
+fn letting_go_of_a_scrub_shows_no_older_frame() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut hub = Hub::open(clip);
+    hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
+    for (rest, last) in [(5, 80), (70, 20), (2, 60), (85, 40)] {
+        hub.command(pixel_video::Command::Scrub { id: 1, ms: frame_ms(rest) });
+        assert_eq!(hub.settle(), rest, "the resting frame");
+        let until = Instant::now() + Duration::from_millis(60);
+        while Instant::now() < until {
+            hub.command(pixel_video::Command::Scrub { id: 1, ms: frame_ms(last) });
+            hub.tick();
+        }
+        assert_eq!(hub.number(), last, "the scrubbed frame");
+        hub.command(pixel_video::Command::Seek { id: 1, ms: frame_ms(last), exact: true });
+        let mut shown = Vec::new();
+        let until = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < until {
+            hub.tick();
+            shown.push(hub.number());
+        }
+        assert!(shown.iter().all(|&frame| frame == last), "after letting go at {last}: {shown:?}");
+    }
+}
+
+fn stills_read_together_show_the_requested_frames() {
+    let Some(clip) = barcode_clip() else { return };
+    let wanted = [0, 7, 45, 46, 89, 12];
+    let times: Vec<f64> = wanted.iter().map(|&frame| frame_ms(frame)).collect();
+    let stills = pixel_video::stills(clip, &times, 320, 240).unwrap();
+    assert_eq!(stills.iter().map(still_number).collect::<Vec<_>>(), wanted);
+    let rotated = rotated_clip().unwrap();
+    let still = &pixel_video::stills(rotated, &[frame_ms(37)], 400, 400).unwrap()[0];
+    assert_eq!(rotated_frame_number(&still.bgra, still.width, still.height, still.width as usize * 4), 37);
+    assert!(pixel_video::stills(Path::new("/nonexistent/clip.mp4"), &[0.0], 10, 10).is_err());
+}
+
+fn a_scrub_shows_each_frame_and_lands_on_the_newest_one() {
+    let Some(clip) = barcode_clip() else { return };
+    let mut hub = Hub::open(clip);
+    for frame in [70, 10, 45] {
+        hub.command(pixel_video::Command::Scrub { id: 1, ms: frame_ms(frame) });
+    }
+    assert_eq!(hub.settle(), 45, "without cached pictures");
+    hub.command(pixel_video::Command::Scrubbable { id: 1, on: true });
+    let filled = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < filled {
+        hub.tick();
+    }
+    let mut shown = Vec::new();
+    let wanted: Vec<u32> = (0..FRAMES).rev().chain([3, 88, 31, 29, 60]).collect();
+    for &frame in &wanted {
+        let before = hub.screen.writes;
+        hub.command(pixel_video::Command::Scrub { id: 1, ms: frame_ms(frame) });
+        hub.videos.tick(&mut hub.screen, &mut Vec::new());
+        shown.push((hub.screen.writes - before, hub.number()));
+    }
+    if cfg!(target_os = "macos") {
+        assert_eq!(shown, wanted.iter().map(|&frame| (1, frame)).collect::<Vec<_>>());
+    }
+    assert_eq!(hub.settle(), 60, "the resting frame");
+    hub.command(pixel_video::Command::Seek { id: 1, ms: frame_ms(12), exact: true });
+    assert_eq!(hub.settle(), 12, "the frame after release");
+    hub.command(pixel_video::Command::Step { id: 1, frames: 1 });
+    assert_eq!(hub.settle(), 13, "the frame after a step");
+}
+
 fn a_fast_seek_lands_inside_the_trim() {
     let Some(clip) = barcode_clip() else { return };
     let mut hub = Hub::open(clip);
@@ -662,6 +728,9 @@ fn run_main_loop_until(done: &std::sync::atomic::AtomicBool) {
 fn main() {
     let tests: Vec<(&str, fn())> = vec![
         ("an_exact_still_shows_the_requested_frame", an_exact_still_shows_the_requested_frame),
+        ("letting_go_of_a_scrub_shows_no_older_frame", letting_go_of_a_scrub_shows_no_older_frame),
+        ("stills_read_together_show_the_requested_frames", stills_read_together_show_the_requested_frames),
+        ("a_scrub_shows_each_frame_and_lands_on_the_newest_one", a_scrub_shows_each_frame_and_lands_on_the_newest_one),
         ("a_still_is_decoded_at_the_size_asked_for", a_still_is_decoded_at_the_size_asked_for),
         ("a_still_of_a_missing_file_is_an_error", a_still_of_a_missing_file_is_an_error),
         ("reading_frames_in_order_matches_the_frame_times", reading_frames_in_order_matches_the_frame_times),

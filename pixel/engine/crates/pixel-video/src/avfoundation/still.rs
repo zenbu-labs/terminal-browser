@@ -9,8 +9,10 @@ use objc2_core_graphics::{
 };
 use objc2_core_media::{kCMTimePositiveInfinity, kCMTimeZero};
 
-use super::{cm_time, file_url, ms_of};
-use crate::Still;
+use super::scale::Scaler;
+use super::scrub::ScrubCache;
+use super::{cm_time, file_url, info, ms_of, read_picture};
+use crate::{Still, fit_inside};
 
 pub fn still(path: &Path, ms: f64, max_width: u32, max_height: u32, exact: bool) -> Result<Still, String> {
     let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) };
@@ -54,4 +56,18 @@ fn first_shown_ms(asset: &AVURLAsset) -> f64 {
         .iter()
         .find(|segment| !unsafe { segment.isEmpty() })
         .map_or(0.0, |segment| ms_of(unsafe { segment.timeMapping() }.target.start))
+}
+
+pub fn stills(path: &Path, times: &[f64], max_width: u32, max_height: u32) -> Result<Vec<Still>, String> {
+    let info = info(path)?;
+    let mut cache = if ScrubCache::covers_all(info) { ScrubCache::open(path, info) } else { None };
+    let scaler = Scaler::new(fit_inside(info.width, info.height, max_width, max_height));
+    let mut kept = |ms: f64| {
+        let picture = cache.as_mut()?.wait_for_frame(ms)?;
+        let scaled = scaler.as_ref()?.scale(&picture)?;
+        let mut out = None;
+        read_picture(&scaled, &mut |frame| out = Some(Still::from_rows(frame.width, frame.height, frame.bgra, frame.stride)));
+        out
+    };
+    times.iter().map(|&ms| kept(ms).map_or_else(|| still(path, ms, max_width, max_height, true), Ok)).collect()
 }
