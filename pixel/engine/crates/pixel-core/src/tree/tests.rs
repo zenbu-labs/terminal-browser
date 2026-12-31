@@ -348,7 +348,12 @@ fn z_index_only_orders_nodes_inside_the_same_stacking_ancestor() {
 fn nodes_that_ignore_the_pointer_let_it_through_to_what_is_under_them() {
     let mut tree = Tree::new((200.0, 100.0));
     let page = tree.create(Props {
-        style: Style { width: Dimension::Px(200.0), height: Dimension::Px(100.0), ..Style::default() },
+        style: Style {
+            width: Dimension::Px(200.0),
+            height: Dimension::Px(100.0),
+            pointer_shape: Some("pointer".into()),
+            ..Style::default()
+        },
         clickable: true,
         ..Props::default()
     });
@@ -367,6 +372,7 @@ fn nodes_that_ignore_the_pointer_let_it_through_to_what_is_under_them() {
     tree.flush_layout(&mut crate::fonts::FontRegistry::bundled(), 16.0);
     assert_eq!(tree.hit_path(10.0, 10.0), vec![page, tree.root()]);
     assert_eq!(tree.hit_click(10.0, 10.0), Some(page));
+    assert_eq!(tree.pointer_shape_at(10.0, 10.0), "pointer");
 }
 
 #[test]
