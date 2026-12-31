@@ -14,6 +14,8 @@ export {
   SETTINGS_FILE,
   SHORTCUTS_FILE,
   ensureSocketsDir,
+  outputDir,
+  CDP_FD_ENV,
   ensureDataDir,
 } from "./paths";
 export { openStore, store } from "./client";

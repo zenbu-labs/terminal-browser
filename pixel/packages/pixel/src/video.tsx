@@ -5,15 +5,14 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import type { ForwardedRef, RefObject } from "react";
 
-import { useRect } from "./layout";
-import { Box, type NodeHandle } from "./react/components";
+import { Box } from "./react/components";
 import type { BoxProps } from "./react/reconciler-config";
+import type { Style } from "./react/styles";
 import type { VideoInfo, VideoState } from "./react/video-files";
 import { videoHostOf } from "./react/video-host";
 import type { Playback, VideoEventJson, VideoStats } from "./react/video-host";
@@ -187,8 +186,6 @@ export const Video = forwardRef<VideoHandle, VideoProps>(function Video(
   const [controller] = useState(() => new Controller());
   controller.callbacks = { onReady, onTime, onState, rate, range };
   const [playback, setPlayback] = useState<Playback | null>(null);
-  const outer = useRef<NodeHandle>(null);
-  const rect = useRect(outer, { beforePaint: true });
   const info = useSyncExternalStore(
     (changed) => controller.subscribe(changed),
     () => controller.info,
@@ -220,26 +217,17 @@ export const Video = forwardRef<VideoHandle, VideoProps>(function Video(
     [playback, range?.startMs, range?.endMs],
   );
 
-  const size = rect && info ? fitted(info, rect.width, rect.height, fit) : null;
   return (
-    <Box ref={outer} {...props} style={{ overflow: "hidden", alignItems: "center", justifyContent: "center", ...style }}>
-      {playback && size ? (
-        <Box surface={playback.surface} style={{ width: size.width, height: size.height, flexShrink: 0 }} />
-      ) : null}
+    <Box {...props} style={{ overflow: "hidden", alignItems: "center", justifyContent: "center", ...style }}>
+      {playback && info ? <Box surface={playback.surface} style={{ ...fitted(info, fit), flexShrink: 0 }} /> : null}
     </Box>
   );
 });
 
-function fitted(info: VideoInfo, width: number, height: number, fit: VideoFit) {
-  if (fit === "fill" || info.width === 0 || info.height === 0) {
-    return { width: Math.round(width), height: Math.round(height) };
-  }
-  const scales = [width / info.width, height / info.height];
-  const scale = fit === "cover" ? Math.max(...scales) : Math.min(...scales);
-  return {
-    width: Math.max(1, Math.round(info.width * scale)),
-    height: Math.max(1, Math.round(info.height * scale)),
-  };
+function fitted(info: VideoInfo, fit: VideoFit): Style {
+  if (fit === "fill" || info.width === 0 || info.height === 0) return { width: "100%", height: "100%" };
+  const aspectRatio = info.width / info.height;
+  return fit === "cover" ? { height: "100%", minWidth: "100%", aspectRatio } : { height: "100%", maxWidth: "100%", aspectRatio };
 }
 
 function useFromRef<T>(ref: RefObject<VideoHandle | null>, read: (handle: Controller | null) => T): T {

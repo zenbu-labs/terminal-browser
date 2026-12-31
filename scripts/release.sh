@@ -104,10 +104,11 @@ mkdir -p "$TOOLS"
 (cd "$TOOLS" && npm install --no-audit --no-fund --silent @electron/fuses@2.1.3)
 FUSES="$TOOLS/node_modules/.bin/electron-fuses"
 [ -x "$FUSES" ] || { echo "release.sh: @electron/fuses did not install" >&2; exit 1; }
-NO_COLOR=1 "$FUSES" write --app "$FUSE_TARGET" EnableCookieEncryption=on
+NO_COLOR=1 "$FUSES" write --app "$FUSE_TARGET" EnableCookieEncryption=on GrantFileProtocolExtraPrivileges=off
 NO_COLOR=1 "$FUSES" read --app "$FUSE_TARGET" | sed $'s/\x1b\[[0-9;]*m//g' | tee "$OUT/fuses.txt"
 grep -q "EnableCookieEncryption is Enabled" "$OUT/fuses.txt"
 grep -q "RunAsNode is Enabled" "$OUT/fuses.txt"
+grep -q "GrantFileProtocolExtraPrivileges is Disabled" "$OUT/fuses.txt"
 
 CLI_RUNTIME="export ELECTRON_RUN_AS_NODE=1"
 STAY_UNDER_ROOT_PARENT="if [ \"\$(ps -o uid= -p \"\$PPID\" | tr -d ' ')\" = 0 ]; then

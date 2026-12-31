@@ -7,7 +7,6 @@ import type { Browser, TabTarget } from "./instances";
 interface Listed {
   key: string;
   pid: number;
-  cdpPort: number | null;
   socket: string;
   tty: string | null;
   pane: { tab: string | null; pane: string | null };
@@ -26,7 +25,6 @@ async function collect(list: Browser[]): Promise<(Listed & { where: string })[]>
       key: recordKey(browser),
       where: whereIs(browser),
       pid: browser.pid,
-      cdpPort: browser.cdpPort,
       socket: browser.socket,
       tty: browser.tty,
       pane: { tab: browser.paneTab, pane: browser.pane },

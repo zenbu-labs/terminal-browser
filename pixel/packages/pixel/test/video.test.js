@@ -10,6 +10,7 @@ const INFO = { durationMs: 10000, width: 1920, height: 1080, frameRate: 30, hasA
 function fakeEngine() {
   const engine = {
     commands: [],
+    ops: [],
     send: null,
     info: () =>
       JSON.stringify({
@@ -23,7 +24,9 @@ function fakeEngine() {
         hosted: false,
         colors: { foreground: null, background: null, palette: [] },
       }),
-    applyOps() {},
+    applyOps(json) {
+      engine.ops.push(...[JSON.parse(json)].flat());
+    },
     updateSurface() {},
     removeSurface() {},
     surfaceStats: () => "{}",
@@ -124,6 +127,25 @@ test("hooks follow a ref attached after their first render, and a new playback w
   await settle();
   assert.deepEqual(seen.at(-1), { time: 0, state: "loading", width: null });
   root.stop();
+});
+
+test("the frames follow the size of the box without being measured", async () => {
+  const sizes = {
+    fill: { width: "100%", height: "100%" },
+    contain: { height: "100%", maxWidth: "100%", aspectRatio: 16 / 9 },
+    cover: { height: "100%", minWidth: "100%", aspectRatio: 16 / 9 },
+  };
+  for (const [fit, size] of Object.entries(sizes)) {
+    const { engine, root } = mount(h(Video, { src: "/clips/a.mp4", fit, style: { width: 320, height: 200 } }));
+    await until(() => engine.commands.some((c) => c.op === "open"));
+    const { id, surface } = engine.commands.find((c) => c.op === "open");
+    videoEvent(engine, id, { kind: "ready", info: INFO });
+    const frames = () => engine.ops.find((op) => JSON.stringify(op).includes(`"surface":${surface}`));
+    await until(frames);
+    const text = JSON.stringify(frames());
+    for (const [key, value] of Object.entries(size)) assert.ok(text.includes(`"${key}":${JSON.stringify(value)}`), `${fit}: ${key} in ${text}`);
+    root.stop();
+  }
 });
 
 test("the ref's actions reach the engine, and seeks outside the range clamp to it", async () => {

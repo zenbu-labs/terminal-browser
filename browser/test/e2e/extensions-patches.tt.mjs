@@ -22,14 +22,14 @@ const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function withTarget(port, urlPrefix, use) {
+async function withTarget(cdpUrl, urlPrefix, use) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -44,8 +44,8 @@ async function withTarget(port, urlPrefix, use) {
   }
 }
 
-function evaluate(port, urlPrefix, expression) {
-  return withTarget(port, urlPrefix, async (socket) => {
+function evaluate(cdpUrl, urlPrefix, expression) {
+  return withTarget(cdpUrl, urlPrefix, async (socket) => {
     const reply = await new Promise((resolve) => {
       socket.onmessage = (event) => resolve(JSON.parse(event.data));
       socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression, returnByValue: true, awaitPromise: true } }));
@@ -54,8 +54,8 @@ function evaluate(port, urlPrefix, expression) {
   });
 }
 
-function requestOutcome(port, urlPrefix, url) {
-  return withTarget(port, urlPrefix, (socket) => {
+function requestOutcome(cdpUrl, urlPrefix, url) {
+  return withTarget(cdpUrl, urlPrefix, (socket) => {
     const ids = new Set();
     return new Promise((resolve) => {
       socket.onmessage = (event) => {
@@ -119,9 +119,9 @@ function acceptSockets(server) {
   });
 }
 
-function socketOutcome(port, url, name) {
+function socketOutcome(cdpUrl, url, name) {
   return evaluate(
-    port,
+    cdpUrl,
     url,
     `new Promise((resolve) => {
       const socket = new WebSocket(location.origin.replace("http", "ws") + ${JSON.stringify(name)});
@@ -159,9 +159,9 @@ class Browser {
     await waitForColor(this.term, { x: 0.5, y: 0.25 }, MAGENTA);
     this.page = await until(() => colorBox(this.term, MAGENTA), "the first page");
     const [browser] = await this.box.browsers();
-    this.cdpPort = browser.cdpPort;
+    this.cdpUrl = await this.box.cdpUrl();
     this.pid = browser.pid;
-    this.page.bottom = this.page.y0 + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
+    this.page.bottom = this.page.y0 + (await evaluate(this.cdpUrl, "file://", "innerHeight * devicePixelRatio"));
   }
 
   async restart() {
@@ -193,7 +193,7 @@ class Browser {
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 20000) {
@@ -204,15 +204,15 @@ class Browser {
   }
 
   async clickText(urlPrefix, text) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} on ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} on ${urlPrefix}`);
     await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
   }
 
   async clickSwitch(urlPrefix, label) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByAria(label)), `the ${label} switch`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByAria(label)), `the ${label} switch`);
     await this.term.click({ x: this.page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
     const wanted = rect.checked === "true" ? "false" : "true";
-    await until(async () => (await evaluate(this.cdpPort, urlPrefix, rectByAria(label)))?.checked === wanted, `${label} to turn ${wanted === "true" ? "on" : "off"}`);
+    await until(async () => (await evaluate(this.cdpUrl, urlPrefix, rectByAria(label)))?.checked === wanted, `${label} to turn ${wanted === "true" ? "on" : "off"}`);
   }
 
   async close() {
@@ -226,7 +226,7 @@ async function setUserScripts(browser, id, on) {
   await browser.typeUrl(details);
   await browser.waitForPageText(details, "Allow User Scripts");
   await pause();
-  const current = (await evaluate(browser.cdpPort, details, rectByAria("Allow User Scripts"))).checked === "true";
+  const current = (await evaluate(browser.cdpUrl, details, rectByAria("Allow User Scripts"))).checked === "true";
   if (current !== on) await browser.clickSwitch(details, "Allow User Scripts");
   await pause(PAUSE_MS * 2);
 }
@@ -243,7 +243,7 @@ async function expectTarget(browser, url, painted) {
   await browser.typeUrl(url);
   await waitForColor(browser.term, { x: 0.5, y: 0.5 }, painted ? PAINTED : NAVY);
   await browser.waitForPageText(url, painted ? "user script ran" : "no user script");
-  expect(await evaluate(browser.cdpPort, url, "document.documentElement.dataset.userScript ?? null")).toBe(painted ? "ran" : null);
+  expect(await evaluate(browser.cdpUrl, url, "document.documentElement.dataset.userScript ?? null")).toBe(painted ? "ran" : null);
   await pause(PAUSE_MS * 2);
 }
 
@@ -284,12 +284,12 @@ test("an extension's rules block web sockets as well as requests", async ({ laun
     await browser.ready();
     await browser.typeUrl(url);
     await browser.waitForPageText(url, "no user script");
-    await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "open", "a web socket to open without the extension");
+    await until(async () => (await socketOutcome(browser.cdpUrl, url, "/blocked")) === "open", "a web socket to open without the extension");
     const guard = path.join(browser.home, "socket-guard");
     fs.cpSync(SOCKET_GUARD, guard, { recursive: true });
     await browser.load(guard);
-    await until(async () => (await socketOutcome(browser.cdpPort, url, "/blocked")) === "failed", "the blocked socket to fail");
-    expect(await socketOutcome(browser.cdpPort, url, "/allowed")).toBe("open");
+    await until(async () => (await socketOutcome(browser.cdpUrl, url, "/blocked")) === "failed", "the blocked socket to fail");
+    expect(await socketOutcome(browser.cdpUrl, url, "/allowed")).toBe("open");
   } finally {
     await browser.close();
     server.close();
@@ -312,21 +312,21 @@ test("uBlock Origin Lite's built-in lists block ads, and turning them off from i
     await browser.typeUrl(ads);
     await waitForColor(browser.term, { x: 0.5, y: 0.5 }, BLOCKED_BG);
     await browser.waitForPageText(ads, "ad blocked");
-    expect(await requestOutcome(browser.cdpPort, ads, AD_IMAGE)).toBe("net::ERR_BLOCKED_BY_CLIENT");
+    expect(await requestOutcome(browser.cdpUrl, ads, AD_IMAGE)).toBe("net::ERR_BLOCKED_BY_CLIENT");
     await pause(PAUSE_MS * 2);
 
     await browser.typeUrl(dashboard);
     await browser.waitForPageText(dashboard, /\S/);
     const defaults = await until(
       async () => {
-        const enabled = await evaluate(browser.cdpPort, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()");
+        const enabled = await evaluate(browser.cdpUrl, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()");
         return enabled?.length && enabled;
       },
       "uBOL's enabled rulesets",
     );
     console.log("uBOL enabled rulesets:", JSON.stringify(defaults));
     expect(AD_LISTS.filter((ruleset) => !defaults.includes(ruleset))).toEqual([]);
-    await evaluate(browser.cdpPort, dashboard, "document.querySelector('[data-pane=\"rulesets\"]')?.click()");
+    await evaluate(browser.cdpUrl, dashboard, "document.querySelector('[data-pane=\"rulesets\"]')?.click()");
     await pause(PAUSE_MS * 2);
     const kept = defaults.filter((ruleset) => !AD_LISTS.includes(ruleset));
     for (const name of AD_LIST_NAMES) {
@@ -334,30 +334,30 @@ test("uBlock Origin Lite's built-in lists block ads, and turning them off from i
       await pause(PAUSE_MS / 2);
     }
     await until(
-      async () => JSON.stringify((await evaluate(browser.cdpPort, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"))?.sort()) === JSON.stringify([...kept].sort()),
+      async () => JSON.stringify((await evaluate(browser.cdpUrl, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"))?.sort()) === JSON.stringify([...kept].sort()),
       "the ad lists to turn off",
     );
     await pause(PAUSE_MS * 2);
 
     await browser.typeUrl(ads);
     await browser.waitForPageText(ads, "ad loaded");
-    expect(await requestOutcome(browser.cdpPort, ads, AD_IMAGE)).toBe("ok");
+    expect(await requestOutcome(browser.cdpUrl, ads, AD_IMAGE)).toBe("ok");
     await pause(PAUSE_MS * 2);
 
     await browser.restart();
     await browser.typeUrl(ads);
     await browser.waitForPageText(ads, "ad loaded");
-    expect(await requestOutcome(browser.cdpPort, ads, AD_IMAGE)).toBe("ok");
+    expect(await requestOutcome(browser.cdpUrl, ads, AD_IMAGE)).toBe("ok");
     await browser.typeUrl(dashboard);
-    const afterRestart = await until(() => evaluate(browser.cdpPort, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"), "uBOL's rulesets after the restart");
+    const afterRestart = await until(() => evaluate(browser.cdpUrl, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"), "uBOL's rulesets after the restart");
     expect([...afterRestart].sort()).toEqual([...kept].sort());
     await pause(PAUSE_MS * 2);
 
-    await evaluate(browser.cdpPort, dashboard, `chrome.runtime.sendMessage({ what: "applyRulesets", enabledRulesets: ${JSON.stringify(defaults)} })`);
-    await until(async () => (await evaluate(browser.cdpPort, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"))?.length === defaults.length, "the ad lists to turn back on");
+    await evaluate(browser.cdpUrl, dashboard, `chrome.runtime.sendMessage({ what: "applyRulesets", enabledRulesets: ${JSON.stringify(defaults)} })`);
+    await until(async () => (await evaluate(browser.cdpUrl, dashboard, "chrome.declarativeNetRequest.getEnabledRulesets()"))?.length === defaults.length, "the ad lists to turn back on");
     await browser.typeUrl(ads);
     await waitForColor(browser.term, { x: 0.5, y: 0.5 }, BLOCKED_BG);
-    expect(await requestOutcome(browser.cdpPort, ads, AD_IMAGE)).toBe("net::ERR_BLOCKED_BY_CLIENT");
+    expect(await requestOutcome(browser.cdpUrl, ads, AD_IMAGE)).toBe("net::ERR_BLOCKED_BY_CLIENT");
     await pause(PAUSE_MS * 2);
   } finally {
     await browser.close();
@@ -387,15 +387,15 @@ test("Violentmonkey runs its user scripts once Allow User Scripts is on", async 
     const options = `chrome-extension://${id}/options/index.html`;
     await browser.typeUrl(options);
     await browser.waitForPageText(options, /\S/);
-    expect(await evaluate(browser.cdpPort, options, "typeof chrome.userScripts")).toBe("undefined");
+    expect(await evaluate(browser.cdpUrl, options, "typeof chrome.userScripts")).toBe("undefined");
     await pause(PAUSE_MS * 2);
 
     await setUserScripts(browser, id, true);
     await browser.typeUrl(options);
     await browser.waitForPageText(options, /\S/);
-    expect(await evaluate(browser.cdpPort, options, "typeof chrome.userScripts")).toBe("object");
+    expect(await evaluate(browser.cdpUrl, options, "typeof chrome.userScripts")).toBe("object");
     const saved = await evaluate(
-      browser.cdpPort,
+      browser.cdpUrl,
       options,
       `chrome.runtime.sendMessage({ cmd: "ParseScript", data: { code: ${JSON.stringify(PAINT_SCRIPT)} } }).then((reply) => JSON.stringify(reply).slice(0, 200), (error) => "error " + error.message)`,
     );

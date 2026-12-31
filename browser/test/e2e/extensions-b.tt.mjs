@@ -20,14 +20,14 @@ const BANNER = { x: 0.08, y: 0.12 };
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -76,8 +76,8 @@ class Browser {
     this.padding = padding;
     const magenta = await colorBox(this.term, MAGENTA);
     this.page = { x: magenta.x0, y: magenta.y0, w: magenta.w, h: magenta.h };
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
-    this.page.bottom = this.page.y + (await evaluate(this.cdpPort, "file://", "innerHeight * devicePixelRatio"));
+    this.cdpUrl = await this.box.cdpUrl();
+    this.page.bottom = this.page.y + (await evaluate(this.cdpUrl, "file://", "innerHeight * devicePixelRatio"));
   }
 
   cli(args) {
@@ -111,7 +111,7 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     await this.term.click({ x: this.page.x + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
   }
 
@@ -120,16 +120,16 @@ class Browser {
       const box = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
       return box && { x: box.x, y: box.y, w: box.width, h: box.height, dpr: devicePixelRatio, viewport: innerHeight };
     })()`;
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, expression), `${selector} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, expression), `${selector} in ${urlPrefix}`);
     await this.term.click({ x: this.page.x + (rect.x + rect.w / 2) * rect.dpr, y: this.page.bottom + (rect.y + rect.h / 2 - rect.viewport) * rect.dpr });
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   banner() {
-    return evaluate(this.cdpPort, FIRST_URL, 'document.getElementById("picker")?.textContent ?? ""').then((text) => text ?? "");
+    return evaluate(this.cdpUrl, FIRST_URL, 'document.getElementById("picker")?.textContent ?? ""').then((text) => text ?? "");
   }
 
   waitForBanner(wanted, timeout = 15000) {

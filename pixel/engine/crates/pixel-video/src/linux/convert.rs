@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 
-use super::sps::Matrix;
+use crate::sps::Matrix;
 
 pub struct Planes<'a> {
     pub y: &'a [u8],

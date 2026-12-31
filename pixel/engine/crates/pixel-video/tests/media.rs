@@ -605,6 +605,42 @@ fn frames_keep_coming_when_playback_starts_before_the_size_is_known() {
     }
 }
 
+fn resizing_does_not_interrupt_playback() {
+    let Some(clip) = single_keyframe_clip_with_audio() else { return };
+    let mut player = pixel_video::open(&clip).unwrap();
+    wait_for("the video to load", || player.status().info.is_some());
+    player.set_frame_size(Some((320, 240)));
+    player.set_playing(true);
+    wait_for("playback to start", || {
+        player.take_frame(&mut |_| {});
+        player.status().time_ms > 300.0
+    });
+    let started = Instant::now();
+    let from = player.status().time_ms;
+    let mut last = from;
+    let mut numbers = Vec::new();
+    for step in 0..30 {
+        let size = (320 - step * 4, 240 - step * 3);
+        player.set_frame_size(Some(size));
+        let until = started + Duration::from_millis(u64::from(step + 1) * 40);
+        while Instant::now() < until {
+            player.take_frame(&mut |f| {
+                assert_eq!((f.width, f.height), size);
+                numbers.push(frame_number(f.bgra, f.width, f.height, f.stride));
+            });
+            let now = player.status().time_ms;
+            assert!(now >= last, "the time went back from {last} to {now}");
+            last = now;
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    let lost = started.elapsed().as_secs_f64() * 1000.0 - (last - from);
+    assert!(lost < 100.0, "playback lost {lost}ms while resizing");
+    numbers.dedup();
+    assert!(numbers.len() >= 20, "only {} different frames while resizing: {numbers:?}", numbers.len());
+    assert!(numbers.windows(2).all(|pair| pair[0] < pair[1]), "frames out of order: {numbers:?}");
+}
+
 // AVFoundation updates a player's status on the main thread, as it does in an app, where the main thread runs its own
 // loop while the engine thread polls the player. The tests poll from their own thread the same way.
 #[cfg(target_os = "macos")]
@@ -640,6 +676,7 @@ fn main() {
             "frames_keep_coming_when_playback_starts_before_the_size_is_known",
             frames_keep_coming_when_playback_starts_before_the_size_is_known,
         ),
+        ("resizing_does_not_interrupt_playback", resizing_does_not_interrupt_playback),
         ("rotation_is_applied_to_info_stills_and_playback", rotation_is_applied_to_info_stills_and_playback),
         ("other_profiles_and_containers_decode_too", other_profiles_and_containers_decode_too),
         ("stepping_visits_every_frame_of_a_variable_rate_clip_once", stepping_visits_every_frame_of_a_variable_rate_clip_once),

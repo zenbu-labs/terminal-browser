@@ -15,17 +15,21 @@ use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
-    kCVPixelBufferHeightKey, kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferPixelFormatTypeKey,
-    kCVPixelBufferWidthKey, kCVPixelFormatType_32BGRA,
+    kCVPixelBufferIOSurfacePropertiesKey,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSString, NSURL};
 
 use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 
+use scale::Scaler;
+
 mod frames;
+mod redraw;
+mod scale;
 mod still;
 
 pub use frames::{Frames, frame_times, frames};
+pub use redraw::redraw;
 pub use still::still;
 
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
@@ -89,7 +93,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&file_url(path), None) };
     let item = unsafe { AVPlayerItem::playerItemWithAsset(&asset, mtm) };
     // An output added just after playback starts can stop giving frames about a second in, so add it before anything can play.
-    let output = video_output(None);
+    let output = video_output();
     unsafe { item.addOutput(&output) };
     let player = unsafe { AVPlayer::playerWithPlayerItem(Some(&item), mtm) };
     Ok(Box::new(AvPlayer {
@@ -97,7 +101,8 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
         item,
         player,
         output,
-        output_size: None,
+        frame_size: None,
+        scaler: None,
         on_screen: false,
         info: None,
         playing: false,
@@ -117,7 +122,8 @@ struct AvPlayer {
     item: Retained<AVPlayerItem>,
     player: Retained<AVPlayer>,
     output: Retained<AVPlayerItemVideoOutput>,
-    output_size: Option<(u32, u32)>,
+    frame_size: Option<(u32, u32)>,
+    scaler: Option<Scaler>,
     on_screen: bool,
     info: Option<Info>,
     playing: bool,
@@ -143,30 +149,18 @@ impl AvPlayer {
     fn at_end(&self) -> bool {
         self.info.is_some_and(|info| self.current_ms() >= info.duration_ms - 1.0)
     }
-
-    fn replace_output(&mut self, size: (u32, u32)) {
-        let output = video_output(Some(size));
-        unsafe {
-            self.item.addOutput(&output);
-            self.item.removeOutput(&self.output);
-        }
-        self.output = output;
-        self.output_size = Some(size);
-    }
 }
 
-fn video_output(size: Option<(u32, u32)>) -> Retained<AVPlayerItemVideoOutput> {
-    let format = NSNumber::numberWithUnsignedInt(kCVPixelFormatType_32BGRA);
-    let iosurface = NSDictionary::<NSString, AnyObject>::new();
-    let mut keys: Vec<&NSString> = unsafe { vec![ns(kCVPixelBufferPixelFormatTypeKey), ns(kCVPixelBufferIOSurfacePropertiesKey)] };
-    let mut values: Vec<&AnyObject> = vec![&format, &iosurface];
-    let size = size.map(|(width, height)| (NSNumber::numberWithUnsignedInt(width), NSNumber::numberWithUnsignedInt(height)));
-    if let Some((width, height)) = &size {
-        keys.extend(unsafe { [ns(kCVPixelBufferWidthKey), ns(kCVPixelBufferHeightKey)] });
-        values.extend([width as &AnyObject, height as &AnyObject]);
-    }
-    let attributes = NSDictionary::from_slices(&keys, &values);
+fn video_output() -> Retained<AVPlayerItemVideoOutput> {
+    let attributes = iosurface_backed();
     unsafe { AVPlayerItemVideoOutput::initWithPixelBufferAttributes(AVPlayerItemVideoOutput::alloc(), Some(&attributes)) }
+}
+
+fn iosurface_backed() -> Retained<NSDictionary<NSString, AnyObject>> {
+    let iosurface = NSDictionary::<NSString, AnyObject>::new();
+    let keys: [&NSString; 1] = [unsafe { ns(kCVPixelBufferIOSurfacePropertiesKey) }];
+    let values: [&AnyObject; 1] = [&iosurface];
+    NSDictionary::from_slices(&keys, &values)
 }
 
 pub(crate) fn ns(key: &CFString) -> &NSString {
@@ -270,11 +264,7 @@ impl Player for AvPlayer {
         let appeared = size.is_some() && !self.on_screen;
         self.on_screen = size.is_some();
         let Some(size) = size else { return };
-        let current = self.output_size.or(self.info.map(|info| (info.width, info.height)));
-        let resized = current != Some(size);
-        if resized {
-            self.replace_output(size);
-        }
+        let resized = self.frame_size.replace(size) != Some(size);
         if (appeared || resized) && !self.playing && self.seek.is_none() {
             let now = self.current_ms();
             self.seek(now, Tolerance::Exact);
@@ -287,8 +277,15 @@ impl Player for AvPlayer {
         if !unsafe { output.hasNewPixelBufferForItemTime(now) } {
             return false;
         }
-        let Some(buffer) = (unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut()) })
+        let Some(frame) = (unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut()) })
         else {
+            return false;
+        };
+        let size = self.frame_size.unwrap_or_else(|| (CVPixelBufferGetWidth(&frame) as u32, CVPixelBufferGetHeight(&frame) as u32));
+        if self.scaler.as_ref().is_none_or(|scaler| scaler.size != size) {
+            self.scaler = Scaler::new(size);
+        }
+        let Some(buffer) = self.scaler.as_ref().and_then(|scaler| scaler.scale(&frame)) else {
             return false;
         };
         if unsafe { CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) } != 0 {

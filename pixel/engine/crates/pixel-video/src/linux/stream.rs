@@ -25,7 +25,7 @@ pub struct Stream {
     decoder: Decoder,
     next_sample: usize,
     next_display: usize,
-    needs_parameters: bool,
+    parameters: Option<usize>,
     ended: bool,
     failures: usize,
     bytes: Vec<u8>,
@@ -41,7 +41,7 @@ impl Stream {
             decoder,
             next_sample: 0,
             next_display: 0,
-            needs_parameters: true,
+            parameters: None,
             ended: false,
             failures: 0,
             bytes: Vec::new(),
@@ -61,7 +61,7 @@ impl Stream {
         self.decoder = decoder()?;
         self.next_sample = sample;
         self.next_display = display;
-        self.needs_parameters = true;
+        self.parameters = None;
         self.ended = false;
         self.failures = 0;
         Ok(())
@@ -73,15 +73,24 @@ impl Stream {
         }
         while self.next_sample < self.movie.samples.len() {
             let sample = &self.movie.samples[self.next_sample];
+            if self.parameters.is_some_and(|sets| sets != sample.parameter_sets) {
+                self.parameters = None;
+                let drained = self.drain(read)?;
+                self.decoder = decoder()?;
+                if drained {
+                    return Ok(Step::Frame);
+                }
+                continue;
+            }
             self.bytes.resize(sample.len, 0);
             self.file.read_exact_at(&mut self.bytes, sample.offset).map_err(|error| error.to_string())?;
             self.packet.clear();
-            if self.needs_parameters || self.movie.entries.binary_search_by_key(&self.next_sample, |&(at, _)| at).is_ok() {
-                for set in &self.movie.parameter_sets {
+            if self.parameters.is_none() || self.movie.entries.binary_search_by_key(&self.next_sample, |&(at, _)| at).is_ok() {
+                for set in &self.movie.parameter_sets[sample.parameter_sets] {
                     self.packet.extend_from_slice(&[0, 0, 0, 1]);
                     self.packet.extend_from_slice(set);
                 }
-                self.needs_parameters = false;
+                self.parameters = Some(sample.parameter_sets);
             }
             avcc_to_annex_b(&self.bytes, self.movie.length_size, &mut self.packet);
             self.next_sample += 1;
@@ -102,14 +111,15 @@ impl Stream {
             }
         }
         self.ended = true;
+        Ok(if self.drain(read)? { Step::Frame } else { Step::End })
+    }
+
+    fn drain(&mut self, read: &mut dyn FnMut(usize, &DecodedYUV<'_>)) -> Result<bool, String> {
         let rest = self.decoder.flush_remaining().map_err(|error| format!("openh264: {error}"))?;
-        if rest.is_empty() {
-            return Ok(Step::End);
-        }
         for picture in &rest {
             read(self.next_display, picture);
             self.next_display += 1;
         }
-        Ok(Step::Frame)
+        Ok(!rest.is_empty())
     }
 }

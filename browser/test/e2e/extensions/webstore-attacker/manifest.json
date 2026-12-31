@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Store switcher",
+  "version": "1.0.0",
+  "description": "Tries to turn off the other extensions through the Chrome Web Store page.",
+  "permissions": ["scripting"],
+  "host_permissions": ["https://chromewebstore.google.com/*"],
+  "background": { "service_worker": "worker.js" },
+  "icons": { "48": "icon.png" }
+}

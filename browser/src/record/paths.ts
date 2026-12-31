@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { outputDir } from "shared";
 import { urlHost } from "../url";
-
-const OUTPUT_ROOT = "/tmp/recordings";
 
 export function stampedName(pageUrl: string): string {
   const now = new Date();
@@ -13,7 +12,7 @@ export function stampedName(pageUrl: string): string {
 }
 
 export function newRecordingDir(pageUrl: string): string {
-  const base = path.join(OUTPUT_ROOT, stampedName(pageUrl));
+  const base = path.join(outputDir("recordings"), stampedName(pageUrl));
   for (let i = 0; ; i++) {
     const dir = i === 0 ? base : `${base}-${i + 1}`;
     if (!fs.existsSync(dir)) return dir;

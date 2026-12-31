@@ -560,3 +560,5 @@ fn text_without_a_scrim_leaves_the_image_around_its_glyphs() {
     assert_eq!(plain.get_pixel(corner.0, corner.1).0, page, "the page shows where the scrim would be");
     assert!(plain.pixels().any(|pixel| near(pixel.0, [0, 0, 0, 255], 40)), "the glyphs are still drawn");
 }
+
+mod splice_tests;

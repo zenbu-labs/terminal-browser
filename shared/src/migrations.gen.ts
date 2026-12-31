@@ -31,5 +31,11 @@ export const migrations: { id: string; statements: string[] }[] = [
     "statements": [
       "CREATE TABLE `extensions` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`record` text NOT NULL\n);"
     ]
+  },
+  {
+    "id": "0005_exotic_human_robot",
+    "statements": [
+      "ALTER TABLE `instances` DROP COLUMN `cdp_port`;"
+    ]
   }
 ];

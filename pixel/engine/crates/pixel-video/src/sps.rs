@@ -1,5 +1,3 @@
-use super::{SUPPORTED, unsupported};
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Matrix {
     Bt601,
@@ -14,29 +12,56 @@ pub struct Sps {
     pub frames_only: bool,
     pub width: u32,
     pub height: u32,
-    pub full_range: bool,
-    pub matrix: Option<Matrix>,
+    pub color: Color,
 }
 
 impl Sps {
-    pub fn check(&self) -> Result<(), String> {
-        if self.bit_depth != 8 {
-            return Err(unsupported(&format!("{}-bit H.264", self.bit_depth)));
-        }
-        match self.chroma_format {
-            1 => {}
-            0 => return Err(unsupported("monochrome (4:0:0) H.264")),
-            2 => return Err(unsupported("4:2:2 H.264")),
-            _ => return Err(unsupported("4:4:4 H.264")),
-        }
-        if !self.frames_only {
-            return Err(unsupported("interlaced H.264"));
-        }
-        Ok(())
+    pub fn is_plain(&self) -> bool {
+        self.bit_depth == 8 && self.chroma_format == 1 && self.frames_only
+    }
+}
+
+const UNSPECIFIED: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Color {
+    pub primaries: u8,
+    pub transfer: u8,
+    pub coefficients: u8,
+    pub full_range: bool,
+    pub hd: bool,
+}
+
+impl Color {
+    pub const UNSPECIFIED: Self = Self { primaries: UNSPECIFIED, transfer: UNSPECIFIED, coefficients: UNSPECIFIED, full_range: false, hd: false };
+
+    pub fn is_unspecified(&self) -> bool {
+        (self.primaries, self.transfer, self.coefficients, self.full_range) == (UNSPECIFIED, UNSPECIFIED, UNSPECIFIED, false)
     }
 
     pub fn matrix(&self) -> Matrix {
-        self.matrix.unwrap_or(if self.height >= 720 { Matrix::Bt709 } else { Matrix::Bt601 })
+        match self.coefficients {
+            1 => Matrix::Bt709,
+            5 | 6 => Matrix::Bt601,
+            _ if self.hd => Matrix::Bt709,
+            _ => Matrix::Bt601,
+        }
+    }
+
+    pub fn agrees_with(&self, colr: &[u8]) -> bool {
+        let code = |at: usize| Some(u16::from_be_bytes(colr.get(at..at + 2)?.try_into().ok()?));
+        let full_range = match colr.get(..4) {
+            Some(b"nclx") => colr.get(10).is_some_and(|flags| flags & 0x80 != 0),
+            Some(b"nclc") => self.full_range,
+            _ => return false,
+        };
+        let same_matrix = match code(8) {
+            Some(1) => self.matrix() == Matrix::Bt709,
+            Some(5 | 6) => self.matrix() == Matrix::Bt601,
+            Some(2) => true,
+            _ => false,
+        };
+        same_matrix && full_range == self.full_range
     }
 }
 
@@ -88,11 +113,7 @@ impl Bits {
     }
 }
 
-pub fn parse(nal: &[u8]) -> Result<Sps, String> {
-    read(nal).ok_or_else(|| format!("the H.264 sequence parameter set is malformed; {SUPPORTED}"))
-}
-
-fn read(nal: &[u8]) -> Option<Sps> {
+pub fn parse(nal: &[u8]) -> Option<Sps> {
     let mut bits = Bits::new(nal.get(1..)?);
     let profile = bits.bits(8)? as u8;
     bits.bits(16)?;
@@ -151,7 +172,7 @@ fn read(nal: &[u8]) -> Option<Sps> {
         width = width.saturating_sub((left + right) * sub_w);
         height = height.saturating_sub((top + bottom) * sub_h * field);
     }
-    let (mut full_range, mut matrix) = (false, None);
+    let mut color = Color { primaries: UNSPECIFIED, transfer: UNSPECIFIED, coefficients: UNSPECIFIED, full_range: false, hd: height >= 720 };
     if bits.bit() == Some(1) {
         if bits.bit()? == 1 && bits.bits(8)? == 255 {
             bits.bits(32)?;
@@ -161,18 +182,15 @@ fn read(nal: &[u8]) -> Option<Sps> {
         }
         if bits.bit()? == 1 {
             bits.bits(3)?;
-            full_range = bits.bit()? == 1;
+            color.full_range = bits.bit()? == 1;
             if bits.bit()? == 1 {
-                bits.bits(16)?;
-                matrix = match bits.bits(8)? {
-                    1 => Some(Matrix::Bt709),
-                    5 | 6 => Some(Matrix::Bt601),
-                    _ => None,
-                };
+                color.primaries = bits.bits(8)? as u8;
+                color.transfer = bits.bits(8)? as u8;
+                color.coefficients = bits.bits(8)? as u8;
             }
         }
     }
-    Some(Sps { profile, chroma_format, bit_depth, frames_only, width, height, full_range, matrix })
+    Some(Sps { profile, chroma_format, bit_depth, frames_only, width, height, color })
 }
 
 fn skip_scaling_list(bits: &mut Bits, size: usize) -> Option<()> {
@@ -202,26 +220,8 @@ mod tests {
         let parsed = parse(&sps).unwrap();
         assert_eq!((parsed.profile, parsed.width, parsed.height, parsed.bit_depth, parsed.chroma_format), (100, 1920, 1080, 8, 1));
         assert!(parsed.frames_only);
-        assert!(!parsed.full_range);
-        assert_eq!(parsed.matrix, None);
-        assert_eq!(parsed.matrix(), Matrix::Bt709);
-        assert!(parsed.check().is_ok());
-    }
-
-    #[test]
-    fn rejects_what_openh264_cannot_decode() {
-        let sps = |bit_depth, chroma_format, frames_only| Sps {
-            profile: 100,
-            chroma_format,
-            bit_depth,
-            frames_only,
-            width: 1920,
-            height: 1080,
-            full_range: false,
-            matrix: None,
-        };
-        assert!(sps(10, 1, true).check().unwrap_err().contains("10-bit H.264"));
-        assert!(sps(8, 2, true).check().unwrap_err().contains("4:2:2"));
-        assert!(sps(8, 1, false).check().unwrap_err().contains("interlaced"));
+        assert!(parsed.color.is_unspecified());
+        assert_eq!(parsed.color.matrix(), Matrix::Bt709);
+        assert!(parsed.is_plain());
     }
 }

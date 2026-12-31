@@ -164,11 +164,11 @@
   const cap = (width) => `width:min(calc(var(--rem) * ${width}), calc(100% - var(--rem) * 4))`;
 
   function palette({ items, query = "", onpick, onclose }) {
-    const input = field(1, { value: query, autofocus: true }), list = h("");
+    const input = field(1, { value: query, autofocus: true }), list = h("tb-list", { style: "max-height:calc(var(--rem) * 16)" });
     const found = () => items.filter(([label]) => label.toLowerCase().includes(input.value.toLowerCase()));
     const pick = (i) => found()[i] && onpick?.(found()[i]);
     const draw = (at) => {
-      const rows = found().map(([label, shortcut = ""], i) => h(`tb-option fg ${i === at ? "on" : ""}`, { onclick: () => pick(i), style: "height:calc(var(--rem) * 2);gap:calc(var(--rem) * .55);padding:0 calc(var(--rem) * .85)" }, t(label, 0.95, "grow fg"), t(shortcut, 0.82, "muted")));
+      const rows = found().map(([label, shortcut = ""], i) => h(`tb-option fg ${i === at ? "on" : ""}`, { onclick: () => pick(i), style: "flex:none;height:calc(var(--rem) * 2);gap:calc(var(--rem) * .55);padding:0 calc(var(--rem) * .85)" }, t(label, 0.95, "grow fg"), t(shortcut, 0.82, "muted")));
       return rows.length ? rows : [h("", { style: "padding:calc(var(--rem) * .35) calc(var(--rem) * .85)" }, t("No matching actions", 0.92, "muted"))];
     };
     chooser({ input, list, draw, onpick: pick, onclose });

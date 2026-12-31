@@ -91,7 +91,7 @@ export interface ExtensionUI {
 }
 
 export interface PromptRequest {
-  kind: "install" | "update" | "permissions" | "remove";
+  kind: "install" | "update" | "permissions" | "enable" | "disable" | "remove";
   extensionId: string;
   windowId: WindowId | null;
   name: string;

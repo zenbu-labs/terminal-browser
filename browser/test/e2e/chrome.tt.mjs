@@ -142,6 +142,43 @@ test("a new tab with nothing typed lists the pages visited last, and picking one
   }
 });
 
+test("the command palette shows 8 rows, and the wheel and arrow keys scroll to the rest", async ({ launch }) => {
+  const box = sandbox(IGNORE_THIS_MACS_TRACKPAD);
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [FIRST], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const { padding } = await term.info();
+
+  try {
+    await expect(term).toHaveTitle(/^first$/, { timeout: 60000 });
+    await term.press(PALETTE_KEY);
+    const row = await screen.settledNode("Record page");
+    await screen.node("Duplicate tab");
+    await screen.nodeGone("Copy tab link");
+    await term.wheel(3, { x: padding + row.x + row.w / 2, y: padding + row.y + row.h / 2 });
+    await screen.node("Copy tab link");
+    await screen.nodeGone("Find in page");
+
+    await term.press("Up");
+    await screen.node("Settings");
+    await term.press("Down");
+    await screen.node("Find in page");
+    await screen.nodeGone("Settings");
+
+    await term.resize(100, 14);
+    await screen.nodeGone("Duplicate tab");
+    await term.press("Up");
+    await screen.node("Settings");
+    await term.type("record");
+    await screen.node("Record page");
+    await screen.nodeGone("Settings");
+  } finally {
+    screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
 test("a new tab lists the last 100 pages visited and tab history lists them all, and the wheel and arrow keys scroll both", async ({ launch }) => {
   const box = sandbox(IGNORE_THIS_MACS_TRACKPAD);
   const profile = path.join(box.env.TERMINAL_BROWSER_APPDATA, APP_DIR_NAME);
@@ -429,6 +466,50 @@ test("tabs get their own row above the address once there are two, and one escap
     await screen.nodeGone("first");
   } finally {
     screen.close();
+    await box.cleanup();
+    fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+  }
+});
+
+test("a tab on its own changes width at once when its address changes", async ({ launch }) => {
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html" }).end(`<title>ready</title><script>
+      addEventListener("keydown", (event) => {
+        const to = { l: "/a-much-longer-address-than-before", s: "/b" }[event.key];
+        if (to) history.pushState(null, "", to);
+      });
+    </script>`);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const host = `localhost:${server.address().port}`;
+  const box = sandbox();
+  const screenSocket = screenSocketPath();
+  const term = box.open(launch, [`${host}/b`], { env: { PIXEL_SCREEN_SOCKET: screenSocket } });
+  const screen = new Screen(screenSocket);
+  const placesUntilSettled = async (key, rest) => {
+    const places = new Set();
+    const watching = screen.until((drawn) => {
+      const node = drawn.nodes.find((candidate) => candidate.text === host);
+      if (node) places.add(node.x);
+      return false;
+    }, "", 2000).catch(() => {});
+    await term.press(key);
+    await screen.node(rest);
+    await watching;
+    return [...places];
+  };
+
+  try {
+    await expect(term).toHaveTitle(/^ready$/, { timeout: 60000 });
+    await screen.settledNode(host);
+    const grown = await placesUntilSettled("l", "/a-much-longer-address-than-before");
+    expect(grown.length).toBe(2);
+    expect(grown[1]).toBeLessThan(grown[0]);
+    const shrunk = await placesUntilSettled("s", "/b");
+    expect(shrunk).toEqual([grown[1], grown[0]]);
+  } finally {
+    screen.close();
+    server.close();
     await box.cleanup();
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }

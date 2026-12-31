@@ -9,6 +9,8 @@ import { CLI, MAC, sandbox, until } from "./harness.mjs";
 import { colorBox } from "./color-box.mjs";
 
 const FIRST = path.resolve(import.meta.dirname, "pages/first.html");
+const COUNTER = path.resolve(import.meta.dirname, "extensions/counter");
+const STORE_SWITCHER = path.resolve(import.meta.dirname, "extensions/webstore-attacker");
 const KIT = path.resolve(import.meta.dirname, "extensions/kit");
 const CLOSER = path.resolve(import.meta.dirname, "extensions/closer/closer.html");
 const ECHO_HOST = path.resolve(import.meta.dirname, "extensions/echo-host/host.mjs");
@@ -22,14 +24,14 @@ const PAUSE_MS = Number(process.env.EXTENSIONS_PAUSE_MS ?? 1000);
 
 const pause = (ms = PAUSE_MS) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function cdpTargets(port) {
-  const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+async function cdpTargets(cdpUrl) {
+  const response = await fetch(`${cdpUrl}/json/list`);
   return response.json();
 }
 
-async function evaluate(port, urlPrefix, expression) {
+async function evaluate(cdpUrl, urlPrefix, expression) {
   const target = await until(
-    async () => (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
+    async () => (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix) && entry.webSocketDebuggerUrl),
     `a page at ${urlPrefix}`,
   );
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -64,8 +66,8 @@ function rectByText(text) {
   })()`;
 }
 
-async function requestError(port, urlPrefix, url) {
-  const target = (await cdpTargets(port)).find((entry) => entry.url.startsWith(urlPrefix));
+async function requestError(cdpUrl, urlPrefix, url) {
+  const target = (await cdpTargets(cdpUrl)).find((entry) => entry.url.startsWith(urlPrefix));
   const socket = new WebSocket(target.webSocketDebuggerUrl);
   await new Promise((resolve) => (socket.onopen = resolve));
   try {
@@ -115,7 +117,7 @@ class Browser {
     await waitForColor(this.term, { x: 0.5, y: 0.5 }, color);
     const { padding } = await this.term.info();
     this.padding = padding;
-    this.cdpPort = (await this.box.browsers())[0].cdpPort;
+    this.cdpUrl = await this.box.cdpUrl();
   }
 
   cli(args) {
@@ -130,13 +132,13 @@ class Browser {
   }
 
   async clickInPage(urlPrefix, text, color) {
-    const rect = await until(() => evaluate(this.cdpPort, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
+    const rect = await until(() => evaluate(this.cdpUrl, urlPrefix, rectByText(text)), `${JSON.stringify(text)} in ${urlPrefix}`);
     const page = await until(() => colorBox(this.term, color), `the page coloured ${color}`);
     await this.term.click({ x: page.x0 + (rect.x + rect.w / 2) * rect.dpr, y: page.y0 + (rect.y + rect.h / 2) * rect.dpr });
   }
 
   pageText(urlPrefix) {
-    return evaluate(this.cdpPort, urlPrefix, "document.body.innerText").then((text) => text ?? "");
+    return evaluate(this.cdpUrl, urlPrefix, "document.body.innerText").then((text) => text ?? "");
   }
 
   waitForPageText(urlPrefix, wanted, timeout = 15000) {
@@ -183,7 +185,7 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
     await screen.waitForText("Kit new tab");
     await pause(PAUSE_MS * 2);
 
-    const tabUrl = await evaluate(browser.cdpPort, browser.newTab, "chrome.tabs.getCurrent().then((tab) => tab.url)");
+    const tabUrl = await evaluate(browser.cdpUrl, browser.newTab, "chrome.tabs.getCurrent().then((tab) => tab.url)");
     expect(tabUrl).toBe("chrome://newtab/");
     expect(screen.latest.text).not.toContain(browser.kitId);
     expect(screen.latest.text).not.toContain("newtab");
@@ -195,7 +197,7 @@ test("Cmd+T opens the extension's new tab page with an empty address bar", async
     await browser.typeUrl("chrome://newtab");
     await waitForColor(term, { x: 0.5, y: 0.65 }, KIT_LOG);
     await until(
-      async () => (await evaluate(browser.cdpPort, browser.newTab, "chrome.tabs.getCurrent().then((tab) => tab.url)").catch(() => null)) === "chrome://newtab/",
+      async () => (await evaluate(browser.cdpUrl, browser.newTab, "chrome.tabs.getCurrent().then((tab) => tab.url)").catch(() => null)) === "chrome://newtab/",
       "chrome://newtab typed in the address bar to show the override",
     );
     await pause(PAUSE_MS * 2);
@@ -222,15 +224,15 @@ test("chrome:// URLs typed in the address bar open the matching terminal-browser
     await pause();
     await browser.typeUrl("chrome://extensions");
     await expect(term).toHaveTitle(/^Extensions$/);
-    await until(async () => (await cdpTargets(browser.cdpPort)).some((entry) => entry.url.startsWith("terminal-browser://extensions")), "the extensions page");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.startsWith("terminal-browser://extensions")), "the extensions page");
     await pause(PAUSE_MS * 2);
 
     await browser.typeUrl("chrome://extensions/shortcuts");
-    await until(async () => (await cdpTargets(browser.cdpPort)).some((entry) => entry.url.startsWith("terminal-browser://extensions/shortcuts")), "the path to be kept");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.startsWith("terminal-browser://extensions/shortcuts")), "the path to be kept");
     await pause(PAUSE_MS * 2);
 
     await browser.typeUrl("chrome://newtab");
-    await until(async () => (await cdpTargets(browser.cdpPort)).some((entry) => entry.url.startsWith("terminal-browser://newtab")), "the new tab page");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.startsWith("terminal-browser://newtab")), "the new tab page");
     await pause(PAUSE_MS * 2);
   } finally {
     await browser.close();
@@ -254,10 +256,10 @@ test("chrome.notifications shows a toast whose button reaches the extension", as
     await browser.clickNode("Open report");
     await browser.waitForPageText(browser.newTab, "clicked build: button 0");
     await pause(PAUSE_MS * 2);
-    const all = await evaluate(browser.cdpPort, browser.newTab, "chrome.notifications.getAll()");
+    const all = await evaluate(browser.cdpUrl, browser.newTab, "chrome.notifications.getAll()");
     expect(all).toEqual({ build: true });
-    await evaluate(browser.cdpPort, browser.newTab, "chrome.notifications.clear('build')");
-    expect(await evaluate(browser.cdpPort, browser.newTab, "chrome.notifications.getAll()")).toEqual({});
+    await evaluate(browser.cdpUrl, browser.newTab, "chrome.notifications.clear('build')");
+    expect(await evaluate(browser.cdpUrl, browser.newTab, "chrome.notifications.getAll()")).toEqual({});
   } finally {
     await browser.close();
   }
@@ -281,14 +283,14 @@ test("native messaging: sendNativeMessage and connectNative talk to a registered
     await pause(PAUSE_MS * 2);
 
     const missing = await evaluate(
-      browser.cdpPort,
+      browser.cdpUrl,
       browser.newTab,
       "chrome.runtime.sendNativeMessage('com.terminal_browser.missing', {}).catch((error) => error.message)",
     );
     expect(missing).toBe("Specified native messaging host not found.");
     const manifest = path.join(browser.hostDir, `${HOST_NAME}.json`);
     fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace(browser.kitId, "a".repeat(32)));
-    const forbidden = await evaluate(browser.cdpPort, browser.newTab, `chrome.runtime.sendNativeMessage(${JSON.stringify(HOST_NAME)}, {}).catch((error) => error.message)`);
+    const forbidden = await evaluate(browser.cdpUrl, browser.newTab, `chrome.runtime.sendNativeMessage(${JSON.stringify(HOST_NAME)}, {}).catch((error) => error.message)`);
     expect(forbidden).toBe("Access to the specified native messaging host is forbidden.");
   } finally {
     await browser.close();
@@ -354,7 +356,7 @@ test("webNavigation, cookies and topSites see the pages the user visits", async 
     const text = await browser.pageText(browser.newTab);
     expect(text.indexOf(`${base}/first`)).toBeLessThan(text.indexOf(`${base}/second`));
     const rules = await evaluate(
-      browser.cdpPort,
+      browser.cdpUrl,
       browser.newTab,
       `new Promise((resolve) => {
         const { PageStateMatcher, ShowAction, onPageChanged } = chrome.declarativeContent;
@@ -378,7 +380,7 @@ test("an extension can't learn about pages it has no access to from its action o
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const browser = new Browser(launch);
   const { term } = browser;
-  const inKit = (expression) => evaluate(browser.cdpPort, browser.newTab, expression);
+  const inKit = (expression) => evaluate(browser.cdpUrl, browser.newTab, expression);
   const capture = () => inKit("chrome.tabs.captureVisibleTab({ format: 'png' }).then((image) => image.slice(0, 15), (error) => error.message)");
   try {
     await browser.ready();
@@ -411,6 +413,20 @@ test("an extension can't learn about pages it has no access to from its action o
   }
 });
 
+test("an extension can't turn off another one through the Chrome Web Store page", async ({ launch }) => {
+  const browser = new Browser(launch);
+  try {
+    await browser.ready();
+    await browser.cli(["load", COUNTER]);
+    await browser.cli(["load", STORE_SWITCHER]);
+    await expect(browser.term).toHaveTitle(/^outcome: .*(cannot be scripted|requires a user gesture)/, { timeout: 45000 });
+    const listed = JSON.parse(await browser.cli(["list", "--json"]));
+    expect(listed.map((extension) => extension.enabled)).toEqual([true, true]);
+  } finally {
+    await browser.close();
+  }
+});
+
 test("a page that calls window.close() closes its tab, and the last tab shows the start page", async ({ launch }) => {
   const browser = new Browser(launch);
   const { term } = browser;
@@ -425,16 +441,16 @@ test("a page that calls window.close() closes its tab, and the last tab shows th
     await pause(400);
     await term.type(CLOSER);
     await term.press("Enter");
-    await until(async () => (await cdpTargets(browser.cdpPort)).filter((entry) => entry.url.endsWith("closer.html")).length === 2, "a second closer tab");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).filter((entry) => entry.url.endsWith("closer.html")).length === 2, "a second closer tab");
     await waitForColor(term, { x: 0.5, y: 0.2 }, CLOSER_PURPLE);
     await pause(PAUSE_MS * 2);
 
     await browser.clickInPage("file://", "window.close()", CLOSER_PURPLE);
-    await until(async () => (await cdpTargets(browser.cdpPort)).filter((entry) => entry.url.endsWith("closer.html")).length === 1, "the tab to close");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).filter((entry) => entry.url.endsWith("closer.html")).length === 1, "the tab to close");
     await pause(PAUSE_MS * 2);
     await browser.clickInPage("file://", "window.close()", CLOSER_PURPLE);
-    await until(async () => (await cdpTargets(browser.cdpPort)).some((entry) => entry.url.startsWith("terminal-browser://start")), "the start page");
-    expect((await cdpTargets(browser.cdpPort)).some((entry) => entry.url.endsWith("closer.html"))).toBe(false);
+    await until(async () => (await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.startsWith("terminal-browser://start")), "the start page");
+    expect((await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.endsWith("closer.html"))).toBe(false);
     await pause(PAUSE_MS * 2);
   } finally {
     await browser.close();
@@ -453,7 +469,7 @@ test("uBlock Origin Lite loads unpacked and its service worker keeps running", a
     await browser.typeUrl("chrome://extensions");
     await browser.waitForPageText("terminal-browser://extensions", "uBlock Origin Lite");
     await pause();
-    const rect = await evaluate(browser.cdpPort, "terminal-browser://extensions", rectByText("aria:Developer mode"));
+    const rect = await evaluate(browser.cdpUrl, "terminal-browser://extensions", rectByText("aria:Developer mode"));
     await term.click({ x: magenta.x0 + (rect.x + rect.w / 2) * rect.dpr, y: magenta.y0 + (rect.y + rect.h / 2) * rect.dpr });
     await browser.waitForPageText("terminal-browser://extensions", "Load unpacked");
     await browser.cli(["reload", JSON.parse(await browser.cli(["list", "--json"]))[0].id]);
@@ -477,9 +493,9 @@ test("uBlock Origin Lite loads unpacked and its service worker keeps running", a
     await pause();
 
     await browser.typeUrl(page("dashboard.html"));
-    await until(async () => (await cdpTargets(browser.cdpPort)).some((entry) => entry.url.startsWith(page("dashboard.html"))), "uBOL's dashboard");
+    await until(async () => (await cdpTargets(browser.cdpUrl)).some((entry) => entry.url.startsWith(page("dashboard.html"))), "uBOL's dashboard");
     await pause(3000);
-    const probe = await evaluate(browser.cdpPort, page("dashboard.html"), `(async () => {
+    const probe = await evaluate(browser.cdpUrl, page("dashboard.html"), `(async () => {
       const out = {};
       out.dnr = typeof chrome.declarativeNetRequest;
       out.userScripts = typeof chrome.userScripts;
@@ -495,13 +511,13 @@ test("uBlock Origin Lite loads unpacked and its service worker keeps running", a
     console.log("uBOL errors:", JSON.stringify(errors, null, 1));
     expect(errors).toEqual([]);
     await pause(PAUSE_MS * 3);
-    const contexts = await evaluate(browser.cdpPort, page("dashboard.html"), "chrome.runtime.getContexts({}).then((all) => all.map((c) => c.contextType))");
+    const contexts = await evaluate(browser.cdpUrl, page("dashboard.html"), "chrome.runtime.getContexts({}).then((all) => all.map((c) => c.contextType))");
     console.log("uBOL contexts:", JSON.stringify(contexts));
     expect(contexts).toContain("BACKGROUND");
-    const dnr = await evaluate(browser.cdpPort, page("dashboard.html"), "typeof chrome.declarativeNetRequest?.getEnabledRulesets");
+    const dnr = await evaluate(browser.cdpUrl, page("dashboard.html"), "typeof chrome.declarativeNetRequest?.getEnabledRulesets");
     console.log("uBOL declarativeNetRequest.getEnabledRulesets:", dnr);
     console.log("uBOL list:", await browser.cli(["list", "--json"]));
-    const rulesets = await evaluate(browser.cdpPort, page("dashboard.html"), "chrome.declarativeNetRequest.getEnabledRulesets()");
+    const rulesets = await evaluate(browser.cdpUrl, page("dashboard.html"), "chrome.declarativeNetRequest.getEnabledRulesets()");
     console.log("uBOL enabled rulesets (Chromium's view):", JSON.stringify(rulesets));
     const server = http.createServer((_request, response) => response.end("<title>plain</title><body style='background:#ff00ff'>"));
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -509,7 +525,7 @@ test("uBlock Origin Lite loads unpacked and its service worker keeps running", a
       const plain = `http://127.0.0.1:${server.address().port}/`;
       await browser.typeUrl(plain);
       await waitForColor(term, { x: 0.5, y: 0.3 }, MAGENTA);
-      console.log("uBOL ad request:", await requestError(browser.cdpPort, plain, "https://securepubads.g.doubleclick.net/tag/js/gpt.js"));
+      console.log("uBOL ad request:", await requestError(browser.cdpUrl, plain, "https://securepubads.g.doubleclick.net/tag/js/gpt.js"));
     } finally {
       server.close();
     }
