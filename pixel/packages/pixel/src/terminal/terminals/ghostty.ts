@@ -185,9 +185,9 @@ export const ghostty: Detect = (env, run) => {
   const missedAt = new Map<string, number>();
   const MISS_MEMORY_MS = 60_000;
 
-  async function cwdByPane(): Promise<Map<string, string>> {
+  async function cwdByPane(tty: string | null): Promise<Map<string, string>> {
     const cwds = new Map<string, string>();
-    for (const line of (await ghosttyCommand("list", [])).split("\n")) {
+    for (const line of (await ghosttyCommand("list", [], tty)).split("\n")) {
       if (!line.trim()) continue;
       const [, , pane, , , ...directory] = line.split("\t");
       cwds.set(pane, directory.join("\t"));
@@ -204,6 +204,7 @@ export const ghostty: Detect = (env, run) => {
   async function mapTtys(
     ttys: string[],
     listed: Pane[],
+    listedFor: string | null,
     cwdOf: (tty: string) => Promise<string>,
   ): Promise<void> {
     const alive = new Set(listed.map((pane) => pane.id));
@@ -230,7 +231,7 @@ export const ghostty: Detect = (env, run) => {
       // marker; a second look only happens when the first saw none at all
       for (let attempt = 0; attempt < 2 && mapped.size === 0 && markers.size > 0; attempt++) {
         if (attempt > 0) await sleep(120);
-        for (const [pane, cwd] of await cwdByPane()) {
+        for (const [pane, cwd] of await cwdByPane(listedFor)) {
           for (const [tty, marker] of markers) {
             if (cwd === marker && alive.has(pane)) mapped.set(tty, pane);
           }
@@ -281,7 +282,7 @@ export const ghostty: Detect = (env, run) => {
     const listed = await listPanes(options?.tty ?? null);
     if (!options?.commands || listed.some((pane) => pane.tty)) return listed;
     const running = await ttysRunning(options.commands);
-    await mapTtys([...running.keys()], listed, (tty) => processCwd(running.get(tty)!.pid));
+    await mapTtys([...running.keys()], listed, options.tty ?? null, (tty) => processCwd(running.get(tty)!.pid));
     for (const [tty, { command }] of running) {
       const pane = listed.find((candidate) => candidate.id === paneByTty.get(tty));
       if (!pane) continue;
@@ -297,7 +298,7 @@ export const ghostty: Detect = (env, run) => {
     const byTty = before.find((pane) => pane.tty === tty);
     if (byTty) return byTty;
     missedAt.delete(tty);
-    await mapTtys([tty], before, async () => cwd);
+    await mapTtys([tty], before, tty, async () => cwd);
     const id = paneByTty.get(tty);
     const found = id ? before.find((pane) => pane.id === id) : null;
     if (!found) {
