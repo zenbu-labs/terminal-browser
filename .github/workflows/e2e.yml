@@ -91,6 +91,20 @@ jobs:
           chmod +x "$agent"
           echo "TERMINAL_BROWSER_AGENT=$agent" >> "$GITHUB_ENV"
 
+      - run: |
+          mkdir -p "$RUNNER_TEMP/bun"
+          scripts/linux-bun.sh linux-x64 "$RUNNER_TEMP/bun"
+          cat > "$RUNNER_TEMP/bun/node" <<EOF
+          #!/bin/sh
+          case "\$1" in
+            */cli/dist/main.js) exec "$RUNNER_TEMP/bun/bun" --no-env-file --no-install --config=/dev/null "\$@" ;;
+            *) exec "$(command -v node)" "\$@" ;;
+          esac
+          EOF
+          chmod +x "$RUNNER_TEMP/bun/node"
+          echo "$RUNNER_TEMP/bun" >> "$GITHUB_PATH"
+        if: runner.os == 'Linux'
+
       - run: >
           ~/.local/bin/testingterm run
           browser/test/e2e/chrome.tt.mjs

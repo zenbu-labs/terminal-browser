@@ -117,11 +117,7 @@ STAY_UNDER_ROOT_PARENT="if [ \"\$(ps -o uid= -p \"\$PPID\" | tr -d ' ')\" = 0 ];
   exit \$?
 fi"
 if [[ "$TARGET" == linux-* ]]; then
-  BUN_VERSION=1.5.0
-  BUN_PACKAGE="@oven/bun-${TARGET/arm64/aarch64}"
-  (cd "$TOOLS" && npm install --ignore-scripts --no-audit --no-fund "$BUN_PACKAGE@$BUN_VERSION")
-  cp "$TOOLS/node_modules/$BUN_PACKAGE/bin/bun" "$STAGE/bin/bun"
-  curl -fsSL --retry 3 "https://raw.githubusercontent.com/oven-sh/bun/bun-v$BUN_VERSION/LICENSE.md" -o "$STAGE/bin/bun.LICENSE.md"
+  "$ROOT/scripts/linux-bun.sh" "$TARGET" "$STAGE/bin"
   ELECTRON_EXE="bin/bun"
   RUNTIME_FLAGS="--no-env-file --no-install --config=/dev/null "
   CLI_RUNTIME=""
