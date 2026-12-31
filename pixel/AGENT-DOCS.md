@@ -76,7 +76,7 @@ npm install @zenbu-labs/pixel react@19.2
 - Args after `--` are `process.argv[2...]`.
 - stderr goes to `$XDG_STATE_HOME/pixel/logs/<app>.stderr.log`.
 - `PIXEL_SKIP_GRAPHICS_CHECK=1` skips the startup graphics probe.
-- The `pixel` command runs the browser engine without Chromium's sandbox (`--no-sandbox`), so on Linux it needs no user namespaces and no AppArmor profile. An app started directly with Node uses the sandbox unless `PIXEL_BROWSER_SANDBOX=0` is set. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux the `<WebView>` then checks that Chromium can sandbox, and reports any required AppArmor setup.
+- The `pixel` command runs the browser engine without Chromium's sandbox (`--no-sandbox`), so on Linux it needs no user namespaces and no AppArmor profile. An app started directly with Node uses the sandbox unless `PIXEL_BROWSER_SANDBOX=0` is set. An app that loads untrusted pages turns the sandbox on in its `package.json` with `"pixel": { "sandbox": true }` (read from the nearest `package.json` above the entry). On Linux the `<WebView>` then checks that Chromium can sandbox, and reports any required AppArmor setup. As root on Linux, WebViews only work with the sandbox off, and extension background workers do not get the APIs that Pixel provides.
 
 
 Minimal app (`examples/hello/src/main.ts`):
