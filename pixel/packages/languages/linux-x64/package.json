@@ -1,0 +1,20 @@
+{
+  "name": "@zenbu-labs/pixel-languages-linux-x64",
+  "version": "0.0.20",
+  "description": "",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zenbu-labs/terminal-browser.git",
+    "directory": "pixel/packages/languages/linux-x64"
+  },
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "*/**"
+  ]
+}

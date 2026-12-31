@@ -131,7 +131,7 @@ export type {
 } from "./native";
 export { shader, ShaderError } from "./shader";
 export type { Shader, ShaderParam, ShaderParamType, ShaderUse } from "./shader";
-export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, parseMarkdown, prepareFonts } from "./native";
+export { HIGHLIGHT_CAPTURES, captureFilmstrip, diff, encodeRecording, highlight, loadLanguages, parseMarkdown, prepareFonts } from "./native";
 export { useTerminalColors } from "./colors";
 export { Surface, SurfaceCapture } from "./surface";
 export { videoFrameTimes, videoInfo, videoStill } from "./video-files";

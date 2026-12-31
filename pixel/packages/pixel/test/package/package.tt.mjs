@@ -31,7 +31,7 @@ function sha256(file) {
 }
 
 test("the packed packages install into a fresh create-pixel app", async () => {
-  fs.mkdirSync(packs);
+  fs.mkdirSync(packs, { recursive: true });
   const pixel = pack(path.join(PACKAGES, "pixel"));
   const native = pack(NATIVE);
   const create = pack(path.join(PACKAGES, "create-pixel"));
@@ -92,6 +92,72 @@ async function verifyApp(launch, command, cwd, env = {}) {
     fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
   }
 }
+
+const SAMPLE = `Go:
+
+\`\`\`go
+func greet() string { return "hi" }
+\`\`\`
+
+Swift:
+
+\`\`\`swift
+func greet() -> String { return "hi" }
+\`\`\``;
+
+test("an app gets colors only for the languages it loads", async ({ launch }) => {
+  const project = path.join(work, "languages app");
+  fs.mkdirSync(packs, { recursive: true });
+  fs.mkdirSync(project);
+  const languages = path.join(PACKAGES, "languages");
+  const packed = (dir) => `file:${pack(dir)}`;
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({
+    name: "languages-app",
+    main: "main.js",
+    dependencies: {
+      "@zenbu-labs/pixel": packed(path.join(PACKAGES, "pixel")),
+      [`@zenbu-labs/pixel-native-${PLATFORM}`]: packed(NATIVE),
+      "@zenbu-labs/pixel-languages": packed(path.join(languages, "core")),
+      [`@zenbu-labs/pixel-languages-${PLATFORM}`]: packed(path.join(languages, PLATFORM)),
+      react: "~19.2.0",
+    },
+  }));
+  fs.writeFileSync(path.join(project, "main.js"), `
+const { createElement } = require("react");
+const { Box, Markdown, Text, createRoot, loadLanguages } = require("@zenbu-labs/pixel");
+if (process.env.LANGUAGES) loadLanguages(process.env.LANGUAGES.split(","));
+const root = createRoot({ onKey: (event) => event.key === "c" && event.mods.ctrl && root.stop() });
+const theme = { fg: "#dddddd", muted: "#888888", link: "#88aaff", inlineCode: "#dddddd", codeBg: "#222222", separator: "#444444", syntax: { keyword: "#ff0000", string: "#00ff00" } };
+root.render(createElement(Box, { style: { flexDirection: "column", padding: 20 } }, createElement(Markdown, { text: ${JSON.stringify(SAMPLE)}, theme, rem: 28 }), createElement(Text, { style: { color: "#dddddd" } }, "ready")));
+`);
+  run("npm", ["install", "--no-audit", "--no-fund"], project);
+
+  const reds = async (name, env) => {
+    const screenSocket = screenSocketPath();
+    const screen = new Screen(screenSocket);
+    const term = launch([path.join(project, "node_modules/.bin/pixel"), "."], { cwd: project, cols: 80, rows: 20, env: { ...env, PIXEL_SCREEN_SOCKET: screenSocket }, timeout: 30000 });
+    try {
+      await screen.waitForText("ready", 60000);
+      await drawnPixels(term);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const shot = readPng((await term.screenshot({ name })).path);
+      const rows = new Set();
+      for (let y = 0; y < 300; y++) for (let x = 0; x < 200; x++) if (/^#f[0-9a-f]0[0-9a-f]0[0-9a-f]$/i.test(shot.hex(x / 400, y / 299))) rows.add(Math.round((y / 299) * 20));
+      await term.press("ctrl+c");
+      await expect(term).toHaveExited({ code: 0 });
+      return rows;
+    } finally {
+      screen.close();
+      fs.rmSync(path.dirname(screenSocket), { recursive: true, force: true });
+    }
+  };
+  const none = await reds("no-languages", {});
+  const go = await reds("go", { LANGUAGES: "go" });
+  const both = await reds("go-and-swift", { LANGUAGES: "go,swift" });
+  expect(none.size).toBe(0);
+  expect(go.size).toBeGreaterThan(0);
+  expect(both.size).toBeGreaterThan(go.size);
+}, { timeout: 300000 });
 
 test("the app draws and quits cleanly", async ({ launch }) => {
   await verifyApp(launch, ["npm", "run", "dev"], app);

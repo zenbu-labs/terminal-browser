@@ -70,7 +70,8 @@
     "build:native": "node scripts/build-native.mjs",
     "typecheck": "tsc --noEmit",
     "test:browser": "npm run build && node --test test/webview-process.js",
-    "test": "npm run build && node --test \"test/*.test.js\""
+    "test": "npm run build && node --test \"test/*.test.js\"",
+    "build:languages": "node scripts/build-languages.mjs"
   },
   "dependencies": {
     "re2js": "2.9.1",
@@ -78,7 +79,13 @@
     "tldts": "7.4.19"
   },
   "peerDependencies": {
-    "react": "~19.2.0"
+    "react": "~19.2.0",
+    "@zenbu-labs/pixel-languages": "0.0.20"
+  },
+  "peerDependenciesMeta": {
+    "@zenbu-labs/pixel-languages": {
+      "optional": true
+    }
   },
   "optionalDependencies": {
     "@zenbu-labs/pixel-native-darwin-arm64": "0.0.20",
