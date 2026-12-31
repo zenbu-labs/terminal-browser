@@ -540,12 +540,21 @@ async function splitWith(terminal: Terminal, direction: Direction, command: stri
   await terminal.split!({ from, direction, command, size, tty: ownTtyPath() ?? callerTty().path });
 }
 
+const SANDBOX_CHECK_LIMIT_MS = 2_000;
+
 async function requireSandbox(): Promise<void> {
   const socket = await connectDaemon().catch(() => null);
   if (socket) {
     const reply = await new Promise<DaemonReply>((resolve) => {
-      nextReply(socket, resolve);
-      socket.once("close", () => resolve({ ok: true }));
+      const timer = setTimeout(() => resolve({ ok: true }), SANDBOX_CHECK_LIMIT_MS);
+      nextReply(socket, (answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+      });
+      socket.once("close", () => {
+        clearTimeout(timer);
+        resolve({ ok: true });
+      });
       socket.write('{"cmd":"check-sandbox"}\n');
     });
     socket.destroy();
