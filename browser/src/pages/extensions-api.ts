@@ -8,10 +8,10 @@ import { extensionsDeveloperMode, setExtensionsDeveloperMode } from "shared";
 
 import { canonicalUrl, extensionIdOfUrl } from "../canonical-url";
 import { browserExtensions, tabOfContents } from "../extensions";
+import { WEBSTORE_ORIGIN } from "../webstore";
 import type { InternalHandlers } from "./internal";
 import { notifyPages } from "./internal";
 
-const WEBSTORE_ORIGIN = "https://chromewebstore.google.com";
 const ICON_TYPES: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
