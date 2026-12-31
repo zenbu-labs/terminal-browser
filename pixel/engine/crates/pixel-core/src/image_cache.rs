@@ -575,7 +575,17 @@ fn entry_bytes(entry: &Entry) -> usize {
     pixels + entry.scaled.values().map(|s| s.pixels.data().len()).sum::<usize>()
 }
 
+fn drop_old_copies(entry: &mut Entry, frame: u64) -> usize {
+    let old = entry_bytes(entry);
+    entry.scaled.retain(|_, copy| copy.drawn_in_frame + 1 >= frame);
+    old - entry_bytes(entry)
+}
+
 fn evict_over_budget(cache: &mut Cache) {
+    if cache.bytes > BUDGET_BYTES {
+        let frame = cache.frame;
+        cache.bytes -= cache.entries.values_mut().map(|entry| drop_old_copies(entry, frame)).sum::<usize>();
+    }
     while cache.bytes > BUDGET_BYTES {
         let frame = cache.frame;
         let Some(key) = cache
@@ -727,10 +737,10 @@ pub fn with_scaled_image<R>(
                 || make_scaled((**pixels).as_ref(), w, h, radius),
             )?;
             let entry = cache.entries.get_mut(src)?;
-            let old = entry_bytes(entry);
-            entry.scaled.retain(|_, copy| copy.drawn_in_frame + 1 >= frame);
+            let added = scaled.data().len();
+            let dropped = drop_old_copies(entry, frame);
             entry.scaled.insert(key, Scaled { pixels: Arc::new(scaled), drawn_in_frame: frame });
-            cache.bytes = cache.bytes - old + entry_bytes(entry);
+            cache.bytes = cache.bytes - dropped + added;
             evict_over_budget(cache);
         }
         let copy = cache.entries.get_mut(src)?.scaled.get_mut(&key)?;
@@ -1323,5 +1333,31 @@ mod tests {
             insert_decoded(format!("mem://later-{i}"), &img);
         }
         assert!(with_image(still, &[], |_| ()).is_none(), "cleared once it left the screen");
+    }
+
+    #[test]
+    fn a_resized_picture_gives_its_old_copy_back_when_the_budget_runs_out() {
+        let side = 1200;
+        let img = image::RgbaImage::from_pixel(side as u32, side as u32, image::Rgba([1, 2, 3, 255]));
+        let srcs: Vec<String> = (0..=BUDGET_BYTES / (side * side * 4)).map(|i| format!("mem://shown-{i}")).collect();
+        let shown = || srcs.iter().map(String::as_str);
+        let resized = srcs[0].as_str();
+        let draw = |side: u32| with_scaled_image(resized, side, side, [0.0; 4], &[], |_| ()).expect("drawn");
+        begin_frame([]);
+        for src in &srcs {
+            insert_decoded(src.clone(), &img);
+        }
+        begin_frame(shown());
+        draw(40);
+        for _ in 0..3 {
+            begin_frame(shown());
+            draw(20);
+        }
+        CACHE.with_borrow(|cache| {
+            let sides: Vec<u32> = cache.entries[resized].scaled.keys().map(|key| key.0).collect();
+            assert_eq!(sides, [20], "only the size on screen is kept");
+        });
+        assert!(held() > BUDGET_BYTES);
+        assert!(srcs.iter().all(|src| with_image(src, &[], |_| ()).is_some()), "pictures on screen keep their pixels");
     }
 }
