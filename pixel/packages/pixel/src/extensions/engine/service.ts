@@ -20,6 +20,7 @@ import type { EventFilterMatch } from "./events";
 import { ExtensionManagement } from "./manage";
 import { LoadedExtension } from "./loaded";
 import { MenuStore } from "./menus";
+import { PrivacyStore } from "./privacy";
 import { listenForUserActivation } from "./user-activation";
 import { measurePopup } from "./popup-size";
 import { Router } from "./router";
@@ -64,6 +65,7 @@ export class ExtensionService {
   readonly senderTabs: SenderTabs;
   readonly menus: MenuStore;
   readonly sidePanels: SidePanelStore;
+  readonly privacy: PrivacyStore;
   readonly loaded = new Map<string, LoadedExtension>();
   readonly errors = new Map<string, string[]>();
   readonly loadErrors = new Map<string, string>();
@@ -106,6 +108,7 @@ export class ExtensionService {
     this.senderTabs = new SenderTabs(this);
     this.menus = new MenuStore(this);
     this.sidePanels = new SidePanelStore(this);
+    this.privacy = new PrivacyStore(this);
     listenForUserActivation();
     this.ready = this.loadAll();
   }
@@ -203,6 +206,7 @@ export class ExtensionService {
         const url = this.replacedPage(tab.contentsId, tab.state.url);
         return url ? [[tab.id, url] as [TabId, string]] : [];
       }),
+      privacy: this.privacy.snapshot(),
     };
   }
 

@@ -505,6 +505,10 @@ export class SessionExtensions {
     return this.extensions.addressOf(this.tabId(tab.id));
   }
 
+  searchSuggestionsOverride(): boolean | null {
+    return this.extensions.privacySetting("services.searchSuggestEnabled");
+  }
+
   pagePointer() {
     this.focusPopupWindow(null);
     this.closeActionPopup();

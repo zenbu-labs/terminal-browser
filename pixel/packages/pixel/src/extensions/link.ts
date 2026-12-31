@@ -41,6 +41,7 @@ export interface Snapshot {
   tabs: [TabId, WindowId][];
   openPanels: [WindowId, string][];
   addresses: [TabId, string][];
+  privacy: Record<string, boolean>;
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = {
@@ -51,6 +52,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   tabs: [],
   openPanels: [],
   addresses: [],
+  privacy: {},
 };
 
 export type MenuItemData = Omit<ExtensionMenuItem, "click" | "children"> & { children: MenuItemData[] };
@@ -130,6 +132,7 @@ export interface AppCalls {
   topSites(): Later<{ url: string; title: string }[]>;
   clearHistory(since: number): Later<void>;
   openUrl(url: string): Later<string | null>;
+  privacyDefault(key: string): Later<boolean | undefined>;
   omniboxDefault(id: string, description: string): void;
   omniboxRows(id: string, requestId: number, rows: OmniboxRow[]): void;
   beginInstall(id: string, windowId: WindowId | null): Later<BeginInstall>;
@@ -202,6 +205,7 @@ export const APP_METHODS = [
   "topSites",
   "clearHistory",
   "openUrl",
+  "privacyDefault",
   "beginInstall",
   "completeInstall",
   "approve",

@@ -119,6 +119,7 @@ export interface ExtensionsOptions {
   topSites?(): { url: string; title: string }[] | Promise<{ url: string; title: string }[]>;
   clearHistory?(since: number): void;
   openUrl?(url: string): string | null;
+  privacyDefault?(key: string): boolean | undefined;
   webStore?: { name: string };
   nativeMessaging?: boolean | { directories: string[] };
   systemNotifications?: boolean;

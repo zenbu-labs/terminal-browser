@@ -41,7 +41,6 @@ import {
   sidePanelWidth,
   socketTerminal,
   store,
-  SUGGESTIONS_OFF,
   terminalSocket,
   upgradeCommand,
 } from "shared";
@@ -100,7 +99,7 @@ const DEV_BUILD = !process.env.TERMINAL_BROWSER_DIST_ROOT;
 import type { SessionLayout, SurfaceLayout } from "./layout";
 import { SettingsManager } from "./settings";
 import { Telemetry } from "../telemetry";
-import { fetchSuggestions } from "./suggest";
+import { effectiveSuggestionsProvider, fetchSuggestions } from "./suggest";
 import { historyMatch, recentKey, recentUrlsAt } from "./recent-urls";
 import type { RecentEntry, RecentMatch, RecentUrls } from "./recent-urls";
 import { TabManager, tabHandle } from "./tabs";
@@ -893,6 +892,12 @@ class Session {
         ),
       requestRender: () => {
         if (!this.overlayOpen()) this.setCaptureKeys(this.pageKeyCapture());
+        if (this.newTab && this.suggestionsProvider() === null) {
+          if (this.newTab.timer) clearTimeout(this.newTab.timer);
+          this.newTab.timer = null;
+          this.newTab.seq++;
+          this.newTab.suggestions = [];
+        }
         this.render();
       },
       layoutChanged: () => this.recalculateLayout(),
@@ -2555,6 +2560,10 @@ class Session {
     this.newTabQuery(erase ? [...typed].slice(0, -1).join("") : typed + event.text);
   }
 
+  private suggestionsProvider(): string | null {
+    return effectiveSuggestionsProvider(this.settings.get("search.suggestions"), this.extensions?.searchSuggestionsOverride() ?? null);
+  }
+
   private newTabQuery(text: string) {
     const session = this.newTab;
     if (!session) return;
@@ -2581,7 +2590,7 @@ class Session {
     session.index = session.history === "exact" ? 0 : confident ? (session.history ? 1 : 0) : -1;
     if (session.timer) clearTimeout(session.timer);
     session.timer = null;
-    if (!text.trim() || hasScheme(text) || this.settings.get("search.suggestions") === SUGGESTIONS_OFF) {
+    if (!text.trim() || hasScheme(text) || this.suggestionsProvider() === null) {
       session.seq++;
       session.suggestions = [];
       this.render();
@@ -2594,10 +2603,12 @@ class Session {
   private requestSuggestions(query: string) {
     const session = this.newTab;
     if (!session) return;
+    const provider = this.suggestionsProvider();
+    if (provider === null) return;
     const seq = ++session.seq;
-    fetchSuggestions(this.settings.get("search.suggestions"), query)
+    fetchSuggestions(provider, query)
       .then((suggestions) => {
-        if (this.newTab !== session || session.seq !== seq) return;
+        if (this.newTab !== session || session.seq !== seq || this.suggestionsProvider() === null) return;
         session.suggestions = suggestions;
         if (session.index >= this.newTabResults(session).length) session.index = -1;
         this.render();

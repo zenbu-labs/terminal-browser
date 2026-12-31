@@ -54,7 +54,7 @@ function fakeEngine(overrides = {}) {
 }
 
 function snapshot(loaded, extra = {}) {
-  return { loaded, loadErrors: {}, errors: {}, actions: {}, tabs: [], openPanels: [], addresses: [], ...extra };
+  return { loaded, loadErrors: {}, errors: {}, actions: {}, tabs: [], openPanels: [], addresses: [], privacy: {}, ...extra };
 }
 
 module.exports = { extensionDir, fakeEngine, memoryState, snapshot };
