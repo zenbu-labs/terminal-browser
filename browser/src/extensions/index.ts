@@ -20,6 +20,7 @@ export class ExtensionScope {
   private readonly openedByExtensions = new Set<WindowId>();
   private readonly joining = new Map<string, (window: SessionExtensions | null) => void>();
   private lastFocused: SessionExtensions | null = null;
+  private searchSuggestEnabled = configuredSearchSuggestions() !== SUGGESTIONS_OFF;
 
   constructor(
     readonly partition: string | null,
@@ -90,6 +91,12 @@ export class ExtensionScope {
 
   windowFocused(window: SessionExtensions) {
     this.lastFocused = window;
+  }
+
+  syncSearchSuggestions(enabled: boolean) {
+    if (enabled === this.searchSuggestEnabled) return;
+    this.searchSuggestEnabled = enabled;
+    this.extensions.setPrivacyDefault("services.searchSuggestEnabled", enabled);
   }
 
   tabOfContents(contentsId: number): { window: SessionExtensions; tab: Tab } | null {

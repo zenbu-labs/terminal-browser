@@ -289,6 +289,80 @@ test("host privacy defaults and snapshots reflect searchSuggestEnabled overrides
   assert.equal(controller.privacySetting("services.searchSuggestEnabled"), null);
 });
 
+test("pending privacy.set does not recreate an override if the extension unloads or reloads before default lookup resolves", async () => {
+  const lookups = [];
+  const waiters = [];
+  const nextLookup = () =>
+    lookups.length > 0
+      ? Promise.resolve(lookups.shift())
+      : new Promise((resolve) => {
+          waiters.push(resolve);
+        });
+  const { attach, unload, service } = harness({
+    privacyDefault: () =>
+      new Promise((resolve) => {
+        if (waiters.length > 0) waiters.shift()(resolve);
+        else lookups.push(resolve);
+      }),
+  });
+
+  const firstInstance = attach(FIRST);
+  const pendingUnload = firstInstance.chrome.privacy.services.searchSuggestEnabled.set({ value: false });
+  const resolveFirst = await nextLookup();
+  unload(FIRST);
+  resolveFirst(true);
+  await pendingUnload;
+  assert.deepEqual(service.privacy.snapshot(), {});
+
+  const secondInstance = attach(FIRST);
+  const pendingReload = secondInstance.chrome.privacy.services.searchSuggestEnabled.set({ value: false });
+  const resolveSecond = await nextLookup();
+  unload(FIRST);
+  const reloadedInstance = attach(FIRST);
+  resolveSecond(true);
+  await pendingReload;
+  assert.deepEqual(service.privacy.snapshot(), {});
+
+  const pendingGet = reloadedInstance.chrome.privacy.services.searchSuggestEnabled.get({});
+  const resolveThird = await nextLookup();
+  resolveThird(true);
+  assert.deepEqual(await pendingGet, { value: true, levelOfControl: "controllable_by_this_extension" });
+});
+
+test("host default changes fire onChange only when no extension override masks the effective value", async () => {
+  let hostValue = true;
+  const { attach, service } = harness({
+    privacyDefault: (key) => (key === "services.searchSuggestEnabled" ? hostValue : undefined),
+  });
+  const { searchSuggestEnabled } = attach(FIRST).chrome.privacy.services;
+  const seen = [];
+  searchSuggestEnabled.onChange.addListener((details) => seen.push(details));
+
+  assert.deepEqual(await searchSuggestEnabled.get({}), { value: true, levelOfControl: "controllable_by_this_extension" });
+
+  hostValue = false;
+  service.privacy.hostDefaultChanged("services.searchSuggestEnabled", false);
+  service.privacy.hostDefaultChanged("services.searchSuggestEnabled", false);
+  assert.deepEqual(seen, [{ value: false, levelOfControl: "controllable_by_this_extension" }]);
+
+  await searchSuggestEnabled.set({ value: true });
+  hostValue = true;
+  service.privacy.hostDefaultChanged("services.searchSuggestEnabled", true);
+  hostValue = false;
+  service.privacy.hostDefaultChanged("services.searchSuggestEnabled", false);
+  assert.deepEqual(seen, [
+    { value: false, levelOfControl: "controllable_by_this_extension" },
+    { value: true, levelOfControl: "controlled_by_this_extension" },
+  ]);
+
+  await searchSuggestEnabled.clear({});
+  assert.deepEqual(seen, [
+    { value: false, levelOfControl: "controllable_by_this_extension" },
+    { value: true, levelOfControl: "controlled_by_this_extension" },
+    { value: false, levelOfControl: "controllable_by_this_extension" },
+  ]);
+});
+
 test("invalid setting arguments throw synchronously and incognito preferences are rejected", async () => {
   const { attach } = harness();
   const { passwordSavingEnabled } = attach(FIRST).chrome.privacy.services;

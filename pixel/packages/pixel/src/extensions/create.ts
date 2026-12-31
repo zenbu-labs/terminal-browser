@@ -64,6 +64,7 @@ export interface Extensions {
   newTabUrl(): string | null;
   addressOf(tabId: TabId): string | null;
   privacySetting(key: string): boolean | null;
+  setPrivacyDefault(key: string, value: boolean): void;
 }
 
 export interface PanelStore {
@@ -461,6 +462,10 @@ export class ExtensionController implements Extensions, AppCalls {
 
   privacySetting(key: string): boolean | null {
     return Object.hasOwn(this.snapshot.privacy, key) ? this.snapshot.privacy[key] : null;
+  }
+
+  setPrivacyDefault(key: string, value: boolean) {
+    this.run(null, (engine) => engine.privacyDefaultChanged(key, value));
   }
 
   changed(snapshot: Snapshot) {

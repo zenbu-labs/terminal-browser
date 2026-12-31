@@ -74,5 +74,6 @@ export const startEngine: StartEngine = (app, records, options): EngineCalls => 
       service.dispatch(id, event, args);
     },
     clickNotification: (key) => service.notificationClicked(key),
+    privacyDefaultChanged: (key, value) => service.privacy.hostDefaultChanged(key, value),
   };
 };

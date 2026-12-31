@@ -105,6 +105,7 @@ export interface EngineCalls {
   runCommand(id: string, name: string, tabId: TabId | null): Later<void>;
   omnibox(id: string, event: string, args: unknown[]): Later<void>;
   clickNotification(key: string): Later<void>;
+  privacyDefaultChanged(key: string, value: boolean): Later<void>;
 }
 
 export interface AppCalls {
@@ -182,6 +183,7 @@ export const ENGINE_METHODS = [
   "runCommand",
   "omnibox",
   "clickNotification",
+  "privacyDefaultChanged",
 ] as const satisfies readonly (keyof EngineCalls)[];
 
 export const APP_METHODS = [

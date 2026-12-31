@@ -1,3 +1,4 @@
+import type { LoadedExtension } from "./loaded";
 import { API_SPEC } from "./protocol";
 import type { ExtensionService } from "./service";
 
@@ -42,6 +43,8 @@ function effectiveValue(entry: ScopedOverride): boolean | undefined {
 export class PrivacyStore {
   private readonly overrides = new Map<string, Map<string, ScopedOverride>>();
   private readonly ranks = new Map<string, [number, number]>();
+  private readonly hostDefaults = new Map<string, boolean>();
+  private readonly defaultVersions = new Map<string, number>();
 
   constructor(private readonly service: ExtensionService) {}
 
@@ -109,54 +112,81 @@ export class PrivacyStore {
   }
 
   private resolveDefault(key: string): boolean | Promise<boolean> {
+    const version = this.defaultVersions.get(key) ?? 0;
     const raw = this.service.app?.privacyDefault?.(key);
-    if (raw instanceof Promise) return raw.then((value) => (typeof value === "boolean" ? value : DEFAULTS[key]));
-    return typeof raw === "boolean" ? raw : DEFAULTS[key];
+    if (raw instanceof Promise) {
+      return raw.then((value) => {
+        if ((this.defaultVersions.get(key) ?? 0) !== version && this.hostDefaults.has(key)) {
+          return this.hostDefaults.get(key)!;
+        }
+        const resolved = typeof value === "boolean" ? value : DEFAULTS[key];
+        this.hostDefaults.set(key, resolved);
+        return resolved;
+      });
+    }
+    const resolved = typeof raw === "boolean" ? raw : DEFAULTS[key];
+    this.hostDefaults.set(key, resolved);
+    return resolved;
   }
 
-  async get(extensionId: string, key: unknown, raw: unknown): Promise<SettingState> {
+  async get(extension: LoadedExtension, key: unknown, raw: unknown): Promise<SettingState> {
     const name = settingKey(key);
     const details = (raw ?? {}) as chrome.types.ChromeSettingGetDetails;
     if (details.incognito) throw new Error(INCOGNITO_ERROR);
     const fallback = await this.resolveDefault(name);
-    return this.stateWith(extensionId, this.winnerFrom(this.overrides.get(name)), fallback);
+    return this.stateWith(extension.id, this.winnerFrom(this.overrides.get(name)), fallback);
   }
 
-  async set(extensionId: string, key: unknown, raw: unknown): Promise<void> {
+  async set(extension: LoadedExtension, key: unknown, raw: unknown): Promise<void> {
     const name = settingKey(key);
     const details = (raw ?? {}) as chrome.types.ChromeSettingSetDetails<boolean>;
     const scope = regularScope(details.scope);
     if (typeof details.value !== "boolean") throw new Error("Invalid value for privacy setting.");
     const fallback = await this.resolveDefault(name);
+    if (this.service.loaded.get(extension.id) !== extension) return;
     const beforeOwner = this.winnerFrom(this.overrides.get(name));
     const before = this.statesFor(beforeOwner, fallback);
     let entries = this.overrides.get(name);
     if (!entries) this.overrides.set(name, (entries = new Map()));
-    const current = entries.get(extensionId) ?? {};
+    const current = entries.get(extension.id) ?? {};
     current[scope] = details.value;
-    entries.set(extensionId, current);
-    this.rankOf(extensionId);
+    entries.set(extension.id, current);
+    this.rankOf(extension.id);
     const afterOwner = this.winnerFrom(entries);
     this.broadcastDiff(name, before, afterOwner, fallback);
     this.service.changed?.();
   }
 
-  async clear(extensionId: string, key: unknown, raw: unknown): Promise<void> {
+  async clear(extension: LoadedExtension, key: unknown, raw: unknown): Promise<void> {
     const name = settingKey(key);
     const details = (raw ?? {}) as chrome.types.ChromeSettingClearDetails;
     const scope = regularScope(details.scope);
-    const entries = this.overrides.get(name);
-    const current = entries?.get(extensionId);
-    if (!current || current[scope] === undefined) return;
     const fallback = await this.resolveDefault(name);
+    if (this.service.loaded.get(extension.id) !== extension) return;
+    const entries = this.overrides.get(name);
+    const current = entries?.get(extension.id);
+    if (!current || current[scope] === undefined) return;
     const beforeOwner = this.winnerFrom(entries);
     const before = this.statesFor(beforeOwner, fallback);
     delete current[scope];
-    if (current.regular === undefined && current.regular_only === undefined) entries!.delete(extensionId);
+    if (current.regular === undefined && current.regular_only === undefined) entries!.delete(extension.id);
     if (entries!.size === 0) this.overrides.delete(name);
     const afterOwner = this.winnerFrom(this.overrides.get(name));
     this.broadcastDiff(name, before, afterOwner, fallback);
     this.service.changed?.();
+  }
+
+  hostDefaultChanged(key: unknown, value: boolean) {
+    const name = settingKey(key);
+    const previous = this.hostDefaults.get(name);
+    this.defaultVersions.set(name, (this.defaultVersions.get(name) ?? 0) + 1);
+    this.hostDefaults.set(name, value);
+    if (previous !== undefined && previous === value) return;
+    if (this.winnerFrom(this.overrides.get(name))) return;
+    this.service.broadcast("privacy.onChange", (extension) => {
+      if (!extension.hasApiPermission(permission)) return null;
+      return [name, { value, levelOfControl: "controllable_by_this_extension" }];
+    });
   }
 
   extensionUnloaded(extensionId: string) {

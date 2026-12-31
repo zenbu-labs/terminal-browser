@@ -41,6 +41,7 @@ import {
   sidePanelWidth,
   socketTerminal,
   store,
+  SUGGESTIONS_OFF,
   terminalSocket,
   upgradeCommand,
 } from "shared";
@@ -307,6 +308,13 @@ class Session {
       requestRender: () => this.render(),
       settingsChanged: () => {
         if (this.recentUrls) this.applyRecentSettings();
+        this.extensions?.syncSearchSuggestions(this.settings.get("search.suggestions") !== SUGGESTIONS_OFF);
+        if (this.newTab && this.suggestionsProvider() === null) {
+          if (this.newTab.timer) clearTimeout(this.newTab.timer);
+          this.newTab.timer = null;
+          this.newTab.seq++;
+          this.newTab.suggestions = [];
+        }
         this.applyRenderSettings();
         this.recalculateLayout();
         this.render();
