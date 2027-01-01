@@ -575,7 +575,8 @@ pixel.quit(): void                     // same as navigating to pixel://quit
 | `useStore(store)` | `react/devtools/store.ts:30` | subscribes to a `{ get, set, update, subscribe }` store |
 | `setClipboard(text)` | `react/index.ts:150` | copies via OSC 52 |
 | `requestClipboardImage()` | `react/index.ts:144` | requests a clipboard image |
-| `highlight(source, language): HighlightSpan[]` | `react/native.ts:205` | tree-sitter spans `{ start, end, capture }`; capture indexes `HIGHLIGHT_CAPTURES` |
+| `highlight(source, language): HighlightSpan[]` | `react/native.ts:205` | tree-sitter spans `{ start, end, capture }`; capture indexes `HIGHLIGHT_CAPTURES`. JavaScript, TypeScript, Rust, Python, JSON and Bash are built in |
+| `loadLanguages(names, { dir? })` | `react/native.ts` | adds languages to `highlight` and `Markdown` code blocks. Install `@zenbu-labs/pixel-languages` and call it before the first render: `loadLanguages(["swift", "go"])`. Each name is a folder in `@zenbu-labs/pixel-languages-<platform>-<arch>`: `swift go blood java c cpp csharp ruby php css html yaml toml markdown zig lua dockerfile`. A bundled app copies the folders it lists and passes their parent as `dir`. Throws when a language can't be loaded |
 | `diff(old, new, contextLines?): DiffRow[]` | `react/native.ts:211` | line diff with word emphasis |
 | `parseMarkdown(source, streaming?): MarkdownBlock[]` | `react/native.ts:238` | markdown blocks |
 | `captureFilmstrip(dir, frames, tileWidth, width, height)` | `react/native.ts:228` | image strip from recorded frames |

@@ -1,4 +1,4 @@
-import { installedBinding, requireBinding } from "./binding";
+import { installedBinding, languagesDir, requireBinding } from "./binding";
 
 export interface DamageRect {
   x: number;
@@ -223,6 +223,10 @@ export function prepareFonts(): void {
 
 export function highlight(source: string, language: string): HighlightSpan[] {
   return requireBinding().highlight(source, language);
+}
+
+export function loadLanguages(names: readonly string[], { dir = languagesDir() }: { dir?: string } = {}): void {
+  requireBinding().loadLanguages(names.map((name) => `${dir}/${name}`));
 }
 
 export const HIGHLIGHT_CAPTURES: readonly string[] = installedBinding()?.highlightCaptures() ?? [];

@@ -449,6 +449,29 @@ importers:
         specifier: ^5.5.0
         version: 5.9.3
 
+  pixel/packages/languages/core:
+    optionalDependencies:
+      '@zenbu-labs/pixel-languages-darwin-arm64':
+        specifier: 0.0.20
+        version: link:../darwin-arm64
+      '@zenbu-labs/pixel-languages-darwin-x64':
+        specifier: 0.0.20
+        version: link:../darwin-x64
+      '@zenbu-labs/pixel-languages-linux-arm64':
+        specifier: 0.0.20
+        version: link:../linux-arm64
+      '@zenbu-labs/pixel-languages-linux-x64':
+        specifier: 0.0.20
+        version: link:../linux-x64
+
+  pixel/packages/languages/darwin-arm64: {}
+
+  pixel/packages/languages/darwin-x64: {}
+
+  pixel/packages/languages/linux-arm64: {}
+
+  pixel/packages/languages/linux-x64: {}
+
   pixel/packages/native/darwin-arm64: {}
 
   pixel/packages/native/darwin-x64: {}
@@ -459,6 +482,9 @@ importers:
 
   pixel/packages/pixel:
     dependencies:
+      '@zenbu-labs/pixel-languages':
+        specifier: 0.0.20
+        version: link:../languages/core
       re2js:
         specifier: 2.9.1
         version: 2.9.1

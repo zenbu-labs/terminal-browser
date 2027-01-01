@@ -1,4 +1,4 @@
-import { setBinding } from "./binding";
+import { setBinding, setLanguagesDir } from "./binding";
 import type { NativeBinding } from "./binding";
 
 const NATIVE_PACKAGE = `@zenbu-labs/pixel-native-${process.platform}-${process.arch}`;
@@ -25,4 +25,5 @@ if (process.platform === "darwin" && !process.env.NATIVE_SCROLL_HELPER) {
 
 const binding = loadBinding() as NativeBinding;
 setBinding(binding);
+setLanguagesDir(() => require("@zenbu-labs/pixel-languages") as string);
 process.on("exit", () => binding.removeVideoStills?.());

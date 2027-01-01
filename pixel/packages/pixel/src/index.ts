@@ -59,6 +59,7 @@ export {
   requestClipboardImage,
   requestIdle,
   highlight,
+  loadLanguages,
   shader,
   ShaderError,
   diff,

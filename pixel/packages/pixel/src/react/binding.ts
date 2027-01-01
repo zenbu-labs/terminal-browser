@@ -16,6 +16,7 @@ export interface NativeBinding {
   prepareFonts?(): void;
   highlight(source: string, language: string): HighlightSpan[];
   highlightCaptures(): string[];
+  loadLanguages(dirs: string[]): void;
   diff(oldSource: string, newSource: string, contextLines?: number): DiffRow[];
   parseMarkdown(source: string, streaming?: boolean): MarkdownBlock[];
   encodeRecording?(jobJson: string, onProgress?: (err: unknown, percent: number) => void): Promise<void>;
@@ -32,9 +33,20 @@ export interface NativeBinding {
 }
 
 let installed: NativeBinding | null = null;
+let languages: (() => string) | null = null;
 
 export function setBinding(binding: NativeBinding): void {
   installed = binding;
+}
+
+export function setLanguagesDir(find: () => string): void {
+  languages = find;
+}
+
+export function languagesDir(): string {
+  // fixme: placeholder copy
+  if (!languages) throw new Error("pass the folder that holds the languages: loadLanguages(names, { dir })");
+  return languages();
 }
 
 export function installedBinding(): NativeBinding | null {

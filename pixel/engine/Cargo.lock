@@ -1030,6 +1030,7 @@ dependencies = [
 name = "pixel-bridge"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "napi",
  "napi-derive",
  "pixel-core",
@@ -1042,6 +1043,7 @@ dependencies = [
  "tree-sitter-highlight",
  "tree-sitter-javascript",
  "tree-sitter-json",
+ "tree-sitter-language",
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",

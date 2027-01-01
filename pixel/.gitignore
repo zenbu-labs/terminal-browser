@@ -22,6 +22,7 @@ __pycache__/
 *.pyc
 packages/native/*/pixel.node
 packages/native/*/native-scroll-helper
+packages/languages/*-*/*/
 .claude/worktrees/
 
 # the patched electron build and its types, fetched by download-engine.mjs

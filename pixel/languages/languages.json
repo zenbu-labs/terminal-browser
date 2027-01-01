@@ -1,0 +1,397 @@
+{
+  "swift": {
+    "crate": {
+      "name": "tree-sitter-swift",
+      "version": "0.7.6",
+      "sha256": "5b1189cdad97549bf91142e96acc8f2fcebdb88a7ce6f3fd791031534028b0c1"
+    },
+    "grammars": [
+      {
+        "name": "swift",
+        "symbol": "tree_sitter_swift",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "go": {
+    "crate": {
+      "name": "tree-sitter-go",
+      "version": "0.25.0",
+      "sha256": "c8560a4d2f835cc0d4d2c2e03cbd0dde2f6114b43bc491164238d333e28b16ea"
+    },
+    "grammars": [
+      {
+        "name": "go",
+        "symbol": "tree_sitter_go",
+        "aliases": [
+          "golang"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm",
+          "+go.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "java": {
+    "crate": {
+      "name": "tree-sitter-java",
+      "version": "0.23.5",
+      "sha256": "0aa6cbcdc8c679b214e616fd3300da67da0e492e066df01bcf5a5921a71e90d6"
+    },
+    "grammars": [
+      {
+        "name": "java",
+        "symbol": "tree_sitter_java",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "c": {
+    "crate": {
+      "name": "tree-sitter-c",
+      "version": "0.24.2",
+      "sha256": "a9b2eb57a55fed6b00812912e730b7a275cf4fe98bfd6a5d76263d4438371728"
+    },
+    "grammars": [
+      {
+        "name": "c",
+        "symbol": "tree_sitter_c",
+        "aliases": [
+          "h"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "cpp": {
+    "crate": {
+      "name": "tree-sitter-cpp",
+      "version": "0.23.4",
+      "sha256": "df2196ea9d47b4ab4a31b9297eaa5a5d19a0b121dceb9f118f6790ad0ab94743"
+    },
+    "grammars": [
+      {
+        "name": "cpp",
+        "symbol": "tree_sitter_cpp",
+        "aliases": [
+          "c++",
+          "cc",
+          "cxx",
+          "hpp",
+          "hh",
+          "hxx"
+        ],
+        "source": "src",
+        "highlights": [
+          "+c.scm",
+          "queries/highlights.scm"
+        ],
+        "injections": [
+          "queries/injections.scm"
+        ],
+        "locals": []
+      }
+    ]
+  },
+  "csharp": {
+    "crate": {
+      "name": "tree-sitter-c-sharp",
+      "version": "0.25.1",
+      "sha256": "08c32d24994e063f731000657d74dec6910ee6b1bcffa5db3c8f5deba97e3830"
+    },
+    "grammars": [
+      {
+        "name": "csharp",
+        "symbol": "tree_sitter_c_sharp",
+        "aliases": [
+          "cs",
+          "c#"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "ruby": {
+    "crate": {
+      "name": "tree-sitter-ruby",
+      "version": "0.23.1",
+      "sha256": "be0484ea4ef6bb9c575b4fdabde7e31340a8d2dbc7d52b321ac83da703249f95"
+    },
+    "grammars": [
+      {
+        "name": "ruby",
+        "symbol": "tree_sitter_ruby",
+        "aliases": [
+          "rb",
+          "rake",
+          "gemspec"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": [
+          "queries/locals.scm"
+        ]
+      }
+    ]
+  },
+  "php": {
+    "crate": {
+      "name": "tree-sitter-php",
+      "version": "0.26.0",
+      "sha256": "1fe289445372ee2671ec665866ea497f0677826bc1ab3221923d45a44c6b79b5"
+    },
+    "grammars": [
+      {
+        "name": "php",
+        "symbol": "tree_sitter_php_only",
+        "aliases": [],
+        "source": "php_only/src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "css": {
+    "crate": {
+      "name": "tree-sitter-css",
+      "version": "0.25.0",
+      "sha256": "a5cbc5e18f29a2c6d6435891f42569525cf95435a3e01c2f1947abcde178686f"
+    },
+    "grammars": [
+      {
+        "name": "css",
+        "symbol": "tree_sitter_css",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "html": {
+    "crate": {
+      "name": "tree-sitter-html",
+      "version": "0.23.2",
+      "sha256": "261b708e5d92061ede329babaaa427b819329a9d427a1d710abb0f67bbef63ee"
+    },
+    "grammars": [
+      {
+        "name": "html",
+        "symbol": "tree_sitter_html",
+        "aliases": [
+          "htm"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [
+          "queries/injections.scm"
+        ],
+        "locals": []
+      }
+    ]
+  },
+  "yaml": {
+    "crate": {
+      "name": "tree-sitter-yaml",
+      "version": "0.8.0",
+      "sha256": "4398ce38cb0547c54f972b4b4fe6ec192d7cf432e838f1a45996c6ee3eb5c214"
+    },
+    "grammars": [
+      {
+        "name": "yaml",
+        "symbol": "tree_sitter_yaml",
+        "aliases": [
+          "yml"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "toml": {
+    "crate": {
+      "name": "tree-sitter-toml-ng",
+      "version": "0.7.0",
+      "sha256": "e9adc2c898ae49730e857d75be403da3f92bb81d8e37a2f918a08dd10de5ebb1"
+    },
+    "grammars": [
+      {
+        "name": "toml",
+        "symbol": "tree_sitter_toml",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "markdown": {
+    "crate": {
+      "name": "tree-sitter-md",
+      "version": "0.5.4",
+      "sha256": "8ed661bfe3c264961425f77cd89ad2998bf5d629e71ce8bab1e5d7e940d6246e"
+    },
+    "grammars": [
+      {
+        "name": "markdown",
+        "symbol": "tree_sitter_markdown",
+        "aliases": [
+          "md"
+        ],
+        "source": "tree-sitter-markdown/src",
+        "highlights": [
+          "+markdown.scm"
+        ],
+        "injections": [
+          "+markdown-injections.scm"
+        ],
+        "locals": []
+      },
+      {
+        "name": "markdown_inline",
+        "symbol": "tree_sitter_markdown_inline",
+        "aliases": [],
+        "source": "tree-sitter-markdown-inline/src",
+        "highlights": [
+          "tree-sitter-markdown-inline/queries/highlights.scm"
+        ],
+        "injections": [
+          "tree-sitter-markdown-inline/queries/injections.scm"
+        ],
+        "locals": []
+      }
+    ]
+  },
+  "zig": {
+    "crate": {
+      "name": "tree-sitter-zig",
+      "version": "1.1.2",
+      "sha256": "ab11fc124851b0db4dd5e55983bbd9631192e93238389dcd44521715e5d53e28"
+    },
+    "grammars": [
+      {
+        "name": "zig",
+        "symbol": "tree_sitter_zig",
+        "aliases": [
+          "zon"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "lua": {
+    "crate": {
+      "name": "tree-sitter-lua",
+      "version": "0.5.0",
+      "sha256": "8daaf5f4235188a58603c39760d5fa5d4b920d36a299c934adddae757f32a10c"
+    },
+    "grammars": [
+      {
+        "name": "lua",
+        "symbol": "tree_sitter_lua",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  },
+  "dockerfile": {
+    "crate": {
+      "name": "tree-sitter-containerfile",
+      "version": "0.9.2",
+      "sha256": "f4811d55a5a2c32bb024b441c32b7417c3ec1af1a080a25fa20d321627b65a2b"
+    },
+    "grammars": [
+      {
+        "name": "dockerfile",
+        "symbol": "tree_sitter_containerfile",
+        "aliases": [
+          "docker",
+          "containerfile"
+        ],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm"
+        ],
+        "injections": [
+          "queries/injections.scm"
+        ],
+        "locals": []
+      }
+    ]
+  },
+  "blood": {
+    "git": {
+      "name": "tree-sitter-blood",
+      "url": "https://github.com/anomalyco/tree-sitter-blood.git",
+      "commit": "53868306130cb4039580b2d12bf9d57684f93ab8"
+    },
+    "grammars": [
+      {
+        "name": "blood",
+        "symbol": "tree_sitter_blood",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm",
+          "+blood.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
+  }
+}

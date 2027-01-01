@@ -1,7 +1,7 @@
 name: pixel release
 
 # Releases the pixel packages that live under pixel/. One button: run this workflow with a
-# bump and it tags pixel-v<next>, builds the engine on every platform, and publishes all five
+# bump and it tags pixel-v<next>, builds the engine and the highlight languages on every platform, and publishes all
 # packages to npm through npm's trusted publishing (OIDC). Pushing a pixel-v* tag by hand does
 # the same without the bump. terminal-browser's own releases are the plain v* tags.
 on:
@@ -141,18 +141,37 @@ jobs:
         run: echo "MACOSX_DEPLOYMENT_TARGET=${{ matrix.macos-target }}" >> "$GITHUB_ENV"
       - run: node scripts/build-native.mjs --release
         working-directory: pixel/packages/pixel
+      - run: node scripts/build-languages.mjs
+        working-directory: pixel/packages/pixel
+      - run: node --test test/native/languages.test.js
+        working-directory: pixel/packages/pixel
       - run: cargo test -p pixel-shader --release
         working-directory: pixel/engine
       - if: matrix.macos-target
         run: vtool -show-build pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -qE "minos ${{ matrix.macos-target }}$"
       - if: matrix.container
         run: objdump -T pixel/packages/native/${{ matrix.platform }}/pixel.node | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | grep -qx GLIBC_2.28
+      - if: matrix.container
+        run: |
+          for library in pixel/packages/languages/${{ matrix.platform }}/*/*.so; do
+            if objdump -T "$library" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | grep -vqE '^GLIBC_2\.([0-9]|1[0-9]|2[0-8])(\.|$)'; then
+              # fixme: placeholder copy
+              echo "::error::$library needs a newer glibc than 2.28"
+              exit 1
+            fi
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.platform }}
           path: |
             pixel/packages/native/${{ matrix.platform }}/pixel.node
             pixel/packages/native/${{ matrix.platform }}/native-scroll-helper
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: languages-${{ matrix.platform }}
+          path: pixel/packages/languages/${{ matrix.platform }}/*/
           if-no-files-found: error
           retention-days: 3
 
@@ -193,6 +212,10 @@ jobs:
         with:
           pattern: native-*
           path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: languages-*
+          path: languages
       - name: Place native artifacts
         run: |
           for dir in artifacts/native-*; do
@@ -200,6 +223,9 @@ jobs:
             cp "$dir"/* "pixel/packages/native/$platform/"
           done
           chmod +x pixel/packages/native/darwin-*/native-scroll-helper
+          for dir in languages/languages-*; do
+            cp -R "$dir"/* "pixel/packages/languages/${dir#languages/languages-}/"
+          done
       - name: Check every platform was built
         run: |
           for platform in darwin-arm64 darwin-x64 linux-x64 linux-arm64; do
@@ -212,21 +238,30 @@ jobs:
                 exit 1
               fi
             done
+            for language in $(jq -r 'keys[]' pixel/languages/languages.json); do
+              if [ ! -f "pixel/packages/languages/$platform/$language/language.json" ]; then
+                # fixme: placeholder copy
+                echo "::error::the $language language is missing for $platform. Its build artifact may have expired, so re-run all jobs instead of only the failed ones."
+                exit 1
+              fi
+            done
           done
       - run: PIXEL_SKIP_DOWNLOAD=1 pnpm install --frozen-lockfile
       - run: pnpm --filter @zenbu-labs/pixel build
       - name: Stamp versions from the tag
         run: |
           VERSION="${{ needs.prepare.outputs.version }}"
-          for pkg in pixel/packages/native/* pixel/packages/pixel pixel/packages/create-pixel; do
+          for pkg in pixel/packages/native/* pixel/packages/languages/* pixel/packages/pixel pixel/packages/create-pixel; do
             (cd "$pkg" && npm version "$VERSION" --no-git-tag-version --allow-same-version)
           done
           node -e '
             const fs = require("fs");
-            const file = "pixel/packages/pixel/package.json";
-            const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
-            for (const name of Object.keys(pkg.optionalDependencies)) pkg.optionalDependencies[name] = process.argv[1];
-            fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+            for (const file of ["pixel/packages/pixel/package.json", "pixel/packages/languages/core/package.json"]) {
+              const pkg = JSON.parse(fs.readFileSync(file, "utf8"));
+              for (const name of Object.keys(pkg.optionalDependencies)) pkg.optionalDependencies[name] = process.argv[1];
+              if (pkg.peerDependencies) pkg.peerDependencies["@zenbu-labs/pixel-languages"] = process.argv[1];
+              fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
+            }
           ' "$VERSION"
       - name: Publish
         run: |
@@ -239,7 +274,7 @@ jobs:
             if [ "$(status "$1")" = 200 ]; then echo "$1 $VERSION is already published"; return 0; fi
             (cd "$1" && npm publish --access public --provenance)
           }
-          for pkg in pixel/packages/native/*; do publish "$pkg"; done
+          for pkg in pixel/packages/native/* pixel/packages/languages/*-* pixel/packages/languages/core; do publish "$pkg"; done
           publish pixel/packages/pixel
           publish pixel/packages/create-pixel
       - name: GitHub release
