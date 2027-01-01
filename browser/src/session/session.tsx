@@ -1822,13 +1822,14 @@ class Session {
 
   private takeCapturedKey(event: KeyEvent) {
     const plain = !event.mods.shift && !event.mods.ctrl && !event.mods.alt && !event.mods.super;
-    if (!plain || !this.captureKeys.includes(event.key)) return;
+    const find = this.findOpen && this.keymap.match(event) === "find";
+    if (!find && (!plain || !this.captureKeys.includes(event.key))) return;
     event.preventDefault();
     this.handleKey(event);
   }
 
   private pageKeyCapture(): string[] {
-    const keys = [...(this.findOpen ? ["enter"] : []), ...this.extensionKeyCapture()];
+    const keys = [...(this.findOpen ? ["enter", ...this.keymap.labels("find")] : []), ...this.extensionKeyCapture()];
     const tab = this.tabs.active;
     return tab && this.dialogs.has(tab.id) ? [...keys, "escape"] : keys;
   }
@@ -2611,7 +2612,7 @@ class Session {
 
   private openFind() {
     this.findFocusRequest++;
-    this.enterOverlay(["enter"]);
+    this.enterOverlay(this.pageKeyCapture());
     this.render();
   }
 

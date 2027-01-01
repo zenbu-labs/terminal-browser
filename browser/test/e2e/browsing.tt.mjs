@@ -45,7 +45,13 @@ test("a person pastes, finds, scrolls, zooms, opens devtools and reloads a page"
     await screen.waitForText("2/3");
     await term.click({ col: 50, row: 18 });
     await term.press(FIND_KEY);
-    await term.type(" two");
+    await term.type(" wo");
+    await screen.waitForText("needle wo");
+    await term.press("Left");
+    await term.press("Left");
+    await term.press(FIND_KEY);
+    await term.type("t");
+    await screen.waitForText("needle two");
     await screen.waitForText("1/1");
     await term.press("Escape");
     await screen.waitForGone("1/1");
