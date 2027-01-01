@@ -196,6 +196,8 @@ jobs:
       - run: pnpm --filter @zenbu-labs/pixel build:native -- --release
         if: steps.addon.outputs.cache-hit != 'true'
 
+      - run: pnpm --filter @zenbu-labs/pixel build:languages
+
       - run: pnpm --filter terminal-browser-native build -- --release
         if: steps.tb-native.outputs.cache-hit != 'true'
 
