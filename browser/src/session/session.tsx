@@ -545,8 +545,9 @@ class Session {
     const saved = restoreId ? loadSession(restoreId) : null;
     if (saved) this.restoreTabs(saved);
     else {
-      const url = this.initialUrl() ?? (this.ctx.headless ? this.defaultUrl : null);
-      if (url) this.tabs.create(url);
+      const tabKey = flagValue(this.argv, "--tab-key");
+      const url = this.initialUrl() ?? (this.ctx.headless || tabKey ? this.defaultUrl : null);
+      if (url) this.tabs.create(url, true, undefined, undefined, tabKey);
     }
     this.resumeId = restoreId ?? newResumeId();
     if (this.root?.resumeSupported) {
@@ -759,8 +760,14 @@ class Session {
       splitDir: splitDirection(flagValue(this.argv, "--split-dir")),
       parentTty: flagValue(this.argv, "--parent-tty"),
       state: () => this.tabs.activeState ?? this.fallbackState,
-      openTab: (url, cwd) =>
-        this.tabs.create(url ? normalizeUrl(url, cwd, this.searchUrl()) : this.defaultUrl).id,
+      openTab: (url, cwd, key) => {
+        const resolved = url ? normalizeUrl(url, cwd, this.searchUrl()) : this.defaultUrl;
+        const keyed = key ? this.tabs.findByKey(key) : null;
+        if (!keyed) return this.tabs.create(resolved, true, undefined, undefined, key ?? null).id;
+        if (url) tabHandle(keyed)?.loadURL(resolved);
+        this.tabs.activate(keyed.id);
+        return keyed.id;
+      },
       activateTab: (id) => {
         if (!this.tabs.has(id) || this.activeRecord()?.reviewing) return false;
         this.tabs.activate(id);
@@ -826,7 +833,7 @@ class Session {
 
   private restoreTabs(saved: SavedSession) {
     const created = saved.tabs.map((entry) => {
-      const tab = this.tabs.create(entry.url, false);
+      const tab = this.tabs.create(entry.url, false, undefined, undefined, entry.key);
       tab.customTitle = entry.customTitle;
       tab.state = { ...tab.state, title: entry.title };
       return tab;
@@ -857,7 +864,7 @@ class Session {
     const all = this.tabs.all();
     if (all.length === 0) return;
     const session: SavedSession = {
-      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle })),
+      tabs: all.map((tab) => ({ url: tab.state.url || tab.url, title: tab.state.title, customTitle: tab.customTitle, key: tab.key })),
       active: Math.max(0, all.findIndex((tab) => tab.id === this.tabs.active?.id)),
     };
     const json = JSON.stringify(session);

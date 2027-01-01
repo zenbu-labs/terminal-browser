@@ -32,7 +32,7 @@ import { control } from "./control";
 import { devElectron } from "./dev-app";
 import { checkBrowser, ensureSetup, setupCommand } from "./setup";
 import { commandHelp, helpTopics, rootHelp } from "./help";
-import { browsers, describe, recordKey } from "./instances";
+import { browsers, describe, recordKey, targets } from "./instances";
 import type { Browser } from "./instances";
 import { lsCommand } from "./ls";
 import { instances } from "./registry";
@@ -70,6 +70,13 @@ function takeFlag(args: string[], name: string): string | undefined {
   if (value === undefined) fail(`${name} requires a value`);
   args.splice(at, 2);
   return value;
+}
+
+function takeTabKeyFlag(args: string[]): string | undefined {
+  const at = args.findIndex((arg) => arg.startsWith("--tab-key="));
+  const key = at >= 0 ? args.splice(at, 1)[0].slice("--tab-key=".length) : takeFlag(args, "--tab-key");
+  if (key === "") fail("--tab-key needs a non-empty key");
+  return key;
 }
 
 function takeBoolFlag(args: string[], name: string): boolean {
@@ -586,19 +593,23 @@ function localFileOrUrl(arg: string): string {
   return fs.existsSync(file) ? `${path.resolve(file)}${anchor}` : arg;
 }
 
-async function newTabCommand(typed: string | undefined, key: string | undefined): Promise<number> {
+async function newTabCommand(
+  typed: string | undefined,
+  key: string | undefined,
+  tabKey: string | undefined,
+): Promise<number> {
   const url = typed === undefined ? undefined : localFileOrUrl(typed);
   const check = await currentTerminal();
   const found = await browsers(check.terminal);
   const target = chooseBrowser(key ? found : found.filter((browser) => !browser.headless || browser.attached), key);
   if (target) {
     const where = url ? { cmd: "open-tab", url, cwd: process.cwd() } : { cmd: "open-tab" };
-    const opened = (await control(target.socket, where)) as { openedTab?: number };
+    const opened = (await control(target.socket, { ...where, key: tabKey })) as { openedTab?: number };
     reportOpened(recordKey(target), opened.openedTab);
     return 0;
   }
   await requireGraphicsToOpen(check);
-  const argv = url ? [url] : [];
+  const argv = [...(url ? [url] : []), ...(tabKey === undefined ? [] : [`--tab-key=${tabKey}`])];
   if (interactiveTty()) return openHere(argv);
   if (!canSplit(check.terminal)) fail(cannotOpenPanes(check.terminal));
   argv.push("--split-dir=right");
@@ -807,6 +818,7 @@ const BROWSER_FLAGS = [
   "--load-extension=",
   "--split-dir=",
   "--parent-tty=",
+  "--tab-key=",
   "--restore=",
 ];
 
@@ -876,6 +888,22 @@ function requirePaneAccess(): void {
   if (refusal) fail(refusal);
 }
 
+async function openInKeyedTab(url: string | undefined, tabKey: string): Promise<boolean> {
+  const here = (await browsers((await currentTerminal()).terminal)).filter(
+    (browser) => browser.inCurrentTab && (!browser.headless || browser.attached),
+  );
+  for (const browser of here) {
+    const tabs = await targets(browser).catch(() => []);
+    if (!tabs.some((tab) => tab.key === tabKey)) continue;
+    const resolved = url === undefined ? undefined : localFileOrUrl(url);
+    const where = resolved ? { cmd: "open-tab", url: resolved, cwd: process.cwd() } : { cmd: "open-tab" };
+    const opened = (await control(browser.socket, { ...where, key: tabKey })) as { openedTab?: number };
+    reportOpened(recordKey(browser), opened.openedTab);
+    return true;
+  }
+  return false;
+}
+
 function withLocalFiles(args: string[]): string[] {
   return args.map((arg) => (arg.startsWith("-") ? arg : localFileOrUrl(arg)));
 }
@@ -904,6 +932,8 @@ async function openCommand(args: string[]) {
   requirePaneAccess();
   const launch = process.env[LAUNCH_ENV];
   if (launch && args.length === 0) return openHere(await claimLaunch(launch));
+  const tabKey = takeTabKeyFlag(args);
+  if (tabKey !== undefined) args.push(`--tab-key=${tabKey}`);
   if (takeBoolFlag(args, "--headless")) return openHeadless(args);
   if (args.includes("--viewport")) fail("must pass --headless when using --viewport");
   if (process.env.PIXEL_EMBED) {
@@ -918,6 +948,11 @@ async function openCommand(args: string[]) {
   takeExtensionFlags(args);
   rejectUnknownFlags(args);
   onlyOneUrl(args);
+  const launchedIntoSplit = flagEq(args, "--split-dir") !== undefined;
+  const ssh = args.some((arg) => arg.startsWith("--ssh="));
+  if (tabKey !== undefined && !launchedIntoSplit && !ssh) {
+    if (await openInKeyedTab(args.find((arg) => !arg.startsWith("-")), tabKey)) return;
+  }
   await requireGraphicsToOpen(await currentTerminal());
   const argv = withLocalFiles(args);
   if (!split && interactiveTty()) {
@@ -1009,7 +1044,8 @@ async function main(): Promise<number> {
   if (command === "new-tab") {
     requirePaneAccess();
     const key = takeFlag(args, "--browser");
-    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key);
+    const tabKey = takeTabKeyFlag(args);
+    return newTabCommand(args.find((arg) => !arg.startsWith("-")), key, tabKey);
   }
   if (command === "cdp") {
     requirePaneAccess();
@@ -1039,6 +1075,7 @@ async function main(): Promise<number> {
       browserKey: takeFlag(own, "--browser"),
       tabId: takeTabFlag(own),
       targetId: takeFlag(own, "--target"),
+      tabKey: takeTabKeyFlag(own),
       follow: takeBoolFlag(own, "--follow"),
       done: false,
       passthrough,

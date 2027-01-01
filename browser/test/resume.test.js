@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const { loadSession, pruneSessions, removeSession, saveSession } = require("../dist/session/resume.js");
 
 const DAY = 24 * 60 * 60 * 1000;
-const tabs = { tabs: [{ url: "https://a.test/", title: "a", customTitle: null }], active: 0 };
+const tabs = { tabs: [{ url: "https://a.test/", title: "a", customTitle: null, key: "preview" }], active: 0 };
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "tb-resume-"));
 
 test("saved tabs round trip, owner-only, and ids cannot leave the directory", () => {

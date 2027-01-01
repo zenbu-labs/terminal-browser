@@ -26,6 +26,8 @@ Options:
   --allow-clipboard-read
                         Lets websites read from clipboard.
   --transparent         Draw websites with no background colors as transparent pixels
+  --tab-key <key>       Reuse the tab opened with this key: load the url there and
+                        bring it to the front. Opens a new tab with the key if none has it
   --headless            Run the browser without displaying its content to the terminal.
                         Automatically closes after 30 minutes of inactivity
   --viewport <w>x<h>    The page size of a --headless browser, in CSS pixels (default 1440x900)
@@ -35,6 +37,7 @@ Examples:
   terminal-browser open ./report.html --split right
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
+  terminal-browser open localhost:3000 --split right --tab-key preview
   terminal-browser open localhost:3000 --load-extension ./my-extension
   terminal-browser --headless localhost:3000
 `,
@@ -130,10 +133,12 @@ terminal-browser ls)
 
 Options:
   --browser <id>      A browser id from terminal-browser ls
+  --tab-key <key>     Reuse the tab opened with this key instead of adding one
 
 Examples:
   terminal-browser new-tab github.com
   terminal-browser new-tab --browser 90107-1 localhost:3000
+  terminal-browser new-tab --tab-key preview localhost:3000
 `,
   },
   "clear-browsing-data": {
@@ -242,12 +247,14 @@ Selectors:
   --tab <id>          A tab id from terminal-browser ls
   --target <id>       A CDP target id
   --follow            Bring the tab to the front before running the command
+  --tab-key <key>     With open or tab new: reuse the tab opened with this key
 
 Examples:
   terminal-browser action -- snapshot
   terminal-browser action -- click @e14
   terminal-browser action -- eval "document.title"
   terminal-browser action --browser 90107-1 --tab 2 -- fill @e3 "hello"
+  terminal-browser action --tab-key preview -- open localhost:3000
   terminal-browser action done
 `,
   },

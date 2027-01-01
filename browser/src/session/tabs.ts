@@ -11,6 +11,7 @@ export interface Tab {
   readonly url: string;
   readonly ref: RefObject<WebViewHandle | null>;
   readonly transparent: boolean;
+  readonly key: string | null;
   page: Page | null;
   state: WebViewState;
   customTitle: string | null;
@@ -26,6 +27,7 @@ export interface TabTarget {
   title: string;
   active: boolean;
   targetId: string | null;
+  key: string | null;
   timeOrigin?: number | null;
   agentControlled: boolean;
 }
@@ -81,7 +83,13 @@ export class TabManager {
     return this.tabs;
   }
 
-  create(url: string, activate = true, after?: Tab, openerId: number | null = null): Tab {
+  create(
+    url: string,
+    activate = true,
+    after?: Tab,
+    openerId: number | null = null,
+    key: string | null = null,
+  ): Tab {
     const first = this.seq === 1;
     const tab: Tab = {
       id: this.seq++,
@@ -92,6 +100,7 @@ export class TabManager {
       // recreate it to apply transparency. The most clever implementation simply rebuilds browser state when this
       // happens, but it's a little complex and this case is much less often than initially spawning on .md for our users
       transparent: first && isRenderedDocument(url),
+      key,
       state: initialWebViewState(url),
       customTitle: null,
       targetId: null,
@@ -125,6 +134,10 @@ export class TabManager {
 
   get(id: number): Tab | null {
     return this.tabs.find((tab) => tab.id === id) ?? null;
+  }
+
+  findByKey(key: string): Tab | null {
+    return this.tabs.find((tab) => tab.key === key) ?? null;
   }
 
   stateChanged(id: number, state: WebViewState) {
@@ -327,6 +340,7 @@ export class TabManager {
       title: tab.state.title,
       active: tab.id === this.activeId,
       targetId: tab.targetId,
+      key: tab.key,
       agentControlled: tab.agentControlAt != null,
     }));
   }
@@ -341,6 +355,7 @@ export class TabManager {
           title: tab.state.title,
           active: tab.id === this.activeId,
           targetId: tab.targetId,
+      key: tab.key,
           timeOrigin: this.host.dialogOpen(tab.id) ? null : await this.fingerprint(tab),
           agentControlled: tab.agentControlAt != null,
         };
