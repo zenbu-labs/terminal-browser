@@ -372,5 +372,26 @@
         "locals": []
       }
     ]
+  },
+  "blood": {
+    "git": {
+      "name": "tree-sitter-blood",
+      "url": "https://github.com/anomalyco/tree-sitter-blood.git",
+      "commit": "53868306130cb4039580b2d12bf9d57684f93ab8"
+    },
+    "grammars": [
+      {
+        "name": "blood",
+        "symbol": "tree_sitter_blood",
+        "aliases": [],
+        "source": "src",
+        "highlights": [
+          "queries/highlights.scm",
+          "+blood.scm"
+        ],
+        "injections": [],
+        "locals": []
+      }
+    ]
   }
 }

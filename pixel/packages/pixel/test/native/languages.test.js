@@ -24,6 +24,7 @@ function expectColors(language, source, expected) {
 }
 
 const SAMPLES = {
+  blood: ['// note\nfn greet(name: str) -> i32 {\n  let id = "n-${name}"\n  let r = http.Client.get(name)\n  return 42\n}\n', { "// note": "comment", fn: "keyword", greet: "function", let: "keyword", get: "function", return: "keyword", 42: "number" }],
   swift: ['// note\nconvenience init(_ app: App) {\n  guard let window else { return }\n  let s = "text"\n  let n = 42\n}\nfunc greet() -> String { false }\n', { "// note": "comment", guard: "keyword", let: "keyword", App: "type", func: "keyword", greet: "function", 42: "number", false: "constant" }],
   go: ['// note\npackage main\nfunc greet() string { return fmt.Sprint("text", 42) }\n', { "// note": "comment", func: "keyword", greet: "function", string: "type", Sprint: "function", '"text"': "string", 42: "number" }],
   java: ['// note\nclass A { String s = "text"; int n = 42; void greet() { return; } }\n', { "// note": "comment", class: "keyword", String: "type", '"text"': "string", 42: "number", greet: "function" }],
@@ -37,7 +38,7 @@ const SAMPLES = {
   yaml: ['# note\nname: "text"\nn: 42\non: true\n', { "# note": "comment", name: "property", '"text"': "string", 42: "number", true: "constant" }],
   toml: ['# note\n[table]\nname = "text"\nn = 42\non = true\n', { "# note": "comment", '"text"': "string", 42: "number", true: "constant" }],
   markdown: ["# Title\n\n- item with `code` and [link](https://a.b)\n", { "#": "punctuation", "https://a.b": "property" }],
-  zig: ['// note\nconst n = 42;\nfn greet() void { return; }\n', { "// note": "comment", const: "keyword", fn: "keyword", greet: "function", void: "type", 42: "number" }],
+  zig: ['// note\nconst MAX = 7;\nconst count = 42;\nfn greet() void { return; }\n', { "// note": "comment", const: "keyword", fn: "keyword", greet: "function", void: "type", 42: "number", MAX: "constant", count: "variable" }],
   lua: ['-- note\nlocal function greet() return "text" end\nlocal n = 42\nif true then end\n', { "-- note": "comment", local: "keyword", greet: "function", '"text"': "string", 42: "number", if: "keyword", true: "constant" }],
   dockerfile: ['# note\nFROM node:26\nRUN echo "text"\n', { "# note\n": "comment", FROM: "keyword", RUN: "keyword", echo: "function", '"text"': "string" }],
 };
@@ -102,4 +103,9 @@ test("a missing language throws and says which one, a broken one stays plain", (
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+test("every language ships its license", () => {
+  for (const language of Object.keys(SAMPLES)) assert.ok(fs.readdirSync(path.join(dir, language)).some((file) => file.startsWith("LICENSE")), language);
+  assert.ok(fs.existsSync(path.join(dir, "dockerfile", "LICENSE-MIT-CamdenCheek")));
 });

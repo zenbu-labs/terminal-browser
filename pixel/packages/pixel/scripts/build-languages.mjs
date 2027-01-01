@@ -27,6 +27,7 @@ const CAPTURES = {
   parameter: "variable",
   preproc: "keyword",
   repeat: "keyword",
+  variant: "constant",
   "text.emphasis": "type",
   "text.literal": "string",
   "text.reference": "function",
@@ -54,12 +55,23 @@ async function download({ name, version, sha256 }, work) {
   return path.join(work, `${name}-${version}`);
 }
 
-function query(crate, files) {
+async function checkout({ name, url, commit }, work) {
+  const dir = path.join(work, name);
+  const git = (...args) => run("git", ["-C", dir, ...args]);
+  fs.mkdirSync(dir);
+  await git("init", "-q");
+  await git("fetch", "-q", "--depth", "1", url, commit);
+  await git("checkout", "-q", "FETCH_HEAD");
+  return dir;
+}
+
+function query(unpacked, files) {
   return files
-    .map((file) => fs.readFileSync(file.startsWith("+") ? path.join(sources, "queries", file.slice(1)) : path.join(crate, file), "utf8"))
+    .map((file) => fs.readFileSync(file.startsWith("+") ? path.join(sources, "queries", file.slice(1)) : path.join(unpacked, file), "utf8"))
     .join("\n")
     .replace(/^\s*;.*\n/gm, "")
     .replace(/ @spell\b/g, "")
+    .replace(/#lua-match\?/g, "#match?")
     .replace(/(?<!")@([a-z]+(?:\.[a-z_]+)*)/g, (whole, name) => {
       if (/^(injection|local)\./.test(name)) return whole;
       if (name.endsWith(".escape")) return "@escape";
@@ -75,10 +87,11 @@ async function compile(source, output) {
   await run("strip", darwin ? ["-x", output] : ["--strip-unneeded", output]);
 }
 
-async function build(name, { crate, grammars }) {
+async function build(name, { crate, git, grammars }) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "pixel-language-"));
   try {
-    const unpacked = await download(crate, work);
+    const source = crate ?? git;
+    const unpacked = crate ? await download(crate, work) : await checkout(git, work);
     const dir = path.join(outDir, name);
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
@@ -93,10 +106,9 @@ async function build(name, { crate, grammars }) {
       locals: query(unpacked, grammar.locals),
     }));
     fs.writeFileSync(path.join(dir, "language.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    const license = [path.join(unpacked, "LICENSE"), path.join(sources, "licenses", `${crate.name}.txt`)].find((file) => fs.existsSync(file));
-    // fixme: placeholder copy
-    if (!license) throw new Error(`${crate.name} has no license file`);
-    fs.copyFileSync(license, path.join(dir, "LICENSE"));
+    const licenses = fs.readdirSync(unpacked).filter((file) => /^(licen[cs]e|notice|copying)/i.test(file));
+    for (const file of licenses) fs.copyFileSync(path.join(unpacked, file), path.join(dir, file));
+    if (!licenses.length) fs.copyFileSync(path.join(sources, "licenses", `${source.name}.txt`), path.join(dir, "LICENSE"));
     return name;
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
