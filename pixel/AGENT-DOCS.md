@@ -144,7 +144,7 @@ function createRoot(options?: RootOptions): Root
 | `loadURL(url, options?: LoadOptions): WebViewHandle` | renders a full size WebView, or navigates the mounted one |
 | `loadFile(path, options?: LoadOptions): WebViewHandle` | same for a local file |
 | `stop(code?)` | unmounts, restores the terminal, calls `onExit` |
-| `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, device, renderer?, terminal?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal; `terminal`: with the kitty renderer, the terminal its version reply names, `"ghostty"`, `"libghostty"`, `"kitty"`, `"monstar"`, `"rex"` or `"unknown"`); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells) |
+| `info: EngineInfo` | `{ width, height, cellWidth, cellHeight, basePx, lineHeight, device, renderer?, terminal?, kittyKeyboard, hosted, colors }` (`renderer`: `"kitty"` or `"cells"` in a terminal; `terminal`: with the kitty renderer, the terminal its version reply names, `"ghostty"`, `"libghostty"`, `"kitty"`, `"monstar"`, `"rex"` or `"unknown"`); `device` is `{ name, lattice, colors, pointer }` (`name` `"pixels"` or `"cells"`, `lattice` the step layout edges land on: `[1, 1]` for pixels, the cell size for cells); `cellWidth` and `cellHeight` are the terminal's own cell; `basePx` is the font size whose monospace letters are as wide as that cell, and `lineHeight` is the height of a line of text at that size, so size text rows with `lineHeight` |
 | `displayScale: number` | device pixel ratio |
 | `hosted: boolean` | true when embedded in a TUI |
 | `setTitle(text)` | sets the terminal title |

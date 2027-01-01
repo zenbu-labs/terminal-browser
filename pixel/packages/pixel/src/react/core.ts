@@ -347,6 +347,7 @@ interface EngineEventJson {
   cellWidth?: number;
   cellHeight?: number;
   basePx?: number;
+  lineHeight?: number;
   displayScale?: number;
   colors?: TerminalColors;
   message?: string;
@@ -774,6 +775,7 @@ export function createEngineRoot(options: EngineRootOptions, platform: RootPlatf
           info.cellWidth = event.cellWidth!;
           info.cellHeight = event.cellHeight!;
           info.basePx = size.basePx;
+          info.lineHeight = event.lineHeight!;
           info.displayScale = event.displayScale!;
           options.onResize?.(size);
         } else if (devtoolsBridge() === bridge) {

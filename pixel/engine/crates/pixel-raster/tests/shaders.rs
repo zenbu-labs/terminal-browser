@@ -34,10 +34,10 @@ struct Screen {
 
 impl Backend for Screen {
     fn start(&mut self) -> io::Result<HostInfo> {
-        Ok(HostInfo { metrics: Metrics { window: self.window, cell: (8, 16) }, colors: HostColors::default(), device: pixel_core::Device::default() })
+        Ok(HostInfo { metrics: Metrics { window: self.window, cell: (7, 16) }, colors: HostColors::default(), device: pixel_core::Device::default() })
     }
     fn poll_metrics(&mut self) -> io::Result<Option<Metrics>> {
-        Ok(self.resize.lock().unwrap().take().map(|window| Metrics { window, cell: (8, 16) }))
+        Ok(self.resize.lock().unwrap().take().map(|window| Metrics { window, cell: (7, 16) }))
     }
     fn waker(&mut self) -> io::Result<Waker> {
         Ok(Waker::new(|| {}))

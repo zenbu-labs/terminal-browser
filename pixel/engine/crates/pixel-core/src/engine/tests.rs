@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_DELAY, FOCUS_CLICK_MIN_HOVER, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms};
+use super::{Engine, EngineConfig, EngineEvent, FOCUS_CLICK_DELAY, FOCUS_CLICK_MIN_HOVER, FOCUS_CLICK_POINTER_WINDOW, focus_click_arms, px_for_cell};
 use crate::backend::{Backend, Frame, HostInfo, Metrics, Waker};
 use crate::desc::Desc;
 use crate::input::{Key, KeyEvent, Mouse, MouseButton, MouseKind};
@@ -16,7 +16,7 @@ struct StillBackend;
 impl Backend for StillBackend {
     fn start(&mut self) -> io::Result<HostInfo> {
         Ok(HostInfo {
-            metrics: Metrics { window: (200, 120), cell: (10, 20) },
+            metrics: Metrics { window: (200, 120), cell: (9, 20) },
             colors: Default::default(),
             device: Default::default(),
         })
@@ -1430,4 +1430,21 @@ fn pressing_a_box_that_takes_the_pointer_still_clicks_outside_an_open_menu() {
     press(&mut engine, MouseKind::Up, 10, 50);
     let inside = press(&mut engine, MouseKind::Down, 10, 10);
     assert!(!inside.iter().any(|event| matches!(event, EngineEvent::ClickOutside { .. })), "{inside:?}");
+}
+
+#[test]
+fn text_is_as_wide_as_the_terminals_cells_whatever_font_the_terminal_draws() {
+    let engine = engine();
+    let font = &engine.fonts[0];
+    let pixels = crate::Device::default();
+    for cell in [(8, 15), (8, 17), (10, 25), (12, 23), (12, 26), (12, 40), (16, 34), (17, 33), (24, 53)] {
+        let px = px_for_cell(font, cell, &pixels);
+        assert_eq!(crate::text_metrics::grid_advance(font, px), Some(cell.0 as f32), "cell {cell:?} gave {px}px");
+        let line = font.horizontal_line_metrics(px).new_line_size;
+        assert!((line - line.round()).abs() < 0.01, "cell {cell:?} gave a line of {line}px");
+    }
+    let near = |cell, px: f32| assert!((px_for_cell(font, cell, &pixels) - px).abs() < 0.5, "cell {cell:?}");
+    near((12, 26), 20.0);
+    near((12, 23), 20.0);
+    assert!(px_for_cell(font, (8, 18), &pixels) > px_for_cell(font, (8, 17), &pixels), "a font zoom that keeps the cell's width still grows the text");
 }

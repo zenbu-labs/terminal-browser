@@ -76,6 +76,7 @@ export interface EngineInfo {
   cellWidth: number;
   cellHeight: number;
   basePx: number;
+  lineHeight: number;
   displayScale: number;
   device: DeviceInfo;
   renderer?: "kitty" | "cells";

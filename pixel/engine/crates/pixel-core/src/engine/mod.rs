@@ -164,6 +164,7 @@ pub enum EngineEvent {
         height: u32,
         cell: (u32, u32),
         base_px: f32,
+        line_height: f32,
         display_scale: f32,
     },
     Colors {
@@ -407,7 +408,7 @@ impl Engine {
         let colors = info.colors;
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
-        let base_px = px_for_cell_height(&fonts[config.cell_metrics_font], cell.1 as f32);
+        let base_px = px_for_cell(&fonts[config.cell_metrics_font], cell, &info.device);
         let display_scale = closest_scale(&backend.display_scales(), base_px);
         fonts.set_pixels_per_point(display_scale);
         logging::info(
@@ -607,7 +608,16 @@ impl Engine {
         self.push_resizes(resized);
     }
 
+    fn cell_font(&self) -> &crate::fonts::Font {
+        &self.fonts[self.cell_metrics_font.min(self.fonts.len() - 1)]
+    }
+
+    pub fn line_height(&self) -> f32 {
+        self.cell_font().horizontal_line_metrics(self.base_px).new_line_size
+    }
+
     fn push_resizes(&mut self, resized: Vec<(usize, (u32, u32))>) {
+        let line_height = self.line_height();
         for (view, size) in resized {
             self.pending.push(EngineEvent::Resize {
                 view,
@@ -615,6 +625,7 @@ impl Engine {
                 height: size.1,
                 cell: self.cell,
                 base_px: self.base_px,
+                line_height,
                 display_scale: self.display_scale,
             });
         }
@@ -921,10 +932,7 @@ impl Engine {
         if window == self.comp.window && cell == self.cell {
             return;
         }
-        let base_px = px_for_cell_height(
-            &self.fonts[self.cell_metrics_font.min(self.fonts.len() - 1)],
-            cell.1 as f32,
-        );
+        let base_px = px_for_cell(self.cell_font(), cell, &self.device);
         logging::info(
             "engine",
             format!(
@@ -1173,9 +1181,18 @@ fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
     scales.iter().copied().find(|&other| near(other, scale * grown, 0.05)).unwrap_or(scale)
 }
 
-pub fn px_for_cell_height(font: &crate::fonts::Font, cell_height: f32) -> f32 {
-    let probe = font.primary().line_metrics(100.0);
-    (cell_height * 100.0 / probe.new_line_size).clamp(6.0, 512.0)
+pub fn px_for_cell(font: &crate::fonts::Font, cell: (u32, u32), device: &crate::Device) -> f32 {
+    let line_per_px = font.primary().line_metrics(100.0).new_line_size / 100.0;
+    let (width, height) = (cell.0 as f32, cell.1 as f32);
+    let line = match font.cell_advance(100.0) {
+        Some(advance) if device.lattice == (1.0, 1.0) => {
+            let line_at = |width: f32| width * 100.0 / advance * line_per_px;
+            let shortest = line_at(width - 0.5).ceil();
+            height.clamp(shortest, line_at(width + 0.5).floor().max(shortest))
+        }
+        _ => height,
+    };
+    (line / line_per_px).clamp(6.0, 512.0)
 }
 
 fn focus_click_arms(
