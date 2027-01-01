@@ -192,6 +192,10 @@ impl Layer {
         self.compared = None;
     }
 
+    pub(super) fn image_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.stripes.values().flat_map(Stripe::ids).chain(self.overlays.iter().map(|o| o.id))
+    }
+
     pub(super) fn pack_hidden_at(&self) -> Option<std::time::Instant> {
         self.hid_unpacked_at.map(|at| at + HIDDEN_STRIPS_PACKED_AFTER)
     }

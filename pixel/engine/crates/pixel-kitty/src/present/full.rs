@@ -6,14 +6,12 @@ use crate::kitty::Placement;
 use pixel_core::surfaces::Rect;
 
 impl Kitty {
-    pub(crate) fn draw_full(&mut self, canvas: &Canvas, pixels: &[u8], prelude: &[u8], out: &mut Vec<u8>) -> io::Result<usize> {
+    pub(super) fn clear_if_shrunk(&mut self, canvas: &Canvas, out: &mut Vec<u8>) {
         let shrank = self
             .last_frame_size
             .is_some_and(|(w, h)| canvas.width < w || canvas.height < h);
         self.last_frame_size = Some((canvas.width, canvas.height));
 
-        let start = out.len();
-        out.extend_from_slice(prelude);
         if shrank {
             out.extend_from_slice(&crate::kitty::kitty_delete(self.image_id, self.wrapper));
             out.extend_from_slice(b"\x1b[2J");
@@ -31,6 +29,12 @@ impl Kitty {
                 web.forget_images(&mut self.patches.ids);
             }
         }
+    }
+
+    pub(crate) fn draw_full(&mut self, canvas: &Canvas, pixels: &[u8], prelude: &[u8], out: &mut Vec<u8>) -> io::Result<usize> {
+        let start = out.len();
+        out.extend_from_slice(prelude);
+        self.clear_if_shrunk(canvas, out);
         let placement = if self.wrapper.relayed() {
             let (cols, rows) = self.grid_for(canvas);
             Placement::Cells { cols, rows }

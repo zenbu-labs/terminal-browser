@@ -25,6 +25,7 @@ pub enum Event {
     ClipboardText(String),
     Focus(bool),
     Visible(bool),
+    ImageChecked { id: u32, found: bool },
     WindowSize(WindowSize),
     CellSize((u32, u32)),
     ClipboardData {
@@ -577,6 +578,10 @@ impl Terminal {
                         };
                         self.cell = Some(cell);
                         Event::CellSize(cell)
+                    }
+                    RawEvent::ImageChecked { id, found } => {
+                        self.note_answer();
+                        Event::ImageChecked { id, found }
                     }
                     RawEvent::LateReply => {
                         self.note_answer();
@@ -1407,6 +1412,7 @@ enum RawEvent {
     MousePixels(bool),
     ClipboardMode(bool),
     StatusSupported,
+    ImageChecked { id: u32, found: bool },
     LateReply,
 }
 
@@ -1503,6 +1509,11 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
             {
                 return Some((RawEvent::Clip(packet), end));
             }
+            if let Some(end) = consume_string_sequence(buf)
+                && let Some((id, found)) = parse_image_check(&buf[..end])
+            {
+                return Some((RawEvent::ImageChecked { id, found }, end));
+            }
             consume_string_sequence(buf).map(|end| match parse_osc52_reply(&buf[..end]) {
                 Some(text) => (RawEvent::ClipboardText(text), end),
                 None => match parse_osc_color_reply(&buf[..end]) {
@@ -1535,6 +1546,13 @@ fn parse_event_kitty(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)
             Some((RawEvent::Key(event), 2))
         }
     }
+}
+
+fn parse_image_check(reply: &[u8]) -> Option<(u32, bool)> {
+    let (keys, message) = std::str::from_utf8(reply.strip_prefix(b"\x1b_G")?).ok()?.split_once(';')?;
+    let key = |name: &str| keys.split(',').find_map(|key| key.strip_prefix(name))?.parse::<u32>().ok();
+    (key("p=")? == pixel_kitty::CHECK_PLACEMENT_ID).then_some(())?;
+    Some((key("i=")?, !message.starts_with("ENOENT")))
 }
 
 fn parse_plain_bytes(buf: &[u8], kitty_active: bool) -> Option<(RawEvent, usize)> {
@@ -2609,6 +2627,16 @@ mod tests {
         assert_eq!(parse_event(b"\x1b[?999;1n"), Some((RawEvent::Visible(true), 9)));
         assert_eq!(parse_event(b"\x1b[?999;2n"), Some((RawEvent::Visible(false), 9)));
         assert_eq!(parse_event(b"\x1b[?999;7n"), Some((RawEvent::Visible(true), 9)));
+    }
+
+    #[test]
+    fn replies_to_an_image_check_say_which_image_and_whether_it_is_there() {
+        let event = |reply: &[u8]| parse_event(reply).map(|(event, _)| event);
+        assert_eq!(parse_event(b"\x1b_Gi=1000003,p=2;ENOENT: image not found\x1b\\"), Some((RawEvent::ImageChecked { id: 1_000_003, found: false }, 42)));
+        assert_eq!(event(b"\x1b_Gi=7,p=2;OK\x1b\\"), Some(RawEvent::ImageChecked { id: 7, found: true }));
+        assert_eq!(event(b"\x1b_Gi=7,p=2;EINVAL: unsupported\x1b\\"), Some(RawEvent::ImageChecked { id: 7, found: true }));
+        assert_eq!(event(b"\x1b_Gi=299;ENOENT:no such medium\x1b\\"), Some(RawEvent::LateReply), "a late answer to another question");
+        assert_eq!(event(b"\x1b_Gi=7,p=2;ENOENT: im"), None, "reply mid-arrival");
     }
 
     #[test]

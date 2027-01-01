@@ -25,6 +25,12 @@ pub(crate) trait Presenter: Send {
     fn geometry(&mut self, ws: &WindowSize, cell: (u32, u32));
     fn resized(&mut self, term: &mut Terminal, cell_changed: bool, cell: (u32, u32)) -> io::Result<Option<Device>>;
     fn window_reported(&mut self) {}
+    fn check_images(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn image_checked(&mut self, _id: u32, _found: bool) -> io::Result<bool> {
+        Ok(false)
+    }
     fn focused(&mut self, _term: &mut Terminal) -> io::Result<()> {
         Ok(())
     }
@@ -174,6 +180,14 @@ impl Presenter for KittyPresenter {
 
     fn window_reported(&mut self) {
         self.kitty.window_changed();
+    }
+
+    fn check_images(&mut self) -> io::Result<()> {
+        self.kitty.check_images()
+    }
+
+    fn image_checked(&mut self, id: u32, found: bool) -> io::Result<bool> {
+        self.kitty.image_checked(id, found)
     }
 
     fn focused(&mut self, term: &mut Terminal) -> io::Result<()> {
