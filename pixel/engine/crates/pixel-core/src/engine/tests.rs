@@ -1448,3 +1448,23 @@ fn text_is_as_wide_as_the_terminals_cells_whatever_font_the_terminal_draws() {
     near((12, 23), 20.0);
     assert!(px_for_cell(font, (8, 18), &pixels) > px_for_cell(font, (8, 17), &pixels), "a font zoom that keeps the cell's width still grows the text");
 }
+
+#[test]
+fn the_guessed_display_scale_follows_the_height_of_the_cells() {
+    let (mut engine, scales, _) = moving(&[4.0]);
+    *scales.lock().unwrap() = vec![1.0, 2.0];
+    engine.apply_metrics(Metrics { window: (1040, 600), cell: (13, 24) });
+    assert_eq!(engine.display_scale, 1.0);
+}
+
+#[test]
+fn a_line_is_as_tall_as_the_new_cells_before_the_device_update_arrives() {
+    let (mut engine, _, _) = moving(&[1.0]);
+    engine.device.lattice = (10.0, 19.0);
+    engine.apply_metrics(Metrics { window: (1000, 600), cell: (12, 25) });
+    let reported = engine.pending.iter().rev().find_map(|event| match event {
+        EngineEvent::Resize { line_height, .. } => Some(*line_height),
+        _ => None,
+    });
+    assert_eq!(reported, Some(25.0));
+}
