@@ -513,6 +513,14 @@ export class SessionExtensions {
     return this.extensions.addressOf(this.tabId(tab.id));
   }
 
+  searchSuggestionsOverride(): boolean | null {
+    return this.extensions.privacySetting("services.searchSuggestEnabled");
+  }
+
+  syncSearchSuggestions(enabled: boolean) {
+    this.scope.syncSearchSuggestions(enabled);
+  }
+
   pagePointer() {
     this.focusPopupWindow(null);
     this.closeActionPopup();

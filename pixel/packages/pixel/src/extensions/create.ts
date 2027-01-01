@@ -63,6 +63,8 @@ export interface Extensions {
   startKeyword(keyword: OmniboxKeyword, onChange: () => void): OmniboxInput;
   newTabUrl(): string | null;
   addressOf(tabId: TabId): string | null;
+  privacySetting(key: string): boolean | null;
+  setPrivacyDefault(key: string, value: boolean): void;
 }
 
 export interface PanelStore {
@@ -458,6 +460,14 @@ export class ExtensionController implements Extensions, AppCalls {
     return this.snapshot.addresses.find(([id]) => id === tabId)?.[1] ?? null;
   }
 
+  privacySetting(key: string): boolean | null {
+    return Object.hasOwn(this.snapshot.privacy, key) ? this.snapshot.privacy[key] : null;
+  }
+
+  setPrivacyDefault(key: string, value: boolean) {
+    this.run(null, (engine) => engine.privacyDefaultChanged(key, value));
+  }
+
   changed(snapshot: Snapshot) {
     for (const id of this.snapshot.loaded) if (!snapshot.loaded.includes(id)) this.omniboxInputs.unloaded(id);
     this.snapshot = snapshot;
@@ -540,6 +550,10 @@ export class ExtensionController implements Extensions, AppCalls {
 
   openUrl(url: string): string | null {
     return this.options.openUrl ? this.options.openUrl(url) : url;
+  }
+
+  privacyDefault(key: string): boolean | undefined {
+    return this.options.privacyDefault?.(key);
   }
 
   omniboxDefault(id: string, description: string) {

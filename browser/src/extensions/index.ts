@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { createExtensions } from "@zenbu-labs/pixel";
 import type { Extensions, ExtensionsOptions, TabId, TabRequest, WindowId, WindowRequest } from "@zenbu-labs/pixel";
-import { ConfigStore, SETTINGS, SETTINGS_FILE, SHORTCUTS_FILE, extensionState } from "shared";
+import { ConfigStore, SETTINGS, SETTINGS_FILE, SHORTCUTS_FILE, SUGGESTIONS_OFF, extensionState } from "shared";
 
 import { browsingSession } from "../session/browsing-data";
 import { recentUrlsAt } from "../session/recent-urls";
@@ -20,6 +20,7 @@ export class ExtensionScope {
   private readonly openedByExtensions = new Set<WindowId>();
   private readonly joining = new Map<string, (window: SessionExtensions | null) => void>();
   private lastFocused: SessionExtensions | null = null;
+  private searchSuggestEnabled = configuredSearchSuggestions() !== SUGGESTIONS_OFF;
 
   constructor(
     readonly partition: string | null,
@@ -68,6 +69,7 @@ export class ExtensionScope {
           .map((entry) => ({ url: entry.url, title: entry.title || entry.url })),
       clearHistory: (since) => (since > 0 ? this.history().forgetSince(since) : this.history().clear()),
       openUrl: (url) => (url.startsWith(`${DOC_SCHEME}:`) ? null : /^chrome:/i.test(url) ? normalizeUrl(url, undefined, String) : url),
+      privacyDefault: (key) => (key === "services.searchSuggestEnabled" ? configuredSearchSuggestions() !== SUGGESTIONS_OFF : undefined),
       nativeMessaging: nativeMessagingHosts(),
       systemNotifications: process.env.TERMINAL_BROWSER_NOTIFICATIONS !== "toast",
       onError: (id, message) => process.stderr.write(`extension ${id}: ${message}\n`),
@@ -89,6 +91,12 @@ export class ExtensionScope {
 
   windowFocused(window: SessionExtensions) {
     this.lastFocused = window;
+  }
+
+  syncSearchSuggestions(enabled: boolean) {
+    if (enabled === this.searchSuggestEnabled) return;
+    this.searchSuggestEnabled = enabled;
+    this.extensions.setPrivacyDefault("services.searchSuggestEnabled", enabled);
   }
 
   tabOfContents(contentsId: number): { window: SessionExtensions; tab: Tab } | null {
@@ -198,5 +206,12 @@ function configuredSearchEngine(): string {
   return (
     new ConfigStore({ settings: SETTINGS_FILE, shortcuts: SHORTCUTS_FILE }).load().settings?.["search.engine"] ??
     SETTINGS["search.engine"].default
+  );
+}
+
+function configuredSearchSuggestions(): string {
+  return (
+    new ConfigStore({ settings: SETTINGS_FILE, shortcuts: SHORTCUTS_FILE }).load().settings?.["search.suggestions"] ??
+    SETTINGS["search.suggestions"].default
   );
 }

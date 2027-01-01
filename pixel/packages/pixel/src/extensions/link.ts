@@ -41,6 +41,7 @@ export interface Snapshot {
   tabs: [TabId, WindowId][];
   openPanels: [WindowId, string][];
   addresses: [TabId, string][];
+  privacy: Record<string, boolean>;
 }
 
 export const EMPTY_SNAPSHOT: Snapshot = {
@@ -51,6 +52,7 @@ export const EMPTY_SNAPSHOT: Snapshot = {
   tabs: [],
   openPanels: [],
   addresses: [],
+  privacy: {},
 };
 
 export type MenuItemData = Omit<ExtensionMenuItem, "click" | "children"> & { children: MenuItemData[] };
@@ -103,6 +105,7 @@ export interface EngineCalls {
   runCommand(id: string, name: string, tabId: TabId | null): Later<void>;
   omnibox(id: string, event: string, args: unknown[]): Later<void>;
   clickNotification(key: string): Later<void>;
+  privacyDefaultChanged(key: string, value: boolean): Later<void>;
 }
 
 export interface AppCalls {
@@ -130,6 +133,7 @@ export interface AppCalls {
   topSites(): Later<{ url: string; title: string }[]>;
   clearHistory(since: number): Later<void>;
   openUrl(url: string): Later<string | null>;
+  privacyDefault(key: string): Later<boolean | undefined>;
   omniboxDefault(id: string, description: string): void;
   omniboxRows(id: string, requestId: number, rows: OmniboxRow[]): void;
   beginInstall(id: string, windowId: WindowId | null): Later<BeginInstall>;
@@ -179,6 +183,7 @@ export const ENGINE_METHODS = [
   "runCommand",
   "omnibox",
   "clickNotification",
+  "privacyDefaultChanged",
 ] as const satisfies readonly (keyof EngineCalls)[];
 
 export const APP_METHODS = [
@@ -202,6 +207,7 @@ export const APP_METHODS = [
   "topSites",
   "clearHistory",
   "openUrl",
+  "privacyDefault",
   "beginInstall",
   "completeInstall",
   "approve",
