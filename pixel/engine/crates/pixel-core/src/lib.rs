@@ -35,7 +35,7 @@ pub use device::{ColorDepth, Device, Pointer};
 pub use desc::Desc;
 pub use engine::{
     ChangeSource, CopyPart, DragPhase, Engine, EngineConfig, EngineEvent, FrameStats, HighlightArea, CHANGE_ACK_TIMEOUT, KEY_ACK_TIMEOUT,
-    MarkRef, px_for_cell_height,
+    MarkRef, px_for_cell,
 };
 pub use logging::{LogEntry, LogLevel};
 pub use menu::{CONTEXT_MENU_KEY, MenuEntry, MenuItem, MenuMode, MenuStyle, context_menu};
