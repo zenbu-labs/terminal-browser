@@ -373,7 +373,7 @@ test("toolbar icons pin and unpin, have a right-click menu and ask before removi
       );
     }, "the toolbar extensions setting after scrolling");
     await pause();
-    const switchX = browser.padding + label.x + label.w + label.h * 1.3;
+    const switchX = browser.padding + label.x + label.w + label.h * 2.95;
     await term.click({ x: switchX, y: browser.padding + label.y + label.h / 2 });
     await screen.node("7");
     await pause();
