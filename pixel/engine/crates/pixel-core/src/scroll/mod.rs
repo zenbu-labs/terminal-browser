@@ -1,5 +1,7 @@
 pub mod profiles;
 
+use crate::tree::NodeId;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Axis {
     X,
@@ -31,6 +33,7 @@ pub struct ScrollState {
     pub anchored: i64,
     pub reveal: bool,
     pub follow: Option<f32>,
+    pub(crate) seek: Option<(NodeId, f32)>,
     idle: f32,
 }
 
@@ -38,6 +41,7 @@ impl ScrollState {
     pub fn tick<P: ScrollProfile + ?Sized>(&mut self, profile: &P, delta: f32, max: f32) {
         self.idle = 0.0;
         self.reveal = true;
+        self.seek = None;
         if self.follow.take().is_some() && delta < 0.0 {
             self.target = self.position;
         }
@@ -50,6 +54,11 @@ impl ScrollState {
         self.target = pos.max(0.0);
         self.velocity = 0.0;
         self.follow = None;
+        self.seek = None;
+    }
+
+    pub(crate) fn seeking(&self) -> Option<(NodeId, f32)> {
+        self.seek.filter(|_| !self.settled())
     }
 
     pub fn shown(&self) -> f32 {

@@ -573,6 +573,9 @@ fn scroll_into_view(tree: &mut Tree, fonts: &mut FontRegistry, base_px: f32, id:
             }
         };
         set_scroll(tree, ancestor, axis, offset, smooth, reveal);
+        if smooth && axis == Axis::Y && matches!(align, ScrollAlign::Start) && let Some(state) = tree.scroll_state_mut(ancestor, axis) {
+            state.seek = Some((id, base_px * 0.5));
+        }
     }
 }
 
@@ -711,6 +714,36 @@ mod tests {
         let id = tree.find(&format!("row{row}")).unwrap();
         let top = tree.content_y(id, list).unwrap() - tree.scroll_state(list, Axis::Y).unwrap().position;
         (top, top + tree.rect(id).unwrap().h)
+    }
+
+    #[test]
+    fn a_glide_to_a_node_lands_on_it_when_content_between_grows_on_the_way() {
+        let row = |page: f32| {
+            let part = |key: &str, height: f32| Desc { style: Style { height: Dimension::Px(height), flex_shrink: 0.0, ..Style::default() }, key: Some(key.into()), text: Some("words".into()), ..Desc::default() };
+            let mut children = vec![part("before", 60.0), part("wanted", 20.0), part("page", page)];
+            children.extend((0..30).map(|i| part(&format!("line{i}"), 20.0)));
+            Desc {
+                children: vec![Desc {
+                    style: Style { width: Dimension::Px(200.0), height: Dimension::Px(100.0), overflow: Overflow::Scroll, layout: Layout::List, ..Style::default() },
+                    key: Some("list".into()),
+                    children: vec![Desc { style: Style { flex_direction: crate::style::FlexDirection::Column, ..Style::default() }, key: Some("row".into()), children, ..Desc::default() }],
+                    ..Desc::default()
+                }],
+                ..Desc::default()
+            }
+        };
+        let mut tree = Tree::new((200.0, 100.0));
+        tree.reconcile(row(20.0));
+        let mut fonts = FontRegistry::bundled();
+        tree.flush_layout(&mut fonts, 16.0);
+        let (list, wanted) = (tree.find("list").unwrap(), tree.find("wanted").unwrap());
+        set_scroll(&mut tree, list, Axis::Y, 120.0, false, false);
+        tree.flush_layout(&mut fonts, 16.0);
+        scroll_into_view(&mut tree, &mut fonts, 16.0, wanted, ScrollAlign::Start, true, false);
+        tree.reconcile(row(700.0));
+        tree.flush_layout(&mut fonts, 16.0);
+        let state = tree.scroll_state(list, Axis::Y).unwrap();
+        assert_eq!((state.position, state.target), (800.0, 52.0), "the screen holds still and the glide still heads for the node");
     }
 
     fn measure_everything(tree: &mut Tree, fonts: &mut FontRegistry) {

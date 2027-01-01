@@ -333,6 +333,14 @@ struct WidthAnchor {
     into_row: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ContentAnchor {
+    leaf: NodeId,
+    top: f32,
+    into: f32,
+    y: f32,
+}
+
 pub(crate) struct RNode {
     pub style: Style,
     pub text: Option<String>,
@@ -2023,7 +2031,14 @@ impl Tree {
                 .copied()
                 .unwrap_or(0)
         };
-        let anchor = if follow_end { rows.len().saturating_sub(1) } else { top_row };
+        let content = (!follow_end && position > 0.0 && node.list_width == width && rows.iter().any(|&row| stale(self, row)))
+            .then(|| self.content_at(&rows, top_row, position, view))
+            .flatten();
+        let anchor = match content {
+            _ if follow_end => rows.len().saturating_sub(1),
+            Some((index, _)) => index,
+            None => top_row,
+        };
         let anchor_y = rows.get(anchor).map_or(0.0, |&row| self.node(row).list_y);
         let placed_y = |tree: &Self, index: usize| rows.get(index).filter(|&&row| tree.node(row).list_placed).map(|&row| tree.node(row).list_y);
         let (anchor_was, top_was) = (placed_y(self, anchor), placed_y(self, top_row));
@@ -2053,6 +2068,13 @@ impl Tree {
         let (mut below, mut above) = (anchor, anchor);
         let ahead_until = Instant::now() + LOOK_AHEAD_BUDGET;
         let mut reach = if follow_end { 0.0 } else { anchor_y - position };
+        let mut hidden_above = 0.0;
+        if let Some((index, held)) = content {
+            measure(self, index);
+            let grew = self.content_top(id, held).map_or(0.0, |(_, top)| top - held.top);
+            reach -= grew;
+            hidden_above = reach.max(0.0);
+        }
         while below < rows.len() && reach < view * ahead {
             if !follow_end && reach >= view && Instant::now() > ahead_until {
                 break;
@@ -2060,7 +2082,7 @@ impl Tree {
             reach += measure(self, below);
             below += 1;
         }
-        reach = 0.0;
+        reach = -hidden_above;
         while above > 0 && reach < view * behind {
             if (!follow_end || reach >= view) && Instant::now() > ahead_until {
                 break;
@@ -2158,8 +2180,14 @@ impl Tree {
         node.list_height = y + bottom;
         node.row_estimate = estimate;
         node.scroll_max = (node.content_height.unwrap_or(node.list_height) - view).max(0.0);
+        let content_shift = content.and_then(|(_, held)| {
+            let (row, top) = self.content_top(id, held)?;
+            Some(self.node(row).list_y + top - held.y)
+        });
         let new_position = if follow_end {
-            (node.list_height - view).max(0.0)
+            (self.node(id).list_height - view).max(0.0)
+        } else if let Some(shift) = content_shift {
+            position + shift
         } else if let Some((leaf, start, into, row, top)) =
             text_anchor.and_then(|(leaf, start, into)| self.line_top_in(id, leaf, start, fonts).map(|(row, top)| (leaf, start, into, row, top)))
         {
@@ -2171,7 +2199,8 @@ impl Tree {
             anchor_was.map_or(position, |was| position + self.node(rows[anchor]).list_y - was)
         }
         .max(0.0);
-        let shift = top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was);
+        let shift = content_shift.unwrap_or_else(|| top_was.map_or(0.0, |was| self.node(rows[top_row]).list_y - was));
+        let sought = self.node(id).scroll.seeking().and_then(|(sought, margin)| Some(self.content_y(sought, id)? - margin));
         let node = self.node_mut(id);
         node.scroll.anchored += ((position + shift).round() - position.round()) as i64;
         match (follow_end, node.style.scroll_follow) {
@@ -2181,10 +2210,85 @@ impl Tree {
                     node.scroll.position = new_position;
                     node.scroll.target += new_position - position;
                 }
+                if let Some(sought) = sought {
+                    node.scroll.target = sought.clamp(0.0, node.scroll_max);
+                }
             }
         }
         self.repaint.insert(id);
         measured
+    }
+
+    fn content_at(&self, rows: &[NodeId], from: usize, position: f32, view: f32) -> Option<(usize, ContentAnchor)> {
+        for (index, &row) in rows.iter().enumerate().skip(from) {
+            let node = self.node(row);
+            if node.hidden || !node.list_placed {
+                continue;
+            }
+            let start = position - node.list_y;
+            if -start >= view {
+                break;
+            }
+            let edge = if start > 0.0 { start + self.sticky_cover(row, start, view) } else { start };
+            if let Some((leaf, top)) = self.first_content(row, edge, start + view) {
+                return Some((index, ContentAnchor { leaf, top, into: (edge - top).max(0.0), y: node.list_y + top }));
+            }
+        }
+        None
+    }
+
+    fn first_content(&self, row: NodeId, edge: f32, end: f32) -> Option<(NodeId, f32)> {
+        let mut over: Option<(NodeId, f32)> = None;
+        let mut below: Option<(NodeId, f32)> = None;
+        let mut stack = vec![(row, 0.0, f32::NEG_INFINITY, f32::INFINITY)];
+        while let Some((id, parent_top, clip_top, clip_bottom)) = stack.pop() {
+            let node = self.node(id);
+            let Ok(layout) = self.taffy.layout(node.taffy) else { continue };
+            let top = if id == row { 0.0 } else { parent_top + layout.location.y };
+            let bottom = top + layout.size.height;
+            let gone = node.hidden || node.mark.is_some() || node.slot.is_some() || node.style.position == Position::Absolute;
+            let stuck = node.style.position == Position::Sticky && top < edge;
+            if gone || stuck || bottom.min(clip_bottom) <= edge || top.max(clip_top) >= end {
+                continue;
+            }
+            let written = node.text.as_deref().is_some_and(|text| !text.trim().is_empty());
+            if written || node.input.is_some() || node.image.is_some() || node.surface.is_some() || node.scrolls(Axis::Y) {
+                if layout.size.width <= 0.0 {
+                    continue;
+                }
+                let best = if top <= edge { &mut over } else { &mut below };
+                let closer = best.is_none_or(|(_, held)| (top - edge).abs() < (held - edge).abs());
+                if closer {
+                    *best = Some((id, top));
+                }
+                continue;
+            }
+            let (clip_top, clip_bottom) = if node.clips(self.cells()) { (clip_top.max(top), clip_bottom.min(bottom)) } else { (clip_top, clip_bottom) };
+            stack.extend(node.children.iter().rev().map(|&child| (child, top, clip_top, clip_bottom)));
+        }
+        over.or(below)
+    }
+
+    fn content_top(&self, list: NodeId, held: ContentAnchor) -> Option<(NodeId, f32)> {
+        let height = |id: NodeId| Some(self.taffy.layout(self.get(id)?.taffy).ok()?.size.height);
+        if self.get(held.leaf)?.hidden || held.into >= height(held.leaf)? {
+            return None;
+        }
+        let mut id = held.leaf;
+        let mut top = 0.0;
+        loop {
+            let parent = self.get(id)?.parent?;
+            if parent == list {
+                return Some((id, top));
+            }
+            top += self.taffy.layout(self.node(id).taffy).ok()?.location.y;
+            let outer = self.get(parent)?;
+            let point = top + held.into;
+            if outer.hidden || (outer.clips(self.cells()) && (point < 0.0 || point >= height(parent)?)) {
+                return None;
+            }
+            id = parent;
+        }
     }
 
     fn laid_lines(&self, id: NodeId, fonts: &[crate::fonts::Font]) -> Option<(f32, f32, Vec<std::ops::Range<usize>>)> {
@@ -2227,7 +2331,9 @@ impl Tree {
                     cover = cover.max(shown + h);
                 }
             }
-            stack.extend(node.children.iter().map(|&child| (child, top, Some((top, top + h)))));
+            if top + h > into && top < into + view {
+                stack.extend(node.children.iter().map(|&child| (child, top, Some((top, top + h)))));
+            }
         }
         cover
     }
