@@ -409,7 +409,7 @@ impl Engine {
         let mut fonts = config.fonts;
         fonts.set_text_metrics(info.device.text.clone());
         let base_px = px_for_cell(&fonts[config.cell_metrics_font], cell, &info.device);
-        let display_scale = closest_scale(&backend.display_scales(), base_px);
+        let display_scale = closest_scale(&backend.display_scales(), px_for_line(&fonts[config.cell_metrics_font], cell.1 as f32));
         fonts.set_pixels_per_point(display_scale);
         logging::info(
             "engine",
@@ -613,7 +613,7 @@ impl Engine {
     }
 
     pub fn line_height(&self) -> f32 {
-        self.cell_font().horizontal_line_metrics(self.base_px).new_line_size
+        if draws_pixels(&self.device) { self.cell_font().primary().line_metrics(self.base_px).new_line_size } else { self.cell.1 as f32 }
     }
 
     fn push_resizes(&mut self, resized: Vec<(usize, (u32, u32))>) {
@@ -956,7 +956,7 @@ impl Engine {
             let scales = self.backend.display_scales();
             self.display_scale = match scales.contains(&self.display_scale) {
                 true => moved_scale(&scales, self.display_scale, Metrics { window: self.comp.window, cell: self.cell }, metrics),
-                false => closest_scale(&scales, base_px),
+                false => closest_scale(&scales, px_for_line(self.cell_font(), cell.1 as f32)),
             };
         }
         self.comp.window = window;
@@ -1182,17 +1182,24 @@ fn moved_scale(scales: &[f32], scale: f32, from: Metrics, to: Metrics) -> f32 {
 }
 
 pub fn px_for_cell(font: &crate::fonts::Font, cell: (u32, u32), device: &crate::Device) -> f32 {
-    let line_per_px = font.primary().line_metrics(100.0).new_line_size / 100.0;
     let (width, height) = (cell.0 as f32, cell.1 as f32);
     let line = match font.cell_advance(100.0) {
-        Some(advance) if device.lattice == (1.0, 1.0) => {
-            let line_at = |width: f32| width * 100.0 / advance * line_per_px;
+        Some(advance) if draws_pixels(device) => {
+            let line_at = |width: f32| font.primary().line_metrics(width * 100.0 / advance).new_line_size;
             let shortest = line_at(width - 0.5).ceil();
             height.clamp(shortest, line_at(width + 0.5).floor().max(shortest))
         }
         _ => height,
     };
-    (line / line_per_px).clamp(6.0, 512.0)
+    px_for_line(font, line)
+}
+
+fn px_for_line(font: &crate::fonts::Font, line: f32) -> f32 {
+    (line * 100.0 / font.primary().line_metrics(100.0).new_line_size).clamp(6.0, 512.0)
+}
+
+fn draws_pixels(device: &crate::Device) -> bool {
+    device.lattice == (1.0, 1.0)
 }
 
 fn focus_click_arms(

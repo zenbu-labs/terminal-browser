@@ -9,10 +9,10 @@ export function displayHz(): number {
   return hz && hz > 0 ? Math.round(hz) : 60;
 }
 
-type PaneSize = Pick<EngineInfo, "width" | "height" | "basePx" | "cellWidth" | "cellHeight" | "displayScale">;
+type PaneSize = Pick<EngineInfo, "width" | "height" | "cellWidth" | "cellHeight" | "displayScale">;
 
 export class PageScaler {
-  private last: { basePx: number; width: number; height: number } | null = null;
+  private last: { cellHeight: number; width: number; height: number } | null = null;
   private scale: number;
 
   constructor(
@@ -27,16 +27,16 @@ export class PageScaler {
   }
 
   resized(info: PaneSize): number | null {
-    const { width, height, basePx, cellWidth, cellHeight, displayScale } = info;
+    const { width, height, cellWidth, cellHeight, displayScale } = info;
     const prev = this.last;
-    this.last = { basePx, width, height };
+    this.last = { cellHeight, width, height };
     if (Math.abs(displayScale - this.scale) > this.scale * 0.001) {
       const ratio = displayScale / this.scale;
       this.scale = displayScale;
       return ratio;
     }
-    if (!prev || !prev.basePx || !basePx) return null;
-    const ratio = basePx / prev.basePx;
+    if (!prev || !prev.cellHeight || !cellHeight) return null;
+    const ratio = cellHeight / prev.cellHeight;
     if (!Number.isFinite(ratio) || ratio <= 0 || Math.abs(ratio - 1) < 0.01) return null;
     if (resized(width, prev.width, cellWidth) || resized(height, prev.height, cellHeight)) return null;
     return ratio;

@@ -4,8 +4,8 @@ const { test } = require("node:test");
 const { installedBinding, setBinding } = require("../dist/react/binding.js");
 const { PageScaler, displayHz } = require("../dist/scale.js");
 
-function pane(width, height, cellWidth, cellHeight, basePx, displayScale) {
-  return { width, height, cellWidth, cellHeight, basePx, displayScale };
+function pane(width, height, cellWidth, cellHeight, displayScale) {
+  return { width, height, cellWidth, cellHeight, displayScale };
 }
 
 function near(actual, expected) {
@@ -14,42 +14,48 @@ function near(actual, expected) {
 
 test("a pane's first real size after a placeholder size is not a font zoom", () => {
   const scaler = new PageScaler(2);
-  scaler.resized(pane(640, 384, 8, 16, 12.1, 2));
-  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 28.0, 2)), null);
-  assert.equal(scaler.resized(pane(560, 574, 7, 14, 10.6, 2)), null);
+  scaler.resized(pane(640, 384, 8, 16, 2));
+  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 2)), null);
+  assert.equal(scaler.resized(pane(560, 574, 7, 14, 2)), null);
 });
 
 test("a font zoom in a pane that keeps its size is followed", () => {
   const scaler = new PageScaler(2);
-  scaler.resized(pane(560, 574, 7, 14, 10.6, 2));
-  near(scaler.resized(pane(560, 585, 8, 15, 11.4, 2)), 11.4 / 10.6);
+  scaler.resized(pane(560, 574, 7, 14, 2));
+  near(scaler.resized(pane(560, 585, 8, 15, 2)), 15 / 14);
 
   const retina = new PageScaler(2);
-  retina.resized(pane(2622, 1776, 19, 37, 28.0, 2));
-  near(retina.resized(pane(2620, 1748, 20, 38, 28.8, 2)), 28.8 / 28.0);
+  retina.resized(pane(2622, 1776, 19, 37, 2));
+  near(retina.resized(pane(2620, 1748, 20, 38, 2)), 38 / 37);
 });
 
 test("font zoom steps that keep the row count are still followed", () => {
   const scaler = new PageScaler(2);
-  scaler.resized(pane(552, 564, 24, 47, 35.6, 2));
-  near(scaler.resized(pane(550, 576, 25, 48, 36.4, 2)), 36.4 / 35.6);
+  scaler.resized(pane(552, 564, 24, 47, 2));
+  near(scaler.resized(pane(550, 576, 25, 48, 2)), 48 / 47);
+});
+
+test("a font zoom step that keeps the cells as wide is followed", () => {
+  const scaler = new PageScaler(1);
+  scaler.resized(pane(800, 465, 8, 15, 1));
+  near(scaler.resized(pane(800, 464, 8, 16, 1)), 16 / 15);
 });
 
 test("dragging the terminal from the 1x monitor to the 2x laptop and back keeps pages the same size", () => {
   const scaler = new PageScaler(1);
-  scaler.resized(pane(1311, 888, 10, 19, 14.4, 1));
+  scaler.resized(pane(1311, 888, 10, 19, 1));
 
-  near(scaler.resized(pane(2622, 1776, 19, 37, 28.0, 2)), 2);
+  near(scaler.resized(pane(2622, 1776, 19, 37, 2)), 2);
   near(scaler.pageZoom, 2);
 
-  near(scaler.resized(pane(1311, 888, 10, 19, 14.4, 1)), 0.5);
+  near(scaler.resized(pane(1311, 888, 10, 19, 1)), 0.5);
   near(scaler.pageZoom, 1);
 });
 
 test("a pane that doubles in size while its display stays the same is a resize", () => {
   const scaler = new PageScaler(2);
-  scaler.resized(pane(1311, 888, 10, 19, 14.4, 2));
-  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 28.0, 2)), null);
+  scaler.resized(pane(1311, 888, 10, 19, 2));
+  assert.equal(scaler.resized(pane(2622, 1776, 19, 37, 2)), null);
   near(scaler.pageZoom, 1);
 });
 
