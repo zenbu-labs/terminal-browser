@@ -415,6 +415,74 @@ test("ghostty finds the instance through the caller tty when ancestry does not r
   assert.ok(commands.includes("osascript -l JavaScript - 7000 list"));
 });
 
+const TWO_TERMINALS = processTable([
+  [process.pid, process.ppid, "??", "node daemon"],
+  [process.ppid, 1, "??", FORKY_BIN],
+  [7000, 1, "??", GHOSTTY_BIN],
+  [7001, 7000, "ttys102", "login"],
+  [7002, 7001, "ttys102", "terminal-browser open"],
+]);
+
+test("ghostty scripts the app that holds the caller tty, not the one the daemon started in", onMac, async () => {
+  const { run, commands } = recorder({
+    "ps -axo pid=,ppid=,tty=,command=": TWO_TERMINALS,
+    "osascript -l JavaScript - 7000 list": "w1\tt1\tAAAA\t\t/dev/ttys102\t/Users/me\n",
+    "osascript -l JavaScript - 7000 focus AAAA": "ok",
+  });
+  const terminal = detect(GHOSTTY_ENV, run);
+  const pane = await terminal.getCurrentPane({ tty: "/dev/ttys102", cwd: "/" });
+  assert.deepEqual(pane, { id: "AAAA", tab: "w1:t1", tty: "/dev/ttys102", command: null });
+  await terminal.focusPane("AAAA");
+  assert.ok(!commands.some((command) => command.startsWith(`osascript -l JavaScript - ${process.ppid} `)));
+});
+
+test("ghostty finds the caller's app even after a request that had no tty", onMac, async () => {
+  const { run } = recorder({
+    "ps -axo pid=,ppid=,tty=,command=": TWO_TERMINALS,
+    [`osascript -l JavaScript - ${process.ppid} list`]: "w9\tt9\tZZZZ\t\t/dev/ttys001\t/Users/me\n",
+    "osascript -l JavaScript - 7000 list": "w1\tt1\tAAAA\t\t/dev/ttys102\t/Users/me\n",
+    "osascript -l JavaScript - 7000 focus AAAA": "ok",
+  });
+  const terminal = detect(GHOSTTY_ENV, run);
+  assert.equal((await terminal.listPanes())[0].id, "ZZZZ");
+  assert.equal((await terminal.getCurrentPane({ tty: "/dev/ttys102", cwd: "/" })).id, "AAAA");
+  await terminal.focusPane("AAAA");
+});
+
+test("ghostty looks for a marked tty in the app that holds it, not the app asked first", onMac, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-ttys-"));
+  const fakeTty = (name) => {
+    fs.writeFileSync(path.join(dir, name), "");
+    return path.relative("/dev", path.join(dir, name));
+  };
+  const shell = fakeTty("shell");
+  const browser = fakeTty("browser");
+  const directory = (tty) => {
+    const written = /file:\/\/[^/]*(\/[^\x07]*)\x07/.exec(fs.readFileSync(`/dev/${tty}`, "utf8"));
+    return written ? decodeURIComponent(written[1]) : "/work/api";
+  };
+  const table = processTable([
+    [process.pid, 1, "??", "node daemon"],
+    [6000, 1, "??", FORKY_BIN],
+    [6001, 6000, shell, "login"],
+    [7000, 1, "??", GHOSTTY_BIN],
+    [7001, 7000, browser, "login"],
+  ]);
+  const answers = {
+    "ps -axo pid=,ppid=,tty=,command=": () => table,
+    "osascript -l JavaScript - 6000 list": () => `w1\tt1\tSHELL\t\t\t${directory(shell)}\n`,
+    "osascript -l JavaScript - 7000 list": () => `w1\tt1\tBROWSER\t\t\t${directory(browser)}\n`,
+  };
+  const terminal = detect(GHOSTTY_ENV, async (bin, args) => answers[[bin, ...args].join(" ")]());
+  try {
+    assert.equal((await terminal.getCurrentPane({ tty: `/dev/${browser}`, cwd: "/work/ui" })).id, "BROWSER");
+    assert.equal((await terminal.getCurrentPane({ tty: `/dev/${shell}`, cwd: "/work/ui" })).id, "SHELL");
+    assert.equal(directory(shell), "/work/api");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ghostty refuses to guess between instances it cannot connect to this shell", onMac, async () => {
   const { run } = recorder({
     "ps -axo pid=,ppid=,tty=,command=": processTable([

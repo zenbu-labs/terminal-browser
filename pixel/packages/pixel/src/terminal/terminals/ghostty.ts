@@ -76,13 +76,28 @@ export const ghostty: Detect = (env, run) => {
   const osascript = appleScript("Ghostty", run, "JavaScript");
   const directories = new Map<string, string>();
 
-  let owner: Promise<number> | null = null;
+  const owners = new Map<string | null, Promise<number>>();
+  let callerTty: string | null = null;
   function ownerPid(tty: string | null): Promise<number> {
-    owner ??= findOwner(tty).catch((error) => {
-      owner = null;
+    callerTty ??= tty;
+    const key = tty ?? callerTty;
+    const known = owners.get(key);
+    if (known) return known;
+    const finding = findOwner(key).catch((error) => {
+      owners.delete(key);
       throw error;
     });
-    return owner;
+    owners.set(key, finding);
+    return finding;
+  }
+
+  async function runningProcesses(): Promise<Map<number, Process>> {
+    const processes = new Map<number, Process>();
+    for (const line of (await run("ps", ["-axo", "pid=,ppid=,tty=,command="])).split("\n")) {
+      const parts = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
+      if (parts) processes.set(Number(parts[1]), { parent: Number(parts[2]), tty: parts[3], command: parts[4] });
+    }
+    return processes;
   }
 
   async function ghosttyAncestor(): Promise<number | null> {
@@ -97,22 +112,19 @@ export const ghostty: Detect = (env, run) => {
   }
 
   async function findOwner(tty: string | null): Promise<number> {
-    const ancestor = await ghosttyAncestor();
-    if (ancestor !== null) return ancestor;
-    const processes = new Map<number, Process>();
-    for (const line of (await run("ps", ["-axo", "pid=,ppid=,tty=,command="])).split("\n")) {
-      const parts = line.trim().match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
-      if (parts) processes.set(Number(parts[1]), { parent: Number(parts[2]), tty: parts[3], command: parts[4] });
-    }
-    const above = ghosttyAbove(process.pid, processes);
-    if (above !== null) return above;
     if (tty) {
+      const processes = await runningProcesses();
       for (const [pid, { tty: owned }] of processes) {
         if (`/dev/${owned}` !== tty) continue;
         const found = ghosttyAbove(pid, processes);
         if (found !== null) return found;
       }
     }
+    const ancestor = await ghosttyAncestor();
+    if (ancestor !== null) return ancestor;
+    const processes = await runningProcesses();
+    const above = ghosttyAbove(process.pid, processes);
+    if (above !== null) return above;
     const running = [...processes].filter(([, { command }]) => GHOSTTY_BINARY.test(command)).map(([pid]) => pid);
     if (running.length === 1) return running[0];
     if (running.length === 0) {
@@ -173,9 +185,9 @@ export const ghostty: Detect = (env, run) => {
   const missedAt = new Map<string, number>();
   const MISS_MEMORY_MS = 60_000;
 
-  async function cwdByPane(): Promise<Map<string, string>> {
+  async function cwdByPane(tty: string | null): Promise<Map<string, string>> {
     const cwds = new Map<string, string>();
-    for (const line of (await ghosttyCommand("list", [])).split("\n")) {
+    for (const line of (await ghosttyCommand("list", [], tty)).split("\n")) {
       if (!line.trim()) continue;
       const [, , pane, , , ...directory] = line.split("\t");
       cwds.set(pane, directory.join("\t"));
@@ -192,6 +204,7 @@ export const ghostty: Detect = (env, run) => {
   async function mapTtys(
     ttys: string[],
     listed: Pane[],
+    listedFor: string | null,
     cwdOf: (tty: string) => Promise<string>,
   ): Promise<void> {
     const alive = new Set(listed.map((pane) => pane.id));
@@ -218,7 +231,7 @@ export const ghostty: Detect = (env, run) => {
       // marker; a second look only happens when the first saw none at all
       for (let attempt = 0; attempt < 2 && mapped.size === 0 && markers.size > 0; attempt++) {
         if (attempt > 0) await sleep(120);
-        for (const [pane, cwd] of await cwdByPane()) {
+        for (const [pane, cwd] of await cwdByPane(listedFor)) {
           for (const [tty, marker] of markers) {
             if (cwd === marker && alive.has(pane)) mapped.set(tty, pane);
           }
@@ -269,7 +282,7 @@ export const ghostty: Detect = (env, run) => {
     const listed = await listPanes(options?.tty ?? null);
     if (!options?.commands || listed.some((pane) => pane.tty)) return listed;
     const running = await ttysRunning(options.commands);
-    await mapTtys([...running.keys()], listed, (tty) => processCwd(running.get(tty)!.pid));
+    await mapTtys([...running.keys()], listed, options.tty ?? null, (tty) => processCwd(running.get(tty)!.pid));
     for (const [tty, { command }] of running) {
       const pane = listed.find((candidate) => candidate.id === paneByTty.get(tty));
       if (!pane) continue;
@@ -285,7 +298,7 @@ export const ghostty: Detect = (env, run) => {
     const byTty = before.find((pane) => pane.tty === tty);
     if (byTty) return byTty;
     missedAt.delete(tty);
-    await mapTtys([tty], before, async () => cwd);
+    await mapTtys([tty], before, tty, async () => cwd);
     const id = paneByTty.get(tty);
     const found = id ? before.find((pane) => pane.id === id) : null;
     if (!found) {

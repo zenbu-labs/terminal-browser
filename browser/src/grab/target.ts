@@ -34,6 +34,7 @@ export interface Delivery {
 
 export interface AgentPaneContext {
   terminal: Terminal | null;
+  tty: string | null;
   parentTty: string | null;
   cwd: string;
   self(): Promise<Pane | null>;
@@ -150,7 +151,7 @@ export class AgentPaneFinder {
       panes = await withCommands(
         (await terminal.listPanes?.({
           commands: (command) => codingAgent(command) != null,
-          tty: this.ctx.parentTty,
+          tty: this.ctx.tty ?? this.ctx.parentTty,
         })) ?? [],
       );
     } catch {}
