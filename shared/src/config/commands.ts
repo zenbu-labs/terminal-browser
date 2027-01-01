@@ -27,7 +27,7 @@ export const COMMANDS = {
     keys: platform(["ctrl+shift+tab", "cmd+alt+left"], ["ctrl+shift+tab", "ctrl+pageup"]),
   },
   "url.edit": { label: "Edit URL", keys: platform(["ctrl+l", "cmd+l"], ["ctrl+l"]) },
-  find: { label: "Find in page", keys: platform(["cmd+shift+f"], ["ctrl+shift+f"]) },
+  find: { label: "Find in page", keys: shared(["ctrl+f"]) },
   "page.reload": { label: "Reload page", keys: platform(["ctrl+r", "cmd+r"], ["ctrl+r"]) },
   "page.back": { label: "Back", keys: platform(["ctrl+[", "cmd+["], ["ctrl+["]) },
   "page.forward": { label: "Forward", keys: platform(["ctrl+]", "cmd+]"], ["ctrl+]"]) },

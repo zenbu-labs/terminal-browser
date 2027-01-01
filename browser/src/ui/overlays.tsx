@@ -1,18 +1,20 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Box, Input, Text } from "@zenbu-labs/pixel";
-import type { WebViewState } from "@zenbu-labs/pixel";
+import type { NodeHandle, WebViewState } from "@zenbu-labs/pixel";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { mix, type Theme } from "./theme";
 import type { ChromeActions, ChromeLayout, DownloadView, ToastView } from "./types";
 
 export function FindBar({
+  focusRequest,
   state,
   actions,
   layout,
   theme,
   safeRight,
 }: {
+  focusRequest: number;
   state: WebViewState;
   actions: ChromeActions;
   layout: ChromeLayout;
@@ -20,6 +22,10 @@ export function FindBar({
   safeRight: number;
 }) {
   const rem = layout.rem;
+  const input = useRef<NodeHandle | null>(null);
+  useLayoutEffect(() => {
+    input.current?.focus();
+  }, [focusRequest]);
   const [text, setText] = useState("");
   const matches = state.findMatches;
   const count = matches ? `${matches.total ? matches.active : 0}/${matches.total}` : "";
@@ -42,6 +48,7 @@ export function FindBar({
       }}
     >
       <Input
+        ref={input}
         value={text}
         autoFocus
         style={{ flexGrow: 1, flexBasis: 0, wrap: false, fontSize: rem * 0.9 }}

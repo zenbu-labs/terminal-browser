@@ -7,7 +7,7 @@ import { MAC, page, sandbox, until, withClipboard } from "./harness.mjs";
 
 const LONG = page("long.html");
 const PAGE = { x: 0.5, y: 0.6 };
-const FIND_KEY = MAC ? "cmd+shift+f" : "ctrl+shift+f";
+const FIND_KEY = "ctrl+f";
 const DEVTOOLS_KEY = MAC ? "cmd+shift+i" : "ctrl+shift+i";
 
 function viewport(term, check, what) {
@@ -43,8 +43,12 @@ test("a person pastes, finds, scrolls, zooms, opens devtools and reloads a page"
     await screen.waitForText("1/3");
     await term.press("Enter");
     await screen.waitForText("2/3");
+    await term.click({ col: 50, row: 18 });
+    await term.press(FIND_KEY);
+    await term.type(" two");
+    await screen.waitForText("1/1");
     await term.press("Escape");
-    await screen.waitForGone("2/3");
+    await screen.waitForGone("1/1");
 
     await term.press("ctrl+=");
     // fixme: placeholder copy
