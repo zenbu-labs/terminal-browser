@@ -410,7 +410,7 @@ class Session {
       this.actions.reload();
     },
   });
-  private findOpen = false;
+  private findFocusRequest = 0;
   private palette: { query: string; index: number } | null = null;
   private newTab: NewTabState | null = null;
   private zoomHud: number | null = null;
@@ -672,7 +672,7 @@ class Session {
     this.renamingTab = null;
     this.clearData = null;
     this.browserImport.detach();
-    this.findOpen = false;
+    this.findFocusRequest = 0;
     this.palette = null;
     this.newTab = null;
     this.zoomHud = null;
@@ -1082,7 +1082,7 @@ class Session {
           actions={this.actions}
           layout={this.layout}
           colors={this.root.info.colors}
-          findOpen={this.findOpen}
+          findFocusRequest={this.findFocusRequest}
           agentGlow={this.settings.get("agent.glow") === "on"}
           tabScroll={this.settings.get("tabs.scroll") === "on"}
           tabs={
@@ -1822,13 +1822,14 @@ class Session {
 
   private takeCapturedKey(event: KeyEvent) {
     const plain = !event.mods.shift && !event.mods.ctrl && !event.mods.alt && !event.mods.super;
-    if (!plain || !this.captureKeys.includes(event.key)) return;
+    const find = this.findOpen && this.keymap.match(event) === "find";
+    if (!find && (!plain || !this.captureKeys.includes(event.key))) return;
     event.preventDefault();
     this.handleKey(event);
   }
 
   private pageKeyCapture(): string[] {
-    const keys = [...(this.findOpen ? ["enter"] : []), ...this.extensionKeyCapture()];
+    const keys = [...(this.findOpen ? ["enter", ...this.keymap.labels("find")] : []), ...this.extensionKeyCapture()];
     const tab = this.tabs.active;
     return tab && this.dialogs.has(tab.id) ? [...keys, "escape"] : keys;
   }
@@ -2605,17 +2606,19 @@ class Session {
       .catch(() => { });
   }
 
+  private get findOpen() {
+    return this.findFocusRequest > 0;
+  }
+
   private openFind() {
-    if (this.findOpen) return;
-    this.findOpen = true;
-    this.blurToOverlay();
-    this.setCaptureKeys(["enter"]);
+    this.findFocusRequest++;
+    this.enterOverlay(this.pageKeyCapture());
     this.render();
   }
 
   private closeFind() {
     if (!this.findOpen) return;
-    this.findOpen = false;
+    this.findFocusRequest = 0;
     this.tabs.activeHandle?.stopFind();
     this.setCaptureKeys(this.pageKeyCapture());
     this.refocusPage();

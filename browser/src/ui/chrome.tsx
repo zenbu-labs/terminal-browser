@@ -58,7 +58,7 @@ export function Chrome({
   actions,
   layout,
   colors,
-  findOpen,
+  findFocusRequest,
   agentGlow,
   tabScroll,
   palette,
@@ -91,7 +91,7 @@ export function Chrome({
   actions: ChromeActions;
   layout: ChromeLayout;
   colors: EngineInfo["colors"];
-  findOpen: boolean;
+  findFocusRequest: number;
   agentGlow: boolean;
   tabScroll: boolean;
   palette: PaletteView | null;
@@ -227,8 +227,8 @@ export function Chrome({
       {pageMenu && (
         <PageContextMenu view={pageMenu} actions={actions} layout={layout} theme={theme} />
       )}
-      {findOpen && (
-        <FindBar state={state} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />
+      {findFocusRequest > 0 && (
+        <FindBar focusRequest={findFocusRequest} state={state} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />
       )}
       {permissionPrompt && !record?.canvas && (
         <PermissionPrompt view={permissionPrompt} actions={actions} layout={layout} theme={theme} />
@@ -237,7 +237,7 @@ export function Chrome({
         <PageDialog key={dialog.id} view={dialog} actions={actions} layout={layout} theme={theme} />
       )}
       {zoomHud != null && (
-        <ZoomHud factor={zoomHud} layout={layout} theme={theme} findOpen={findOpen} />
+        <ZoomHud factor={zoomHud} layout={layout} theme={theme} findOpen={findFocusRequest > 0} />
       )}
       {download && <DownloadHud download={download} layout={layout} theme={theme} />}
       {toast && <Toast toast={toast} actions={actions} layout={layout} theme={theme} safeRight={pageSafeRight} />}

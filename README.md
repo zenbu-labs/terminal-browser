@@ -66,7 +66,7 @@ terminal-browser upgrade # upgrade to the latest version
 | Next / previous tab | ctrl+tab / ctrl+shift+tab or cmd+alt+right / cmd+alt+left | ctrl+tab / ctrl+shift+tab or ctrl+pagedown / ctrl+pageup |
 | Edit URL | cmd+l or ctrl+l | ctrl+l |
 | Command palette | cmd+p | ctrl+k or alt+k |
-| Find in page | cmd+shift+f | ctrl+shift+f |
+| Find in page | ctrl+f | ctrl+f |
 | Next / previous match | enter / shift+enter | enter / shift+enter |
 | Reload | cmd+r or ctrl+r | ctrl+r |
 | Back / forward | cmd+[ / cmd+] or ctrl+[ / ctrl+] | ctrl+[ / ctrl+] |
