@@ -1,0 +1,11 @@
+{
+  "name": "terminal-browser-claude-code-plugin",
+  "private": true,
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0"
+  }
+}

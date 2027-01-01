@@ -14,5 +14,5 @@
     "jsxFactory": "h",
     "jsxFragmentFactory": "Fragment"
   },
-  "include": [".claude/types", "hooks"]
+  "include": [".claude-plugin/types", "hooks"]
 }

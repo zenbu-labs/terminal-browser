@@ -1,14 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
-# .claude/types holds the plugin API declarations the plugin's tsconfig includes.
+# .claude-plugin/types holds the plugin API declarations the plugin's tsconfig includes.
 # They are gitignored and tied to the installed Claude Code, so we regenerate
 # them here rather than checking them in. Claude Code unpacks them to a temp dir
 # when its plugin-authoring skill loads.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DIR="$ROOT/claude-code-plugin/.claude/types"
+DIR="$ROOT/claude-code-plugin/.claude-plugin/types/claude-code"
 
-if [ "${1:-}" = "--if-missing" ] && [ -f "$DIR/claude-code.d.ts" ]; then
+if [ "${1:-}" = "--if-missing" ] && [ -f "$DIR/index.d.ts" ]; then
   exit 0
 fi
 
@@ -29,4 +29,4 @@ if [ -z "$SOURCE" ]; then
 fi
 
 mkdir -p "$DIR"
-cp "$SOURCE" "$DIR/claude-code.d.ts"
+cp "$SOURCE" "$DIR/index.d.ts"
