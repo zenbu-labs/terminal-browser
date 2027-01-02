@@ -13,7 +13,7 @@ const AGENTS: Record<string, readonly string[]> = {
   aider: ["aider", "aider-chat"],
   goose: ["goose"],
   devin: ["devin", "devin-cli"],
-  antigravity: ["agy", "antigravity-cli"],
+  antigravity: ["agy", "antigravity", "antigravity-cli"],
   cline: ["cline"],
   omp: ["omp"],
   mastracode: ["mastracode", "mastra-code"],
@@ -30,6 +30,20 @@ const AGENTS: Record<string, readonly string[]> = {
   vibe: ["vibe", "vibe-acp"],
   pixelcode: ["pixelcode"],
 };
+
+const WRAPPED_AGENTS: readonly string[] = [
+  "claude",
+  "codex",
+  "gemini",
+  "opencode",
+  "aider",
+  "devin",
+  "antigravity",
+  "cline",
+  "mastracode",
+  "auggie",
+  "pixelcode",
+];
 
 const PACKAGE_PATHS: readonly [string, string][] = [
   ["node_modules/@anthropic-ai/claude-code", "claude"],
@@ -71,11 +85,16 @@ function stem(token: string): string {
   return nix ? nix[1] : name;
 }
 
-function agentFromStem(name: string): string | null {
+function agentFromStem(name: string, allowPrefix = false): string | null {
   for (const [agent, aliases] of Object.entries(AGENTS)) {
     if (aliases.includes(name)) return agent;
   }
   if (name.startsWith("grok-")) return "grok";
+  if (allowPrefix) {
+    for (const agent of WRAPPED_AGENTS) {
+      if (name.startsWith(`${agent}-`) && name.length > agent.length + 1) return agent;
+    }
+  }
   if (/^muse-bin-\d/.test(name)) return "muse";
   return null;
 }
@@ -144,7 +163,7 @@ function agentFromArgv(argv: readonly string[]): string | null {
   if (!launcher) return null;
   const args = argv.slice(start + 1);
   const name = stem(launcher);
-  const direct = agentFromStem(name) ?? agentFromPackagePath(launcher);
+  const direct = agentFromStem(name, true) ?? agentFromPackagePath(launcher);
   if (direct) return direct;
 
   if (name === "env") {
