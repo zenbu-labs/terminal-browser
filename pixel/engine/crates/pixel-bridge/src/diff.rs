@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::time::Duration;
 
 use similar::{Algorithm, ChangeTag, DiffTag, InlineChangeOptions, TextDiff};
@@ -26,33 +27,17 @@ pub struct DiffRow {
     pub count: Option<u32>,
 }
 
-fn line_starts(source: &str) -> Vec<u32> {
-    let mut starts = Vec::new();
-    let mut offset = 0u32;
-    for segment in source.split_inclusive('\n') {
-        starts.push(offset);
-        offset += segment.len() as u32;
-    }
-    if starts.is_empty() {
-        starts.push(0);
-    }
-    starts
-}
-
-fn line_range(source: &str, starts: &[u32], index: usize) -> (u32, u32) {
-    let start = starts[index];
-    let mut end = starts
-        .get(index + 1)
-        .copied()
-        .unwrap_or(source.len() as u32);
-    let bytes = source.as_bytes();
-    if end > start && bytes[end as usize - 1] == b'\n' {
-        end -= 1;
-    }
-    if end > start && bytes[end as usize - 1] == b'\r' {
-        end -= 1;
-    }
-    (start, end)
+fn line_ranges<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Range<usize>> {
+    let mut offset = 0;
+    lines
+        .map(|line| {
+            let start = offset;
+            offset += line.len();
+            let text = line.strip_suffix('\n').unwrap_or(line);
+            let text = text.strip_suffix('\r').unwrap_or(text);
+            start..start + text.len()
+        })
+        .collect()
 }
 
 fn gap_row(count: u32) -> DiffRow {
@@ -78,9 +63,8 @@ pub fn diff(old_source: String, new_source: String, context_lines: Option<u32>) 
         .algorithm(Algorithm::Myers)
         .timeout(Duration::from_millis(500))
         .diff_lines(old_source.as_str(), new_source.as_str());
-    let old_starts = line_starts(&old_source);
-    let new_starts = line_starts(&new_source);
-    let old_line_count = old_source.split_inclusive('\n').count();
+    let old_lines = line_ranges((0..text_diff.old_len()).filter_map(|at| text_diff.old_slice(at)));
+    let new_lines = line_ranges((0..text_diff.new_len()).filter_map(|at| text_diff.new_slice(at)));
     let mut inline_options = InlineChangeOptions::new();
     inline_options.semantic_cleanup(true);
 
@@ -101,13 +85,13 @@ pub fn diff(old_source: String, new_source: String, context_lines: Option<u32>) 
                 for at in 0..old_range.len() {
                     let old_index = old_range.start + at;
                     let new_index = new_range.start + at;
-                    let (start, end) = line_range(&new_source, &new_starts, new_index);
+                    let line = new_lines[new_index].clone();
                     rows.push(DiffRow {
                         kind: "context".into(),
                         old_line: Some(old_index as u32 + 1),
                         new_line: Some(new_index as u32 + 1),
-                        text: new_source[start as usize..end as usize].to_string(),
-                        side_start: start,
+                        side_start: line.start as u32,
+                        text: new_source[line].to_string(),
                         emphasis: Vec::new(),
                         count: None,
                     });
@@ -115,19 +99,19 @@ pub fn diff(old_source: String, new_source: String, context_lines: Option<u32>) 
                 continue;
             }
             for change in text_diff.iter_inline_changes_with_options(op, inline_options) {
-                let (kind, source, starts, index) = match change.tag() {
+                let (kind, source, lines, index) = match change.tag() {
                     ChangeTag::Delete => {
-                        ("del", &old_source, &old_starts, change.old_index().unwrap())
+                        ("del", &old_source, &old_lines, change.old_index().unwrap())
                     }
                     ChangeTag::Insert => {
-                        ("add", &new_source, &new_starts, change.new_index().unwrap())
+                        ("add", &new_source, &new_lines, change.new_index().unwrap())
                     }
                     ChangeTag::Equal => {
-                        ("context", &new_source, &new_starts, change.new_index().unwrap())
+                        ("context", &new_source, &new_lines, change.new_index().unwrap())
                     }
                 };
-                let (start, end) = line_range(source, starts, index);
-                let text_len = end - start;
+                let line = lines[index].clone();
+                let text_len = line.len() as u32;
                 let mut emphasis = Vec::new();
                 let mut cursor = 0u32;
                 for (emphasized, value) in change.values() {
@@ -148,8 +132,8 @@ pub fn diff(old_source: String, new_source: String, context_lines: Option<u32>) 
                     kind: kind.into(),
                     old_line: change.old_index().map(|i| i as u32 + 1),
                     new_line: change.new_index().map(|i| i as u32 + 1),
-                    text: source[start as usize..end as usize].to_string(),
-                    side_start: start,
+                    side_start: line.start as u32,
+                    text: source[line].to_string(),
                     emphasis,
                     count: None,
                 });
@@ -157,8 +141,8 @@ pub fn diff(old_source: String, new_source: String, context_lines: Option<u32>) 
         }
         previous_old_end = group.last().map_or(previous_old_end, |op| op.old_range().end);
     }
-    if old_line_count > previous_old_end {
-        rows.push(gap_row((old_line_count - previous_old_end) as u32));
+    if old_lines.len() > previous_old_end {
+        rows.push(gap_row((old_lines.len() - previous_old_end) as u32));
     }
     rows
 }
@@ -230,5 +214,39 @@ mod tests {
         assert_eq!(kinds(&rows), "++");
         assert_eq!(rows[0].text, "one");
         assert_eq!(rows[1].new_line, Some(2));
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_line() {
+        let old = "a\rb\rc\n";
+        let new = "a\rB\rc\n";
+        let rows = diff(old.into(), new.into(), None);
+        assert_eq!(kinds(&rows), " -+ ");
+        let texts: Vec<_> = rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["a", "b", "B", "c"]);
+        assert_eq!((rows[1].old_line, rows[2].new_line), (Some(2), Some(2)));
+        assert_eq!((rows[1].side_start, rows[3].side_start), (2, 4));
+    }
+
+    #[test]
+    fn lines_after_a_lone_carriage_return_keep_their_own_text() {
+        let old = "10%\r100%\ndone\nold\nend\n";
+        let new = "10%\r100%\ndone\nnew\nend\n";
+        let rows = diff(old.into(), new.into(), Some(1));
+        assert_eq!(kinds(&rows), "~ -+ ");
+        assert_eq!(rows[0].count, Some(2));
+        let texts: Vec<_> = rows[1..].iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["done", "old", "new", "end"]);
+    }
+
+    #[test]
+    fn mixed_line_endings_never_reach_the_row_text() {
+        let old = "a\r\nb\rc\nd\r\r\ne";
+        let new = "a\r\nb\rC\nd\r\r\ne";
+        for (from, to) in [(old, new), (new, old), (old, ""), ("", old)] {
+            for row in diff(from.into(), to.into(), None) {
+                assert!(!row.text.contains(['\r', '\n']), "{:?}", row.text);
+            }
+        }
     }
 }
