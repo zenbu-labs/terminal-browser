@@ -175,6 +175,27 @@ tmuxTest("open --split inside tmux with passthrough off asks in the calling pane
   }
 });
 
+tmuxTest("open --split says that a browser is open without the sandbox, and opens no pane", async ({ launch }) => {
+  const box = sandbox();
+  const shell = tmuxShell(box);
+  const term = box.run(launch, shell.command, { cwd: PAGES, env: shell.env, timeout: 60000 });
+  try {
+    await expect(term).toHaveText(SHELL_PROMPT);
+    await term.type("terminal-browser --headless --no-sandbox tmux.html");
+    await term.press("Enter");
+    await expect(term).toHaveText("browser id:");
+    await term.type("clear; terminal-browser open --split right tmux.html");
+    await term.press("Enter");
+    await expect(term).toHaveText(PASSTHROUGH_PROMPT);
+    await term.press("1");
+    await expect(term).toHaveText("another browser is open without the sandbox", { timeout: 10000 });
+    expect(shell.panes().length).toBe(1);
+  } finally {
+    shell.stop();
+    await box.cleanup();
+  }
+});
+
 tmuxTest("opening a page with no terminal on stdin and stdout, as agents do, inside tmux with passthrough off prints the config line, exits 1 and opens no pane", async ({ launch }) => {
   const box = sandbox();
   const shell = tmuxShell(box);

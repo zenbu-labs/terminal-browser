@@ -36,7 +36,7 @@ import { browsers, describe, recordKey } from "./instances";
 import type { Browser } from "./instances";
 import { lsCommand } from "./ls";
 import { instances } from "./registry";
-import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal } from "./sandbox";
+import { apparmorSetup, deniedRefusal, linuxSandboxError, sandboxRefusal, withoutSandboxHint } from "./sandbox";
 import { appExecutable } from "@zenbu-labs/pixel/app-executable";
 import { connectSsh, validateSshTarget } from "@zenbu-labs/pixel/ssh";
 import type { SshSession, SshTunnelRef } from "@zenbu-labs/pixel/ssh";
@@ -50,6 +50,7 @@ import { configCommand } from "./config";
 
 const DIST_ROOT = process.env.TERMINAL_BROWSER_DIST_ROOT ?? null;
 const PASSED_TO_DAEMON = new Set(["PIXEL_KITTY_LOG", "PIXEL_SCREEN_SOCKET", "PIXEL_REX_IMAGE_SCALE", "PIXEL_TILE_PX", "PIXEL_KEEP_SCREENS", "PIXEL_WEB_STRIPE_PX", "PIXEL_SILENT_SPEECH"]);
+const NO_SANDBOX = "--no-sandbox";
 const CAPABILITIES = ["embedding", "image-frames"] as const;
 delete process.env.ELECTRON_RUN_AS_NODE;
 
@@ -115,7 +116,7 @@ function lacksLocale(): boolean {
 
 const shellQuote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
-function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string; log: string } {
+function browserLaunchCommand(argv: string[], sandbox: boolean): { command: string[]; cwd: string; log: string } {
   const browserDir = browserDirectory();
   let electron: string;
   try {
@@ -126,13 +127,13 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   }
   const main = path.join(browserDir, "dist", "main.js");
   if (!fs.existsSync(main)) fail(`missing ${main} — build the browser first (pnpm --filter terminal-browser build)`);
-  if (process.platform === "linux") {
+  if (process.platform === "linux" && sandbox) {
     let sandboxError = linuxSandboxError(electron);
     if (sandboxError) {
       apparmorSetup(electron);
       sandboxError = linuxSandboxError(electron);
     }
-    if (sandboxError) fail(sandboxError);
+    if (sandboxError) fail(`${sandboxError}\n\n${withoutSandboxHint()}`);
   }
   // headless ozone reports a 1x1 screen unless told otherwise:
   // https://source.chromium.org/chromium/chromium/src/+/refs/tags/150.0.7871.212:ui/ozone/platform/headless/headless_screen.cc;l=37-46
@@ -142,7 +143,9 @@ function browserLaunchCommand(argv: string[]): { command: string[]; cwd: string;
   ensureDataDir();
   fs.mkdirSync(LOGS_DIR, { recursive: true });
   const log = path.join(LOGS_DIR, "stderr.log");
-  const quoted = [electron, main, ...argv].map(shellQuote).join(" ");
+  const linuxRoot = process.platform === "linux" && process.getuid?.() === 0;
+  const flags = sandbox ? [] : [NO_SANDBOX, ...(linuxRoot ? [] : ["--enable-sandbox"])];
+  const quoted = [electron, ...flags, main, ...argv].map(shellQuote).join(" ");
   const language = lacksLocale() ? "export LANGUAGE=en_US; " : "";
   const line = `${language}exec ${quoted} 2>>${shellQuote(log)}`;
   return { command: ["/bin/sh", "-c", line], cwd: browserDir, log };
@@ -174,11 +177,11 @@ function interactiveTty(): string | null {
   return ownTtyPath();
 }
 
-function browserBuildStamp(): string {
+function browserBuildStamp(sandbox: boolean): string {
   const main = path.resolve(__dirname, "..", "..", "browser", "dist", "main.js");
   try {
     const overrides = [...PASSED_TO_DAEMON].filter((key) => process.env[key] !== undefined).sort().map((key) => `${key}=${process.env[key]}`);
-    return [Math.floor(fs.statSync(main).mtimeMs), fs.realpathSync(electronBinary()), ...overrides].join(" ");
+    return [Math.floor(fs.statSync(main).mtimeMs), fs.realpathSync(electronBinary()), ...overrides, ...(sandbox ? [] : [NO_SANDBOX])].join(" ");
   } catch {
     return "unknown";
   }
@@ -212,8 +215,8 @@ function fileSize(file: string): number {
   }
 }
 
-async function spawnDaemon(): Promise<StartingDaemon> {
-  const { command, cwd, log } = browserLaunchCommand(["--daemon"]);
+async function spawnDaemon(sandbox: boolean): Promise<StartingDaemon> {
+  const { command, cwd, log } = browserLaunchCommand(["--daemon"], sandbox);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("PIXEL_") || PASSED_TO_DAEMON.has(key) || key.startsWith("PIXEL_VERIFY_DAMAGE")),
   );
@@ -256,12 +259,12 @@ function startFailure(daemon: StartingDaemon, why: string): Error {
   return new Error(`the browser daemon ${why}${detail}Its log is ${daemon.log}`);
 }
 
-async function daemonSocket(): Promise<net.Socket> {
+async function daemonSocket(sandbox: boolean): Promise<net.Socket> {
   ensureSocketsDir();
   try {
     return await connectDaemon();
   } catch {}
-  const daemon = await spawnDaemon();
+  const daemon = await spawnDaemon(sandbox);
   const deadline = Date.now() + DAEMON_START_LIMIT_MS;
   for (;;) {
     try {
@@ -341,17 +344,18 @@ async function openSession(
       });
       socket.write(`${JSON.stringify(build ? { ...payload, build } : payload)}\n`);
     });
-  let socket = await daemonSocket();
-  let reply = await ask(socket, browserBuildStamp());
+  const sandbox = !argv.includes(NO_SANDBOX);
+  let socket = await daemonSocket(sandbox);
+  let reply = await ask(socket, browserBuildStamp(sandbox));
   if (reply.ok === false && reply.error === "stale") {
     socket.destroy();
     await sleep(700);
-    socket = await daemonSocket();
-    reply = await ask(socket, browserBuildStamp());
+    socket = await daemonSocket(sandbox);
+    reply = await ask(socket, browserBuildStamp(sandbox));
   }
   if (reply.ok === false && reply.error === "stale") {
     socket.destroy();
-    socket = await daemonSocket();
+    socket = await daemonSocket(sandbox);
     reply = await ask(socket, null);
   }
   return { socket, reply };
@@ -536,12 +540,38 @@ async function splitWith(terminal: Terminal, direction: Direction, command: stri
   await terminal.split!({ from, direction, command, size, tty: ownTtyPath() ?? callerTty().path });
 }
 
+const SANDBOX_CHECK_LIMIT_MS = 2_000;
+
+async function requireSandbox(): Promise<void> {
+  const socket = await connectDaemon().catch(() => null);
+  if (socket) {
+    const reply = await new Promise<DaemonReply>((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: true }), SANDBOX_CHECK_LIMIT_MS);
+      nextReply(socket, (answer) => {
+        clearTimeout(timer);
+        resolve(answer);
+      });
+      socket.once("close", () => {
+        clearTimeout(timer);
+        resolve({ ok: true });
+      });
+      socket.write('{"cmd":"check-sandbox"}\n');
+    });
+    socket.destroy();
+    if (!reply.ok) fail(reply.error!);
+  }
+  if (process.platform !== "linux" || process.getuid?.() !== 0) return;
+  const error = linuxSandboxError(electronBinary());
+  if (error) fail(`${error}\n\n${withoutSandboxHint()}`);
+}
+
 async function launchInSplit(
   terminal: Terminal,
   direction: Direction,
   argv: string[],
   size?: number | null,
 ): Promise<InstanceRecord> {
+  if (!argv.includes(NO_SANDBOX)) await requireSandbox();
   const before = new Set((await instances()).map(recordKey));
   await splitWith(terminal, direction, clientLaunchCommand("open", argv), size ?? null);
   // ssh auth prompts run inside the new pane first
@@ -803,6 +833,7 @@ function onlyOneUrl(args: string[]): void {
 const BROWSER_FLAGS = [
   "--allow-clipboard-read",
   "--transparent",
+  NO_SANDBOX,
   "--ssh=",
   "--load-extension=",
   "--split-dir=",
