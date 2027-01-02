@@ -38,6 +38,23 @@ function countAnswers(buffer: string): number {
   return buffer.match(/\x1b\[\?[\d;]*c/g)?.length ?? 0;
 }
 
+function countGraphicsReplies(buffer: string): number {
+  return buffer.match(new RegExp(`Gi=${PROBE_ID};.{2}`, "g"))?.length ?? 0;
+}
+
+/**
+ * Decides what a probe buffer says so far. `null` means the probe is still
+ * waiting: under tmux the wrapped DA1 probe is answered by tmux itself before
+ * the outer terminal's kitty reply can come back through passthrough, so that
+ * early DA1 must not end the probe as unsupported.
+ */
+export function evaluateGraphicsProbe(buffer: string, wrapped: boolean): GraphicsSupport | null {
+  const reply = graphicsReply(buffer);
+  if (reply !== null) return reply ? "supported" : "unsupported";
+  if (!wrapped && countAnswers(buffer) > 0) return "unsupported";
+  return null;
+}
+
 const SAVE_CURSOR = "\x1b7";
 
 // Terminals without graphics support may print the probe's payload as plain text.
@@ -78,19 +95,18 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
       resolve(graphics);
     };
 
-    const answered = () => (graphicsReply(buffer) ? "supported" : "unsupported");
-
     const onData = (chunk: Buffer) => {
       buffer += chunk.toString("binary");
-      const answers = countAnswers(buffer);
-      if (answers >= sent) return finish(answered());
-      if (answers > 0) {
+      const outcome = evaluateGraphicsProbe(buffer, inTmux);
+      if (outcome !== null) {
+        if (!inTmux) return finish(outcome);
+        if (countGraphicsReplies(buffer) >= sent) return finish(outcome);
         if (settling) return;
         settling = true;
         if (timer) clearTimeout(timer);
         if (retry) clearTimeout(retry);
         // tmux types a late reply into the app, so wait for the rest. They arrive as far apart as the probes were sent.
-        timer = setTimeout(() => finish(answered()), sent * PROBE_RETRY_MS);
+        timer = setTimeout(() => finish(outcome), sent * PROBE_RETRY_MS);
         return;
       }
       if (buffer.length > 1024) finish("unknown");
@@ -116,9 +132,7 @@ export function probeGraphics(terminal: Terminal | null): Promise<GraphicsSuppor
     stdin.on("data", onData);
 
     timer = setTimeout(() => {
-      const reply = graphicsReply(buffer);
-      if (reply !== null) return finish(reply ? "supported" : "unsupported");
-      finish(terminal?.wrapper ? "unsupported" : "unknown");
+      finish(evaluateGraphicsProbe(buffer, inTmux) ?? "unknown");
     }, UNANSWERED_PROBE_TIMEOUT_MS);
 
     send();
