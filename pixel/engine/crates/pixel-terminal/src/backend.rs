@@ -382,6 +382,14 @@ impl Backend for TerminalBackend {
         }
     }
 
+    fn all_display_scales(&mut self) -> Vec<f32> {
+        self.display.all()
+    }
+
+    fn window_display_scale(&mut self) -> Option<f32> {
+        self.display.of_window()
+    }
+
     fn start(&mut self) -> io::Result<HostInfo> {
         let colors = self.term.query_colors()?;
         let ws = self.term.size()?;

@@ -131,6 +131,14 @@ pub trait Backend: Any + Send {
         UNKNOWN_DISPLAY_SCALES.to_vec()
     }
 
+    fn all_display_scales(&mut self) -> Vec<f32> {
+        self.display_scales()
+    }
+
+    fn window_display_scale(&mut self) -> Option<f32> {
+        None
+    }
+
     fn pending_present(&self) -> bool {
         false
     }
