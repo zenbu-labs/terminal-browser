@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-import { Box, Image, useRect, useVideoTime, videoInfo, videoStill } from "@zenbu-labs/pixel";
+import { Box, Image, useRect, useVideoTime, videoInfo, videoStills } from "@zenbu-labs/pixel";
 import type { NodeHandle, Theme, VideoHandle, VideoInfo, VideoRange } from "@zenbu-labs/pixel";
 
 const MAX_TILES = 24;
@@ -17,13 +17,10 @@ function useFilmstrip(src: string, info: VideoInfo | null, barWidth: number, til
     setTiles([]);
     const tileWidth = barWidth / count;
     const times = Array.from({ length: count }, (_, i) => ((i + 0.5) / count) * info.durationMs);
-    (async () => {
-      for (const [i, ms] of times.entries()) {
-        const still = await videoStill(src, ms, { width: tileWidth * 2, height: tileHeight * 2, exact: false }).catch(() => null);
-        if (cancelled) return;
-        if (still) setTiles((current) => Object.assign([...current], { [i]: still.path }));
-      }
-    })();
+    videoStills(src, times, { width: tileWidth * 2, height: tileHeight * 2 }).then(
+      (stills) => void (cancelled || setTiles(stills.map((still) => still.path))),
+      () => {},
+    );
     return () => {
       cancelled = true;
     };
@@ -97,7 +94,7 @@ export function Scrubber({
           resume.current = video.current?.playing ?? false;
           video.current?.pause();
         } else if (event.phase === "move") {
-          video.current?.seek(ms);
+          video.current?.scrub(ms);
         } else {
           dragging.current = false;
           video.current?.seek(ms, { exact: true });

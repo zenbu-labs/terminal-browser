@@ -40,7 +40,7 @@ pub fn redraw(job: &Redraw<'_>, overlay: &mut dyn FnMut(usize) -> Option<Overlay
 fn encode(job: &Redraw<'_>, overlay: &mut dyn FnMut(usize) -> Option<Overlay>) -> Result<(), String> {
     let first = *job.times_ms.first().ok_or("no frames to encode")?;
     let format = pixel_format(job.source, job.ten_bit)?;
-    let reading = start_as(job.source, Some(format), job.from_ms)?;
+    let reading = start_as(job.source, Some(format), job.from_ms, true)?;
     let mut writing: Option<Writing> = None;
     let mut images = Images { reading, from_ms: first, started: false, pending: None };
     for (at, &ms) in job.times_ms.iter().enumerate() {

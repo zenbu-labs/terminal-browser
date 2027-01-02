@@ -206,6 +206,7 @@ function Player() {
           loop={loop}
           rate={rate}
           range={range}
+          scrubbable
           onReady={() => video.current?.play()}
           onClick={() => video.current?.toggle()}
           style={{ width: "100%", height: "100%" }}

@@ -119,6 +119,18 @@ pub fn video_still(env: Env, path: String, ms: f64, width: u32, height: u32, exa
 }
 
 #[napi(ts_return_type = "Promise<string>")]
+pub fn video_stills(env: Env, path: String, times: Vec<f64>, width: u32, height: u32) -> Result<JsObject> {
+    spawn_promise(env, move || {
+        let stills = pixel_video::stills(&PathBuf::from(path), &times, width, height)?;
+        let saved = stills
+            .iter()
+            .map(|still| Ok(json!({ "path": save_still(still)?, "width": still.width, "height": still.height })))
+            .collect::<std::result::Result<Vec<_>, String>>()?;
+        Ok(json!(saved).to_string())
+    })
+}
+
+#[napi(ts_return_type = "Promise<string>")]
 pub fn video_info(env: Env, path: String) -> Result<JsObject> {
     spawn_promise(env, move || {
         let info = pixel_video::info(&PathBuf::from(path))?;

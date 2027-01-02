@@ -70,6 +70,7 @@ export {
   videoFrameTimes,
   videoInfo,
   videoStill,
+  videoStills,
   captureFilmstrip,
   encodeRecording,
   engineLogs,

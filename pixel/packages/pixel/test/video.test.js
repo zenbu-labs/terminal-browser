@@ -174,14 +174,16 @@ test("the ref's actions reach the engine, and seeks outside the range clamp to i
   ref.current.step(-1);
   ref.current.seek(500, { exact: true });
   ref.current.seek(9000);
-  const sent = engine.commands.slice(-4);
+  ref.current.scrub(100);
+  const sent = engine.commands.slice(-5);
   assert.deepEqual(sent, [
     { op: "play", id },
     { op: "step", frames: -1, id },
     { op: "seek", ms: 2000, exact: true, id },
     { op: "seek", ms: 5000, exact: false, id },
+    { op: "scrub", ms: 2000, id },
   ]);
-  assert.equal(ref.current.timeMs, 5000);
-  assert.deepEqual(times, [2000, 5000]);
+  assert.equal(ref.current.timeMs, 2000);
+  assert.deepEqual(times, [2000, 5000, 2000]);
   root.stop();
 });

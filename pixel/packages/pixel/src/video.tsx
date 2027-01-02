@@ -37,6 +37,7 @@ export interface VideoProps extends Omit<BoxProps, "surface" | "children"> {
   rate?: number;
   volume?: number;
   range?: VideoRange | null;
+  scrubbable?: boolean;
   onReady?: (info: VideoInfo) => void;
   onTime?: (ms: number) => void;
   onState?: (state: VideoState) => void;
@@ -51,6 +52,7 @@ export interface VideoHandle {
   pause(): void;
   toggle(): void;
   seek(ms: number, options?: SeekOptions): void;
+  scrub(ms: number): void;
   step(frames: number): void;
   currentTimeMs(): number;
   stats(): Promise<VideoStats>;
@@ -123,12 +125,20 @@ class Controller implements VideoHandle {
   }
 
   seek(ms: number, options: SeekOptions = {}): void {
+    this.moveTo(ms, { op: "seek", exact: options.exact ?? false });
+  }
+
+  scrub(ms: number): void {
+    this.moveTo(ms, { op: "scrub" });
+  }
+
+  private moveTo(ms: number, command: Record<string, unknown>): void {
     if (!this.playback) return;
     const range = this.callbacks.range;
     const end = Math.min(range?.endMs ?? Infinity, this.info?.durationMs ?? Infinity);
     this.timeMs = Math.min(Math.max(ms, range?.startMs ?? 0, 0), end);
     this.timeAt = performance.now();
-    this.playback.send({ op: "seek", ms: this.timeMs, exact: options.exact ?? false });
+    this.playback.send({ ...command, ms: this.timeMs });
     this.callbacks.onTime?.(this.timeMs);
     this.changed();
   }
@@ -173,7 +183,7 @@ function watchRef(ref: object, watcher: () => void): () => void {
 
 
 export const Video = forwardRef<VideoHandle, VideoProps>(function Video(
-  { src, fit = "contain", muted = false, loop = false, rate = 1, volume = 1, range = null, onReady, onTime, onState, style, ...props },
+  { src, fit = "contain", muted = false, loop = false, rate = 1, volume = 1, range = null, scrubbable = false, onReady, onTime, onState, style, ...props },
   ref,
 ) {
   const registry = useContext(RootContext);
@@ -210,6 +220,7 @@ export const Video = forwardRef<VideoHandle, VideoProps>(function Video(
 
   useEffect(() => playback?.send({ op: "muted", muted }), [playback, muted]);
   useEffect(() => playback?.send({ op: "loop", on: loop }), [playback, loop]);
+  useEffect(() => playback?.send({ op: "scrubbable", on: scrubbable }), [playback, scrubbable]);
   useEffect(() => playback?.send({ op: "rate", rate }), [playback, rate]);
   useEffect(() => playback?.send({ op: "volume", volume: Math.min(Math.max(volume, 0), 1) }), [playback, volume]);
   useEffect(

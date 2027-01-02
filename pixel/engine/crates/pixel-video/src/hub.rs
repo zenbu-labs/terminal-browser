@@ -11,6 +11,7 @@ use crate::{Frame, Info, Playback, Player, Tolerance};
 
 const TIME_EVENT_INTERVAL: Duration = Duration::from_millis(125);
 const SETTLING_POLL: Duration = Duration::from_millis(8);
+const SCRUB_REST: Duration = Duration::from_millis(120);
 const FALLBACK_FRAME_RATE: f64 = 30.0;
 
 pub trait Surfaces {
@@ -43,6 +44,8 @@ pub enum Command {
     Play { id: u32 },
     Pause { id: u32 },
     Seek { id: u32, ms: f64, exact: bool },
+    Scrub { id: u32, ms: f64 },
+    Scrubbable { id: u32, on: bool },
     Step { id: u32, frames: i64 },
     Rate { id: u32, rate: f64 },
     Volume { id: u32, volume: f64 },
@@ -64,6 +67,8 @@ impl Command {
             | Command::Play { id }
             | Command::Pause { id }
             | Command::Seek { id, .. }
+            | Command::Scrub { id, .. }
+            | Command::Scrubbable { id, .. }
             | Command::Step { id, .. }
             | Command::Rate { id, .. }
             | Command::Volume { id, .. }
@@ -154,7 +159,15 @@ struct Video {
     send_time: bool,
     opened: Instant,
     seek_started: Option<(Instant, bool)>,
+    scrub: Scrub,
     stats: Stats,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scrub {
+    Idle,
+    Resting { since: Instant },
+    Loading { next: Option<f64> },
 }
 
 impl Video {
@@ -179,6 +192,7 @@ impl Video {
             send_time: true,
             opened: Instant::now(),
             seek_started: None,
+            scrub: Scrub::Idle,
             stats: Stats::default(),
         }
     }
@@ -211,7 +225,47 @@ impl Video {
         ms.clamp(start, end.min(self.last_frame_ms()).max(start))
     }
 
+    fn scrub(&mut self, ms: f64, now: Instant) {
+        let ms = self.within_frames(ms);
+        if self.info.is_some() && self.player.as_mut().is_ok_and(|player| player.scrub(ms)) {
+            self.scrub = Scrub::Resting { since: now };
+            self.seek_started = Some((now, true));
+            self.seeking = false;
+        } else if let Scrub::Loading { next } = &mut self.scrub {
+            *next = Some(ms);
+        } else {
+            self.seek(ms, true);
+            self.scrub = Scrub::Loading { next: None };
+        }
+        self.ended = false;
+        self.position_ms = ms;
+        self.send_time = true;
+    }
+
+    fn follow_scrub(&mut self, shown: bool, now: Instant) {
+        match self.scrub {
+            Scrub::Resting { since } if now.duration_since(since) >= SCRUB_REST => {
+                self.seek(self.position_ms, true);
+                self.scrub = Scrub::Loading { next: None };
+            }
+            Scrub::Loading { next } if shown || !self.seeking => {
+                self.scrub = Scrub::Idle;
+                if let Some(ms) = next {
+                    self.scrub(ms, now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn land_scrub(&mut self) {
+        if self.scrub != Scrub::Idle {
+            self.seek(self.position_ms, true);
+        }
+    }
+
     fn seek(&mut self, ms: f64, exact: bool) {
+        self.scrub = Scrub::Idle;
         self.seek_started = Some((Instant::now(), exact));
         let (start, end) = self.bounds();
         let ms = self.within_frames(ms);
@@ -239,7 +293,14 @@ impl Video {
             Command::Open { .. }
             | Command::Close { .. }
             | Command::Stats { .. } => {}
+            Command::Scrub { ms, .. } => self.scrub(ms, Instant::now()),
+            Command::Scrubbable { on, .. } => {
+                if let Ok(player) = &mut self.player {
+                    player.set_scrubbable(on);
+                }
+            }
             Command::Play { .. } => {
+                self.land_scrub();
                 let (start, end) = self.bounds();
                 let restart_from = if self.last_frame.is_some() { end } else { end - 1000.0 / self.frame_rate() };
                 if self.ended || self.position_ms >= restart_from || self.position_ms < start {
@@ -250,6 +311,7 @@ impl Video {
             Command::Pause { .. } => self.set_playing(false),
             Command::Seek { ms, exact, .. } => self.seek(ms, exact),
             Command::Step { frames, .. } => {
+                self.land_scrub();
                 self.set_playing(false);
                 let within = self.bounds();
                 if let (Ok(player), Some(_)) = (&mut self.player, self.info) {
@@ -324,7 +386,7 @@ impl Video {
                 self.seek(ms, exact);
             }
         }
-        if !self.seeking && self.early_seek.is_none() && !self.ended {
+        if !self.seeking && self.early_seek.is_none() && !self.ended && !matches!(self.scrub, Scrub::Loading { .. }) {
             self.position_ms = status.time_ms;
         }
         if self.wants_playing && self.info.is_some() {
@@ -358,20 +420,21 @@ impl Video {
             self.time_sent = Some((now, self.position_ms));
             self.send_time = false;
         }
-        self.present(engine);
+        let shown = self.present(engine);
+        self.follow_scrub(shown, now);
         if playing {
             let interval = 1000.0 / (self.frame_rate() * self.rate.abs().max(0.25)) / 2.0;
             Some(Duration::from_secs_f64((interval / 1000.0).clamp(0.004, 0.016)))
-        } else if self.seeking || (self.needs_frame && self.sized) || matches!(self.playback, Some(Playback::Loading)) {
+        } else if self.seeking || self.scrub != Scrub::Idle || (self.needs_frame && self.sized) || matches!(self.playback, Some(Playback::Loading)) {
             Some(SETTLING_POLL)
         } else {
             None
         }
     }
 
-    fn present(&mut self, engine: &mut dyn Surfaces) {
+    fn present(&mut self, engine: &mut dyn Surfaces) -> bool {
         let frame_ms = self.within_frames(self.position_ms);
-        let Ok(player) = &mut self.player else { return };
+        let Ok(player) = &mut self.player else { return false };
         let surface = self.surface;
         let size = engine.draw_size(surface).map(|(w, h)| match self.info {
             Some(info) if info.width > 0 && info.height > 0 => (w.min(info.width), h.min(info.height)),
@@ -380,7 +443,7 @@ impl Video {
         player.set_frame_size(size);
         self.sized = size.is_some();
         if size.is_none() {
-            return;
+            return false;
         }
         if self.needs_frame && self.info.is_some() && !self.seeking && !self.wants_playing {
             player.seek(frame_ms, Tolerance::Exact);
@@ -397,6 +460,7 @@ impl Video {
                 self.stats.last_seek = Some((exact, started.elapsed().as_secs_f64() * 1000.0));
             }
         }
+        shown
     }
 }
 
@@ -471,6 +535,8 @@ mod tests {
         frame_ready: bool,
         failure: Option<String>,
         seeking: bool,
+        cached: bool,
+        scrubs: Vec<f64>,
     }
 
     struct FakePlayer(Rc<RefCell<Fake>>);
@@ -501,6 +567,15 @@ mod tests {
             });
             fake.time_ms = ms;
             fake.ended = false;
+        }
+        fn scrub(&mut self, ms: f64) -> bool {
+            let mut fake = self.0.borrow_mut();
+            if fake.cached {
+                fake.scrubs.push(ms);
+                fake.time_ms = ms;
+                fake.frame_ready = true;
+            }
+            fake.cached
         }
         fn step(&mut self, frames: i64, within: (f64, f64)) {
             let mut fake = self.0.borrow_mut();
@@ -605,6 +680,57 @@ mod tests {
         assert_eq!(fake.borrow().steps, vec![(1, (0.0, 10_000.0)), (-3, (2_000.0, 3_000.0))]);
         assert!(!fake.borrow().playing);
         assert!(fake.borrow().seeks.iter().all(|&(ms, _)| ms == 0.0 || ms == 2_000.0), "{:?}", fake.borrow().seeks);
+    }
+
+    fn scrubbing(cached: bool) -> (Videos, Rc<RefCell<Fake>>, FakeSurfaces, Instant) {
+        let (mut videos, fake, mut surfaces, start) = setup();
+        surfaces.sizes.insert(10, (320, 240));
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        surfaces.written.clear();
+        fake.borrow_mut().seeks.clear();
+        fake.borrow_mut().cached = cached;
+        (videos, fake, surfaces, start)
+    }
+
+    #[test]
+    fn a_scrub_waits_for_its_picture_and_then_goes_to_the_newest_position() {
+        let (mut videos, fake, mut surfaces, start) = scrubbing(false);
+        fake.borrow_mut().seeking = true;
+        for ms in [1_000.0, 2_000.0, 3_000.0] {
+            videos.apply(&mut surfaces, &mut Vec::new(), Command::Scrub { id: 1, ms });
+            videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        }
+        assert_eq!(fake.borrow().seeks, vec![(1_000.0, true)]);
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        assert_eq!(fake.borrow().seeks, vec![(1_000.0, true), (3_000.0, true)]);
+    }
+
+    #[test]
+    fn a_scrub_to_a_cached_picture_shows_it_in_the_next_tick_and_seeks_once_it_rests() {
+        let (mut videos, fake, mut surfaces, _) = scrubbing(true);
+        for ms in [1_000.0, 2_000.0, 3_000.0] {
+            videos.apply(&mut surfaces, &mut Vec::new(), Command::Scrub { id: 1, ms });
+            videos.tick_at(&mut surfaces, Instant::now(), &mut Vec::new());
+        }
+        assert_eq!(surfaces.written.len(), 3);
+        assert_eq!(fake.borrow().seeks, vec![]);
+        videos.tick_at(&mut surfaces, Instant::now() + SCRUB_REST, &mut Vec::new());
+        assert_eq!(fake.borrow().seeks, vec![(3_000.0, true)]);
+    }
+
+    #[test]
+    fn a_seek_ends_a_scrub_and_drops_its_waiting_position() {
+        let (mut videos, fake, mut surfaces, start) = scrubbing(false);
+        fake.borrow_mut().seeking = true;
+        for ms in [1_000.0, 2_000.0] {
+            videos.apply(&mut surfaces, &mut Vec::new(), Command::Scrub { id: 1, ms });
+        }
+        videos.apply(&mut surfaces, &mut Vec::new(), Command::Seek { id: 1, ms: 2_500.0, exact: true });
+        fake.borrow_mut().frame_ready = true;
+        videos.tick_at(&mut surfaces, start, &mut Vec::new());
+        assert_eq!(fake.borrow().seeks, vec![(1_000.0, true), (2_500.0, true)]);
     }
 
     #[test]

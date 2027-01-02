@@ -1,6 +1,6 @@
 #![allow(unsafe_code, clippy::undocumented_unsafe_blocks, deprecated)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
@@ -10,9 +10,10 @@ use objc2_av_foundation::{
     AVMediaTypeAudio, AVMediaTypeVideo, AVPlayer, AVPlayerItem, AVPlayerItemStatus, AVPlayerItemVideoOutput,
     AVPlayerTimeControlStatus, AVURLAsset, AVVideoComposition,
 };
-use objc2_core_foundation::{CFRunLoop, CFString, kCFRunLoopDefaultMode};
+use objc2_core_foundation::{CFRetained, CFRunLoop, CFString, kCFRunLoopDefaultMode};
 use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_core_video::{
+    CVPixelBuffer,
     CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetWidth,
     CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
     kCVPixelBufferIOSurfacePropertiesKey,
@@ -22,16 +23,20 @@ use objc2_foundation::{NSDictionary, NSString, NSURL};
 use crate::{Frame, Info, Playback, Player, Status, Tolerance};
 
 use scale::Scaler;
+use scrub::ScrubCache;
 
 mod frames;
 mod redraw;
 mod scale;
+mod scrub;
 mod still;
 
 pub use frames::{Frames, frame_times, frames};
 pub use redraw::redraw;
-pub use still::still;
+pub use still::{still, stills};
 
+const PLAYED_ON_SLACK_MS: f64 = 50.0;
+const NEW_PICTURE_WAIT: Duration = Duration::from_millis(500);
 const SEEK_GIVE_UP: Duration = Duration::from_secs(2);
 
 #[link(name = "QuartzCore", kind = "framework")]
@@ -97,6 +102,7 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
     unsafe { item.addOutput(&output) };
     let player = unsafe { AVPlayer::playerWithPlayerItem(Some(&item), mtm) };
     Ok(Box::new(AvPlayer {
+        path: path.to_path_buf(),
         asset,
         item,
         player,
@@ -109,15 +115,33 @@ pub fn open(path: &Path) -> Result<Box<dyn Player>, String> {
         rate: 1.0,
         seek: None,
         step_within: None,
+        scrubbable: false,
+        cache: None,
+        scrubbed: None,
+        last_output: None,
     }))
 }
 
 struct Seek {
     target_ms: Option<f64>,
     started: Instant,
+    scrubbed_over: Option<f64>,
+}
+
+impl Seek {
+    fn is_stale(&self, picture_ms: f64, playing_rate: Option<f64>) -> bool {
+        let played_on = playing_rate.map_or(0.0, |rate| self.started.elapsed().as_secs_f64() * 1000.0 * rate.abs() + PLAYED_ON_SLACK_MS);
+        self.target_ms.zip(self.scrubbed_over).is_some_and(|(target, old)| if old < target { picture_ms <= old } else { picture_ms > target + played_on })
+    }
+}
+
+struct Scrubbed {
+    ms: f64,
+    waiting: bool,
 }
 
 struct AvPlayer {
+    path: PathBuf,
     asset: Retained<AVURLAsset>,
     item: Retained<AVPlayerItem>,
     player: Retained<AVPlayer>,
@@ -130,6 +154,10 @@ struct AvPlayer {
     rate: f64,
     seek: Option<Seek>,
     step_within: Option<(f64, f64)>,
+    scrubbable: bool,
+    cache: Option<ScrubCache>,
+    scrubbed: Option<Scrubbed>,
+    last_output: Option<CFRetained<CVPixelBuffer>>,
 }
 
 impl AvPlayer {
@@ -144,6 +172,42 @@ impl AvPlayer {
 
     fn current_ms(&self) -> f64 {
         ms_of(unsafe { self.item.currentTime() })
+    }
+
+    fn shown_ms(&self) -> f64 {
+        self.scrubbed.as_ref().map_or_else(|| self.current_ms(), |scrubbed| scrubbed.ms)
+    }
+
+    fn keep_cache(&mut self) {
+        if !self.scrubbable {
+            self.cache = None;
+        } else if self.cache.is_none()
+            && let Some(info) = self.info
+        {
+            self.cache = ScrubCache::open(&self.path, info);
+        }
+    }
+
+    fn stayed_on_its_picture(&self) -> bool {
+        self.seek.as_ref().is_some_and(|seek| {
+            let arrived = seek.target_ms.is_some_and(|target| (self.current_ms() - target).abs() < 1.0);
+            seek.scrubbed_over.is_some() && arrived && seek.started.elapsed() >= NEW_PICTURE_WAIT
+        })
+    }
+
+    fn output_picture(&mut self) -> Option<CFRetained<CVPixelBuffer>> {
+        let output = &self.output;
+        let now = unsafe { output.itemTimeForHostTime(CACurrentMediaTime()) };
+        if !unsafe { output.hasNewPixelBufferForItemTime(now) } {
+            return if self.stayed_on_its_picture() { self.last_output.clone() } else { None };
+        }
+        let mut shown = now;
+        let picture = unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, &mut shown) }?;
+        let picture: CFRetained<CVPixelBuffer> = picture.into();
+        self.last_output = self.scrubbable.then(|| picture.clone());
+        let playing_rate = self.playing.then_some(self.rate);
+        let stale = self.seek.as_ref().is_some_and(|seek| seek.is_stale(ms_of(shown), playing_rate));
+        (!stale).then_some(picture)
     }
 
     fn at_end(&self) -> bool {
@@ -167,6 +231,22 @@ pub(crate) fn ns(key: &CFString) -> &NSString {
     unsafe { &*std::ptr::from_ref(key).cast::<NSString>() }
 }
 
+fn read_picture(buffer: &CVPixelBuffer, read: &mut dyn FnMut(Frame<'_>)) -> bool {
+    if unsafe { CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) } != 0 {
+        return false;
+    }
+    let width = CVPixelBufferGetWidth(buffer) as u32;
+    let height = CVPixelBufferGetHeight(buffer) as u32;
+    let stride = CVPixelBufferGetBytesPerRow(buffer);
+    let base = CVPixelBufferGetBaseAddress(buffer).cast::<u8>();
+    if !base.is_null() && width > 0 && height > 0 {
+        let bgra = unsafe { std::slice::from_raw_parts(base, stride * height as usize) };
+        read(Frame { width, height, stride, bgra });
+    }
+    unsafe { CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly) };
+    true
+}
+
 impl Player for AvPlayer {
     fn status(&mut self) -> Status {
         let item_status = unsafe { self.item.status() };
@@ -186,6 +266,7 @@ impl Player for AvPlayer {
                 unsafe { self.item.setVideoComposition(Some(&composition)) };
             }
             self.info = Some(info);
+            self.keep_cache();
         }
         if self.seek.as_ref().is_some_and(|seek| seek.started.elapsed() > SEEK_GIVE_UP || !self.on_screen) {
             self.seek = None;
@@ -215,7 +296,7 @@ impl Player for AvPlayer {
         let time_ms = match &self.seek {
             Some(Seek { target_ms: Some(target), .. }) => *target,
             Some(_) => self.current_ms(),
-            None => self.current_ms(),
+            None => self.shown_ms(),
         };
         Status { info: self.info, playback, time_ms, seeking: self.seek.is_some() }
     }
@@ -230,18 +311,36 @@ impl Player for AvPlayer {
     }
 
     fn seek(&mut self, ms: f64, tolerance: Tolerance) {
+        let scrubbed_over = self.scrubbed.take().map(|_| self.current_ms());
+        if let Some(cache) = &mut self.cache {
+            cache.forget_shown();
+        }
         let (before, after) = match tolerance {
             Tolerance::Exact => unsafe { (kCMTimeZero, kCMTimeZero) },
             Tolerance::Within(low, high) => (cm_time((ms - low).max(0.0)), cm_time((high - ms).max(0.0))),
         };
         unsafe { self.player.seekToTime_toleranceBefore_toleranceAfter(cm_time(ms), before, after) };
-        self.seek = Some(Seek { target_ms: Some(ms), started: Instant::now() });
+        self.seek = Some(Seek { target_ms: Some(ms), started: Instant::now(), scrubbed_over });
+    }
+
+    fn set_scrubbable(&mut self, on: bool) {
+        self.scrubbable = on;
+        self.keep_cache();
+    }
+
+    fn scrub(&mut self, ms: f64) -> bool {
+        if !self.cache.as_ref().is_some_and(ScrubCache::is_open) {
+            return false;
+        }
+        self.seek = None;
+        self.scrubbed = Some(Scrubbed { ms, waiting: true });
+        true
     }
 
     fn step(&mut self, frames: i64, within: (f64, f64)) {
         self.set_playing(false);
         unsafe { self.item.stepByCount(frames as isize) };
-        self.seek = Some(Seek { target_ms: None, started: Instant::now() });
+        self.seek = Some(Seek { target_ms: None, started: Instant::now(), scrubbed_over: None });
         self.step_within = Some(within);
     }
 
@@ -266,21 +365,22 @@ impl Player for AvPlayer {
         let Some(size) = size else { return };
         let resized = self.frame_size.replace(size) != Some(size);
         if (appeared || resized) && !self.playing && self.seek.is_none() {
-            let now = self.current_ms();
+            let now = self.shown_ms();
             self.seek(now, Tolerance::Exact);
         }
     }
 
     fn take_frame(&mut self, read: &mut dyn FnMut(Frame<'_>)) -> bool {
-        let output = &self.output;
-        let now = unsafe { output.itemTimeForHostTime(CACurrentMediaTime()) };
-        if !unsafe { output.hasNewPixelBufferForItemTime(now) } {
-            return false;
-        }
-        let Some(frame) = (unsafe { output.copyPixelBufferForItemTime_itemTimeForDisplay(now, std::ptr::null_mut()) })
-        else {
-            return false;
+        let picture = match &mut self.scrubbed {
+            Some(Scrubbed { waiting: false, .. }) => None,
+            Some(scrubbed) => {
+                let found = self.cache.as_mut().map(|cache| cache.frame(scrubbed.ms));
+                scrubbed.waiting = found.as_ref().is_some_and(|found| !found.exact);
+                found.and_then(|found| found.picture)
+            }
+            None => self.output_picture(),
         };
+        let Some(frame) = picture else { return false };
         let size = self.frame_size.unwrap_or_else(|| (CVPixelBufferGetWidth(&frame) as u32, CVPixelBufferGetHeight(&frame) as u32));
         if self.scaler.as_ref().is_none_or(|scaler| scaler.size != size) {
             self.scaler = Scaler::new(size);
@@ -288,18 +388,9 @@ impl Player for AvPlayer {
         let Some(buffer) = self.scaler.as_ref().and_then(|scaler| scaler.scale(&frame)) else {
             return false;
         };
-        if unsafe { CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) } != 0 {
+        if !read_picture(&buffer, read) {
             return false;
         }
-        let width = CVPixelBufferGetWidth(&buffer) as u32;
-        let height = CVPixelBufferGetHeight(&buffer) as u32;
-        let stride = CVPixelBufferGetBytesPerRow(&buffer);
-        let base = CVPixelBufferGetBaseAddress(&buffer).cast::<u8>();
-        if !base.is_null() && width > 0 && height > 0 {
-            let bgra = unsafe { std::slice::from_raw_parts(base, stride * height as usize) };
-            read(Frame { width, height, stride, bgra });
-        }
-        unsafe { CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly) };
         self.seek = None;
         true
     }
