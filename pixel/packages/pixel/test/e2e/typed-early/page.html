@@ -1,0 +1,7 @@
+<!doctype html>
+<title>ready</title>
+<input autofocus>
+<script>
+  const input = document.querySelector("input");
+  input.addEventListener("input", () => (document.title = `typed:${input.value}`));
+</script>
