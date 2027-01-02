@@ -665,6 +665,7 @@ function BrowserTabContents({
             extensions={tab.extensions ?? undefined}
             tab={tab.tab ?? undefined}
             browserWindowOptions={tab.transparent ? TRANSPARENT_WINDOW : undefined}
+            siteZoom={tab.siteZoom}
             style={{
               position: "absolute",
               inset: { top: rect.y, left: rect.x },

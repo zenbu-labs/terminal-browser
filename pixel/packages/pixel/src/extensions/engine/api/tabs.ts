@@ -294,21 +294,22 @@ export function installTabs(service: ExtensionService) {
 
   router.handle("tabs.getZoom", (caller, tabId) => {
     const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
-    return service.contentsOf(ref.tab)?.getZoomFactor() ?? 1;
+    return ref.tab.host.currentState.zoom;
   });
 
   router.handle("tabs.setZoom", (caller, first, second) => {
     const [tabId, factor] = second === undefined ? [undefined, first] : [first, second];
     const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
-    const contents = service.contentsOf(ref.tab);
-    if (!contents) return;
-    contents.setZoomFactor(typeof factor === "number" && factor > 0 ? factor : 1);
+    if (!service.contentsOf(ref.tab)) return;
+    ref.tab.host.setZoom(typeof factor === "number" && factor > 0 ? factor : null);
+    for (const { tab } of service.allTabs()) {
+      if (service.contentsOf(tab)) tab.host.refreshZoom();
+    }
   });
 
   router.handle("tabs.getZoomSettings", (caller, tabId) => {
-    if (tabId !== undefined) find(tabId);
-    else activeTabOf(caller);
-    return { mode: "automatic", scope: "per-origin", defaultZoomFactor: 1 };
+    const ref = tabId === undefined ? activeTabOf(caller) : find(tabId);
+    return { mode: "automatic", scope: "per-origin", defaultZoomFactor: ref.tab.host.defaultZoom };
   });
 
   router.handle("tabs.detectLanguage", async (caller, tabId) => {

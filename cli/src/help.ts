@@ -29,6 +29,10 @@ Options:
   --headless            Run the browser without displaying its content to the terminal.
                         Automatically closes after 30 minutes of inactivity
   --viewport <w>x<h>    The page size of a --headless browser, in CSS pixels (default 1440x900)
+  --zoom <level>        Page zoom for this browser, as a factor (1.5) or percent (150%).
+                        Overrides the zoom saved for each site. Zoom changes in this
+                        browser are not saved. To change the default zoom, use
+                        terminal-browser config set page.zoom 1.5
 
 Examples:
   terminal-browser open localhost:3000
@@ -36,6 +40,7 @@ Examples:
   terminal-browser open github.com/zenbu-labs --split down --size 0.4
   terminal-browser open --ssh dev@build-box localhost:8080
   terminal-browser open localhost:3000 --load-extension ./my-extension
+  terminal-browser open example.com --zoom 150%
   terminal-browser --headless localhost:3000
 `,
   },

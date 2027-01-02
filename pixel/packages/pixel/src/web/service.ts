@@ -3,7 +3,8 @@ import { app, clipboard } from "electron";
 import "../react/node-binding";
 import { requireBinding } from "../react/binding";
 import type { SurfaceSink, SurfaceFrame } from "../react/surface";
-import { zoomHosts } from "./zoom";
+import { memorySiteZoom, zoomHosts } from "./zoom";
+import type { SiteZoom } from "./zoom";
 import { PageHost } from "./host";
 import { clearFavicons } from "./favicon";
 import { flushSessions, installEmbedderApi, uninstallEmbedderApi } from "./session";
@@ -19,6 +20,16 @@ delete process.env.PIXEL_FRAME_CHANNEL;
 const views = new Map<number, { host: PageHost; config: Create; stop(): void }>();
 const frames = new Map<number, () => void>();
 let sequence = 0;
+const siteZooms = new Map<string, SiteZoom>();
+
+function siteZoomFor(partition: string): SiteZoom {
+  let zoom = siteZooms.get(partition);
+  if (!zoom) {
+    zoom = memorySiteZoom();
+    siteZooms.set(partition, zoom);
+  }
+  return zoom;
+}
 
 function create(view: number, config: Create) {
   const send = (event: Event) => link.send(view, event);
@@ -48,7 +59,8 @@ function create(view: number, config: Create) {
       },
     } satisfies SurfaceSink;
   };
-  const host = new PageHost(config.layout, config.options);
+  const partition = config.options.browserWindowOptions.webPreferences?.partition ?? "";
+  const host = new PageHost(config.layout, { ...config.options, siteZoom: siteZoomFor(partition) });
   host.onState = state => send({ type: "state", state });
   host.onClosed = () => send({ type: "closed" });
   const embedder = { hosts: () => [host], theme: () => config.theme, quit: () => host.onQuit?.() };

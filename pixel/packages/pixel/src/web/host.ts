@@ -26,8 +26,8 @@ import { PopupWindow } from "./popup";
 import { prepareSession } from "./session";
 import { colorSchemeFor, cssSize, frameSizeFor, initialWebViewState, renderScaleFor } from "./types";
 import type { DevtoolsDock, ScreenSize, SurfaceLayout, WebViewState } from "./types";
-import { scaleZoom, stepZoom } from "./zoom";
-import type { ZoomDirection } from "./zoom";
+import { clampZoom, memorySiteZoom, nextZoom, zoomSite } from "./zoom";
+import type { SiteZoom, ZoomDirection } from "./zoom";
 
 import { QUIT_URL, decideOpenWindow, type OpenWindowPolicy } from "./policy";
 export type { OpenWindowDecision, OpenWindowPolicy } from "./policy";
@@ -91,6 +91,8 @@ export interface HostOptions {
   proxy: ProxySetting | null;
   browserWindowOptions: BrowserWindowOptions;
   placement?: Placement | null;
+  siteZoom?: SiteZoom;
+  pageZoom: number;
 }
 
 interface ExtensionEngine {
@@ -107,6 +109,8 @@ export class PageHost {
   private surfaces: PageSurfaces | null = null;
   private readonly window: BrowserWindow;
   private readonly browserWindowOptions: BrowserWindowOptions;
+  private readonly siteZoom: SiteZoom;
+  private pageZoom: number;
   onState: ((state: WebViewState) => void) | null = null;
   private renderScale: number;
   private layout: SurfaceLayout;
@@ -174,11 +178,15 @@ export class PageHost {
     this.background = options.background;
     this.layout = layout;
     this.renderScale = renderScaleFor(layout);
-    this.state = initialWebViewState(options.url);
+    this.siteZoom = options.siteZoom ?? memorySiteZoom();
+    this.pageZoom = options.pageZoom;
+    this.state = { ...initialWebViewState(options.url), zoom: this.siteZoom.zoomFor(zoomSite(options.url)) };
     const size = this.contentSize(layout);
     this.window = new BrowserWindow(
       windowOptions(this.browserWindowOptions, size, offscreenPreferences(this.renderScale)),
     );
+    // Chromium's default mode shares zoom between pages on one site and saves it to disk.
+    this.window.webContents.setZoomMode("isolated");
     prepareSession(this.window.webContents.session);
     const proxied = options.proxy ? routeThroughProxy(this.window.webContents.session, options.proxy) : null;
     if (options.proxy) this.window.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
@@ -252,6 +260,7 @@ export class PageHost {
       this.unloadSettled();
       this.input.holdUntil(untilRendered(this.window.webContents));
       if (urlHost(url) !== urlHost(this.state.url)) this.updateState({ favicon: null });
+      this.applyZoom(url);
       this.updateNavigation(this.state.loading, url);
     });
     this.window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
@@ -525,16 +534,41 @@ export class PageHost {
     this.closeRequest = null;
   }
 
-  zoom(direction: ZoomDirection): number {
-    const factor = stepZoom(this.window.webContents, direction);
-    this.updateState({ zoom: factor });
-    return factor;
+  // Sets the factor on each navigation, so a factor Chromium saved for the site never stays
+  private applyZoom(url: string) {
+    const factor = this.siteZoom.zoomFor(zoomSite(url));
+    this.window.webContents.setZoomFactor(clampZoom(factor * this.pageZoom));
+    if (factor !== this.state.zoom) this.updateState({ zoom: factor });
   }
 
-  scaleZoom(ratio: number): number {
-    const factor = scaleZoom(this.window.webContents, ratio);
-    this.updateState({ zoom: factor });
-    return factor;
+  // Applies the site zoom and page zoom again, after either changed
+  refreshZoom(): void {
+    if (this.stopped) return;
+    this.applyZoom(this.window.webContents.getURL() || this.state.url);
+    for (const popup of this.popups) popup.applyZoom();
+  }
+
+  scaleZoom(ratio: number): void {
+    this.pageZoom *= ratio;
+    this.refreshZoom();
+  }
+
+  get defaultZoom(): number {
+    return this.siteZoom.defaultZoom();
+  }
+
+  setZoom(factor: number | null): void {
+    this.siteZoom.setZoom(this.zoomedSite(), factor === null ? null : clampZoom(factor));
+    this.refreshZoom();
+  }
+
+  zoom(direction: ZoomDirection): number {
+    this.setZoom(direction === 0 ? null : nextZoom(this.siteZoom.zoomFor(this.zoomedSite()), direction));
+    return this.state.zoom;
+  }
+
+  private zoomedSite(): string {
+    return zoomSite(this.window.webContents.getURL() || this.state.url);
   }
 
   attachCdp(): Promise<void> {
@@ -874,7 +908,6 @@ export class PageHost {
       loading,
       canGoBack: contents.navigationHistory.canGoBack(),
       canGoForward: contents.navigationHistory.canGoForward(),
-      zoom: contents.getZoomFactor(),
     });
   }
 
@@ -955,6 +988,7 @@ export class PageHost {
         this.onPopupChange?.();
       },
       (details) => this.handleWindowOpen(details, child.webContents),
+      (url) => clampZoom(this.siteZoom.zoomFor(zoomSite(url)) * this.pageZoom),
     );
     popup.setTerminalVisible(this.terminalVisible);
     popup.onCursorChange = () => {

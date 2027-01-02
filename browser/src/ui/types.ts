@@ -15,6 +15,7 @@ import type {
   PointerEvent,
   Page,
   ViewTab,
+  SiteZoom,
   WebViewHandle,
   WebViewState,
   ZoomDirection,
@@ -329,6 +330,7 @@ export interface TabView {
   extensions: Extensions | null;
   tab: ViewTab | null;
   transparent: boolean;
+  siteZoom: SiteZoom;
 }
 
 export interface TabActions {
