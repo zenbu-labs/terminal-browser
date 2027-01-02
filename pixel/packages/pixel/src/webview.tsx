@@ -90,6 +90,7 @@ export interface WebViewProps extends PageHandlers {
   browserWindowOptions?: BrowserWindowOptions;
   extensions?: Extensions;
   tab?: ViewTab;
+  forceZoom?: number;
   autoFocus?: boolean;
   passWheel?: boolean | ((event: WheelEvent) => boolean);
   devtools?: boolean | DevtoolsDock;
