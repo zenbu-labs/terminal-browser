@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::time::Instant;
 
-use pixel_core::backend::{Event, Frame};
+use pixel_core::backend::{ByteRateLimit, Event, Frame};
 use pixel_core::fonts::Font;
 use pixel_core::{Device, Mouse};
 use pixel_kitty::Kitty;
@@ -56,7 +56,7 @@ pub(crate) trait Presenter: Send {
     fn take_presented_at(&mut self) -> Option<Instant> {
         None
     }
-    fn byte_rate_limit(&self) -> Option<f32> {
+    fn byte_rate_limit(&self) -> Option<ByteRateLimit> {
         None
     }
     fn image_rate_limit(&self) -> Option<f32> {
@@ -234,8 +234,12 @@ impl Presenter for KittyPresenter {
         self.kitty.take_ready_at()
     }
 
-    fn byte_rate_limit(&self) -> Option<f32> {
-        self.kitty.frames_are_inline().then_some(INLINE_BYTES_PER_SEC)
+    fn byte_rate_limit(&self) -> Option<ByteRateLimit> {
+        if self.kitty.frames_are_inline() {
+            self.kitty.inline_byte_rate(INLINE_BYTES_PER_SEC)
+        } else {
+            None
+        }
     }
 
     fn image_rate_limit(&self) -> Option<f32> {

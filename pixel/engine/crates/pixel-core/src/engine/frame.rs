@@ -2,6 +2,7 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use super::{Engine, HighlightArea};
+use crate::backend::ByteRateLimit;
 use crate::logging;
 use crate::scene::{Damage, Frame, Op, Shift, ViewFrame};
 use crate::surfaces::Rect;
@@ -52,11 +53,8 @@ impl Engine {
     }
 
     fn next_frame_at(&self) -> Option<Instant> {
-        let transfer = |bytes: usize, budget: Option<f32>| {
-            budget.map_or(Duration::ZERO, |budget| Duration::from_secs_f32((bytes as f32 / budget).min(0.2)))
-        };
-        let wait = transfer(self.last_frame_bytes, self.backend.byte_rate_limit())
-            .max(transfer(self.backend.last_image_bytes(), self.backend.image_rate_limit()));
+        let wait = transfer_wait(self.last_frame_bytes, self.backend.byte_rate_limit())
+            .max(capped_transfer_wait(self.backend.last_image_bytes(), self.backend.image_rate_limit()));
         next_frame_at(self.frame_slot, self.frame_interval(), self.last_frame, wait)
             .max(self.paint_held_until)
             .max(self.change_ack.deadline())
@@ -346,9 +344,26 @@ impl Engine {
     }
 }
 
+fn capped_transfer_wait(bytes: usize, budget: Option<f32>) -> Duration {
+    budget
+        .filter(|rate| rate.is_finite() && *rate > 0.0)
+        .and_then(|rate| Duration::try_from_secs_f32((bytes as f32 / rate).min(0.2)).ok())
+        .unwrap_or(Duration::ZERO)
+}
+
+fn transfer_wait(bytes: usize, budget: Option<ByteRateLimit>) -> Duration {
+    match budget {
+        Some(ByteRateLimit::Auto(rate)) => capped_transfer_wait(bytes, Some(rate)),
+        Some(ByteRateLimit::Explicit(rate)) if rate.is_finite() && rate > 0.0 => {
+            Duration::try_from_secs_f32(bytes as f32 / rate).unwrap_or(Duration::MAX)
+        }
+        _ => Duration::ZERO,
+    }
+}
+
 fn next_frame_at(slot: Instant, interval: Duration, last_start: Instant, transfer: Duration) -> Option<Instant> {
-    let paced = (!interval.is_zero()).then(|| slot + interval);
-    let transferred = (!transfer.is_zero()).then(|| last_start + transfer);
+    let paced = (!interval.is_zero()).then(|| slot.checked_add(interval)).flatten();
+    let transferred = (!transfer.is_zero()).then(|| last_start.checked_add(transfer)).flatten();
     paced.max(transferred)
 }
 
@@ -384,5 +399,26 @@ mod tests {
         let origin = Instant::now();
         assert_eq!(next_frame_at(origin, interval, origin + Duration::from_millis(3), Duration::ZERO), Some(origin + interval));
         assert_eq!(next_frame_at(origin, Duration::ZERO, origin, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn explicit_byte_rate_keeps_transfer_waits_over_200ms_while_auto_stays_capped() {
+        let origin = Instant::now();
+        let bytes = 300_000;
+        let rate = 500_000.0;
+
+        let explicit = transfer_wait(bytes, Some(ByteRateLimit::Explicit(rate)));
+        assert!(explicit >= Duration::from_millis(600));
+        assert!(explicit < Duration::from_millis(601));
+        assert_eq!(next_frame_at(origin, Duration::ZERO, origin, explicit), Some(origin + explicit));
+
+        let auto = transfer_wait(bytes, Some(ByteRateLimit::Auto(rate)));
+        assert_eq!(auto, Duration::from_secs_f32(0.2));
+        assert_eq!(next_frame_at(origin, Duration::ZERO, origin, auto), Some(origin + auto));
+
+        assert_eq!(capped_transfer_wait(bytes, Some(rate)), Duration::from_secs_f32(0.2));
+        assert_eq!(transfer_wait(bytes, Some(ByteRateLimit::Explicit(0.0))), Duration::ZERO);
+        assert_eq!(transfer_wait(bytes, Some(ByteRateLimit::Explicit(f32::NAN))), Duration::ZERO);
+        assert_eq!(next_frame_at(origin, Duration::ZERO, origin, Duration::MAX), None);
     }
 }

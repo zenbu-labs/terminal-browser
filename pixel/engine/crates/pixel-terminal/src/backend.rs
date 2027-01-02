@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pixel_core::backend::{
-    Backend, ClipboardRead, Event, Frame, HostInfo, Metrics, ProgramStatus, SystemClipboard, Waker,
+    Backend, ByteRateLimit, ClipboardRead, Event, Frame, HostInfo, Metrics, ProgramStatus, SystemClipboard, Waker,
 };
 use pixel_core::fonts::Font;
 use pixel_core::logging;
@@ -488,7 +488,7 @@ impl Backend for TerminalBackend {
         self.presenter.take_presented_at()
     }
 
-    fn byte_rate_limit(&self) -> Option<f32> {
+    fn byte_rate_limit(&self) -> Option<ByteRateLimit> {
         self.presenter.byte_rate_limit()
     }
 
